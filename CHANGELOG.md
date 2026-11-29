@@ -6,14 +6,13 @@ Released 2026-11-29.
 
 ### Dependency pin
 
-`blubber-core` 0.1.0 and 0.1.1 declared `vstd = "0.0.0-2026-10-18-0147"`, which Cargo treats as a caret requirement accepting any newer `0.0.0-<date>` prerelease. A fresh `cargo add blubber` or `cargo update` therefore resolves a newer `vstd` snapshot than the one Blubber was verified and tested against, while existing `Cargo.lock` files keep the old resolution until updated.
+`blubber-core` 0.1.0 and 0.1.1 declared `vstd = "0.0.0-2026-10-18-0147"`. Cargo reads that as a caret requirement and accepts any newer `0.0.0-<date>` prerelease. Before 0.1.2, a fresh `cargo add blubber` or a `cargo update` could resolve a newer `vstd` snapshot than the one Blubber was verified and tested against. Existing `Cargo.lock` files keep the old resolution until updated.
 
-0.1.2 pins `vstd = "=0.0.0-2026-10-18-0147"` in `blubber-core`. `blubber` now requires `blubber-core` at `=0.1.2` and, with the default `derive` feature enabled, `blubber-derive` at `=0.1.2`. No library code changed; behaviour, wire format and the public API match 0.1.1.
+0.1.2 pins `vstd = "=0.0.0-2026-10-18-0147"` in `blubber-core`. `blubber` now requires `blubber-core` at `=0.1.2`, and with the default `derive` feature on it also requires `blubber-derive` at `=0.1.2`. No library code changed, so when both are built with the same `vstd`, behaviour, wire format and the public API match 0.1.1.
 
 ### Upgrading
 
-- Run `cargo update -p blubber` (or `cargo add blubber@0.1.2`).
-- Projects that already resolved a newer `vstd` return to `0.0.0-2026-10-18-0147`.
+Run `cargo update -p blubber` (or `cargo add blubber@0.1.2`). Projects that already resolved a newer `vstd` use `0.0.0-2026-10-18-0147` after upgrading to 0.1.2.
 
 ## 0.1.1<!-- num:release.blubber.v0_1_1 -->
 
