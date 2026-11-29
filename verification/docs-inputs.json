@@ -553,9 +553,14 @@
       "value": "0.1.0"
     },
     {
+      "id": "release.blubber.v0_1_1",
+      "unit": "version",
+      "value": "0.1.1"
+    },
+    {
       "id": "release.blubber.version",
       "unit": "version",
-      "source": "Cargo.toml",
+      "source": "crates/blubber/Cargo.toml",
       "selector": "^version = \"(?P<value>[\\d.]+)\"$",
       "field": "value"
     },

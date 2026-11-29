@@ -3,8 +3,8 @@ CBMC 6.11.0
 rustc 1.100.0-nightly (8925ea358 2026-08-20)
 Kani: 6 passed; 0 failed; 1152 properties (5 unreachable); default checks enabled
 D14 arithmetic: real production bodies; jobs=1; per-harness timeout=600s; unwind=0 denotes loop-free
-source-tree-sha256 (154 paths; sorted path-NUL-content-hash): d278ee0a8547659ff7b4093da06dc5e86e39567ad6f42f2ae7080a5fa89f1745
-kani-raw-sha256: 6161eb480a2e61a9a284ae0e224f27f279743cef53dea91154c79425dd2ded0d
+source-tree-sha256 (154 paths; sorted path-NUL-content-hash): a8e2f9993a09e28d1a3e9bdf2278bd5d704aa6486de96ec65770cb494584c1c0
+kani-raw-sha256: 505fb48068a90666c63471c65b42f5945ae99db6f67bf248ae8ea819d23c01ae
 Coverage: 0 expected covers satisfied; all 6 per-harness counts matched
 cover-inventory-sha256 (sorted name:count lines): 568f107b88e20357735936ed436549b7a04d0f2e9377dffcc3eefb0bd18c4fcd
 arithmetic_add: PASS; width=0; unwind=0

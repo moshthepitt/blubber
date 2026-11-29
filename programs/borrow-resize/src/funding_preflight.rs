@@ -38,12 +38,17 @@ pub fn apply(store: &mut dyn blubber::Resize, operation: u8) -> blubber::Result<
     match operation {
         20 => TailList::load_mut(store)?.items_mut().push(42),
         22 => FundingState::load_mut(store)?.items_mut().at_mut(0)?.set(7),
-        21 => TailMap::load_mut(store)?
-            .items_mut()
-            .insert(1, 42)
-            .map(|_| ()),
+        21 => apply_tail_map(store),
         _ => edit(&mut FundingState::load_mut(store)?, operation),
     }
+}
+
+#[inline(never)]
+fn apply_tail_map(store: &mut dyn blubber::Resize) -> blubber::Result<()> {
+    TailMap::load_mut(store)?
+        .items_mut()
+        .insert(1, 42)
+        .map(|_| ())
 }
 
 /// Completes the appropriate root after checking the operation's frame.

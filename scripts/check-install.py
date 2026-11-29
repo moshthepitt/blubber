@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Build and run the README's host example with its documented features."""
+"""Resolve the packaged crates in a fresh consumer and run the README example."""
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import runpy
 import shlex
-import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT = runpy.run_path(str(ROOT / 'scripts/docs-content.py'))
 EXCERPTS = runpy.run_path(str(ROOT / 'scripts/docs-excerpts.py'))
+CRATES = runpy.run_path(str(ROOT / 'scripts/check-crates-receipt.py'))['CRATES']
+CARGO = ['cargo', '+1.97.1']
+VSTD_VERSION = '0.0.0-2026-10-18-0147'
 
 
 def read_examples(root):
@@ -53,24 +58,56 @@ def install_arguments(root, command):
     features = {name for argument in parsed.features for name in re.split(r'[,\s]+', argument.strip())}
     if unknown := features - crate['features'].keys():
         raise ValueError('Unknown README install features: ' + ', '.join(sorted(unknown)))
-    return command[3:]
+    return version, sorted(features), not parsed.no_default_features
+
+
+def check_resolution(packages, version, sources):
+    for name, expected in {'vstd': VSTD_VERSION, **dict.fromkeys(sources, version)}.items():
+        resolved = [package for package in packages if package['name'] == name]
+        versions = sorted(package['version'] for package in resolved)
+        if versions != [expected]:
+            raise ValueError(f'Fresh resolution of {name}: expected {expected}, got {", ".join(versions) or "none"}')
+        if name in sources and Path(resolved[0]['manifest_path']) != sources[name] / 'Cargo.toml':
+            raise ValueError(f'Fresh resolution of {name} must use the packaged crate')
 
 
 def check(root, scratch):
     command, example = read_examples(root)
-    flags = install_arguments(root, command)
+    version, features, default_features = install_arguments(root, command)
 
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='readme-install-', dir=scratch) as directory:
-        project = Path(directory)
-        (project / 'Cargo.toml').write_text(
-            '[package]\nname = "blubber-readme-install"\nversion = "0.0.0"\nedition = "2021"\n\n[workspace]\n')
-        shutil.copyfile(root / 'Cargo.lock', project / 'Cargo.lock')
-        (project / 'src').mkdir()
+        staging = Path(directory)
+        target = staging / 'archives'
+        subprocess.run([*CARGO, 'package', '--allow-dirty', '--locked', '--no-verify',
+                        '--target-dir', str(target), *(arg for name in CRATES for arg in ('-p', name))],
+                       cwd=root, check=True)
+        unpacked = staging / 'unpacked'
+        sources = {}
+        for name in CRATES:
+            stem = f'{name}-{version}'
+            with tarfile.open(target / 'package' / f'{stem}.crate') as archive:
+                archive.extractall(unpacked, filter='data')
+            sources[name] = unpacked / stem
+
+        project = staging / 'consumer'
+        (project / 'src').mkdir(parents=True)
         (project / 'src/main.rs').write_text(example)
-        subprocess.run(['cargo', '+1.97.1', 'add', '--path', str(root / 'crates/blubber'), *flags],
-                       cwd=project, check=True)
-        subprocess.run(['cargo', '+1.97.1', 'run', '--quiet', '--locked'], cwd=project, check=True)
+        patches = [f'{name} = {{ path = {json.dumps(str(path))} }}' for name, path in sources.items()]
+        (project / 'Cargo.toml').write_text('\n'.join([
+            '[package]', 'name = "blubber-readme-install"', 'version = "0.0.0"', 'edition = "2021"',
+            '[workspace]', '[dependencies]',
+            f'blubber = {{ version = "{version}", features = {json.dumps(features)}, '
+            f'default-features = {str(default_features).lower()} }}',
+            '[patch.crates-io]', *patches, '',
+        ]))
+        # This consumer starts without a lockfile and refreshes the registry index.
+        online = dict(os.environ, CARGO_NET_OFFLINE='false')
+        metadata = subprocess.check_output([*CARGO, 'metadata', '--format-version', '1'],
+                                           cwd=project, env=online, text=True)
+        check_resolution(json.loads(metadata)['packages'], version, sources)
+        subprocess.run([*CARGO, 'run', '--quiet', '--locked'], cwd=project, check=True)
+    print(f'Fresh archive resolution passed: {", ".join(CRATES)} {version}, vstd {VSTD_VERSION}')
     print('README install and host example passed')
 
 
@@ -80,5 +117,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         check(ROOT, args.scratch.resolve())
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(str(error))

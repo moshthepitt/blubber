@@ -6,13 +6,13 @@ Thread model: posix
 libfuzzer-sys 0.4.13; AddressSanitizer; overflow/debug assertions enabled
 fixtures: 32 representative schemas; descriptor depth <=8; histories <=32 commands
 forbid(unsafe_code): library, two targets, seed example, replay crate, derive output
-validate: PASS; 1702586 executions; 301 seconds; 0 crashes
+validate: PASS; 2532768 executions; 301 seconds; 0 crashes
 validate: max_len=65536; seed=34; timeout=30; rss_limit_mb=2048; workers=1
-validate-raw-sha256: 36ca46694c2a52dbde5ae304a4f3920211d9ed22a215ef4aa40289c13465b858
-edit: PASS; 40321 executions; 301 seconds; 0 crashes
+validate-raw-sha256: 48801e2e10242c096b2093eaa8b87d9fbc24ffe4398836104e288bf4e33a9d2e
+edit: PASS; 38804 executions; 301 seconds; 0 crashes
 edit: max_len=65536; seed=34; timeout=30; rss_limit_mb=2048; workers=1
-edit-raw-sha256: 383b3a105f32bc5ba6f0650079a0980051fd8a7f76250c54dc0c6cf86bd2cc00
+edit-raw-sha256: 0c00171e02fcc5116101b912267d7895904534d400947f348796d9702651a4ab
 replay: PASS; 3 tests; 0 failed/ignored
-replay-raw-sha256: faf633a30e89d703def2ef8a71fe2a1ec0dd1099e3cdfb8531062197884e23ce
-source-and-corpus-sha256: adfdfcf57a6361900675871e0e4187ba951ec88b53019807b57e6de1a27d1ef6
-fuzz-lock-sha256: db076240bc8d7726208f96d4ee0b31d6322fb71b8eb117539f68b48adf681b9d
+replay-raw-sha256: 11a7f4f27f7f2ada07044b60153ae1b116c7a787e6edca3652db14c06d8a3a8a
+source-and-corpus-sha256: 441a5e3c9a1db0d2f4c08f26707fb0df7c44f0c8c6a6985e1489ab61167d8b76
+fuzz-lock-sha256: 70c604e3af720aa2ecb8313d3d786ae943876aa60ccbb9a6e89b10af3ef5dc3b

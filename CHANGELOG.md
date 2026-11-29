@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.1.1<!-- num:release.blubber.version -->
+## 0.1.2<!-- num:release.blubber.version -->
+
+Released 2026-11-29.
+
+### Dependency pin
+
+`blubber-core` 0.1.0 and 0.1.1 declared `vstd = "0.0.0-2026-10-18-0147"`, which Cargo treats as a caret requirement accepting any newer `0.0.0-<date>` prerelease. A fresh `cargo add blubber` or `cargo update` therefore resolves a newer `vstd` snapshot than the one Blubber was verified and tested against, while existing `Cargo.lock` files keep the old resolution until updated.
+
+0.1.2 pins `vstd = "=0.0.0-2026-10-18-0147"` in `blubber-core`. `blubber` now requires `blubber-core` at `=0.1.2` and, with the default `derive` feature enabled, `blubber-derive` at `=0.1.2`. No library code changed; behaviour, wire format and the public API match 0.1.1.
+
+### Upgrading
+
+- Run `cargo update -p blubber` (or `cargo add blubber@0.1.2`).
+- Projects that already resolved a newer `vstd` return to `0.0.0-2026-10-18-0147`.
+
+## 0.1.1<!-- num:release.blubber.v0_1_1 -->
 
 Released 2026-11-23.
 
@@ -15,7 +30,7 @@ Compared against 0.1.0<!-- num:release.blubber.v0_1_0 -->'s code rebuilt and mea
 ### Docs and publishing
 
 - In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 233,069<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 241,117<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 510,444<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
-- `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1`<!-- num-code:"v{{num:release.blubber.version}}" --> through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
+- `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1`<!-- num-code:"v{{num:release.blubber.v0_1_1}}" --> through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
 
 ### Upgrading
 
@@ -24,7 +39,7 @@ No public API, wire encoding or account identity changed, and `cargo-semver-chec
 ```sh
 cargo add blubber@0.1.1 --features pinocchio
 ```
-<!-- num-fence:{"1": "cargo add blubber@{{num:release.blubber.version}} --features pinocchio"} -->
+<!-- num-fence:{"1": "cargo add blubber@{{num:release.blubber.v0_1_1}} --features pinocchio"} -->
 
 ## 0.1.0<!-- num:release.blubber.v0_1_0 -->
 

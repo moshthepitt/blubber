@@ -4,28 +4,28 @@ PASS2 FAIL0 Kani 0.68.0 production policy/identity; jobs=1; 600s/harness; both c
 Runtime: 5 counts x 5 damage modes x 18 Pinocchio alloc+no-alloc entry points x 3 mappings per architecture (n0 tail omitted)
 Pinocchio: typed/shared/exclusive/scoped lazy and checked; touched domains, aliases, poison, close, forget; raw-slice fixture remains checked
 MSRV schema metadata and Pinocchio; SBF depth16; fatal stack checks; zero unsafe
-sources-sha256=bd9f6d8e35a147e84110c8de4ae2c9717e90a267e8a96f5d036d2c244d644fd3
+sources-sha256=23840a0a51353053303bd338e90fb8c43206a0d524993240e136a3173927b609
 d21.policy-pinocchio-rows: expected=90 actual=90
 v0 verify total/delta CU over matched lazy load: n0=2511/2062,n1=2588/2139,n10=2795/2346,n100=4865/4416,n1000=25565/25116
 d21.policy-pinocchio-rows: expected=90 actual=90
 v3 verify total/delta CU over matched lazy load: n0=2451/2004,n1=2527/2080,n10=2734/2287,n100=4804/4357,n1000=25504/25057
 fb4d2cc432c45991ea8d13c78686acebe358da46b97530afb3666cd9c6bf5d45  verification/kani/src/derive_encode.rs
 25659dd570f40f8e397e9006ab39914ee7c90c83ae4bfa832cb3d6784ef76a27  verification/kani/Cargo.toml
-6b7424526957ff66195e07c6eefb40b463cc7563781fa357780fa2d4537edc2e  .tmp/d21-policy-off/build-pinocchio-alloc-v0.log
-e4542d04051535050abdfea433326bc64c74331bc8c7b12e43a9519182f9ed1b  .tmp/d21-policy-off/build-pinocchio-alloc-v3.log
-099cd14bba427c78f0d0d61b2e75932019b6df61c0bf4c9c509d602d66733cc4  .tmp/d21-policy-off/build-pinocchio-v0.log
-9d7863c9482e32e86ccd9d614b0ce0c50a29d2d4ceef4b81fe43bee9c46c6330  .tmp/d21-policy-off/build-pinocchio-v3.log
-a8b3dea487bad967bcd9ab17de45d5e9ffbeac52b19dd914a2c2ee4ef54c87e9  .tmp/d21-policy-off/host-1.89.0.log
-4b7d74029a900e7eda0a9e22d675cb564e751cc44e531b3173850b1d0ba8f880  .tmp/d21-policy-off/host-1.97.1.log
-08d4d3f5d7033b28008f21886121c4a25edeea1b02e9938b80f97f60be86b51f  .tmp/d21-policy-off/kani.log
+f4f2b846f43951cc0ca9a06fb8885dacf029f572ee5bcd14f4cee0537fbb21d4  .tmp/d21-policy-off/build-pinocchio-alloc-v0.log
+c8788976c7395e210186ecf583a2bf11f7f6459317ef744b98b6f60daeada899  .tmp/d21-policy-off/build-pinocchio-alloc-v3.log
+f198542b99943f2108016b6cf59dc9bf068fbe697ff5e73323a46dc04eee046b  .tmp/d21-policy-off/build-pinocchio-v0.log
+57ad2f5187a9ef6dc382db8a3e9734b4fe4ec79ba93da68546aa7caee2cc4404  .tmp/d21-policy-off/build-pinocchio-v3.log
+d89d3a6bf681940e2b79ee39383d3879b6597af0bf8038e75c060c7e89acae28  .tmp/d21-policy-off/host-1.89.0.log
+120be2a1f3cac89c214612510f4a0179ef7803adaf06eaad3df89ce6a71c4d6a  .tmp/d21-policy-off/host-1.97.1.log
+047e308e03285827d082c03bf55f1c81aef59c5e8850183e2340986f44b9a492  .tmp/d21-policy-off/kani.log
 37bbd6b61d6e3faacf4f75ffc3c7c82dc3cfd8ca8475bfa89c1483f0a8b224b5  .tmp/d21-policy-off/kani-version.log
-a8d9985282a12025074abac1640b32f0db6f62de694b0331f279d29d3638bb77  .tmp/d21-policy-off/no-sdk-1.89.0.log
-e9c94232a0db3cd28827d9cb125ee9f5738963a41ae156a80fc24b1daab48819  .tmp/d21-policy-off/no-sdk-1.97.1.log
-ea7814d1bb70ef125f437a5c8b146d3cf133688cab933e898403f1f06aa25e49  .tmp/d21-policy-off/runtime-pinocchio-alloc-v0.log
-e420142ec6ce31e966a5d339f026ac5bddfdde7057f3907486a1450ed67e1cf4  .tmp/d21-policy-off/runtime-pinocchio-alloc-v3.log
-92eca799315bfe6fe6b237bbd243321355cb8dfd6a0a23f1ad152114586be90b  .tmp/d21-policy-off/runtime-pinocchio-v0.log
-024c538b6fd76156b354150cd5beb0d38d9d0a04d20a6238430217a2e06a70c5  .tmp/d21-policy-off/runtime-pinocchio-v3.log
-2316b17f498bc45bdd35cfd065574cbbbb884f5d8e270eeb67f94f9258c6994f  policy-off-pinocchio-alloc-v0/blubber_cu_fixture.so
-41f5324ad61ae82bb7f0ef1a3fd2afaf8aafcfe83913c7971bcce1b53926cb45  policy-off-pinocchio-alloc-v3/blubber_cu_fixture.so
-23fa5e69679b9ad8101dab6687aa6e4aa2647690b3ca76a2031bde06fe1c044b  policy-off-pinocchio-v0/blubber_cu_fixture.so
-e9d86850b0e7345bfb46b5429ea312e67c47dbab6e0174dbca14b26f752c1b05  policy-off-pinocchio-v3/blubber_cu_fixture.so
+7c85ef9b088895ef0c48ced1b91a9433e82432b4f03d5f92d5f4327e7a52abb3  .tmp/d21-policy-off/no-sdk-1.89.0.log
+6523b7caa9cf76a7fd307b579f02ad065054ed94e25ae05dd5df76358428b2c9  .tmp/d21-policy-off/no-sdk-1.97.1.log
+84dbd89f51d41bfbb32e7d9742991f2cd1359dc9aac6170abcb827d92ae5b9aa  .tmp/d21-policy-off/runtime-pinocchio-alloc-v0.log
+9b7d234fd314bdbff41961c92c92d4d5e283f22d64c8f65ea9c651f32418de4e  .tmp/d21-policy-off/runtime-pinocchio-alloc-v3.log
+41aac5cbd022020601bbc3137ed5017161d1d3bacf45f1ae72e3ec5c79e6a869  .tmp/d21-policy-off/runtime-pinocchio-v0.log
+16c20b1e684d9628fbf1b4afa7d2c246f63ef4466cde8b402bddded7b6ebfec7  .tmp/d21-policy-off/runtime-pinocchio-v3.log
+22d7b2e63ae67dea7e345321f7e257f612cfa972b86bef7ad48e86289a306f16  policy-off-pinocchio-alloc-v0/blubber_cu_fixture.so
+4a1306f447f36ea9c517c72f77f380192a28aff51d9f116030c60b482747acd8  policy-off-pinocchio-alloc-v3/blubber_cu_fixture.so
+b9ae66c79072d4c2d8d5d378bd97ab8b09f376063178197db128b7593726c4a2  policy-off-pinocchio-v0/blubber_cu_fixture.so
+c97a28c962b639cb5890df81a96080ccdc284211ebaa39da5d5bb27e455ca27e  policy-off-pinocchio-v3/blubber_cu_fixture.so
