@@ -35,10 +35,8 @@
 //!
 //! See the [crate README](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#check-the-handler), the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#create-an-account) and the [trust model](https://github.com/moshthepitt/blubber/blob/main/docs/trust-model.md#choose-a-load).
 
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(any(test, blubber_progress_guards)), no_std)]
 #![forbid(unsafe_code)]
-// The mutation oracle retains integration modules and their shared fixtures.
-#![cfg_attr(test, allow(clippy::duplicate_mod))]
 
 extern crate self as blubber;
 
@@ -72,7 +70,7 @@ mod schema_table;
 mod storage;
 mod view;
 
-pub use account::{AccountSchema, MAX_CONSTRAINT_PREFIX_SIZE};
+pub use account::AccountSchema;
 pub use blubber_core::{Error, ErrorKind, Result};
 pub use codecs::{Fixed, MapKey};
 pub use cursor::{ListCursorMut, MapCursorMut};
@@ -115,7 +113,3 @@ pub mod example_generated {
 
 #[cfg(all(test, feature = "derive"))]
 mod edit_routes;
-
-#[cfg(all(test, feature = "alloc", feature = "pinocchio"))]
-#[path = "../tests/support/mutation_suite.rs"]
-mod mutation_suite;

@@ -68,10 +68,16 @@ pub closed spec fn string_admitted(write: StringWrite, before: Seq<u8>, layout: 
     &&& exists|s: Selection| #[trigger] string_selection_matches(write, before, layout, path, input_len, s)
 }
 
+pub(super) open spec fn direct_target(bytes: Seq<u8>, layout: Layout) -> bool {
+    &&& matches!(layout.head(), LayoutHead::Str | LayoutHead::Option { .. } | LayoutHead::Enum { .. })
+    &&& crate::edit_layout::header_valid(bytes, layout)
+    &&& (matches!(layout.head(), LayoutHead::Enum { .. }) ==> width_spec(layout).is_none())
+}
+
 pub(super) open spec fn string_selection_matches(write: StringWrite, before: Seq<u8>, layout: Layout,
     path: InlinePath, input_len: usize, s: Selection) -> bool {
     &&& #[trigger] selection_exact(s, before.subrange(12, write.used as int), layout, path.steps[0])
-    &&& matches!(s.layout.head(), LayoutHead::Str)
+    &&& direct_target(before.subrange(12 + s.span.start as int, 12 + s.span.end as int), s.layout)
     &&& write.start == 12 + s.span.start
     &&& write.new_used == write.used + input_len - (s.span.end - s.span.start)
     &&& input_len == s.span.end - s.span.start || (s.run.count == 0 && 12 + s.span.end == write.used)
@@ -179,8 +185,35 @@ pub(super) open spec fn direct_admitted(w:StringWrite,before:Seq<u8>,start:u32,u
     &&& w.start==start && w.used==used && w.end==end && w.new_used==end
 }
 
-/// Admits an equal-size root string field or a string at the live tail.
+#[inline(never)]
+fn admit_direct_tagged(bytes: &[u8], layout: &Layout) -> (result: Result<bool>)
+    ensures result == Ok(true) ==> direct_target(bytes@, *layout),
+{
+    if layout.tag() == 6 {
+        crate::partition_option(bytes, layout)?;
+        return Ok(true);
+    }
+    if layout.tag() == 11 && fixed_width(layout).is_none() {
+        crate::partition_enum(bytes, layout)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Admits an equal-size or tail write to a root string, Option or variable enum field.
 /// Other size changes and capacity misses retain the generic planner.
+#[doc(hidden)]
+#[inline(always)]
+pub fn prepare_direct_write<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], minimum: u32,
+    layout: &Layout, path: &InlinePath, input_len: usize) -> (result: Result<Option<StringWrite<'a>>>)
+    ensures result.is_err() || (result.is_ok() && result.unwrap().is_none()) ==> final(bytes)@ == old(bytes)@,
+        result.is_ok() && result.unwrap().is_some()
+            ==> string_admitted(result.unwrap().unwrap(), old(bytes)@, *layout, *path, input_len),
+{
+    prepare_direct(bytes, discriminator, minimum, layout, path, input_len, true)
+}
+
+/// Admits an equal-size root string field or a string at the live tail.
 #[doc(hidden)]
 #[inline(always)]
 pub fn prepare_string_write<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], minimum: u32,
@@ -189,16 +222,34 @@ pub fn prepare_string_write<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], min
         result.is_ok() && result.unwrap().is_some()
             ==> string_admitted(result.unwrap().unwrap(), old(bytes)@, *layout, *path, input_len),
 {
+    prepare_direct(bytes, discriminator, minimum, layout, path, input_len, false)
+}
+
+#[inline(always)]
+fn prepare_direct<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], minimum: u32,
+    layout: &Layout, path: &InlinePath, input_len: usize, tagged: bool) -> (result: Result<Option<StringWrite<'a>>>)
+    ensures result.is_err() || (result.is_ok() && result.unwrap().is_none()) ==> final(bytes)@ == old(bytes)@,
+        result.is_ok() && result.unwrap().is_some()
+            ==> string_admitted(result.unwrap().unwrap(), old(bytes)@, *layout, *path, input_len),
+{
     let (s, used) = match direct_field(bytes, discriminator, minimum, layout, path)? {
         Some(pair) => pair, None => return Ok(None),
     };
-    if s.layout.tag() != 5 { return Ok(None); }
-    proof { reveal(crate::layout_head::head_spec); }
-    let len = checked_u32(input_len)?;
     let old_len = s.span.end - s.span.start;
-    if len != old_len && (s.run.count != 0 || 12 + s.span.end != used) { return Ok(None); }
+    if input_len != old_len as usize && (s.run.count != 0 || 12 + s.span.end != used) { return Ok(None); }
     let start = 12 + s.span.start;
-    let (end, new_used) = if len == old_len { (12 + s.span.end, used) }
+    let old_end = 12 + s.span.end;
+    if s.layout.tag() == 5 {
+        proof {
+            reveal(crate::layout_head::head_spec);
+            assert(crate::layout::descriptor_valid(s.layout, MAX_DEPTH as nat));
+        }
+    } else if !tagged || !admit_direct_tagged(&bytes[start as usize..old_end as usize], &s.layout)
+        .map_err(|error: Error| error.rebase(start))? {
+        return Ok(None);
+    }
+    let len = checked_u32(input_len)?;
+    let (end, new_used) = if len == old_len { (old_end, used) }
         else { let end = checked_delta(start, len as i64)?; (end, end) };
     if new_used as usize > bytes.len() { return Ok(None); }
     let original = Ghost(bytes@);
@@ -206,8 +257,6 @@ pub fn prepare_string_write<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], min
     proof { assert(string_selection_matches(write, original@, *layout, *path, input_len, s)); }
     Ok(Some(write))
 }
-
-
 
 /// A concrete mutable byte slice inhabits the direct string-loan premises.
 #[cfg(verus_only)]

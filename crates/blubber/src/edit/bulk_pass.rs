@@ -32,20 +32,14 @@ impl AccountEdit<'_> {
             let required = required as usize;
             if let Err(error) = self.store.resize(required) {
                 let len = stage.input.as_ref().expect("one detached bulk input").1;
-                let access = self.store.edit_access();
-                let resolved = list_pass::source(
-                    blubber_core::raw::resolve_account_edit(
-                        access.bytes,
-                        self.discriminator,
-                        self.minimum,
-                        &Layout::Flat {
-                            checked: self.layout,
-                        },
-                        &self.path,
-                    ),
-                    access.poisoned,
+                check_bulk_resize_error(
+                    self.store.edit_access(),
+                    (self.discriminator, self.minimum, len),
+                    &Layout::Flat {
+                        checked: self.layout,
+                    },
+                    &self.path,
                 )?;
-                resolved.check_ancestor_error(len, access.poisoned)?;
                 return Err(error);
             }
             self.store.set_poisoned(true);
@@ -91,6 +85,21 @@ impl AccountEdit<'_> {
 struct BulkStage<I, E> {
     input: Option<(I, u32)>,
     encode: Option<E>,
+}
+
+#[cold]
+#[inline(never)]
+fn check_bulk_resize_error(
+    access: crate::storage::private::EditAccess<'_>,
+    (discriminator, minimum, len): ([u8; 8], u32, u32),
+    layout: &Layout,
+    path: &InlinePath,
+) -> Result<()> {
+    let resolved = list_pass::source(
+        blubber_core::raw::resolve_account_edit(access.bytes, discriminator, minimum, layout, path),
+        access.poisoned,
+    )?;
+    resolved.check_ancestor_error(len, access.poisoned)
 }
 
 #[cfg_attr(target_os = "solana", inline(never))]

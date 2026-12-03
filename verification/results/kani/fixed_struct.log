@@ -1,10 +1,8 @@
-Kani Rust Verifier 0.68.0 (standalone)
-CBMC 6.11.0
-rustc 1.100.0-nightly (8925ea358 2026-08-20)
+Kani Rust Verifier 0.68.0 (standalone); CBMC 6.11.0; rustc 1.100.0-nightly (8925ea358 2026-08-20)
 Kani: 5 passed; 0 failed; 2388 properties (89 unreachable); default checks enabled
 Symbolic inputs: full-domain native fields and corrupted bytes; exact lengths 0..17; real derive output; jobs=1; per-harness timeout=600s
-source-tree-sha256 (154 paths; sorted path-NUL-content-hash): a8e2f9993a09e28d1a3e9bdf2278bd5d704aa6486de96ec65770cb494584c1c0
-kani-raw-sha256: 238e8d0f35ad194a40a2da03558e35cc204c0e9207a5b8dbdb03e805e43848f7
+source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
+kani-raw-sha256: efd69f739546f48be4ee1d211bc9dbcc0c49766af1ea7503a8bb6645c21fab1e
 Coverage: 0 expected covers satisfied; all 5 per-harness counts matched
 cover-inventory-sha256 (sorted name:count lines): 621b1a6d4cc2cd645f347dacc352aba52c2b38b7f3145bbbe6653a26df0796ee
 fixed_struct_exact_lengths: PASS; width=17; unwind=18

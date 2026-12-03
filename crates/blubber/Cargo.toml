@@ -1,9 +1,9 @@
 [package]
 repository.workspace = true
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber"
 description = "Growable lists, strings and maps inside a Solana account, edited in place."
-version = "0.1.2"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
@@ -28,10 +28,12 @@ max-depth-16 = ["blubber-core/max-depth-16"]
 blubber-core.workspace = true
 sha2-const-stable = "0.1.0"
 solana-address = { workspace = true, features = ["copy"] }
-solana-program-log = { workspace = true, optional = true }
 blubber-derive = { workspace = true, optional = true }
 pinocchio = { workspace = true, optional = true }
 pinocchio-system = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "solana", target_arch = "bpf"))'.dependencies]
+solana-program-log = { workspace = true, optional = true }
 
 [dev-dependencies]
 sha2.workspace = true

@@ -299,3 +299,246 @@ fn leaf_chunk_decoder_selection() {
         "native derived region accepted through foreign metadata"
     );
 }
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn leaf_f32() {
+    let value: f32 = kani::any();
+    let encoded = value.encode();
+    if value.is_nan() {
+        assert_eq!(encoded, 0x7fc0_0000u32.to_le_bytes());
+    } else {
+        assert_eq!(encoded, value.to_bits().to_le_bytes());
+    }
+    let round = f32::decode(&encoded).unwrap();
+    if value.is_nan() {
+        assert!(round.is_nan());
+        assert_eq!(round.to_bits(), 0x7fc0_0000);
+    } else {
+        assert_eq!(round.to_bits(), value.to_bits());
+    }
+
+    let bytes: [u8; 5] = kani::any();
+    let len: u8 = kani::any();
+    kani::assume(len <= 5);
+    let result = f32::decode(&bytes[..len as usize]);
+    if len < 4 {
+        assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
+    } else if len > 4 {
+        assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 4)));
+    } else {
+        let exact: [u8; 4] = bytes[..4].try_into().unwrap();
+        let valid = blubber_core::is_valid_f32_bytes(&exact);
+        assert_eq!(result.is_ok(), valid);
+        if !valid {
+            assert_eq!(result, Err(Error::new(ErrorKind::InvalidFloat, 0)));
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn leaf_f64() {
+    let value: f64 = kani::any();
+    let encoded = value.encode();
+    if value.is_nan() {
+        assert_eq!(encoded, 0x7ff8_0000_0000_0000u64.to_le_bytes());
+    } else {
+        assert_eq!(encoded, value.to_bits().to_le_bytes());
+    }
+    let round = f64::decode(&encoded).unwrap();
+    if value.is_nan() {
+        assert!(round.is_nan());
+        assert_eq!(round.to_bits(), 0x7ff8_0000_0000_0000);
+    } else {
+        assert_eq!(round.to_bits(), value.to_bits());
+    }
+
+    let bytes: [u8; 9] = kani::any();
+    let len: u8 = kani::any();
+    kani::assume(len <= 9);
+    let result = f64::decode(&bytes[..len as usize]);
+    if len < 8 {
+        assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
+    } else if len > 8 {
+        assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 8)));
+    } else {
+        let exact: [u8; 8] = bytes[..8].try_into().unwrap();
+        let valid = blubber_core::is_valid_f64_bytes(&exact);
+        assert_eq!(result.is_ok(), valid);
+        if !valid {
+            assert_eq!(result, Err(Error::new(ErrorKind::InvalidFloat, 0)));
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(9)]
+fn leaf_enum_partition_precedence() {
+    use blubber_core::{certify, partition_enum, Span, MAX_DEPTH};
+    const TABLE: &[u32] = &[
+        3,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        u32::MAX,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        2,
+        1,
+        8,
+        0,
+        0,
+        0,
+        0,
+        12,
+        3,
+        1,
+        16,
+        0,
+        0,
+        0,
+        0,
+        11,
+        0,
+        2,
+        4,
+        0,
+        24,
+        0,
+        0,
+    ];
+    const LAYOUT: Layout = match certify(TABLE, 56, MAX_DEPTH) {
+        Some(checked) => Layout::Flat { checked },
+        None => panic!("invalid fixture layout"),
+    };
+    let bytes: [u8; 4] = kani::any();
+    let len = usize::from(kani::any::<u8>() % 5);
+    let expected = match (len, bytes[0]) {
+        (0, _) => Err(Error::new(ErrorKind::Truncated, 0)),
+        (1, 0) => Ok(None),
+        (_, 0) => Err(Error::new(ErrorKind::InvalidBoundary, 1)),
+        (1, 1) => Err(Error::new(ErrorKind::Truncated, 1)),
+        (2, 1) => Ok(Some(2)),
+        (_, 1) => Err(Error::new(ErrorKind::InvalidBoundary, 2)),
+        (_, 2) => Ok(Some(len as u32)),
+        (_, 3) => Err(ErrorKind::ArithmeticOverflow.into()),
+        _ => Err(Error::new(ErrorKind::InvalidTag, 0)),
+    };
+    let out = partition_enum(&bytes[..len], &LAYOUT);
+    assert_eq!(
+        out.map(|p| {
+            assert_eq!(p.tag, bytes[0]);
+            p.payload.map(|(span, child)| {
+                assert_eq!(
+                    span,
+                    Span {
+                        start: 1,
+                        end: len as u32
+                    }
+                );
+                let Layout::Flat { checked } = child else {
+                    panic!("expected certified child")
+                };
+                assert_eq!(checked.root(), if p.tag == 1 { 0 } else { 8 });
+                span.end
+            })
+        }),
+        expected
+    );
+    kani::cover!(len == 1 && bytes[0] == 2, "empty active payload");
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn leaf_enum_slot_certification() {
+    use blubber_core::{certify, MAX_DEPTH};
+    let low: u8 = kani::any();
+    let high: u8 = kani::any();
+    let p = u32::from(kani::any::<u8>() % 3);
+    let q = u32::from(kani::any::<u8>() % 3);
+    let child = if kani::any() { 0 } else { 8 };
+    let spare = u32::from(kani::any::<bool>());
+    let width = u32::from(kani::any::<u8>() % 4);
+    let depth = u32::from(kani::any::<u8>() % 4);
+    let words = [
+        3,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        u32::from(low),
+        p,
+        child,
+        0,
+        0,
+        0,
+        0,
+        12,
+        u32::from(high),
+        q,
+        0,
+        0,
+        0,
+        0,
+        spare,
+        11,
+        width,
+        depth,
+        2,
+        0,
+        8,
+        0,
+        0,
+    ];
+    let fixed = (p == 0 && q == 0 && width == 1) || (p == 1 && q == 1 && width == 2);
+    let valid = low < high
+        && p <= 1
+        && q <= 1
+        && child == 0
+        && spare == 0
+        && depth == if p == 0 && q == 0 { 1 } else { 2 };
+    let checked = certify(&words, 24, MAX_DEPTH);
+    assert_eq!(checked.is_some(), valid && (width == 0 || fixed));
+    assert!(certify(&words, 8, MAX_DEPTH).is_none());
+    kani::cover!(valid && fixed && p == 0, "all unit fixed enum");
+    kani::cover!(valid && fixed && p == 1, "equal payload fixed enum");
+}

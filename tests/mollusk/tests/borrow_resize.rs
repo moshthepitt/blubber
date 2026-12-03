@@ -23,7 +23,7 @@ fn execute(
     let program_id = Pubkey::new_from_array([7; 32]);
     let key = Pubkey::new_from_array([8; 32]);
     let mut mollusk = Mollusk::default();
-    if (20..=34).contains(&opcode) {
+    if (20..=36).contains(&opcode) {
         mollusk.feature_set.virtual_address_space_adjustments = n != Some(0);
         mollusk.feature_set.account_data_direct_mapping = n == Some(2);
     }
@@ -32,7 +32,7 @@ fn execute(
         &mollusk.compute_budget,
         false,
     );
-    let artifact = if (20..=31).contains(&opcode) || opcode == 34 {
+    let artifact = if (20..=31).contains(&opcode) || opcode == 34 || opcode == 36 {
         "blubber_borrow_resize_alloc"
     } else {
         "blubber_borrow_resize"
@@ -248,7 +248,7 @@ fn on_demand_lifecycle_in_all_three_mapping_profiles() {
             (23, 64),
             (24, 64),
             (25, 64),
-            (26, 64),
+            (26, 88),
             (27, 64),
             (28, 88),
             (29, 416),
@@ -294,5 +294,30 @@ fn on_demand_caps_growth_at_ten_mib_in_all_profiles() {
                 initial
             );
         }
+    }
+}
+
+#[test]
+fn enum_transitions_and_map_growth_succeed_under_headroom_in_all_profiles() {
+    for profile in 0..3 {
+        let account = execute(35, INITIAL, Some(profile), true, false, false, None);
+        assert_eq!(account.data.len(), 261, "profile={profile}");
+        assert_eq!(&account.data[..8], b"ENUMTRN1");
+        assert_eq!(&account.data[8..12], &261u32.to_le_bytes());
+        assert_eq!(&account.data[12..15], &[3, 0x00, 0x02]);
+        assert!(account.data.ends_with(b"tail-ok"));
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn enum_transitions_and_map_growth_force_on_demand_release_in_all_profiles() {
+    for profile in 0..3 {
+        let account = execute(36, 64, Some(profile), true, false, false, None);
+        assert_eq!(account.data.len(), 261, "profile={profile}");
+        assert_eq!(&account.data[..8], b"ENUMTRN1");
+        assert_eq!(&account.data[8..12], &261u32.to_le_bytes());
+        assert_eq!(&account.data[12..15], &[3, 0x00, 0x02]);
+        assert!(account.data.ends_with(b"tail-ok"));
     }
 }

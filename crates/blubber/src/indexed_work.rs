@@ -1,5 +1,7 @@
 //! Point-loan coordinates, capability forwarding and string work controls.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
 use crate::{List, SliceStore, Str};
 use core::cell::Cell;
 
@@ -11,12 +13,14 @@ pub(super) fn string_window_hit() {
     STRING_WINDOWS.with(|hits| hits.set(hits.get().saturating_add(1)));
 }
 
+#[cfg(test)]
 #[crate::schema(account)]
 struct Points {
     prefix: u16,
     list: List<Str>,
 }
 
+#[cfg(test)]
 fn fixture() -> [u8; 128] {
     let mut bytes = [0; 128];
     {

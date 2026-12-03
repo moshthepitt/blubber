@@ -33,6 +33,8 @@ impl<'a, const N: usize> Encoder for Array<'a, N> {
             && crate::layout::descriptor_valid(Layout::Leaf(self._leaf), MAX_DEPTH as nat)
             && crate::layout::width_spec(Layout::Leaf(self._leaf)) == Some(N as u32)
             && (self._leaf == Leaf::Bool ==> self.source@[0] <= 1)
+            && (self._leaf == Leaf::F32 ==> crate::leaves::f32_bytes_valid(self.source@))
+            && (self._leaf == Leaf::F64 ==> crate::leaves::f64_bytes_valid(self.source@))
     }
     closed spec fn bytes(&self) -> Seq<u8> { self.source@ }
 

@@ -37,6 +37,8 @@ pub closed spec fn write_storage<'a>(write: SubtreeWrite<'a>) -> &'a mut [u8] { 
 pub closed spec fn write_phase(write: SubtreeWrite, phase: u8) -> bool { write.phase == phase }
 /// Required initialized physical extent, including a shrinking source tail.
 pub closed spec fn write_required(write: SubtreeWrite) -> u32 { write.required }
+/// Previous initialized physical extent retained before this replacement.
+pub closed spec fn write_old_used(write: SubtreeWrite) -> u32 { write.old_used }
 /// Exact original bytes and requested generic replacement policy.
 pub closed spec fn write_for(write: SubtreeWrite, original: Seq<u8>, used: u32,
     root: Layout, path: InlinePath, input: u32) -> bool {
@@ -85,6 +87,12 @@ impl<'a> SubtreeWrite<'a> {
     pub fn required_len(&self) -> (result: u32)
         ensures result == write_required(*self),
     { self.required }
+
+    /// Previous initialized physical extent retained before this replacement.
+    #[inline(always)]
+    pub fn old_used(&self) -> (result: u32)
+        ensures result == write_old_used(*self),
+    { self.old_used }
 
     /// Moves the suffix once and lends the replacement slot once.
     #[inline(always)]
@@ -264,7 +272,14 @@ fn finish_subtree(bytes: &mut [u8], runs: &[PatchRun; MAX_DEPTH], depth: usize, 
     let ghost encoded = bytes@;
     proof { replacement_geometry(original, plan); reveal(subtree_plan); }
     if delta != 0 {
-        patch_subtree_runs(bytes, runs, depth, delta, Ghost(plan), Ghost(original));
+        if depth != 0 {
+            patch_subtree_runs(bytes, runs, depth, delta, Ghost(plan), Ghost(original));
+        } else {
+            proof {
+                assert(ancestors_delta(original, bytes@, plan, 0));
+                assert(ancestors_frame(bytes@, bytes@, plan, 0));
+            }
+        }
     } else {
         proof { ancestors_unchanged(original, bytes@, plan); }
     }
@@ -309,6 +324,25 @@ fn finish_subtree(bytes: &mut [u8], runs: &[PatchRun; MAX_DEPTH], depth: usize, 
         }
         assert(replacement_result(original, encoded, bytes@, plan));
     }
+}
+
+// Keep child selection off the depth-16 v0 replacement frame.
+#[cfg_attr(
+    all(target_os = "solana", feature = "max-depth-16", not(target_feature = "static-syscalls")),
+    inline(never)
+)]
+#[cfg_attr(
+    not(all(target_os = "solana", feature = "max-depth-16", not(target_feature = "static-syscalls"))),
+    inline(always)
+)]
+fn select_replacement_child(
+    bytes: &[u8], checked: crate::CheckedLayout<'static>, step: Step,
+) -> (result: Result<Selection>)
+    requires checked.valid(),
+    ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, Layout::Flat { checked }, step)
+        && matches!(result.unwrap().layout, Layout::Flat { .. }),
+{
+    select_checked_child(bytes, checked, step)
 }
 
 /// Prepares a string replacement with a proof-only traversal trail.
@@ -359,10 +393,12 @@ pub fn prepare_byte_replacement<'a>(bytes: &'a mut [u8], discriminator: [u8; 8],
         let ghost parent = nodes[depth as int];
         let local = &bytes[region.start as usize..region.end as usize];
         active.witness();
-        let selected = select_checked_child(local, active, path.steps[depth])
+        let selected = select_replacement_child(local, active, path.steps[depth])
             .map_err(|e: Error| e.rebase(region.start))?;
-        let run = if selected.run.count == 0 { PatchRun { offset: 0, stride: 4, count: 0 } }
-            else { PatchRun { offset: ((region.start as u64) + (selected.run.offset as u64)) as u32, ..selected.run } };
+        let mut run = selected.run;
+        if run.count != 0 {
+            run.offset = ((region.start as u64) + (run.offset as u64)) as u32;
+        }
         runs[depth] = run;
         payloads[depth] = selected.payload_len;
         let next_region = Span { start: ((region.start as u64) + (selected.span.start as u64)) as u32,

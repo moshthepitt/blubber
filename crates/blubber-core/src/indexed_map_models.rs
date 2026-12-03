@@ -41,7 +41,7 @@ pub fn __map_patch_model(bytes: &mut [u8], operation: MapEdit, poisoned: &mut bo
         input_len: input, table_delta };
     let plan = Plan { key, map: None, variable_map: Some(c), indexed: None, splice: None, list: None,
         region, trail: Trail { root: layout, selected: layout, local: true, nodes: [node; MAX_DEPTH], depth: 0 },
-        path: InlinePath { steps: [Step::Some; MAX_DEPTH], len: 0, overflow: false }, discriminator: [0;8],
+        path: InlinePath { steps: [Step::Variant(1); MAX_DEPTH], len: 0, overflow: false }, discriminator: [0;8],
         old_used: 34, delta, new_used, replacement_len: new_used - 12,
         required: if new_used > 34 { new_used } else { 34 }, storage_limit: 40 };
     proof {

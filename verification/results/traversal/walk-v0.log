@@ -1,32 +1,32 @@
 {
   "stage": "Q7",
   "architecture": "v0",
-  "source_sha256": "23840a0a51353053303bd338e90fb8c43206a0d524993240e136a3173927b609",
+  "source_sha256": "167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f",
   "indexed_limits": "enforced",
   "recovery_targets_sha256": "5aa790bde74214f20aa690a44d536ae9c3e75980098dee8fcb23378d37021867",
   "tools": {
-    "host": "rustc 1.97.1",
+    "host": "rustc 1.100.0",
     "sbf": "v1.53/rustc 1.89.0-dev",
-    "runtime": "Mollusk 0.16.2/Agave 4.3.0",
-    "bencher": "0.16.2"
+    "runtime": "Mollusk 0.17.1/Agave 4.4.1",
+    "bencher": "0.17.1"
   },
-  "bencher_sha256": "4fb71b0b424908602134420b0d2eb9f7dfbd37189f7660dffad1f220be493d01",
-  "raw_sha256": "cc859e443287de400a758d938dd43ace9711e315882fda0475ff42e2c5f82377",
-  "diagnostic_sha256": "ef84463063343ac6b3920f78ea544f4e39b400eb6227944eae7090929861e6f1",
+  "bencher_sha256": "0424f49ddddc2f065233e8159a44e1ec6bc781a9624d58a2084b22406ac7562d",
+  "raw_sha256": "b7fc70708b626786b6188e2b7437f49bd3d660e8984c2bb3952ddcb895795ca1",
+  "diagnostic_sha256": "a187e04d9830d8cccb004c3863f0158facf0e1171b8493dbb845e0eb2b200416",
   "baseline_sha256": "0ddb05d4e28d078f144e3036298af7be557d6243d5f3c33b3333b2c0c867c6d5",
   "oracles": {
     "tests/mollusk/src/matrix.rs": "87882b0399e2f11b0e43109906a9ee706b9e13361e1db7f0c5ef7070073e3b78",
     "tests/mollusk/src/traversal.rs": "d408ecf7397db341ba2c20a41c2cebc7e28a08bf164daf14735eba2c24baf85d",
-    "tests/mollusk/benches/support/traversal.rs": "91cc403bd7b01e87c3e1d8ac4be2ca71c1a69173dc0c11afae1c58c826cf8367"
+    "tests/mollusk/benches/support/traversal.rs": "8af047a1ca598eeb6f3b02add08b3bfd589a384af0808222a369bfc6aa99455c"
   },
   "elfs": {
-    "blubber_cu_traversal": "f16e6b8aa1f9cc322ed230047b1ab42de0b9631ebb529852db36e9ee2bf78293",
-    "blubber_cu_traversal_metrics": "7028a3566f816c851e8c1fd86e0f38f17ac846182f88dfbf3c24780e19aa5e6c"
+    "blubber_cu_traversal": "13dbf094b35f84a09413725249be3f21d7e6316c25ffd202795bff140b57df06",
+    "blubber_cu_traversal_metrics": "ba1cac0cd8d5c7999a4f3e8bd48cde54f6d7cc35a447d56e1ee0d82aa7464560"
   },
   "tool_sha256": {
-    "host_rustc": "d3a664c970a9fd8361b64194861bebc1ae37b9054e5ee3400dc1c9e691797eea",
+    "host_rustc": "5073422953727c9427a76b7fce03aa9404da46315e5a1e4965389512a41e8db0",
     "sbf_rustc": "d95c95b68e321ad76634e1fd26b0a7c20ccdbae9ad9ca733f3ae2f2b4a0b6002",
-    "lockfile": "4912c8b44dd09c4e48e3986975305b0505cb6bc53ec76bc37c9e81aabbea1583"
+    "lockfile": "24005125192aadae2ed2682a1101e691f69d23991a5000954d90cfe106e576b0"
   },
   "pass": 1215,
   "fail": 0

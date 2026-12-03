@@ -54,10 +54,10 @@ fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
 }
 
 #[test]
+#[ignore = "requires BLUBBER_D21_POINT_DIR SBF artifact; run via scripts/check-d21-pinocchio.sh"]
 fn point_access_and_repeated_loads_match_full_byte_oracles() {
-    let Some(directory) = std::env::var_os("BLUBBER_D21_POINT_DIR") else {
-        return;
-    };
+    let directory =
+        std::env::var_os("BLUBBER_D21_POINT_DIR").expect("BLUBBER_D21_POINT_DIR must be set");
     let eager = std::env::var("BLUBBER_D21_POINT_EAGER").unwrap() == "1";
     let artifact = std::path::PathBuf::from(directory).join("blubber_policy");
     assert!(artifact.with_extension("so").is_file());

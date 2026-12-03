@@ -5,6 +5,19 @@ use quote::{quote, quote_spanned};
 use syn::{spanned::Spanned, Data, DeriveInput, Fields};
 
 pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<TokenStream> {
+    if matches!(input.data, Data::Enum(_)) {
+        return crate::fixed_enum::expand(input, library);
+    }
+    if let Some(attr) = input
+        .attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("blubber"))
+    {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "blubber attributes require #[blubber::schema]",
+        ));
+    }
     if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
             &input.generics,
@@ -28,6 +41,18 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
             ));
         }
     };
+    for field in fields {
+        if let Some(attr) = field
+            .attrs
+            .iter()
+            .find(|attr| attr.path().is_ident("blubber"))
+        {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "accessor overrides require a schema declaration",
+            ));
+        }
+    }
     if fields.len() > u16::MAX as usize {
         return Err(syn::Error::new_spanned(
             fields,
@@ -57,13 +82,10 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
     let projection =
         crate::product::project(&field_refs, quote!(self), quote!(native), library, true);
 
-    let children = fields
-        .iter()
-        .rev()
-        .fold(quote!(#library::__private::Nil), |tail, field| {
-            let ty = &field.ty;
-            quote!(#library::__private::Cons<#ty, #tail>)
-        });
+    let children = crate::schema::children(field_types.iter().copied(), library);
+    let root = crate::schema::root(name, library);
+    let schema = scalar_schema(&lifetime, library);
+    let check_width = check_width(library);
     Ok(quote! {
         // Keep generated constants out of the application's item namespace.
         #[forbid(unsafe_code)]
@@ -82,17 +104,7 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 type Encoded = [::core::primitive::u8; #offsets[#count] as ::core::primitive::usize];
 
                 fn decode(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
-                    let size = <Self as #library::Fixed>::SIZE as ::core::primitive::usize;
-                    if bytes.len() != size {
-                        let (kind, offset) = if bytes.len() < size {
-                            (#library::ErrorKind::Truncated, bytes.len())
-                        } else {
-                            (#library::ErrorKind::InvalidBoundary, size)
-                        };
-                        return ::core::result::Result::Err(#library::Error::new(
-                            kind, offset as ::core::primitive::u32,
-                        ));
-                    }
+                    #check_width
                     ::core::result::Result::Ok(Self { #(#decode),* })
                 }
 
@@ -103,12 +115,7 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 }
             }
 
-            impl #library::RootSchema for #name {
-                #[inline(always)]
-                fn __layout() -> #library::__private::CheckedLayout<'static> {
-                    #library::__layout_of!(#name)
-                }
-            }
+            #root
 
             impl #library::Schema for #name {
                 const __ENCODER_AUDITED: ::core::primitive::bool = <Self as #library::Fixed>::__ENCODER_AUDITED;
@@ -116,9 +123,6 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
                     &#library::identity::WireDescriptor::Struct(
                         &#library::__private::product::wire::<#representation, #count>());
-                fn __read_fixed(view: #library::View<'_>) -> #library::Result<Self::Init<'static>> {
-                    view.read_fixed::<Self>()
-                }
                 const KIND: #library::Kind = #library::Kind::Fixed;
                 const FIXED_SIZE: ::core::option::Option<::core::primitive::u32> =
                     ::core::option::Option::Some(<Self as #library::Fixed>::SIZE);
@@ -134,53 +138,78 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 const __HEADER: &'static [::core::primitive::u32] =
                     &#library::__private::product::header::<#representation, {8+2*#count}>();
                 type __Children = #children;
-                type Read<#lifetime> = Self;
-                type Mut<#lifetime> = #library::ScalarMut<#lifetime, Self>;
-
-                fn project<#lifetime>(edit: #library::__private::Projection<#lifetime, Self>) -> Self::Mut<#lifetime> {
-                    #library::ScalarMut::from_edit(edit)
-                }
-                type Init<#lifetime> = Self;
-                type Removed = Self;
-
-                #library::__private::with_alloc! {
-                    type Owned = Self;
-                    fn measure_owned(value: &Self) -> #library::Result<::core::primitive::u32> {
-                        <Self as #library::Schema>::measure(value)
-                    }
-                    fn encode_owned(value: &Self, destination: &mut [::core::primitive::u8]) {
-                        <Self as #library::Schema>::encode(value, destination);
-                    }
-                    fn decode_owned(view: #library::View<'_>) -> #library::Result<Self> {
-                        <Self as #library::Schema>::read(view)
-                    }
-                }
-
-                fn read<#lifetime>(view: #library::View<#lifetime>) -> #library::Result<Self> {
-                    view.read_fixed::<Self>()
-                }
-
-                const __READ_REGION_NEEDS_LAYOUT: ::core::primitive::bool = false;
-
-                #[inline(always)]
-                fn read_region<#lifetime>(bytes: &#lifetime [::core::primitive::u8],
-                    _layout: #library::__private::Layout, base: ::core::primitive::u32) -> #library::Result<Self> {
-                    <Self as #library::Fixed>::__decode_region(bytes).map_err(|error| error.rebase(base))
-                }
-
-                fn read_removed(view: #library::View<'_>) -> #library::Result<Self> {
-                    view.read_fixed::<Self>()
-                }
-
-                fn measure(_: &Self) -> #library::Result<::core::primitive::u32> {
-                    ::core::result::Result::Ok(<Self as #library::Fixed>::SIZE)
-                }
-
-                fn encode(init: &Self, destination: &mut [::core::primitive::u8]) {
-                    let encoded = <Self as #library::Fixed>::encode(*init);
-                    destination.copy_from_slice(::core::convert::AsRef::<[::core::primitive::u8]>::as_ref(&encoded));
-                }
+                #schema
             }
         };
     })
+}
+
+pub(crate) fn check_width(library: &TokenStream) -> TokenStream {
+    quote! {
+        let size = <Self as #library::Fixed>::SIZE as ::core::primitive::usize;
+        if bytes.len() != size {
+            let (kind, offset) = if bytes.len() < size {
+                (#library::ErrorKind::Truncated, bytes.len())
+            } else {
+                (#library::ErrorKind::InvalidBoundary, size)
+            };
+            return ::core::result::Result::Err(#library::Error::new(
+                kind, offset as ::core::primitive::u32,
+            ));
+        }
+    }
+}
+
+pub(crate) fn scalar_schema(lifetime: &syn::Lifetime, library: &TokenStream) -> TokenStream {
+    quote! {
+        type Read<#lifetime> = Self;
+        type Mut<#lifetime> = #library::ScalarMut<#lifetime, Self>;
+
+        fn project<#lifetime>(edit: #library::__private::Projection<#lifetime, Self>) -> Self::Mut<#lifetime> {
+            #library::ScalarMut::from_edit(edit)
+        }
+        type Init<#lifetime> = Self;
+        type Removed = Self;
+
+        #library::__private::with_alloc! {
+            type Owned = Self;
+            fn __read_to_owned(read: &Self) -> #library::Result<Self> {
+                ::core::result::Result::Ok(*read)
+            }
+            fn measure_owned(value: &Self) -> #library::Result<::core::primitive::u32> {
+                <Self as #library::Schema>::measure(value)
+            }
+            fn encode_owned(value: &Self, destination: &mut [::core::primitive::u8]) {
+                <Self as #library::Schema>::encode(value, destination);
+            }
+            fn decode_owned(view: #library::View<'_>) -> #library::Result<Self> {
+                <Self as #library::Schema>::read(view)
+            }
+        }
+
+        fn read<#lifetime>(view: #library::View<#lifetime>) -> #library::Result<Self> {
+            view.read_fixed::<Self>()
+        }
+
+        const __READ_REGION_NEEDS_LAYOUT: ::core::primitive::bool = false;
+
+        #[inline(always)]
+        fn read_region<#lifetime>(bytes: &#lifetime [::core::primitive::u8],
+            _layout: #library::__private::Layout, base: ::core::primitive::u32) -> #library::Result<Self> {
+            <Self as #library::Fixed>::__decode_region(bytes).map_err(|error| error.rebase(base))
+        }
+
+        fn read_removed(view: #library::View<'_>) -> #library::Result<Self> {
+            view.read_fixed::<Self>()
+        }
+
+        fn measure(_: &Self) -> #library::Result<::core::primitive::u32> {
+            ::core::result::Result::Ok(<Self as #library::Fixed>::SIZE)
+        }
+
+        fn encode(init: &Self, destination: &mut [::core::primitive::u8]) {
+            let encoded = <Self as #library::Fixed>::encode(*init);
+            destination.copy_from_slice(::core::convert::AsRef::<[::core::primitive::u8]>::as_ref(&encoded));
+        }
+    }
 }

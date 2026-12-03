@@ -78,6 +78,7 @@ pub open spec fn trace(graph: Graph, budget: nat) -> bool
             && graph.bytes.len() == map::size(entries(graph), key.width, crate::layout::width_spec(value).is_none())
             && crate::words::le_word(graph.bytes, 0) == graph.children.len()
             && map::written(graph.bytes, entries(graph), key.width, crate::layout::width_spec(value), graph.children.len() as int),
+        LayoutHead::Enum { .. } => false,
     }
 }
 
@@ -87,6 +88,14 @@ pub proof fn trace_child(graph: Graph, budget: nat, index: int)
     ensures trace(graph.children[index], (budget - 1) as nat),
 {
     reveal_with_fuel(trace, 1);
+}
+
+/// The head of an enum contains its complete flat-layout witness.
+proof fn enum_head_identity(left: Layout, right: Layout)
+    requires left.head() == right.head(), matches!(left.head(), LayoutHead::Enum { .. }),
+    ensures left == right,
+{
+    reveal(crate::layout_head::head_spec);
 }
 
 /// Product equations reconstruct complete struct validity without a source tree.
@@ -124,6 +133,10 @@ pub proof fn children_head(bytes: Seq<u8>, left: Layout, right: Layout, next: in
     decreases crate::validation::child_count(bytes, left) - next,
 {
     hide(crate::validation::schema_valid);
+    if matches!(left.head(), LayoutHead::Enum { .. }) {
+        enum_head_identity(left, right);
+        return;
+    }
     reveal_with_fuel(crate::validation::children_valid, 2);
     if next < crate::validation::child_count(bytes, left) {
         assert(crate::validation::child_span(bytes, left, next) == crate::validation::child_span(bytes, right, next));
@@ -179,6 +192,10 @@ pub proof fn local_head(bytes: Seq<u8>, left: Layout, right: Layout)
     hide(crate::words::le_word); hide(crate::search::lex_less);
     hide(crate::validation::schema_valid); hide(crate::validation::children_valid);
     hide(crate::layout::descriptor_valid); hide(crate::leaves::fixed_value_valid);
+    if matches!(left.head(), LayoutHead::Enum { .. }) {
+        enum_head_identity(left, right);
+        return;
+    }
     assert(crate::layout::width_spec(left) == crate::layout::width_spec(right));
     assert(crate::layout::descriptor_valid(left, MAX_DEPTH as nat) == crate::layout::descriptor_valid(right, MAX_DEPTH as nat)) by {
         reveal_with_fuel(crate::layout::descriptor_valid, 1);
@@ -201,6 +218,10 @@ pub proof fn validity_head(bytes: Seq<u8>, left: Layout, right: Layout, budget: 
 {
     hide(crate::validation::children_valid); hide(crate::validation::child_valid);
     hide(crate::validation::local_valid);
+    if matches!(left.head(), LayoutHead::Enum { .. }) {
+        enum_head_identity(left, right);
+        return;
+    }
     reveal_with_fuel(crate::validation::schema_valid, 4);
     reveal_with_fuel(crate::validation::children_valid, 1);
     children_head(bytes, left, right, 0, (budget - 1) as nat);
@@ -273,6 +294,7 @@ pub proof fn encoder_graph_valid(graph: Graph, budget: nat)
             validity_head(graph.bytes, Layout::Map { key, value: &value }, graph.layout, budget);
             assert(crate::validation::schema_valid(graph.bytes, graph.layout, budget, true));
         },
+        LayoutHead::Enum { .. } => { assert(false); },
     }
 }
 

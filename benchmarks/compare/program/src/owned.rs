@@ -98,10 +98,10 @@ pub fn word_map_op(v: &mut BTreeMap<Key, String>, op: u8, n: usize) -> u64 {
         _ => panic!("op"),
     }
 }
-fn load<T: BorshDeserialize>(state: &AccountView) -> Result<T, ProgramError> {
+pub(crate) fn load<T: BorshDeserialize>(state: &AccountView) -> Result<T, ProgramError> {
     T::deserialize(&mut &state.try_borrow()?[..]).map_err(error)
 }
-fn save<T: BorshSerialize>(state: &mut AccountView, value: &T) -> ProgramResult {
+pub(crate) fn save<T: BorshSerialize>(state: &mut AccountView, value: &T) -> ProgramResult {
     let len = borsh::object_length(value).map_err(error)?;
     state.resize(len)?;
     value

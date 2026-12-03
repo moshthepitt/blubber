@@ -1,13 +1,14 @@
 Kani 0.68.0; CBMC 6.11.0; nightly-2026-08-21; worker counts in per-cohort reports; timeout=600s/harness
 All default safety, overflow, pointer, bounds and unwinding checks enabled
-arithmetic::*: PASS; 6 harnesses; report-sha256: 0599614c59c2e666bf26983c493d476c421f82350da4c4205dcd71c7f1b64ff7
-leaf::*: PASS; 29 harnesses; report-sha256: 36e60e740cd8f9ec14c851eae9db9fdd20fe31a3ec54162a09070446862d4c40
-derive_encode::*: PASS; 15 harnesses; report-sha256: d62c0b52254653b7f6b5d1a845e02ee02ea1367f863f68f2d69165f66ad1809d
-error_codes::*: PASS; 3 harnesses; report-sha256: 9d1b938340cef430723610568411fb28ca6dd1f6e0157e4d635fdebe6cbd1d04
-map_key::*: PASS; 23 harnesses; report-sha256: dee0731b70becbb88666cf4c4c085280f2bc12689774e3325f529826ca834294
-fixed_struct::*: PASS; 5 harnesses; report-sha256: 07a2e6543c59a5dbeded4daee41bee18a0fb79105eb48569ad767ee8d75aed83
-record::*: PASS; 259 harnesses; report-sha256: 441683dadc368216b3bd950004c206232bb5791c5a5d91f05fac9c7300f0455a
-typed_plan::*: PASS; 21 harnesses; report-sha256: 3e1bdd28b12dee552824d0588f221b2e24c2ce439dff29baa66214433de34d8b
-Total: 361 passed; 0 failed; 0 timeout/OOM/unknown; all explicit inventories matched
+arithmetic::*: PASS; 6 harnesses; report-sha256: c6f97df677e4a88e3aacd54a0d88129e32e17f75bd5df96db4c341afec9cd54a
+leaf::*: PASS; 33 harnesses; report-sha256: 91d6ecc90b68b32a121cc72c1f8e32ea353654841fc9de9cfc3a83ceda8b6ed0
+derive_encode::*: PASS; 14 harnesses; report-sha256: 9d9219df097077d037ff4f666d6383f9fecfd609886a5381c19fa656580a054b
+error_codes::*: PASS; 3 harnesses; report-sha256: 702f784a6c0a76bf82e6dd6b633e0129024b162ee4639e91e8cee79d68954f51
+map_key::*: PASS; 23 harnesses; report-sha256: f219d57c68cf6ebdd1c572217ba582d2b14fa6deaaacd580f892aee0e8d4fc33
+fixed_struct::*: PASS; 5 harnesses; report-sha256: 70451e86d66ead2605f0c9416a1f71cf15c6135d0adce3bae842706b1330c599
+record::*: PASS; 259 harnesses; report-sha256: a3ed7f21b0b960f522dc25b742949dd36484c5feeab204bf3a4329e12e51f7f5
+typed_plan::*: PASS; 21 harnesses; report-sha256: 0ae0b50f1f137bd0e3f6b3754b6b269023705d56e83077fb313eded34ae3f77c
+tagged::*: PASS; 3 harnesses; report-sha256: 5ad376d5a3686292a91a53d88004c1810c653f5e04f69d466c45fa05815b220c
+Total: 367 passed; 0 failed; 0 timeout/OOM/unknown; all explicit inventories matched
 List/map/batched iterator states: bounded Kani cases; other variable typed paths use Verus + bounded-exhaustive tests + Miri; see ASSURANCE.md
 Model-checking exclusions: successful tail compositions; see ASSURANCE.md; not model-checked

@@ -30,7 +30,13 @@ pub(crate) fn bindings(
     let mut occupied = quote!(#input #output);
     let mut names = BTreeMap::new();
     for (name, ()) in collect.names {
-        let ident = crate::fresh_ident(&occupied, &format!("__blubber_local_{name}"));
+        let ident = crate::fresh_ident(
+            &occupied,
+            &format!(
+                "__blubber_local_{}",
+                name.trim_start_matches("r#").to_lowercase()
+            ),
+        );
         occupied.extend(quote!(#ident));
         names.insert(name, ident);
     }
@@ -38,8 +44,8 @@ pub(crate) fn bindings(
     rename.visit_file_mut(&mut file);
     let masks = rename.names.values().map(|ident| {
         quote! {
-            #[allow(dead_code, non_snake_case)]
-            fn #ident() {}
+            use ::core::convert::identity as #ident;
+            const _: () = { let _ = #ident::<()>; };
         }
     });
     let (implementations, declarations): (Vec<_>, Vec<_>) = file
@@ -334,8 +340,14 @@ pub(crate) fn field_types(
     input: &mut syn::DeriveInput,
     library: &TokenStream,
 ) -> syn::Result<TokenStream> {
-    let syn::Data::Struct(data) = &input.data else {
-        return Ok(TokenStream::new());
+    let fields = match &mut input.data {
+        syn::Data::Struct(data) => data.fields.iter_mut().collect::<Vec<_>>(),
+        syn::Data::Enum(data) => data
+            .variants
+            .iter_mut()
+            .flat_map(|variant| variant.fields.iter_mut())
+            .collect(),
+        syn::Data::Union(_) => return Ok(TokenStream::new()),
     };
     let owner = &input.ident;
     let conditions = input
@@ -349,7 +361,12 @@ pub(crate) fn field_types(
     }
     let (_, arguments, _) = bounded.split_for_impl();
     let mut implementations = TokenStream::new();
-    for (index, field) in data.fields.iter().enumerate() {
+    let mut bare = input.generics.clone();
+    bare.where_clause = None;
+    for param in bare.type_params_mut() {
+        param.bounds = param.bounds.iter().filter(|b| matches!(b, syn::TypeParamBound::Trait(bound) if matches!(bound.modifier, syn::TraitBoundModifier::Maybe(_)))).cloned().collect();
+    }
+    for (index, field) in fields.into_iter().enumerate() {
         let ty = &field.ty;
         let mut generics = bounded.clone();
         generics
@@ -364,16 +381,6 @@ pub(crate) fn field_types(
                 type Type = #ty;
             }
         ));
-    }
-    let mut bare = input.generics.clone();
-    bare.where_clause = None;
-    for param in bare.type_params_mut() {
-        param.bounds = param.bounds.iter().filter(|b| matches!(b, syn::TypeParamBound::Trait(bound) if matches!(bound.modifier, syn::TraitBoundModifier::Maybe(_)))).cloned().collect();
-    }
-    let syn::Data::Struct(data) = &mut input.data else {
-        unreachable!()
-    };
-    for (index, field) in data.fields.iter_mut().enumerate() {
         if !bare.params.is_empty() {
             bare.make_where_clause().predicates.push(
                 syn::parse_quote!(#owner #arguments: #library::__private::SchemaField<#index>),

@@ -98,7 +98,7 @@ pub(super) proof fn direct_checked(before: Seq<u8>, layout: Layout, path: Inline
 {
     hide(validation::local_valid);
     let live = before.subrange(12, used as int);
-    crate::preservation::child_from_children(live, layout, 0, s.ordinal as int, (MAX_DEPTH - 1) as nat, true);
+    crate::preservation::child_from_children(live, layout, 0, active_ordinal(layout, s.ordinal as int), (MAX_DEPTH - 1) as nat, true);
     let trail = direct_trail(before, layout, path, used, s);
     assert(live.subrange(s.span.start as int, s.span.end as int) =~= node_bytes(before, trail.nodes[1]));
     reveal(validation::local_valid);

@@ -36,9 +36,9 @@ pub mod schemas;
 #[cfg(any(feature = "traversal", not(target_os = "solana")))]
 pub mod traversal;
 
-use blubber::pinocchio::{Funding, Headroom, Store};
+use blubber::pinocchio::{Funding, Headroom, ReadStore, Store};
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
-use schemas::{AddressMap, Number, Numbers, PublicKeyMap, Text};
+use schemas::{AddressMap, FloatList, FloatValue, Number, Numbers, PublicKeyMap, Text};
 
 #[cfg(all(
     target_os = "solana",
@@ -159,6 +159,9 @@ pub fn process_instruction(
         state.try_borrow_mut()?.copy_from_slice(&hash.to_le_bytes());
         return Ok(());
     }
+    if instruction_data == [40] {
+        return float_read(program_id, accounts);
+    }
     let [opcode] = instruction_data else {
         return Err(ProgramError::InvalidInstructionData);
     };
@@ -171,7 +174,7 @@ pub fn process_instruction(
     // Exact-size inputs need explicit room for longer text, a list push or a map pair.
     let headroom = match *opcode {
         2 => Headroom::UpTo(text(2).len() - 8),
-        4 => Headroom::UpTo(8),
+        4 | 43 => Headroom::UpTo(8),
         5..=12 => Headroom::UpTo(40),
         _ => Headroom::default(),
     };
@@ -233,6 +236,42 @@ fn validated(opcode: u8, store: &mut Store<'_>) -> ProgramResult {
         31 => {
             let mut root = Text::load_checked_mut(store)?;
             root.value_mut().set(text(1))?;
+            root.commit()?;
+        }
+        41..=43 => float_mut(opcode, store)?,
+        _ => return Err(ProgramError::InvalidInstructionData),
+    }
+    Ok(())
+}
+
+// Keep float fixture code off the existing instruction dispatch frames.
+#[inline(never)]
+fn float_read(id: &Address, accounts: &[AccountView]) -> ProgramResult {
+    let [state] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let store = ReadStore::new(state, id)?;
+    let root = FloatValue::load(store.bytes())?;
+    core::hint::black_box(root.value());
+    Ok(())
+}
+
+#[inline(never)]
+fn float_mut(opcode: u8, store: &mut Store<'_>) -> ProgramResult {
+    match opcode {
+        41 => {
+            let mut root = FloatValue::load_checked_mut(store)?;
+            root.value_mut().set(42.5)?;
+            root.commit()?;
+        }
+        42 => {
+            let mut root = FloatList::load_checked_mut(store)?;
+            root.value_mut().at_mut(50)?.set(99.25)?;
+            root.commit()?;
+        }
+        43 => {
+            let mut root = FloatList::load_checked_mut(store)?;
+            root.value_mut().push(100.0)?;
             root.commit()?;
         }
         _ => return Err(ProgramError::InvalidInstructionData),

@@ -19,7 +19,7 @@ Use a lazy load when your program created or migrated the account under the curr
 | Raw byte slice or host store (`&[u8]` or `&mut dyn Resize`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of the active root before returning. |
 | Explicit trusted byte slice or host store where you vouch for writer history | `T::load_trusted`, `T::load_trusted_mut` | Header only by default. You carry the obligation that the bytes match the schema and come from approved writers. |
 
-In raw byte APIs (`load_trusted`, `load_trusted_mut`) and benchmark CSVs, `trusted` means a lazy load where the caller carries this writer-history obligation.
+In raw byte APIs (`load_trusted`, `load_trusted_mut`) and benchmark CSVs, `trusted` means a lazy load where the caller carries this writer-history obligation. The `load_mut` name also differs between host and Pinocchio entry points: on raw host stores, `T::load_mut` runs a full checked scan (call `T::load_trusted_mut` for a lazy host load), whereas passing a Pinocchio `Store` to `T::load_mut` (or calling `Store::load`) is lazy (call `T::load_checked_mut` or `Store::load_checked` for a full scan).
 
 You can also scan on demand. Calling `verify()` on the account root scans the full root, and calling `validate()` on a selected child scans that subtree. Enabling `verify-on-load` adds a full scan to lazy loads and initialisation, independent of debug assertions. See [`SPEC.md#loads-and-writer-history`](../SPEC.md#loads-and-writer-history).
 
@@ -52,7 +52,7 @@ In recoverable storage, such as an off-chain host `Store` or an in-place recover
 
 A namespace is a stable schema name, and a semantic epoch is a version number you bump when the meaning of the fields changes. Together with the wire layout, they form the account's identity. The discriminator stores that identity in the first bytes of the account. A descriptor is a canonical description of the encoding.
 
-By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`<!-- num-code:"{{num:schema.identity.default_epoch}}" -->. Automatic identity hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH`, and `AccountSchema::WIRE_DESCRIPTOR_BYTES`.
+By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`<!-- num-code:"{{num:schema.identity.default_epoch}}" -->. Automatic identity hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH`, and `AccountSchema::WIRE_DESCRIPTOR_BYTES`. Two account structs in different modules with the same Rust name and identical layout share that default `account:<Name>` namespace and collide unless you assign distinct `namespace = "..."` strings.
 
 If you rename a struct in Rust, freeze `namespace = "..."` so deployed accounts still match. If you change what fields mean without changing their types - such as swapping `debit: u64` and `credit: u64` - `WIRE_DESCRIPTOR_BYTES` does not change. Bump `semantic_epoch = ...` so old accounts cannot be loaded under the new meaning.
 
@@ -71,7 +71,7 @@ When you change an account's schema or bump its semantic epoch:
 5. Validate the complete new encoding, and write the new discriminator last.
 6. Reopen the migrated account with a checked load.
 
-If a migration spans multiple instructions or transactions, write into a new account or mark the account non-ready until conversion and validation finish, or a normal handler could lazy-load half-migrated bytes. For a test that swaps equal-layout `debit` and `credit` fields across epochs, see [`crates/blubber/tests/migration.rs`](../crates/blubber/tests/migration.rs). See [Migrate a Borsh account](recipes.md#migrate-a-borsh-account).
+If a migration spans multiple instructions or transactions, write into a new account or mark the account non-ready until conversion and validation finish, or a normal handler could lazy-load half-migrated bytes. For a test that swaps equal-layout `debit` and `credit` fields across epochs, see [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs). See [Migrate a Borsh account](recipes.md#migrate-a-borsh-account).
 
 ## Use raw writes or custom codecs
 

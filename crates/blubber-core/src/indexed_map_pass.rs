@@ -181,6 +181,86 @@ fn fill_checked(bytes: &mut [u8], plan: &Plan, poisoned: &mut bool, Ghost(origin
     patch_suffix_checked(bytes, plan, i, poisoned, Ghost(original))
 }
 
+/// Source directory bounds are sufficient for transporting the borrowed suffix.
+#[verifier::spinoff_prover]
+proof fn patch_suffix_bounds(original: Seq<u8>, prior: Seq<u8>, plan: Plan, i: u32,
+    at: u32, length: u32, delta: i64, suffix: Seq<u8>)
+    requires plan.variable_map.is_some(), bounded(original, plan),
+        prior.len() == original.len(),
+        ({
+            let c = plan.variable_map.unwrap();
+            &&& parameters(original, plan.region, fixed_map::node(plan).layout, c, plan.key@)
+            &&& c.change.index <= i < c.new_count && !(writes(c) && i == c.change.index)
+            &&& at == plan.region.start + 4 + i * c.stride
+            &&& length == (c.new_count - i) * c.stride
+            &&& at + length <= prior.len()
+            &&& delta == c.input_len as int - (c.end_offset - c.offset)
+            &&& suffix == prior.subrange(at as int, at + length)
+            &&& forall|j: int| #![trigger prior.subrange(plan.region.start + 4 + j * c.stride,
+                plan.region.start + 4 + j * c.stride + c.stride)]
+                i <= j < c.new_count ==> {
+                    let a = plan.region.start + 4 + j * c.stride;
+                    let source_at = plan.region.start + 4 + source(c, j) * c.stride;
+                    prior.subrange(a, a + c.stride) == original.subrange(source_at, source_at + c.stride)
+                }
+        }),
+    ensures ({
+        let c = plan.variable_map.unwrap();
+        crate::patch_pass::directory_safe(suffix, c.change.key_width as usize, c.stride as usize,
+            (c.new_count - i) as usize, c.end_offset, (plan.region.end - c.payload) as u32, delta)
+    }),
+{
+    hide(words::le_word); hide(search::search_found); hide(search::search_partition);
+    let c = plan.variable_map.unwrap();
+    assert(crate::patch_pass::directory_safe(suffix, c.change.key_width as usize, c.stride as usize,
+        (c.new_count - i) as usize, c.end_offset, (plan.region.end - c.payload) as u32, delta)) by {
+        assert forall|k: int| 0 <= k < c.new_count - i implies {
+            let end = #[trigger] words::le_word(suffix, k * c.stride + c.change.key_width);
+            &&& c.end_offset <= end <= plan.region.end - c.payload
+            &&& k > 0 ==> words::le_word(suffix, (k - 1) * c.stride + c.change.key_width) <= end
+            &&& 0 <= end + delta <= u32::MAX
+        } by {
+            let j = i + k;
+            let a = plan.region.start + 4 + j * c.stride;
+            let source_at = plan.region.start + 4 + source(c, j) * c.stride;
+            table_index(plan.region.start + 4, c.stride, c.new_count, j);
+            table_index(plan.region.start + 4, c.stride, c.count, source(c, j));
+            assert(prior.subrange(a,a+c.stride) == original.subrange(source_at,source_at+c.stride));
+            assert(a == at + k*c.stride) by(nonlinear_arith)
+                requires a == plan.region.start + 4 + j*c.stride,
+                    at == plan.region.start + 4 + i*c.stride, k == j-i;
+            assert(k*c.stride+c.change.key_width+4 <= length) by(nonlinear_arith)
+                requires 0<=k<c.new_count-i, length==(c.new_count-i)*c.stride,
+                    c.stride as int==c.change.key_width+4;
+            record_word(original, source_at, prior, a, c.stride as int, c.change.key_width as int);
+            word_in_slice(prior, at as int, at + length, k*c.stride+c.change.key_width);
+            assert(words::le_word(suffix,k*c.stride+c.change.key_width) == boundary(original,plan.region.start as int,c,source(c,j)+1));
+            assert(c.change.index + (if c.change.found {1int} else {0int}) <= source(c,j)+1 <= c.count);
+            assert(c.end_offset == boundary(original,plan.region.start as int,c,c.change.index+(if c.change.found {1int} else {0int})));
+            assert(c.end_offset <= words::le_word(suffix,k*c.stride+c.change.key_width) <= plan.region.end-c.payload);
+            assert(plan.region.end-c.payload+delta == plan.region.end+plan.delta-(c.payload+c.table_delta));
+            assert(0 <= words::le_word(suffix,k*c.stride+c.change.key_width)+delta <= u32::MAX);
+            if k > 0 {
+                let previous_a = a - c.stride;
+                let previous_source = plan.region.start + 4 + source(c,j-1)*c.stride;
+                table_index(plan.region.start+4,c.stride,c.count,source(c,j-1));
+                table_index(plan.region.start+4,c.stride,c.new_count,j-1);
+                assert(previous_a == at+(k-1)*c.stride) by(nonlinear_arith)
+                    requires previous_a == a-c.stride, a == at+k*c.stride;
+                assert(previous_a == plan.region.start+4+(j-1)*c.stride) by(nonlinear_arith)
+                    requires previous_a == a-c.stride, a == plan.region.start+4+j*c.stride;
+                assert(prior.subrange(previous_a,previous_a+c.stride) == original.subrange(previous_source,previous_source+c.stride));
+                assert(0 <= (k-1)*c.stride+c.change.key_width && (k-1)*c.stride+c.change.key_width+4 <= length) by(nonlinear_arith)
+                    requires 0<k<c.new_count-i, length==(c.new_count-i)*c.stride, c.stride as int==c.change.key_width+4, c.change.key_width>=0;
+                record_word(original,previous_source,prior,previous_a,c.stride as int,c.change.key_width as int);
+                word_in_slice(prior,at as int,at+length,(k-1)*c.stride+c.change.key_width);
+                assert(words::le_word(suffix,(k-1)*c.stride+c.change.key_width) == boundary(original,plan.region.start as int,c,source(c,j-1)+1));
+                assert(0 <= source(c,j-1)+1 <= source(c,j)+1 <= c.count);
+            }
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 #[verifier::rlimit(160)]
 #[inline(always)]
@@ -227,50 +307,7 @@ fn patch_suffix_checked(bytes: &mut [u8], plan: &Plan, first: u32, poisoned: &mu
             let suffix = borrow_destination(bytes, at, length);
             proof {
                 if parameters(original, plan.region, fixed_map::node(*plan).layout, c, plan.key@) {
-                    assert(crate::patch_pass::directory_safe(suffix@, c.change.key_width as usize, c.stride as usize,
-                        (c.new_count - i) as usize, c.end_offset, (plan.region.end - c.payload) as u32, delta)) by {
-                        assert forall|k: int| 0 <= k < c.new_count - i implies {
-                            let end = #[trigger] words::le_word(suffix@, k * c.stride + c.change.key_width);
-                            &&& c.end_offset <= end <= plan.region.end - c.payload
-                            &&& k > 0 ==> words::le_word(suffix@, (k - 1) * c.stride + c.change.key_width) <= end
-                            &&& 0 <= end + delta <= u32::MAX
-                        } by {
-                            let j = i + k;
-                            let a = plan.region.start + 4 + j * c.stride;
-                            let source_at = plan.region.start + 4 + source(c, j) * c.stride;
-                            table_index(plan.region.start + 4, c.stride, c.new_count, j);
-                            table_index(plan.region.start + 4, c.stride, c.count, source(c, j));
-                            assert(prior.subrange(a,a+c.stride) == original.subrange(source_at,source_at+c.stride));
-                            record_word(original, source_at, prior, a, c.stride as int, c.change.key_width as int);
-                            assert(a == at + k*c.stride) by(nonlinear_arith)
-                                requires a == plan.region.start + 4 + j*c.stride,
-                                    at == plan.region.start + 4 + i*c.stride, k == j-i;
-                            word_in_slice(prior, at as int, at + length, k*c.stride+c.change.key_width);
-                            assert(words::le_word(suffix@,k*c.stride+c.change.key_width) == boundary(original,plan.region.start as int,c,source(c,j)+1));
-                            assert(c.change.index + (if c.change.found {1int} else {0int}) <= source(c,j)+1 <= c.count);
-                            assert(c.end_offset == boundary(original,plan.region.start as int,c,c.change.index+(if c.change.found {1int} else {0int})));
-                            assert(c.end_offset <= words::le_word(suffix@,k*c.stride+c.change.key_width) <= plan.region.end-c.payload);
-                            assert(plan.region.end-c.payload+delta == plan.region.end+plan.delta-(c.payload+c.table_delta));
-                            assert(0 <= words::le_word(suffix@,k*c.stride+c.change.key_width)+delta <= u32::MAX);
-                            if k > 0 {
-                                let previous_a = a - c.stride;
-                                let previous_source = plan.region.start + 4 + source(c,j-1)*c.stride;
-                                table_index(plan.region.start+4,c.stride,c.count,source(c,j-1));
-                                table_index(plan.region.start+4,c.stride,c.new_count,j-1);
-                                assert(previous_a == at+(k-1)*c.stride) by(nonlinear_arith)
-                                    requires previous_a == a-c.stride, a == at+k*c.stride;
-                                assert(previous_a == plan.region.start+4+(j-1)*c.stride) by(nonlinear_arith)
-                                    requires previous_a == a-c.stride, a == plan.region.start+4+j*c.stride;
-                                assert(prior.subrange(previous_a,previous_a+c.stride) == original.subrange(previous_source,previous_source+c.stride));
-                                assert(0 <= (k-1)*c.stride+c.change.key_width && (k-1)*c.stride+c.change.key_width+4 <= length) by(nonlinear_arith)
-                                    requires 0<k<c.new_count-i, length==(c.new_count-i)*c.stride, c.stride as int==c.change.key_width+4, c.change.key_width>=0;
-                                record_word(original,previous_source,prior,previous_a,c.stride as int,c.change.key_width as int);
-                                word_in_slice(prior,at as int,at+length,(k-1)*c.stride+c.change.key_width);
-                                assert(words::le_word(suffix@,(k-1)*c.stride+c.change.key_width) == boundary(original,plan.region.start as int,c,source(c,j-1)+1));
-                                assert(0 <= source(c,j-1)+1 <= source(c,j)+1 <= c.count);
-                            }
-                        }
-                    }
+                    patch_suffix_bounds(original, prior, *plan, i, at, length, delta, suffix@);
                 }
             }
             transported = if c.change.key_width == 32 {

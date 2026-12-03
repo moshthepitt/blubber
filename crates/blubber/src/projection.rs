@@ -28,6 +28,12 @@ pub trait ProjectField<const INDEX: u16>: Schema {
     const PARENT: Option<blubber_core::CheckedLayout<'static>> = None;
 }
 
+/// Schema of a payload variant at its declared wire tag.
+pub trait ProjectVariant<const TAG: u8>: Schema {
+    /// Exact schema declared for this variant's payload.
+    type Payload: Schema;
+}
+
 impl<'a, S: Schema> Projection<'a, S> {
     #[inline(always)]
     pub(crate) fn new(edit: Edit<'a>) -> Self {
@@ -91,6 +97,40 @@ impl<'a, S: Schema> Projection<'a, S> {
         Projection::new(edit)
     }
 
+    /// Borrows the payload of the expected variant after admitting its tag and extent.
+    pub fn select_variant_mut<const TAG: u8>(
+        &mut self,
+    ) -> Result<Projection<'_, <S as ProjectVariant<TAG>>::Payload>>
+    where
+        S: ProjectVariant<TAG>,
+    {
+        self.edit.select_variant_mut(TAG).map(Projection::new)
+    }
+
+    /// Returns the admitted enum tag without changing poison.
+    pub fn variant_tag(&self) -> Result<u8> {
+        Ok(self.view()?.enum_partition()?.tag)
+    }
+
+    /// Admits the current tag for mutable variant dispatch.
+    pub fn variant_tag_mut(&mut self) -> Result<u8> {
+        self.edit
+            .select_source(|edit| Ok(edit.view()?.enum_partition()?.tag))
+    }
+
+    /// Tests the admitted enum tag without changing poison.
+    pub fn is_variant<const TAG: u8>(&self) -> Result<bool> {
+        Ok(self.variant_tag()? == TAG)
+    }
+
+    /// Replaces the complete tag and payload of a schema enum.
+    pub fn set_tagged(&mut self, value: &S::Init<'_>) -> Result<()> {
+        const {
+            assert!(S::__HEADER[0] == 11, "tagged projection requires an enum");
+        }
+        self.edit.set_tagged::<S>(value)
+    }
+
     /// Borrows the selected region for checked reading.
     #[inline(always)]
     pub fn view(&self) -> Result<View<'_>> {
@@ -113,13 +153,20 @@ impl<'a, S: Schema> Projection<'a, S> {
         self.edit.reserve(additional)
     }
     /// Requests compaction to the enclosing used length.
+    #[inline(always)]
     pub fn shrink_to_fit(&mut self) -> Result<bool> {
         self.edit.shrink_to_fit()
     }
     /// Completes the enclosing session with its checked used length.
     #[inline(always)]
-    pub fn commit(self) -> Result<CommitInfo> {
-        self.edit.commit()
+    pub fn commit(mut self) -> Result<CommitInfo> {
+        self.__commit()
+    }
+
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn __commit(&mut self) -> Result<CommitInfo> {
+        self.edit.commit_in_place()
     }
 }
 

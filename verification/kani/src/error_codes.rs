@@ -3,7 +3,7 @@
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
 
-const KINDS: [ErrorKind; 30] = [
+const KINDS: [ErrorKind; 32] = [
     ErrorKind::Truncated,
     ErrorKind::Discriminator,
     ErrorKind::UsedLength,
@@ -34,6 +34,8 @@ const KINDS: [ErrorKind; 30] = [
     ErrorKind::Poisoned,
     ErrorKind::InvalidPlan,
     ErrorKind::InvalidSchema,
+    ErrorKind::WrongVariant,
+    ErrorKind::InvalidFloat,
 ];
 
 #[kani::proof]
@@ -63,7 +65,7 @@ fn error_codes_faults() {
         Error::from(KINDS[a]),
         Error::new(KINDS[a], Error::NO_OFFSET)
     );
-    kani::cover!(a == 29, "last stable fault included");
+    kani::cover!(a == 31, "last stable fault included");
 }
 
 #[kani::proof]

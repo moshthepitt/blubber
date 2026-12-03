@@ -57,8 +57,9 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], opcode: u8) -> Pro
                 return Ok(());
             }
             if opcode == 26 {
+                let grown = store.storage_len();
                 drop(store);
-                assert_eq!(alias.data_len(), original);
+                assert_eq!(alias.data_len(), grown);
                 assert!(!alias.is_borrowed());
                 return Ok(());
             }
@@ -120,6 +121,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], opcode: u8) -> Pro
         }
         29 => typed_pushes(&mut store)?,
         30 => {
+            store.shrink_to_fit((original - 37) as u32)?;
             store.commit((original - 37) as u32)?;
             drop(store);
             let mut next =

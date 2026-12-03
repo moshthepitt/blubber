@@ -30,15 +30,42 @@ pub const fn encoder_route<S: crate::Schema>() -> EncoderRoute {
     }
 }
 
-pub use crate::account::{PrefixChoice, SelectPrefix};
 pub use crate::edit::MeasuredInit;
-pub use crate::projection::{ProjectField, Projection};
+pub use crate::projection::{ProjectField, ProjectVariant, Projection};
 pub use crate::storage::Writer;
 /// Shared type-directed derive support.
 pub mod product {
     pub use crate::product::*;
 }
 pub use blubber_core::encoding_product::Pair;
+
+/// Returns a checked read through the infallible getter convention.
+#[track_caller]
+#[inline(always)]
+pub fn infallible_read<T>(read: crate::Result<T>) -> T {
+    read.expect("invalid Blubber field")
+}
+
+/// Writes the tag and passes the exact payload suffix to a derived encoder.
+#[inline(always)]
+pub fn encode_enum(tag: u8, destination: &mut [u8], encode: impl FnOnce(&mut [u8])) {
+    let (prefix, payload) = destination.split_at_mut(1);
+    prefix[0] = tag;
+    encode(payload);
+}
+
+/// Computes the tag-plus-payload minimum across all declared variants.
+pub const fn enum_minimum(sizes: &[u32]) -> u32 {
+    let mut minimum = u32::MAX;
+    let mut index = 0;
+    while index < sizes.len() {
+        if sizes[index] < minimum {
+            minimum = sizes[index];
+        }
+        index += 1;
+    }
+    sum(1, minimum)
+}
 /// Checked envelope-plus-reservation arithmetic used by generated helpers.
 pub const fn account_space(minimum: u32, reserve: usize) -> crate::Result<usize> {
     crate::account::account_space(minimum, reserve)
@@ -46,7 +73,7 @@ pub const fn account_space(minimum: u32, reserve: usize) -> crate::Result<usize>
 
 pub use crate::schema::check_depth as check_schema_depth;
 pub use crate::schema::checked_add;
-pub use crate::schema_table::{flatten, schema_layout, Cons, Nil, SchemaList};
+pub use crate::schema_table::{flatten, schema_layout, Cons, Nil, SchemaList, Split};
 pub use blubber_core::{certify, CheckedLayout};
 pub use blubber_core::{FixedField, Layout, VariableField, MAX_DEPTH};
 
@@ -124,7 +151,15 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
         "schema depth exceeds MAX_DEPTH; consider max-depth-16"
     );
     match layout {
-        Layout::Flat { .. } => panic!("recursive CTFE descriptor expected"),
+        Layout::Flat { checked } => {
+            let width = checked.header(1);
+            let width = if flat_is_fixed(*checked) {
+                Some(width)
+            } else {
+                None
+            };
+            (width, flat_minimum(*checked, budget))
+        }
         Layout::Leaf(leaf) => {
             let width = match *leaf {
                 blubber_core::Leaf::Unsigned(width) | blubber_core::Leaf::Signed(width) => {
@@ -133,6 +168,9 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
                 }
                 blubber_core::Leaf::Bool => 1,
                 blubber_core::Leaf::Raw(width) => width,
+                blubber_core::Leaf::F32 => 4,
+                blubber_core::Leaf::F64 => 8,
+                _ => 0,
             };
             assert!(width > 0, "fixed fields must have positive width");
             (Some(width), width)
@@ -218,6 +256,76 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
     }
 }
 
+const fn flat_is_fixed(checked: CheckedLayout<'static>) -> bool {
+    match checked.header(0) {
+        9 => checked.header(4) == 0,
+        11 => checked.header(1) != 0,
+        tag => blubber_core::fixed_leaf_tag(tag),
+    }
+}
+
+// Certification has already checked record geometry and every inactive branch.
+const fn flat_minimum(checked: CheckedLayout<'static>, budget: usize) -> u32 {
+    assert!(
+        checked.header(2) as usize <= budget,
+        "schema depth exceeds MAX_DEPTH; consider max-depth-16"
+    );
+    let width = checked.header(1);
+    if flat_is_fixed(checked) {
+        return width;
+    }
+    match checked.header(0) {
+        5 => 0,
+        6 => 1,
+        7 | 8 => 4,
+        9 => {
+            let count = checked.header(4) as usize;
+            let first = checked.header(5) as usize + checked.header(3) as usize * 8;
+            let mut minimum = sum(width, (count as u32 - 1) * 4);
+            let mut index = 0;
+            while index < count {
+                let child = flat_child(checked, first + index * 8);
+                minimum = sum(minimum, flat_minimum(child, budget - 1));
+                index += 1;
+            }
+            minimum
+        }
+        11 => {
+            let count = checked.header(3) as usize;
+            let first = checked.header(5) as usize;
+            let mut minimum = u32::MAX;
+            let mut index = 0;
+            while index < count {
+                let record = first + index * 8;
+                if checked.words()[record + 2] == 0 {
+                    return 1;
+                }
+                let child = flat_child(checked, record);
+                let size = flat_minimum(child, budget - 1);
+                if size < minimum {
+                    minimum = size;
+                }
+                index += 1;
+            }
+            sum(1, minimum)
+        }
+        _ => {
+            // Every other certified node has fixed width.
+            assert!(flat_is_fixed(checked), "unknown variable layout");
+            width
+        }
+    }
+}
+
+const fn flat_child(checked: CheckedLayout<'static>, record: usize) -> CheckedLayout<'static> {
+    let child = checked.subroot(checked.words()[record + 3] as usize);
+    assert!(child.is_some(), "invalid certified child");
+    match child {
+        Some(child) => child,
+        None => checked,
+    }
+}
+
 /// Checks fixed descriptor width and depth during derived const evaluation.
 ///
 /// The budget bounds recursion even for a manually supplied descriptor cycle.
@@ -229,7 +337,16 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
     );
     assert!(width > 0, "Fixed fields must have positive width");
     match layout {
-        Layout::Flat { .. } => panic!("recursive CTFE descriptor expected"),
+        Layout::Flat { checked } => {
+            assert!(
+                flat_is_fixed(*checked) && checked.header(1) == width,
+                "Fixed descriptor width differs from codec width"
+            );
+            assert!(
+                checked.header(2) as usize <= budget,
+                "Fixed schema depth exceeds MAX_DEPTH; consider max-depth-16"
+            );
+        }
         Layout::Leaf(leaf) => {
             let actual = match *leaf {
                 blubber_core::Leaf::Unsigned(size) | blubber_core::Leaf::Signed(size) => {
@@ -241,6 +358,9 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
                 }
                 blubber_core::Leaf::Bool => 1,
                 blubber_core::Leaf::Raw(size) => size,
+                blubber_core::Leaf::F32 => 4,
+                blubber_core::Leaf::F64 => 8,
+                _ => 0,
             };
             assert!(
                 actual == width,
@@ -277,7 +397,10 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
                     | Layout::Leaf(blubber_core::Leaf::Signed(size)) => *size as u32,
                     Layout::Leaf(blubber_core::Leaf::Bool) => 1,
                     Layout::Leaf(blubber_core::Leaf::Raw(size)) => *size,
+                    Layout::Leaf(blubber_core::Leaf::F32) => 4,
+                    Layout::Leaf(blubber_core::Leaf::F64) => 8,
                     Layout::Struct { fixed_bytes, .. } => *fixed_bytes,
+                    Layout::Flat { checked } if flat_is_fixed(*checked) => checked.header(1),
                     _ => panic!("Fixed fields require fixed-kind descriptors"),
                 };
                 assert_fixed_layout(field.layout, child_width, budget - 1);

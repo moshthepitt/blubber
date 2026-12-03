@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-borrow-resize"
 description = "SBF fixture for safe account leases and SDK resize semantics"
 version.workspace = true

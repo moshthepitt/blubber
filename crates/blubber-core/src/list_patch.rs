@@ -256,16 +256,18 @@ pub(super) fn prepare_map_in_resolved<'a, 'key>(bytes: &'a mut [u8], used: u32, 
 }
 
 /// Arms source faults without changing the pre-write frame of caller errors.
-pub(super) fn source_error(error: Error, poisoned: &mut bool)
+#[doc(hidden)]
+pub fn source_error(error: Error, poisoned: &mut bool)
     ensures *final(poisoned) == (*old(poisoned) || matches!(error, Error::Fault {
         kind: ErrorKind::Truncated | ErrorKind::ArithmeticOverflow | ErrorKind::InvalidBoundary
             | ErrorKind::Discriminator | ErrorKind::UsedLength | ErrorKind::InvalidBool
-            | ErrorKind::UnsortedKeys | ErrorKind::DuplicateKey, .. })),
+            | ErrorKind::InvalidFloat | ErrorKind::InvalidTag | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys | ErrorKind::DuplicateKey, .. })),
     no_unwind
 {
     if matches!(error, Error::Fault { kind: ErrorKind::Truncated | ErrorKind::ArithmeticOverflow
         | ErrorKind::InvalidBoundary | ErrorKind::Discriminator | ErrorKind::UsedLength
-        | ErrorKind::InvalidBool | ErrorKind::UnsortedKeys | ErrorKind::DuplicateKey, .. }) {
+        | ErrorKind::InvalidBool | ErrorKind::InvalidFloat | ErrorKind::InvalidTag | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys
+        | ErrorKind::DuplicateKey, .. }) {
         *poisoned = true;
     }
 }

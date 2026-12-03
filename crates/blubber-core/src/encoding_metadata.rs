@@ -704,7 +704,7 @@ proof fn merge_fields<W: 'static>(meta: &Metadata<W>, fixed: &'static [FixedFiel
 /// `fixed`, `variable` and `wire` are the outputs of the verified const builders.
 /// Child facts are the existing Schema metadata contract at the typed projection
 /// boundary; internal product grouping never consumes descriptor depth.
-#[verifier::rlimit(240)]
+#[verifier::rlimit(360)]
 pub proof fn encoder_descriptor_coherent<W: 'static>(meta: &Metadata<W>, fixed: &'static [FixedField],
     variable: &'static [VariableField], wire: Seq<&'static W>, budget: nat)
     requires valid(meta), 0 < meta.count <= u16::MAX, 1 < budget <= crate::MAX_DEPTH,

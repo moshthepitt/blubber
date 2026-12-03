@@ -56,6 +56,8 @@ pub mod encoding_replay;
 mod encoding_replay_inputs;
 #[cfg(verus_only)]
 pub mod encoding_struct;
+#[doc(hidden)]
+pub mod encoding_tagged;
 pub mod encoding_text;
 mod encoding_text_source;
 #[cfg(verus_only)]
@@ -95,10 +97,14 @@ pub(crate) use raw::{move_bytes, write_u32};
 
 pub use arithmetic::{checked_add, checked_delta, checked_mul, checked_u32};
 pub use error::{Error, ErrorKind, Result};
+#[doc(hidden)]
+pub use flat_layout::fixed_leaf_tag;
 pub use flat_layout::{certify, CheckedLayout, RECORD_WORDS};
 pub use layout::{check_layout, FixedField, KeyDomain, KeyLayout, Layout, Leaf, VariableField};
 pub use layout_head::{Field, Fields, LayoutHead};
-pub use leaves::{partition_option, validate_fixed};
+#[doc(hidden)]
+pub use leaves::{is_valid_f32_bytes, is_valid_f64_bytes, project_enum_payload};
+pub use leaves::{partition_enum, partition_option, validate_fixed, EnumPartition};
 pub use list_layout::{list_element, partition_list, ListPartition};
 pub use map_layout::{map_value, partition_map, MapPartition};
 #[doc(hidden)]

@@ -1,7 +1,7 @@
-Q9 v3; SBF v1.53/Rust 1.89.0-dev; Mollusk 0.16.2
+Q9 v3; SBF v1.53/Rust 1.89.0-dev; Mollusk 0.17.1
 PASS15 FAIL0; all five APIs in one caller; fatal 4096-byte frame diagnostics; complete byte/read oracles
 Both layouts at n=0,1,10,100,1000; plain and common31 map keys; fill then varied rewrite
-source-sha256=23840a0a51353053303bd338e90fb8c43206a0d524993240e136a3173927b609
-raw-sha256=c3d9ceafacf03602e1850a8044b1fab070a0a0fc8b6b844b90c2c13ee84db8ba
-elf-sha256=2966a1d1ab503636c9a72fc4fea6ce5e0fde5e940319c0922f9987f2264ab702
-bencher-sha256=d01aec1bc1922457d2bccebd57ac04db36907fbd7d68adc5fe40eac9e969c666
+source-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
+raw-sha256=81be5d49bcecc8d56b19cd50c98594b8db2cc7610ebc188f2e07fee916f50574
+elf-sha256=ee695b5a34af535175d56a602faf4fb0a4c14299cd14af34ed33ed17139b35e1
+bencher-sha256=e8a270cfdfeda8c700ee89522f0e6a44590beeb7f71ef5855e05ca69c2e863e2

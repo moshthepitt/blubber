@@ -38,6 +38,11 @@ pub enum LayoutHead<'a> {
         /// Value descriptor.
         value: Layout,
     },
+    /// Tagged enum with variants in the certified flat table.
+    Enum {
+        /// Node and variant records.
+        layout: &'a CheckedLayout<'static>,
+    },
 }
 #[derive(Clone, Copy, Debug)]
 /// Borrowed field metadata, without allocating a decoded descriptor array.
@@ -77,7 +82,8 @@ impl Fields<'_> {
             }),
             Self::Flat { layout, variable } => {
                 let w = layout.view(); let r = layout.root_index();
-                let n = w[r + if variable { 4int } else { 3int }] as nat;
+                let n = if w[r] == 11 { 0nat }
+                    else { w[r + if variable { 4int } else { 3int }] as nat };
                 let first = w[r+5] + if variable { 8*w[r+3] } else { 0int };
                 Seq::new(n, |i:int| Field { declaration: w[first+8*i+1] as u16,
                     offset: w[first+8*i+2], layout: Layout::Flat {
@@ -98,7 +104,10 @@ impl Fields<'_> {
         match self {
             Self::Fixed(fields) => fields.len(),
             Self::Variable(fields) => fields.len(),
-            Self::Flat { layout, variable } => layout.header(if variable { 4 } else { 3 }) as usize,
+            Self::Flat { layout, variable } => {
+                if layout.header(0) == 11 { 0 }
+                else { layout.header(if variable { 4 } else { 3 }) as usize }
+            },
         }
     }
     /// Whether the mathematical span is empty.
@@ -165,12 +174,15 @@ pub open spec fn head_spec<'a>(layout: &'a Layout) -> LayoutHead<'a> {
                 3 => LayoutHead::Leaf(Leaf::Bool),
                 4 => LayoutHead::Leaf(Leaf::Raw(w[r+1])),
                 5 => LayoutHead::Str,
+                13 => LayoutHead::Leaf(Leaf::F32),
+                14 => LayoutHead::Leaf(Leaf::F64),
                 6 => LayoutHead::Option { value: child },
                 7 => LayoutHead::List { element: child },
                 8 => LayoutHead::Map { key: KeyLayout { width: w[r+6], domain: match w[r+7] {
                     1 => KeyDomain::Unsigned, 2 => KeyDomain::Signed,
                     3 => KeyDomain::Bool, _ => KeyDomain::Raw,
                 } }, value: child },
+                11 => LayoutHead::Enum { layout: checked },
                 _ => LayoutHead::Struct { fixed_bytes: w[r+1],
                     fixed: Fields::Flat { layout: checked, variable: false },
                     variable: Fields::Flat { layout: checked, variable: true },
@@ -183,18 +195,26 @@ impl Layout {
     /// Classifies a node without decoding unused child or key metadata.
     #[inline(always)]
     pub fn tag(&self)->(result:u32)
-        ensures match self.head() {
-            LayoutHead::Leaf(_)=>1<=result<=4,
+        ensures
+            matches!(self.head(), LayoutHead::Leaf(Leaf::F32 | Leaf::F64)) <==> (result == 13 || result == 14),
+            match self.head() {
+            LayoutHead::Leaf(_)=>crate::flat_layout::is_fixed_leaf_tag(result),
             LayoutHead::Str=>result==5,
             LayoutHead::Option{..}=>result==6,
             LayoutHead::List{..}=>result==7,
             LayoutHead::Map{..}=>result==8,
             LayoutHead::Struct{..}=>result==9,
+            LayoutHead::Enum{..}=>result==11,
         },
     {
-        proof {reveal(head_spec);}
+        proof { reveal(head_spec); }
         match self {
-            Layout::Flat{checked}=>{checked.witness();checked.header(0)},
+            Layout::Flat{checked}=>{
+                checked.witness();
+                checked.header(0)
+            },
+            Layout::Leaf(Leaf::F32)=>13,
+            Layout::Leaf(Leaf::F64)=>14,
             Layout::Leaf(_)=>1,
             Layout::Str=>5,
             Layout::Option{..}=>6,
@@ -234,7 +254,10 @@ impl Layout {
                         fixed: Fields::Flat { layout: checked, variable: false },
                         variable: Fields::Flat { layout: checked, variable: true },
                     },
+                    13 => LayoutHead::Leaf(Leaf::F32),
+                    14 => LayoutHead::Leaf(Leaf::F64),
                     _ => {
+                        if checked.header(0) == 11 { return LayoutHead::Enum { layout: checked }; }
                         let value = checked.only_child();
                         let child = Layout::Flat { checked: value };
                         match checked.header(0) {

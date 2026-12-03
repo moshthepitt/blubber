@@ -54,26 +54,23 @@ pub use crate::moves::move_bytes;
 pub use crate::replace_plan::{
     account_used, adjust_directory, fixed_chunk_base, fixed_chunk_end, fixed_list_payload,
     fixed_read_payload, fixed_slot_region, indexed_coordinate, indexed_map_key, indexed_next_end,
-    indexed_read_word, indexed_slot_region, indexed_string_window, prepare_byte_replacement,
-    prepare_checked_byte_replacement, prepare_fixed_insert, prepare_string_write,
-    prepare_tail_append, prepare_tail_remove, resolve_account_edit, resolve_edit, resolve_local,
-    resolve_rewrite_tail, split_fixed_chunk, split_fixed_map_entry, split_fixed_slot,
-    AncestorApply, AncestorMoved, AncestorPlan, AncestorPrepared, AncestorReady, BulkLayout,
-    BulkListPlan, BulkListSource, BulkSlots, CheckedListApply, CheckedListMoved, CheckedListPlan,
-    CheckedListPrepared, CheckedListReady, CheckedSubtreeMoved, CheckedSubtreePlan,
-    CheckedSubtreeReady, CheckedSubtreeWrite, FixedInsert, HeaderBulkLayout, HeaderBulkPlan,
-    HeaderBulkSlots, HeaderBulkSource, Prepared, Resolved, RewritePlan, RewriteStream, RewriteTail,
-    StringWrite, SubtreeWrite, TailAppend, TailRemove,
+    indexed_read_word, indexed_slot_region, indexed_string_window, mark_source_error,
+    prepare_byte_replacement, prepare_checked_byte_replacement, prepare_direct_write,
+    prepare_fixed_insert, prepare_string_write, prepare_tail_append, prepare_tail_remove,
+    resolve_account_edit, resolve_edit, resolve_local, resolve_rewrite_tail, resolve_variant,
+    split_fixed_chunk, split_fixed_map_entry, split_fixed_slot, AncestorApply, AncestorMoved,
+    AncestorPlan, AncestorPrepared, AncestorReady, BulkLayout, BulkListPlan, BulkListSource,
+    BulkSlots, CheckedListApply, CheckedListMoved, CheckedListPlan, CheckedListPrepared,
+    CheckedListReady, CheckedSubtreeMoved, CheckedSubtreePlan, CheckedSubtreeReady,
+    CheckedSubtreeWrite, FixedInsert, HeaderBulkLayout, HeaderBulkPlan, HeaderBulkSlots,
+    HeaderBulkSource, Prepared, Resolved, RewritePlan, RewriteStream, RewriteTail, StringWrite,
+    SubtreeWrite, TailAppend, TailRemove,
 };
 pub use crate::replace_plan::{
     begin_apply, plan_list_edit, plan_map_edit, plan_replace, resolve, Apply, InlinePath, ListEdit,
     MapEdit, Plan, Step,
 };
 pub use crate::words::write_u32;
-
-#[cfg(kani)]
-#[doc(hidden)]
-pub use crate::moves::fixed_removal_move_model;
 
 #[cfg(kani)]
 #[doc(hidden)]

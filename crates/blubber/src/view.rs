@@ -91,7 +91,7 @@ macro_rules! read_list_header {
                 payload
             }
         };
-        Ok(ListHeader {
+        Ok::<_, Error>(ListHeader {
             count,
             width,
             payload,
@@ -134,6 +134,20 @@ impl<'a> View<'a> {
         })
     }
 
+    #[inline(always)]
+    // The caller has admitted the slice and its account-relative end.
+    pub(crate) fn admitted_flat(
+        bytes: &'a [u8],
+        checked: blubber_core::CheckedLayout<'static>,
+        base: u32,
+    ) -> Self {
+        Self {
+            bytes,
+            layout: Layout::Flat { checked },
+            base,
+        }
+    }
+
     /// Loads a root after checking its envelope, discriminator and minimum size.
     ///
     /// With `verify-on-load`, scans the full root before returning. Otherwise
@@ -155,10 +169,7 @@ impl<'a> View<'a> {
 
     #[inline(always)]
     fn load_envelope<S: RootSchema>(bytes: &'a [u8], discriminator: [u8; 8]) -> Result<Self> {
-        let used = blubber_core::raw::account_used(bytes, discriminator, S::MIN_SIZE);
-        #[cfg(all(feature = "pinocchio", any(target_os = "solana", target_arch = "bpf")))]
-        let used = used.map_err(|error| identity_admission_error(&(discriminator, bytes), error));
-        let used = used?;
+        let used = check_account_envelope(bytes, discriminator, S::MIN_SIZE)?;
         // The proved envelope check establishes every View bound here.
         Ok(Self {
             bytes: &bytes[12..used as usize],
@@ -294,44 +305,6 @@ impl<'a> View<'a> {
             false,
         )?;
         self.child(span, field.layout)
-    }
-
-    /// Selects a fixed field using an account schema's certified descriptor.
-    ///
-    /// Used by copied constraint metadata. The supplied View's descriptor is
-    /// replaced, while its exact bytes and error base are retained. Checks the
-    /// selected partition without validating unrelated variable children.
-    #[doc(hidden)]
-    #[inline(always)]
-    pub fn __account_fixed_field<S: RootSchema>(self, declaration: u16) -> Result<Self> {
-        let checked = S::__layout();
-        checked_add(self.base, checked_u32(self.bytes.len())?)?;
-        if checked.header(0) != 9 {
-            return Err(ErrorKind::InvalidSchema.into());
-        }
-        let fixed = checked.header(1);
-        if self.bytes.len() < fixed as usize {
-            return Err(self.fault(ErrorKind::Truncated, 0));
-        }
-        if checked.header(4) == 0 && self.bytes.len() != fixed as usize {
-            return Err(self.fault(ErrorKind::InvalidBoundary, fixed));
-        }
-        let wire = checked
-            .declaration_index(declaration)
-            .ok_or(ErrorKind::IndexOutOfBounds)?;
-        if wire >= checked.header(3) as usize {
-            return Err(ErrorKind::InvalidSchema.into());
-        }
-        let (_, offset, child) = checked.field(wire, false);
-        let width = child.header(1);
-        let end = checked_add(offset, width)?;
-        // The certified fixed partition puts this field below `fixed`, already
-        // checked against bytes.len(). Rust indexing retains its own bounds check.
-        Ok(Self {
-            bytes: &self.bytes[offset as usize..end as usize],
-            layout: Layout::Flat { checked: child },
-            base: checked_add(self.base, offset)?,
-        })
     }
 
     /// Selects a concrete schema's sole variable tail, retaining foreign-layout fallback.
@@ -507,6 +480,44 @@ impl<'a> View<'a> {
             .transpose()
     }
 
+    /// Admits a derived enum's own tag and immediate extent, then loans its active payload.
+    #[doc(hidden)]
+    pub fn __enum_parts<S: RootSchema>(self) -> Result<(u8, Option<Self>)> {
+        let view = Self {
+            layout: Layout::Flat {
+                checked: S::__layout(),
+            },
+            ..self
+        };
+        let partition = view.enum_partition()?;
+        let payload = partition
+            .payload
+            .map(|(span, layout)| view.child(span, layout))
+            .transpose()?;
+        Ok((partition.tag, payload))
+    }
+
+    pub(crate) fn enum_partition(self) -> Result<blubber_core::EnumPartition> {
+        self.relative(blubber_core::partition_enum(self.bytes, &self.layout))
+    }
+
+    pub(crate) fn enum_is_fixed(self) -> bool {
+        matches!(self.layout, Layout::Flat { checked } if checked.header(0) == 11 && checked.is_fixed())
+    }
+
+    pub(crate) fn admit_tagged(self) -> Result<()> {
+        match self.layout.tag() {
+            6 => self
+                .relative(blubber_core::partition_option(self.bytes, &self.layout))
+                .map(|_| ()),
+            11 if !self.enum_is_fixed() => self.enum_partition().map(|_| ()),
+            11 => self
+                .relative(blubber_core::fixed_region(self.bytes, &self.layout))
+                .map(|_| ()),
+            _ => Err(ErrorKind::InvalidSchema.into()),
+        }
+    }
+
     // Checks just the selected adjacent stored/implicit ends. Directory extent
     // has already been checked, so every word calculation stays in that extent.
     pub(crate) fn indexed_span(
@@ -602,6 +613,20 @@ impl<'a> View<'a> {
     }
 
     #[inline(always)]
+    pub(crate) fn list_count_for<S: Schema>(self) -> Result<usize> {
+        if S::FIXED_SIZE.is_none() {
+            if matches!(self.layout, Layout::Flat { checked } if checked.header(0) == 7)
+                && self.bytes == [0; 4]
+            {
+                return Ok(0);
+            }
+            return Ok(read_list_header!(self, true)?.count as usize);
+        }
+        self.list_width_for::<S>()?;
+        Ok(self.word(0)? as usize)
+    }
+
+    #[inline(always)]
     pub(crate) fn walk_list_header(self) -> Result<ListHeader> {
         read_list_header!(self, false)
     }
@@ -670,22 +695,24 @@ fn width(layout: &Layout) -> Option<u32> {
 }
 
 #[inline(always)]
+fn leaf_width(leaf: blubber_core::Leaf) -> Option<u32> {
+    Some(match leaf {
+        blubber_core::Leaf::Unsigned(width) | blubber_core::Leaf::Signed(width) => u32::from(width),
+        blubber_core::Leaf::Bool => 1,
+        blubber_core::Leaf::Raw(width) => width,
+        blubber_core::Leaf::F32 => 4,
+        blubber_core::Leaf::F64 => 8,
+        _ => return None,
+    })
+}
+
+#[inline(always)]
 pub(crate) fn width_for_region(layout: &Layout) -> Option<u32> {
     if let Layout::Flat { checked } = layout {
-        return match checked.header(0) {
-            1..=4 => Some(checked.header(1)),
-            9 if checked.header(4) == 0 => Some(checked.header(1)),
-            _ => None,
-        };
+        return checked.is_fixed().then(|| checked.header(1));
     }
     match layout.head() {
-        LayoutHead::Leaf(leaf) => Some(match leaf {
-            blubber_core::Leaf::Unsigned(width) | blubber_core::Leaf::Signed(width) => {
-                u32::from(width)
-            }
-            blubber_core::Leaf::Bool => 1,
-            blubber_core::Leaf::Raw(width) => width,
-        }),
+        LayoutHead::Leaf(leaf) => leaf_width(leaf),
         LayoutHead::Struct {
             fixed_bytes,
             variable,
@@ -714,7 +741,7 @@ impl ListHeader {
                     end: checked_add(start, width)?,
                 }
             }
-            None => view.indexed_span(self.payload, 4, 4, self.count, index, false)?,
+            None => return view.indexed_span(self.payload, 4, 4, self.count, index, false),
         };
         view.check_selection(span)?;
         Ok(span)
@@ -815,6 +842,18 @@ impl MapHeader {
         };
         view.child(span, self.value)
     }
+}
+
+#[inline(always)]
+pub(crate) fn check_account_envelope(
+    bytes: &[u8],
+    discriminator: [u8; 8],
+    min_size: u32,
+) -> Result<u32> {
+    let used = blubber_core::raw::account_used(bytes, discriminator, min_size);
+    #[cfg(all(feature = "pinocchio", any(target_os = "solana", target_arch = "bpf")))]
+    let used = used.map_err(|error| identity_admission_error(&(discriminator, bytes), error));
+    used
 }
 
 // Error classification and context stay outside successful envelope admission.

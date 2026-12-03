@@ -5,6 +5,8 @@
 
 use blubber_core::{KeyDomain, KeyLayout};
 
+use crate::Kind;
+
 /// Stable identity of a handwritten codec, independent of its Rust type name.
 #[derive(Clone, Copy, Debug)]
 pub struct CodecIdentity {
@@ -23,6 +25,15 @@ pub struct WireKey {
     pub codec: Option<CodecIdentity>,
 }
 
+/// One explicitly tagged enum arm in the canonical wire descriptor.
+#[derive(Clone, Copy, Debug)]
+pub struct WireVariant {
+    /// The tag byte written on the wire.
+    pub tag: u8,
+    /// The exact child wire contract, or `None` for a unit arm.
+    pub payload: Option<&'static WireDescriptor>,
+}
+
 /// Canonical format-1 codec tree, without optimization or native-layout data.
 ///
 /// Struct children occur in declaration order. Their kinds determine packed
@@ -30,6 +41,7 @@ pub struct WireKey {
 /// not enter this contract. Handwritten schemas must declare `Custom` metadata
 /// before using automatic account identities; their implementation remains an
 /// assurance boundary.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum WireDescriptor {
     /// No stable codec contract supplied; automatic identity generation rejects it.
@@ -40,6 +52,10 @@ pub enum WireDescriptor {
     Signed(u32),
     /// A single byte restricted to zero or one.
     Bool,
+    /// Four-byte IEEE 754 binary32 little-endian value with canonical NaN.
+    F32,
+    /// Eight-byte IEEE 754 binary64 little-endian value with canonical NaN.
+    F64,
     /// Positive-width raw bytes, with no native padding.
     Raw(u32),
     /// UTF-8 bytes delimited by the parent region.
@@ -57,6 +73,13 @@ pub enum WireDescriptor {
     },
     /// Declaration-ordered children, packed into a fixed prefix and variable tail.
     Struct(&'static [&'static WireDescriptor]),
+    /// Enum kind rule and variants in strictly increasing tag order.
+    Enum {
+        /// Selects the variable or fixed wire rule.
+        kind: Kind,
+        /// Declared tags and their optional payloads.
+        variants: &'static [WireVariant],
+    },
     /// Explicit handwritten codec identity and its underlying wire contract.
     Custom {
         /// Stable application-controlled codec name and epoch.
@@ -73,6 +96,22 @@ const fn add(a: usize, b: usize) -> usize {
     }
 }
 
+const fn enum_payload_width(payload: Option<&WireDescriptor>) -> u32 {
+    if let Some(child) = payload {
+        let width = match child.fixed_width() {
+            Some(width) => width,
+            None => 0,
+        };
+        assert!(
+            width > 0,
+            "fixed enum payload must have positive fixed width"
+        );
+        width
+    } else {
+        0
+    }
+}
+
 impl WireDescriptor {
     /// Fixed encoded width, or `None` for a variable encoding.
     pub const fn fixed_width(&self) -> Option<u32> {
@@ -85,6 +124,8 @@ impl WireDescriptor {
                 Some(*n)
             }
             Self::Bool => Some(1),
+            Self::F32 => Some(4),
+            Self::F64 => Some(8),
             Self::Raw(n) => {
                 assert!(*n > 0, "raw codec width must be positive");
                 Some(*n)
@@ -100,6 +141,25 @@ impl WireDescriptor {
                     i += 1;
                 }
                 Some(width as u32)
+            }
+            Self::Enum {
+                kind: Kind::Fixed,
+                variants,
+            } => {
+                assert!(
+                    !variants.is_empty() && variants.len() <= 256,
+                    "invalid enum variant count"
+                );
+                let width = enum_payload_width(variants[0].payload);
+                let mut i = 1;
+                while i < variants.len() {
+                    assert!(
+                        enum_payload_width(variants[i].payload) == width,
+                        "fixed enum payload widths differ"
+                    );
+                    i += 1;
+                }
+                Some(add(1, width as usize) as u32)
             }
             Self::Custom { wire, .. } => wire.fixed_width(),
             Self::Unspecified => {
@@ -118,7 +178,7 @@ impl WireDescriptor {
                 let _ = self.fixed_width();
                 5
             }
-            Self::Bool | Self::Str => 1,
+            Self::Bool | Self::Str | Self::F32 | Self::F64 => 1,
             Self::Option(child) | Self::List(child) => add(6, child.node_len()),
             Self::Map { key, value } => add(add(10, key_len(*key)), value.node_len()),
             Self::Struct(fields) => {
@@ -135,6 +195,30 @@ impl WireDescriptor {
                 n
             }
             Self::Custom { codec, wire } => add(add(13, codec_len(*codec)), wire.node_len()),
+            Self::Enum { variants, .. } => {
+                assert!(
+                    !variants.is_empty() && variants.len() <= 256,
+                    "invalid enum variant count"
+                );
+                let _ = self.fixed_width();
+                let mut len = 6;
+                let mut i = 0;
+                while i < variants.len() {
+                    assert!(
+                        i == 0 || variants[i - 1].tag < variants[i].tag,
+                        "enum variant tags must be strictly increasing"
+                    );
+                    len = add(
+                        len,
+                        match variants[i].payload {
+                            Some(child) => add(6, child.node_len()),
+                            None => 2,
+                        },
+                    );
+                    i += 1;
+                }
+                len
+            }
         }
     }
 
@@ -238,6 +322,8 @@ impl<const N: usize> Writer<N> {
                 self.word(*n);
             }
             WireDescriptor::Str => self.byte(5),
+            WireDescriptor::F32 => self.byte(13),
+            WireDescriptor::F64 => self.byte(14),
             WireDescriptor::Option(child) | WireDescriptor::List(child) => {
                 self.byte(if matches!(node, WireDescriptor::Option(_)) {
                     6
@@ -310,6 +396,24 @@ impl<const N: usize> Writer<N> {
                 self.byte(10);
                 self.codec(*codec);
                 self.child(wire);
+            }
+            WireDescriptor::Enum { kind, variants } => {
+                self.byte(11);
+                self.byte(match kind {
+                    Kind::Variable => 1,
+                    Kind::Fixed => 2,
+                });
+                self.word(variants.len() as u32);
+                let mut i = 0;
+                while i < variants.len() {
+                    let variant = variants[i];
+                    self.byte(variant.tag);
+                    self.byte(variant.payload.is_some() as u8);
+                    if let Some(child) = variant.payload {
+                        self.child(child);
+                    }
+                    i += 1;
+                }
             }
         }
     }

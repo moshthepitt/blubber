@@ -8,7 +8,8 @@ use mollusk_svm::{
     Mollusk,
 };
 use solana_account::Account;
-use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
+use solana_instruction::{AccountMeta, Instruction};
+use solana_instruction_error::InstructionError;
 use solana_pubkey::Pubkey;
 use solana_sdk_ids::system_program::ID as SYSTEM;
 use solana_system_interface::instruction::{allocate, assign, transfer};

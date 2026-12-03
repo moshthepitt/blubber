@@ -1,8 +1,8 @@
 //! Generated scoped sessions and signer/PDA creation with SDK Address fields.
 
 use blubber::{
-    pinocchio::{EditOptions, Funding, Headroom},
-    Map, Str,
+    pinocchio::{EditOptions, Funding, Headroom, Store},
+    ErrorKind, Map, RootSchema, Schema, Str,
 };
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 
@@ -18,6 +18,16 @@ struct Numbers {
     values: blubber::List<u64>,
 }
 
+#[blubber::schema(account, discriminator = [84, 88, 84, 70, 65, 73, 76, 49])]
+struct Texts {
+    values: blubber::List<Str>,
+}
+
+#[blubber::schema(account, discriminator = [70, 73, 88, 87, 79, 82, 68, 49])]
+struct FixedWord {
+    value: u64,
+}
+
 pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
     let [70, action, bump] = *ix else {
         return Err(ProgramError::InvalidInstructionData);
@@ -25,6 +35,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     let [state, payer, system_program] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    match action {
+        24..=30 | 33..=38 => return complete_numbers(state, payer, system_program, id, action),
+        32 => return interrupt_growth(state, id),
+        _ => (),
+    }
     if (17..=23).contains(&action) {
         if action == 17 {
             Numbers::create(
@@ -66,11 +81,10 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
             Numbers::with_edit_checked_options(
                 state,
                 id,
-                EditOptions {
-                    funding: Funding::Prepaid,
-                    headroom: Headroom::UpTo(8),
-                    refund: Some(payer),
-                },
+                EditOptions::default()
+                    .with_headroom(Headroom::UpTo(8))
+                    .with_refund(payer)
+                    .with_sweep_surplus(true),
                 |root| root.values_mut().push(2),
             )?;
         } else if action == 23 {
@@ -91,14 +105,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
             Numbers::with_edit_options(
                 state,
                 id,
-                EditOptions {
-                    funding: Funding::TopUp {
-                        payer,
-                        system_program,
-                    },
-                    headroom: Headroom::UpTo(if action == 18 { 0 } else { 8 }),
-                    refund: None,
-                },
+                EditOptions::new(Funding::TopUp {
+                    payer,
+                    system_program,
+                })
+                .with_headroom(Headroom::UpTo(if action == 18 { 0 } else { 8 })),
                 |root| {
                     if action == 18 {
                         root.values_mut().get_mut(0)?.unwrap().set(2)
@@ -135,14 +146,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         let (value, receipt) = Book::with_edit_options(
             state,
             id,
-            EditOptions {
-                funding: Funding::TopUp {
-                    payer,
-                    system_program,
-                },
-                headroom: Headroom::UpTo(45), // Fixed 40-byte pair + five-byte text growth.
-                refund: None,
-            },
+            EditOptions::new(Funding::TopUp {
+                payer,
+                system_program,
+            })
+            .with_headroom(Headroom::UpTo(45)), // Fixed 40-byte pair + five-byte text growth.
             |book| {
                 assert_eq!(book.authority(), authority);
                 book.balances_mut().insert(authority, 42)?;
@@ -159,14 +167,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         let result = Book::with_edit_options(
             state,
             id,
-            EditOptions {
-                funding: Funding::TopUp {
-                    payer,
-                    system_program,
-                },
-                headroom: Headroom::UpTo(36), // Replacement text exceeds the four opening bytes.
-                refund: None,
-            },
+            EditOptions::new(Funding::TopUp {
+                payer,
+                system_program,
+            })
+            .with_headroom(Headroom::UpTo(36)), // Replacement text exceeds the four opening bytes.
             |book| {
                 book.text_mut()
                     .set("callback error leaves this complete edit")?;
@@ -228,14 +233,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         let result = Book::with_edit_options(
             state,
             id,
-            EditOptions {
-                funding: Funding::TopUp {
-                    payer,
-                    system_program,
-                },
-                headroom: Headroom::UpTo(room),
-                refund: None,
-            },
+            EditOptions::new(Funding::TopUp {
+                payer,
+                system_program,
+            })
+            .with_headroom(Headroom::UpTo(room)),
             |book| {
                 assert!(alias.is_borrowed_mut());
                 assert_eq!(alias.data_len(), opening + room);
@@ -320,5 +322,183 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         Err(blubber::ErrorKind::Unauthorized.into())
     );
     assert!(!state.is_borrowed());
+    Ok(())
+}
+
+#[inline(never)]
+fn complete_numbers(
+    state: &mut AccountView,
+    payer: &mut AccountView,
+    system_program: &AccountView,
+    id: &Address,
+    action: u8,
+) -> ProgramResult {
+    if action == 24 {
+        for headroom in [Headroom::UpTo(16), Headroom::UpTo(usize::MAX)] {
+            let result: blubber::Result<((), _)> = Numbers::with_edit_options(
+                state,
+                id,
+                EditOptions::default().with_headroom(headroom),
+                |_| unreachable!("invalid account reached callback"),
+            );
+            assert_eq!(
+                result,
+                Err(blubber::Error::new(ErrorKind::Discriminator, 0))
+            );
+            let checked: blubber::Result<((), _)> = Numbers::with_edit_checked_options(
+                state,
+                id,
+                EditOptions::default().with_headroom(headroom),
+                |_| unreachable!("invalid account reached checked callback"),
+            );
+            assert_eq!(
+                checked,
+                Err(blubber::Error::new(ErrorKind::Discriminator, 0))
+            );
+        }
+        return Ok(());
+    }
+    if action == 35 {
+        for headroom in [Headroom::UpTo(16), Headroom::UpTo(usize::MAX)] {
+            let result: blubber::Result<((), _)> = Numbers::with_edit_options(
+                state,
+                id,
+                EditOptions::default()
+                    .with_headroom(headroom)
+                    .with_refund(payer),
+                |_| unreachable!("invalid refund reached callback"),
+            );
+            assert_eq!(result, Err(ErrorKind::NotWritable.into()));
+            let checked: blubber::Result<((), _)> = Numbers::with_edit_checked_options(
+                state,
+                id,
+                EditOptions::default()
+                    .with_headroom(headroom)
+                    .with_refund(payer),
+                |_| unreachable!("invalid refund reached checked callback"),
+            );
+            assert_eq!(checked, Err(ErrorKind::NotWritable.into()));
+        }
+        return Ok(());
+    }
+    if action == 36 {
+        let opening = state.data_len();
+        for headroom in [Headroom::UpTo(16), Headroom::Max] {
+            let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, headroom)?;
+            assert!(matches!(
+                store.load::<FixedWord>(),
+                Err(error) if error == blubber::Error::new(ErrorKind::UsedLength, 8)
+            ));
+            assert!(matches!(
+                store.load_checked::<FixedWord>(),
+                Err(error) if error == blubber::Error::new(ErrorKind::UsedLength, 8)
+            ));
+            drop(store);
+            assert_eq!(state.data_len(), opening);
+            assert!(!state.is_borrowed());
+        }
+        return Ok(());
+    }
+    if matches!(action, 37 | 38) {
+        let funding = if action == 38 {
+            Funding::TopUp {
+                payer,
+                system_program,
+            }
+        } else {
+            Funding::Prepaid
+        };
+        let (_, receipt) = Numbers::with_edit_options(
+            state,
+            id,
+            EditOptions::new(funding).with_headroom(Headroom::UpTo(0)),
+            |root| root.values_mut().push(2),
+        )?;
+        assert_eq!(receipt.topped_up, 0);
+        assert_eq!(receipt.refunded, 0);
+        assert!(!state.is_borrowed());
+        return Ok(());
+    }
+    let payer_handle = *payer;
+    let funding = if matches!(action, 33 | 34) {
+        Funding::TopUp {
+            payer: &payer_handle,
+            system_program,
+        }
+    } else {
+        Funding::Prepaid
+    };
+    let mut options = EditOptions::new(funding)
+        .with_headroom(Headroom::UpTo(match action {
+            27 => 24,
+            33 => 8,
+            _ => 0,
+        }))
+        .with_sweep_surplus(action == 26);
+    if matches!(action, 25 | 26 | 33 | 34) {
+        options = options.with_refund(payer);
+    }
+    let result = Numbers::with_edit_options(state, id, options, |root| {
+        let value = if action == 28 { 3 } else { 2 };
+        root.values_mut().get_mut(0)?.unwrap().set(value)?;
+        if action == 33 {
+            root.values_mut().push(3)?;
+        } else if action == 34 {
+            root.values_mut().remove(1)?;
+        }
+        if matches!(action, 25 | 26 | 29 | 34) {
+            root.shrink_to_fit()?;
+        }
+        if action == 27 {
+            root.reserve(24)?;
+        }
+        if matches!(action, 29 | 30) {
+            return Err(ErrorKind::Unauthorized.into());
+        }
+        Ok(())
+    });
+    if matches!(action, 29 | 30) {
+        assert_eq!(result, Err(ErrorKind::Unauthorized.into()));
+    } else {
+        result?;
+    }
+    assert!(!state.is_borrowed());
+    Ok(())
+}
+
+#[inline(never)]
+fn interrupt_growth(state: &mut AccountView, id: &Address) -> ProgramResult {
+    use blubber::{
+        __private::Layout,
+        raw::{core::InlinePath, prepare_list, rewrite_collection},
+        Resize,
+    };
+
+    let opening = state.data_len();
+    let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(16))?;
+    Texts::load_mut(&mut store)?;
+    let result = rewrite_collection(
+        &mut store,
+        &Layout::Flat {
+            checked: Texts::__layout(),
+        },
+        &InlinePath::root_field(0),
+        (Texts::DISCRIMINATOR, Texts::MIN_SIZE),
+        |view| prepare_list::<Str>(view, false, &["longer than seed"]),
+        |(), stream| {
+            stream.prepare_slot(16)?;
+            stream.destination()[0] = 0xff;
+            Err(ErrorKind::InvalidUtf8.into())
+        },
+    );
+    assert_eq!(result, Err(ErrorKind::InvalidUtf8.into()));
+    assert!(store.is_poisoned());
+    assert!(
+        matches!(Texts::load_mut(&mut store), Err(error) if error == ErrorKind::Poisoned.into())
+    );
+    drop(store);
+    assert_eq!(state.data_len(), opening + 16);
+    assert!(!state.is_borrowed());
+    assert!(Texts::with_read_checked(state, id, |_| Ok(())).is_err());
     Ok(())
 }

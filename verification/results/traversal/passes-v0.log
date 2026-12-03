@@ -1,17 +1,17 @@
 Q7 v0: PASS 12 budgets / 60 samples; FAIL 0; sizes=(0, 1, 10, 100, 1000)
-Tools: SBF v1.53 / Rust 1.89.0-dev; Mollusk 0.16.2 / Agave 4.3.0;
-source-sha256=23840a0a51353053303bd338e90fb8c43206a0d524993240e136a3173927b609
-raw-sha256=cc859e443287de400a758d938dd43ace9711e315882fda0475ff42e2c5f82377
-elf-sha256=f16e6b8aa1f9cc322ed230047b1ab42de0b9631ebb529852db36e9ee2bf78293
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1905.5, "row": "list_indexed_cursor_get_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1607, 1980, 3833, 20994, 194469]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1985.5, "row": "list_indexed_cursor_set_plain", "slope_100_1000": 119.75, "slope_10_100": 117.67777777777778, "totals": [1674, 2011, 3183, 13774, 121549]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1934.5, "row": "list_indexed_callback_get_plain", "slope_100_1000": 194.75, "slope_10_100": 192.67777777777778, "totals": [1618, 2011, 3882, 21223, 196498]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1982.5, "row": "list_indexed_callback_equal_set_plain", "slope_100_1000": 97.75, "slope_10_100": 95.67777777777778, "totals": [1611, 1986, 2960, 11571, 99546]}
-{"enforced": true, "limit": [300, 2800], "max_intercept": 2603.5, "row": "map_indexed_cursor_get_plain", "slope_100_1000": 285.75, "slope_10_100": 283.6777777777778, "totals": [1712, 2600, 5461, 30992, 288167]}
-{"enforced": true, "limit": [205, 2800], "max_intercept": 2555.5, "row": "map_indexed_cursor_set_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1713, 2435, 4483, 21644, 195119]}
-{"enforced": true, "limit": [275, 2600], "max_intercept": 2559.5, "row": "map_indexed_callback_get_plain", "slope_100_1000": 265.75, "slope_10_100": 263.6777777777778, "totals": [1612, 2535, 5217, 28948, 268123]}
-{"enforced": true, "limit": [195, 2700], "max_intercept": 2504.5, "row": "map_indexed_callback_equal_set_plain", "slope_100_1000": 179.75, "slope_10_100": 177.67777777777778, "totals": [1611, 2371, 4302, 20293, 182068]}
-{"enforced": true, "limit": [305, 2700], "max_intercept": 2596.5, "row": "map_indexed_cursor_get_common31_adjacent", "slope_100_1000": 294.75, "slope_10_100": 292.6777777777778, "totals": [1714, 2602, 5544, 31885, 297160]}
-{"enforced": true, "limit": [210, 2800], "max_intercept": 2548.5, "row": "map_indexed_cursor_set_common31_adjacent", "slope_100_1000": 201.75, "slope_10_100": 199.67777777777778, "totals": [1715, 2437, 4566, 22537, 204112]}
-{"enforced": true, "limit": [280, 2600], "max_intercept": 2552.5, "row": "map_indexed_callback_get_common31_adjacent", "slope_100_1000": 274.75, "slope_10_100": 272.6777777777778, "totals": [1614, 2537, 5300, 29841, 277116]}
-{"enforced": true, "limit": [195, 2800], "max_intercept": 2497.5, "row": "map_indexed_callback_equal_set_common31_adjacent", "slope_100_1000": 188.75, "slope_10_100": 186.67777777777778, "totals": [1613, 2373, 4385, 21186, 191061]}
+Tools: SBF v1.53 / Rust 1.89.0-dev; Mollusk 0.17.1 / Agave 4.4.1;
+source-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
+raw-sha256=b7fc70708b626786b6188e2b7437f49bd3d660e8984c2bb3952ddcb895795ca1
+elf-sha256=13dbf094b35f84a09413725249be3f21d7e6316c25ffd202795bff140b57df06
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1702.5, "row": "list_indexed_cursor_get_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1401, 1777, 3630, 20791, 194266]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1783.5, "row": "list_indexed_cursor_set_plain", "slope_100_1000": 119.75, "slope_10_100": 117.67777777777778, "totals": [1468, 1809, 2981, 13572, 121347]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1737.5, "row": "list_indexed_callback_get_plain", "slope_100_1000": 194.75, "slope_10_100": 192.67777777777778, "totals": [1418, 1814, 3685, 21026, 196301]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1785.5, "row": "list_indexed_callback_equal_set_plain", "slope_100_1000": 97.75, "slope_10_100": 95.67777777777778, "totals": [1411, 1789, 2763, 11374, 99349]}
+{"enforced": true, "limit": [300, 2800], "max_intercept": 2380.5, "row": "map_indexed_cursor_get_plain", "slope_100_1000": 285.75, "slope_10_100": 283.6777777777778, "totals": [1503, 2392, 5238, 30769, 287944]}
+{"enforced": true, "limit": [205, 2800], "max_intercept": 2332.5, "row": "map_indexed_cursor_set_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1504, 2227, 4260, 21421, 194896]}
+{"enforced": true, "limit": [275, 2600], "max_intercept": 2333.5, "row": "map_indexed_callback_get_plain", "slope_100_1000": 265.75, "slope_10_100": 263.6777777777778, "totals": [1407, 2324, 4991, 28722, 267897]}
+{"enforced": true, "limit": [195, 2700], "max_intercept": 2282.5, "row": "map_indexed_callback_equal_set_plain", "slope_100_1000": 179.75, "slope_10_100": 177.67777777777778, "totals": [1405, 2163, 4080, 20071, 181846]}
+{"enforced": true, "limit": [305, 2700], "max_intercept": 2373.5, "row": "map_indexed_cursor_get_common31_adjacent", "slope_100_1000": 294.75, "slope_10_100": 292.6777777777778, "totals": [1505, 2394, 5321, 31662, 296937]}
+{"enforced": true, "limit": [210, 2800], "max_intercept": 2325.5, "row": "map_indexed_cursor_set_common31_adjacent", "slope_100_1000": 201.75, "slope_10_100": 199.67777777777778, "totals": [1506, 2229, 4343, 22314, 203889]}
+{"enforced": true, "limit": [280, 2600], "max_intercept": 2326.5, "row": "map_indexed_callback_get_common31_adjacent", "slope_100_1000": 274.75, "slope_10_100": 272.6777777777778, "totals": [1409, 2326, 5074, 29615, 276890]}
+{"enforced": true, "limit": [195, 2800], "max_intercept": 2275.5, "row": "map_indexed_callback_equal_set_common31_adjacent", "slope_100_1000": 188.75, "slope_10_100": 186.67777777777778, "totals": [1407, 2165, 4163, 20964, 190839]}

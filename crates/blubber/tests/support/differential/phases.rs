@@ -50,7 +50,7 @@ pub(super) fn compare<S: RootSchema>(
         let step = match segment {
             PathSegment::Field(i) => Step::Field((*i).try_into().unwrap()),
             PathSegment::Index(i) => Step::Index((*i).try_into().unwrap()),
-            PathSegment::Some => Step::Some,
+            PathSegment::Some => Step::Variant(1),
             PathSegment::Key(key) => {
                 let Value::Map(entries) = value else {
                     panic!("map path");

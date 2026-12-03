@@ -243,6 +243,7 @@ fn funding_preflight_selected_growth_checks_exact_rent_before_decode_or_encode()
             encode: Some(|(), destination: &mut [u8]| {
                 encoded.set(true);
                 destination.copy_from_slice(input.as_bytes());
+                Ok(())
             }),
         };
         let result = stage_selected::<LIST_FRAME, _, _, _>(

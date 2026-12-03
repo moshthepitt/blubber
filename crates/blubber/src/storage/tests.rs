@@ -240,16 +240,25 @@ fn typed_bulk_retries_failed_growth_and_reacquires_relocated_storage() {
             tags: &[],
         },
     ];
-    store.test_mode.fail_next = Some(true);
-    {
-        let mut root = Records::load_mut(&mut store).unwrap();
-        assert_eq!(
-            root.records_mut().extend_from_slice(&values),
-            Err(ErrorKind::Allocation.into())
-        );
+    for trusted in [false, true] {
+        store.test_mode.fail_next = Some(true);
+        let resize_calls = store.test_mode.resize_calls;
+        {
+            let mut root = if trusted {
+                Records::load_trusted_mut(&mut store)
+            } else {
+                Records::load_mut(&mut store)
+            }
+            .unwrap();
+            assert_eq!(
+                root.records_mut().extend_from_slice(&values),
+                Err(ErrorKind::Allocation.into())
+            );
+        }
+        assert_eq!(store.test_mode.resize_calls, resize_calls + 1);
+        assert_eq!(store.bytes(), before);
+        assert!(!store.is_poisoned());
     }
-    assert_eq!(store.bytes(), before);
-    assert!(!store.is_poisoned());
     let address = store.bytes().as_ptr();
     {
         let mut root = Records::load_mut(&mut store).unwrap();
@@ -271,6 +280,49 @@ fn typed_bulk_retries_failed_growth_and_reacquires_relocated_storage() {
         root.validate().unwrap();
     }
     assert!(!core::ptr::eq(address, store.bytes().as_ptr()));
+}
+
+#[cfg(all(feature = "derive", not(feature = "verify-on-load")))]
+#[test]
+fn typed_bulk_reports_ancestor_error_after_failed_growth() {
+    use crate::{List, Str};
+
+    #[crate::schema(account)]
+    struct Groups {
+        groups: List<List<Str>>,
+        suffix: Str,
+    }
+
+    let groups: [&[&str]; 6] = [&["a", "bb"]; 6];
+    let mut bytes = Vec::new();
+    Groups::initialize(
+        &mut VecStore::new(&mut bytes),
+        GroupsInit {
+            groups: &groups,
+            suffix: "tail",
+        },
+    )
+    .unwrap();
+    // The fourth outer-list end is beyond the first group's selection.
+    let offset = 32;
+    bytes[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let before = bytes.clone();
+    let mut store = VecStore::new(&mut bytes);
+    store.test_mode.fail_next = Some(true);
+    let result = Groups::load_trusted_mut(&mut store)
+        .unwrap()
+        .groups_mut()
+        .get_mut(0)
+        .unwrap()
+        .unwrap()
+        .extend_from_slice(&["ccc", "d"]);
+    assert_eq!(
+        result,
+        Err(Error::new(ErrorKind::InvalidBoundary, offset as u32))
+    );
+    assert_eq!(store.test_mode.resize_calls, 1);
+    assert_eq!(store.bytes(), before);
+    assert!(store.is_poisoned());
 }
 
 fn account(root: &[u8]) -> Vec<u8> {

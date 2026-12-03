@@ -127,7 +127,7 @@ fn wrap(inner: Layout, bytes: &[u8], level: usize) -> (Layout, Vec<u8>, Step) {
         1 => {
             let mut out = vec![1];
             out.extend_from_slice(bytes);
-            (Layout::Option { value: inner }, out, Step::Some)
+            (Layout::Option { value: inner }, out, Step::Variant(1))
         }
         2 => {
             let mut out = 1u32.to_le_bytes().to_vec();

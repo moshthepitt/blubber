@@ -73,12 +73,9 @@ pub(super) fn run() {
             .encode_account(disc, &value, 12 + schema.encode(&value).unwrap().len())
             .unwrap();
         let expected_value = case.expected(value);
+        let expected_len = (12 + schema.encode(&expected_value).unwrap().len()).max(before.len());
         let expected = schema
-            .encode_account(
-                disc,
-                &expected_value,
-                12 + schema.encode(&expected_value).unwrap().len(),
-            )
+            .encode_account(disc, &expected_value, expected_len)
             .unwrap();
         let mut totals = [0; 3];
         let mut phases = [0; 5];

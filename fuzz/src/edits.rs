@@ -101,7 +101,7 @@ fn region<S: Schema>(bytes: &[u8], model: &Model, path: &[Segment]) -> std::ops:
         let step = match segment {
             Segment::Field(i) => Step::Field(*i as u16),
             Segment::Index(i) => Step::Index(*i as u32),
-            Segment::Some => Step::Some,
+            Segment::Some => Step::Variant(1),
             Segment::Key(key) => {
                 let Value::Map(values) = value else {
                     unreachable!()
@@ -328,5 +328,204 @@ pub(crate) fn check<S: Bridge + blubber::RootSchema>(bytes: &[u8]) {
     } else {
         let mut store = VecStore::new(&mut bytes);
         history::<S>(&mut store, value, stream);
+    }
+}
+
+/// Additive bounded edit-history oracle for derived variable and fixed enums.
+pub(crate) fn check_enum(data: &[u8]) {
+    use super::enum_oracle::{check_enum_identity, sample_account, EXPECTED_DISCRIMINATOR};
+
+    check_enum_identity();
+
+    let [mode, cap_lo, cap_hi, len_lo, len_hi, rest @ ..] = data else {
+        return;
+    };
+    let initial_len = usize::from(u16::from_le_bytes([*len_lo, *len_hi]))
+        .min(rest.len())
+        .min(MAX_STORAGE);
+    let (initial, stream) = rest.split_at(initial_len);
+    let requested = usize::from(u16::from_le_bytes([*cap_lo, *cap_hi])) % (MAX_STORAGE + 1);
+
+    let mut bytes = match mode % 4 {
+        0 => initial.to_vec(),
+        3 => {
+            let mut wrapped = EXPECTED_DISCRIMINATOR.to_vec();
+            wrapped.extend_from_slice(&((12 + initial.len()) as u32).to_le_bytes());
+            wrapped.extend_from_slice(initial);
+            wrapped
+        }
+        _ => sample_account().encode_account(0),
+    };
+    let can_grow = mode % 4 == 2;
+    let target_len = if can_grow {
+        // VecStore mode: start tight so growth forces buffer reallocation / re-lease.
+        bytes.len()
+    } else {
+        requested.max(bytes.len())
+    };
+    bytes.resize(target_len, 0xa5);
+
+    if can_grow {
+        let mut store = VecStore::new(&mut bytes);
+        run_enum_commands(&mut store, stream, true);
+    } else {
+        let mut store = SliceStore::new(&mut bytes);
+        run_enum_commands(&mut store, stream, false);
+    }
+}
+
+fn run_enum_commands(store: &mut dyn Resize, stream: &[u8], can_grow: bool) {
+    use super::enum_oracle::{
+        assert_account_reads_match, error_kind, note_for, order_for, side_for, EditOutcome,
+        FuzzEnumAccount, FuzzOrderVariantMut, RefAccount, RefSide, EXPECTED_DISCRIMINATOR,
+    };
+
+    for cmd in stream.as_chunks::<4>().0.iter().take(16) {
+        let before = store.bytes().to_vec();
+        let valid_before = RefAccount::decode_account(&before).ok();
+        let max_len = if can_grow { None } else { Some(before.len()) };
+
+        // Compute the exact expected post-edit state, observable return value, and
+        // Ok vs Err(Capacity) outcome strictly BEFORE invoking Blubber.
+        let modeled = valid_before
+            .as_ref()
+            .map(|before_model| before_model.predict_edit(cmd, max_len));
+
+        let result: Result<EditOutcome, blubber::Error> = FuzzEnumAccount::load_trusted_mut(store)
+            .and_then(|mut root| match cmd[0] % 8 {
+                0 => {
+                    let (init, _) = order_for(cmd);
+                    root.state_mut().set(init)?;
+                    Ok(EditOutcome::Unit)
+                }
+                1 => {
+                    let mut state = root.state_mut();
+                    match state.variant_mut()? {
+                        FuzzOrderVariantMut::Idle => {}
+                        FuzzOrderVariantMut::Queued(mut queued) => {
+                            let v = u16::from_le_bytes([cmd[2], cmd[3]]);
+                            queued.set(v)?;
+                        }
+                        FuzzOrderVariantMut::Filled(mut filled) => {
+                            if cmd[1] & 1 == 0 {
+                                filled.reborrow().note_mut().push_str(note_for(cmd[3]))?;
+                            } else {
+                                filled.reborrow().count_mut().set(cmd[2])?;
+                            }
+                        }
+                    }
+                    Ok(EditOutcome::Unit)
+                }
+                2 => {
+                    root.side_mut().set(side_for(cmd[1]).to_prod())?;
+                    Ok(EditOutcome::Unit)
+                }
+                3 => {
+                    let key = cmd[1] % 6;
+                    let (init, _) = order_for(cmd);
+                    let existed = root.orders_mut().insert(key, init)?.is_some();
+                    Ok(EditOutcome::OptionUnit(existed))
+                }
+                4 => {
+                    let key = cmd[1] % 6;
+                    let mut orders = root.orders_mut();
+                    if let Some(mut entry) = orders.get_mut(&key)? {
+                        if cmd[2] & 1 == 0 {
+                            if let FuzzOrderVariantMut::Filled(mut filled) = entry.variant_mut()? {
+                                filled.note_mut().push_str(note_for(cmd[3]))?;
+                                return Ok(EditOutcome::Unit);
+                            }
+                        }
+                        let (init, _) = order_for(cmd);
+                        entry.set(init)?;
+                    }
+                    Ok(EditOutcome::Unit)
+                }
+                5 => {
+                    let key = cmd[1] % 6;
+                    let removed = root.orders_mut().remove(&key)?.is_some();
+                    Ok(EditOutcome::OptionUnit(removed))
+                }
+                6 => {
+                    if cmd[2] & 1 == 0 {
+                        root.fixed_list_mut().push(side_for(cmd[1]).to_prod())?;
+                        Ok(EditOutcome::Unit)
+                    } else {
+                        let popped = root.fixed_list_mut().pop()?.map(RefSide::from_prod);
+                        Ok(EditOutcome::OptionSide(popped))
+                    }
+                }
+                _ => {
+                    root.sibling_mut().set(note_for(cmd[3]))?;
+                    Ok(EditOutcome::Unit)
+                }
+            });
+
+        if let Some(expected) = modeled {
+            // Differential oracle path on valid roots: never poisons, and must match
+            // pre-computed outcome, return value, bytes, physical frame, and lazy reads.
+            assert!(!store.is_poisoned(), "valid enum edit must not poison");
+            match (expected, result) {
+                (Ok((model, expected_outcome)), Ok(actual_outcome)) => {
+                    assert_eq!(
+                        actual_outcome, expected_outcome,
+                        "enum edit return value mismatch"
+                    );
+                    let encoded = model.encode_root();
+                    let new_used = 12 + encoded.len();
+                    assert_eq!(
+                        u32::from_le_bytes(store.bytes()[8..12].try_into().unwrap()) as usize,
+                        new_used
+                    );
+                    assert_eq!(&store.bytes()[12..new_used], encoded.as_slice());
+                    check_physical_frame(&before, store.bytes());
+                    let acc = FuzzEnumAccount::load(store.bytes()).unwrap();
+                    assert_account_reads_match(&acc, &model);
+                    let view = View::load::<FuzzEnumAccount>(store.bytes(), EXPECTED_DISCRIMINATOR)
+                        .unwrap();
+                    let owned = FuzzEnumAccount::decode_owned(view).unwrap();
+                    assert_eq!(RefAccount::from_owned(owned), model);
+                }
+                (Err(expected_kind), Err(err)) => {
+                    assert_eq!(error_kind(err), expected_kind);
+                    assert_eq!(store.bytes(), before, "capacity error wrote bytes");
+                }
+                (Ok(_), Err(err)) => {
+                    panic!("modeled valid enum edit expected Ok, got {err:?}");
+                }
+                (Err(expected_kind), Ok(actual_outcome)) => {
+                    panic!(
+                        "modeled valid enum edit expected Err({expected_kind:?}), got Ok({actual_outcome:?})"
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Unmodeled malformed-root safety checks (poison stickiness, header preservation,
+        // rollback on ordinary errors, and physical frame preservation).
+        if store.is_poisoned() {
+            assert!(result.is_err(), "poisoned enum edit without error");
+            assert_eq!(
+                store.bytes().get(..12),
+                before.get(..12),
+                "poisoned enum edit published header"
+            );
+            let follow_up = FuzzEnumAccount::load_trusted_mut(store);
+            assert_eq!(
+                follow_up.err().map(error_kind),
+                Some(ErrorKind::Poisoned),
+                "sticky poison on enum edit"
+            );
+            return;
+        }
+        match result {
+            Err(_) => {
+                assert_eq!(store.bytes(), before, "corrupt ordinary error wrote bytes");
+            }
+            Ok(_) => {
+                check_physical_frame(&before, store.bytes());
+            }
+        }
     }
 }

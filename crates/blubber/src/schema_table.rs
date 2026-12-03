@@ -13,6 +13,8 @@ pub trait SchemaList {
     const DEPTH: usize;
     type Head: Schema;
     type Tail: SchemaList;
+    // A second remainder keeps wide enum lists shallow during const evaluation.
+    type Rest: SchemaList;
 }
 /// Empty schema child sequence.
 #[doc(hidden)]
@@ -32,6 +34,7 @@ impl SchemaList for Nil {
     const DEPTH: usize = 0;
     type Head = Never;
     type Tail = Nil;
+    type Rest = Nil;
 }
 impl<H: Schema, T: SchemaList> SchemaList for Cons<H, T> {
     const ENCODER_AUDITED: bool = H::__ENCODER_AUDITED && T::ENCODER_AUDITED;
@@ -46,7 +49,36 @@ impl<H: Schema, T: SchemaList> SchemaList for Cons<H, T> {
     };
     type Head = H;
     type Tail = T;
+    type Rest = Nil;
 }
+/// A nonempty schema sequence with its remaining children split in two.
+#[doc(hidden)]
+pub struct Split<H, L, R>(PhantomData<(H, L, R)>);
+
+impl<H: Schema, L: SchemaList, R: SchemaList> SchemaList for Split<H, L, R> {
+    const ENCODER_AUDITED: bool = H::__ENCODER_AUDITED && L::ENCODER_AUDITED && R::ENCODER_AUDITED;
+    const MEASURE_REUSABLE: bool =
+        H::__MEASURE_REUSABLE && L::MEASURE_REUSABLE && R::MEASURE_REUSABLE;
+    const IS_NIL: bool = false;
+    const COUNT: usize = 1 + L::COUNT + R::COUNT;
+    const LEN: usize = H::__LEN + L::LEN + R::LEN;
+    const DEPTH: usize = {
+        let tail = if L::DEPTH > R::DEPTH {
+            L::DEPTH
+        } else {
+            R::DEPTH
+        };
+        if H::__DEPTH > tail {
+            H::__DEPTH
+        } else {
+            tail
+        }
+    };
+    type Head = H;
+    type Tail = L;
+    type Rest = R;
+}
+
 impl Schema for Never {
     const KIND: crate::Kind = crate::Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
@@ -101,7 +133,11 @@ pub const fn flatten<S: Schema, const N: usize>() -> [u32; N] {
 
 const fn emit<S: Schema>(out: &mut [u32], at: usize) -> usize {
     let fields = emit_children::<S::__Children>(out, at);
-    let count = <S::__Children as SchemaList>::COUNT;
+    let count = if S::__HEADER[0] == 11 {
+        S::__HEADER[3] as usize
+    } else {
+        <S::__Children as SchemaList>::COUNT
+    };
     let root = fields + count * 8;
     assert!(
         S::__HEADER.len() == 8 + count * 2,
@@ -115,7 +151,14 @@ const fn emit<S: Schema>(out: &mut [u32], at: usize) -> usize {
     }
     out[root + 5] = if count == 0 { 0 } else { fields as u32 };
     out[root + 2] = 1;
-    emit_fields::<S, S::__Children>(out, at, fields, root, 0, 0, 0);
+    let mut cursor = FieldCursor {
+        offset: at,
+        ordinal: 0,
+        fixed: 0,
+        variable: 0,
+    };
+    emit_fields::<S, S::__Children>(out, fields, root, &mut cursor);
+    assert!(cursor.ordinal == count, "schema child count mismatch");
     if out[root] == 9 && out[root + 4] == 0 {
         out[root + 6] = 1;
         let mut field = 0;
@@ -138,47 +181,75 @@ const fn emit_children<L: SchemaList>(out: &mut [u32], at: usize) -> usize {
         return at;
     }
     let end = emit::<L::Head>(out, at);
-    emit_children::<L::Tail>(out, end)
+    let end = emit_children::<L::Tail>(out, end);
+    emit_children::<L::Rest>(out, end)
 }
-#[allow(clippy::too_many_arguments)]
-const fn emit_fields<S: Schema, L: SchemaList>(
-    out: &mut [u32],
-    at: usize,
-    fields: usize,
-    root: usize,
+
+struct FieldCursor {
+    offset: usize,
     ordinal: usize,
     fixed: usize,
     variable: usize,
+}
+
+const fn emit_fields<S: Schema, L: SchemaList>(
+    out: &mut [u32],
+    fields: usize,
+    root: usize,
+    cursor: &mut FieldCursor,
 ) {
+    let is_enum = S::__HEADER[0] == 11;
+    let mut ordinal = cursor.ordinal;
+    if is_enum {
+        let count = S::__HEADER[3] as usize;
+        while ordinal < count && S::__HEADER[9 + 2 * ordinal] == 0 {
+            let record = fields + 8 * ordinal;
+            out[record] = 12;
+            out[record + 1] = S::__HEADER[8 + 2 * ordinal];
+            ordinal += 1;
+        }
+        assert!(
+            L::IS_NIL || ordinal < count,
+            "enum payload child count mismatch"
+        );
+        assert!(
+            ordinal == count || S::__HEADER[9 + 2 * ordinal] == 1,
+            "invalid enum presence"
+        );
+    }
+    cursor.ordinal = ordinal;
     if L::IS_NIL {
         return;
     }
-    let child = at + <L::Head as Schema>::__LEN - 8;
+    let child = cursor.offset + <L::Head as Schema>::__LEN - 8;
     let is_struct = S::__HEADER[0] == 9;
     let is_fixed = is_struct && matches!(<L::Head as Schema>::KIND, crate::Kind::Fixed);
-    let slot = if is_fixed {
-        fixed
+    let slot = if is_enum {
+        ordinal
+    } else if is_fixed {
+        cursor.fixed
     } else {
-        S::__HEADER[3] as usize + variable
+        S::__HEADER[3] as usize + cursor.variable
     };
     let f = fields + 8 * slot;
-    out[f] = 10;
+    out[f] = if is_enum { 12 } else { 10 };
     out[f + 1] = S::__HEADER[8 + 2 * ordinal];
     out[f + 2] = S::__HEADER[9 + 2 * ordinal];
     out[f + 3] = child as u32;
-    out[fields + 8 * ordinal + 4] = slot as u32;
+    if !is_enum {
+        out[fields + 8 * ordinal + 4] = slot as u32;
+    }
     if out[child + 2] >= out[root + 2] {
         out[root + 2] = out[child + 2] + 1;
     }
-    emit_fields::<S, L::Tail>(
-        out,
-        at + <L::Head as Schema>::__LEN,
-        fields,
-        root,
-        ordinal + 1,
-        fixed + is_fixed as usize,
-        variable + (!is_fixed) as usize,
-    );
+    cursor.offset += <L::Head as Schema>::__LEN;
+    cursor.ordinal += 1;
+    cursor.fixed += is_fixed as usize;
+    cursor.variable += (!is_fixed) as usize;
+    emit_fields::<S, L::Tail>(out, fields, root, cursor);
+    if !L::Rest::IS_NIL {
+        emit_fields::<S, L::Rest>(out, fields, root, cursor);
+    }
 }
 
 /// Certifies a promoted table without introducing bindings in the consumer.

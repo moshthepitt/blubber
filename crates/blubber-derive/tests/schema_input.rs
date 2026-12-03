@@ -7,10 +7,11 @@ mod consumer;
 use consumer::{repo_root, Consumer};
 
 fn check(consumer: &Consumer, name: &str, source: &str, expected: Option<&str>, depth16: bool) {
+    let source = format!("{source}\nuse foreign as _;\n");
     consumer.check_source(
         name,
         "consumer/src/lib.rs",
-        source,
+        &source,
         expected,
         if depth16 { &["depth16"] } else { &[] },
     );
@@ -77,7 +78,7 @@ fn schema_input_consumers_and_diagnostics() {
         (
             "enum",
             "pub enum Choice { A }",
-            Some("schema requires a struct with named fields"),
+            Some("enum requires #[repr(u8)]"),
         ),
         (
             "union",
@@ -121,8 +122,8 @@ fn schema_input_consumers_and_diagnostics() {
         ),
         (
             "unsupported",
-            "pub struct Bad { pub value: f64 }",
-            Some("f64: Schema"),
+            "pub struct Bad { pub value: usize }",
+            Some("usize: Schema"),
         ),
         (
             "fixed_kind_missing_width",

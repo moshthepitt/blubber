@@ -148,6 +148,43 @@ fn nested_fixed_fields_rebase_the_first_invalid_bool_in_wire_order() {
 }
 
 #[test]
+fn fixed_struct_rebases_invalid_floats_at_both_widths() {
+    static PACKED: Layout = Layout::Struct {
+        fixed_bytes: 13,
+        fixed: &[
+            FixedField {
+                declaration: 0,
+                offset: 0,
+                layout: &Layout::Leaf(Leaf::Raw(1)),
+            },
+            FixedField {
+                declaration: 1,
+                offset: 1,
+                layout: &Layout::Leaf(Leaf::F32),
+            },
+            FixedField {
+                declaration: 2,
+                offset: 5,
+                layout: &Layout::Leaf(Leaf::F64),
+            },
+        ],
+        variable: &[],
+    };
+    let valid = [0; 13];
+    assert_eq!(validate_fixed(&valid, &PACKED), Ok(()));
+    let invalid32 = 0x7fc0_0001u32.to_le_bytes();
+    let invalid64 = 0x7ff8_0000_0000_0001u64.to_le_bytes();
+    for (at, invalid) in [(1, &invalid32[..]), (5, &invalid64[..])] {
+        let mut bytes = valid;
+        bytes[at..at + invalid.len()].copy_from_slice(invalid);
+        assert_eq!(
+            validate_fixed(&bytes, &PACKED),
+            Err(fault(ErrorKind::InvalidFloat, at as u32))
+        );
+    }
+}
+
+#[test]
 fn option_tags_none_extent_and_empty_some_are_distinct() {
     let layout = Layout::Option { value: &STR };
     assert_eq!(

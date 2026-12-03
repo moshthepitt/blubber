@@ -9,7 +9,8 @@ use mollusk_svm::{
     Mollusk,
 };
 use solana_account::Account;
-use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
+use solana_instruction::{AccountMeta, Instruction};
+use solana_instruction_error::InstructionError;
 use solana_pubkey::Pubkey;
 use solana_sdk_ids::system_program::ID as SYSTEM;
 
@@ -109,7 +110,7 @@ impl Case {
         mollusk.sysvars.rent.lamports_per_byte = 19;
         let accounts = vec![
             (STATE, Account::default()),
-            (PAYER, Account::new(BALANCE, 0, &SYSTEM)),
+            (PAYER, Account::new_with_data(BALANCE, vec![], &SYSTEM)),
             mollusk_svm::program::keyed_account_for_system_program(),
         ];
         Self { mollusk, accounts }

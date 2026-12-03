@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-model"
 description = "Independent host reference model for Blubber tests"
 version.workspace = true

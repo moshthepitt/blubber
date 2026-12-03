@@ -31,11 +31,7 @@ pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]
         }
         Ok(())
     }
-    #[cfg(all(not(feature = "overflow"), feature = "constraint-prefix"))]
-    {
-        constraint_prefix::run(id, accounts, ix)
-    }
-    #[cfg(not(any(feature = "overflow", feature = "constraint-prefix")))]
+    #[cfg(not(feature = "overflow"))]
     {
         #[cfg(all(
             not(feature = "depth16"),
@@ -50,13 +46,10 @@ pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]
     }
 }
 
-#[cfg(all(not(feature = "overflow"), feature = "constraint-prefix"))]
-mod constraint_prefix;
-#[cfg(not(any(feature = "overflow", feature = "constraint-prefix")))]
+#[cfg(not(feature = "overflow"))]
 mod fixture;
 #[cfg(all(
     not(feature = "overflow"),
-    not(feature = "constraint-prefix"),
     not(feature = "depth16"),
     not(feature = "medium"),
     not(feature = "wide"),

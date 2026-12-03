@@ -4,3 +4,4 @@
 //! Reader consumer.
 #[path = "../../support/hygiene.rs"]
 pub mod contract;
+use foreign as _;

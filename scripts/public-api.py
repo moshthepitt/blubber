@@ -4,9 +4,11 @@ import argparse
 import difflib
 import os
 from pathlib import Path
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+HOST_CARGO = runpy.run_path(str(Path(__file__).with_name('host_toolchain.py')))['host_cargo']
 LISTING = 'verification/public-api.txt'
 PARSER_INPUTS = ('scripts/api-listing/Cargo.toml', 'scripts/api-listing/Cargo.lock',
                  'scripts/api-listing/src/main.rs')
@@ -15,7 +17,7 @@ PARSER_INPUTS = ('scripts/api-listing/Cargo.toml', 'scripts/api-listing/Cargo.lo
 def parser(arguments, source=None):
     manifest = ROOT / PARSER_INPUTS[0]
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target/t2-tools-api')).resolve()
-    result = subprocess.run(['cargo', '+1.97.1', 'run', '--quiet', '--offline', '--locked',
+    result = subprocess.run([*HOST_CARGO(), 'run', '--quiet', '--offline', '--locked',
                              '--manifest-path', str(manifest), '--', *arguments], cwd=ROOT,
                             env=dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_JOBS=os.environ.get('CARGO_BUILD_JOBS', '8')),
                             capture_output=True, text=True, input=source, timeout=180)

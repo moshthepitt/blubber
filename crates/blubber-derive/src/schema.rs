@@ -11,7 +11,6 @@ use syn::{
 struct Options {
     account: bool,
     discriminator: Option<[u8; 8]>,
-    constraint_fields: Option<bool>,
     namespace: Option<syn::LitStr>,
     semantic_epoch: Option<u32>,
 }
@@ -38,14 +37,6 @@ impl Options {
                         return Err(syn::Error::new_spanned(epoch, "semantic_epoch requires a u32 literal"));
                     }
                     options.semantic_epoch = Some(epoch.base10_parse::<u32>()?);
-                }
-                Meta::NameValue(value)
-                    if value.path.is_ident("constraint_fields") && options.constraint_fields.is_none() =>
-                {
-                    let Expr::Lit(syn::ExprLit { lit: Lit::Bool(value), .. }) = value.value else {
-                        return Err(syn::Error::new_spanned(value, "constraint_fields requires true or false"));
-                    };
-                    options.constraint_fields = Some(value.value);
                 }
                 Meta::NameValue(value)
                     if value.path.is_ident("discriminator") && options.discriminator.is_none() =>
@@ -83,7 +74,7 @@ impl Options {
                 other => {
                     return Err(syn::Error::new_spanned(
                         other,
-                        "expected account, discriminator = [eight bytes], namespace = \"...\", semantic_epoch = N or constraint_fields = false, without duplicates",
+                        "expected account, discriminator = [eight bytes], namespace = \"...\" or semantic_epoch = N, without duplicates",
                     ))
                 }
             }
@@ -100,12 +91,6 @@ impl Options {
                 "discriminator requires account",
             ));
         }
-        if options.constraint_fields.is_some() && !options.account {
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "constraint_fields requires account",
-            ));
-        }
         Ok(options)
     }
 }
@@ -117,24 +102,66 @@ pub(crate) fn expand(
 ) -> syn::Result<TokenStream> {
     let options = Options::parse(attributes)?;
     let item: Item = syn::parse2(input)?;
-    let Item::Struct(mut structure) = item else {
-        return Err(syn::Error::new_spanned(
-            item,
-            "schema requires a struct with named fields",
-        ));
+    let mut structure = match item {
+        Item::Struct(structure) => structure,
+        Item::Enum(item) => {
+            if options.account {
+                return Err(syn::Error::new_spanned(
+                    item.ident,
+                    "enum account roots are unsupported",
+                ));
+            }
+            return crate::enum_schema::expand(item, library);
+        }
+        _ => {
+            return Err(syn::Error::new_spanned(
+                item,
+                "schema requires a struct with named fields or an enum",
+            ))
+        }
     };
     // Normalize Self in the native owner before moving types to their own scope.
     crate::hygiene::normalize(&mut structure)?;
     let mut item: syn::DeriveInput = syn::parse2(quote!(#structure))?;
     let types = crate::hygiene::field_types(&mut item, library)?;
-    let generated = expand_inner(options, quote!(#item), library)?;
+    let generated = expand_inner(options, quote!(#item), library, None)?;
     crate::hygiene::bindings(&item, generated, types)
+}
+
+pub(crate) fn children<'a>(
+    types: impl DoubleEndedIterator<Item = &'a syn::Type>,
+    library: &TokenStream,
+) -> TokenStream {
+    types.rev().fold(
+        quote!(#library::__private::Nil),
+        |tail, ty| quote!(#library::__private::Cons<#ty, #tail>),
+    )
+}
+
+pub(crate) fn root(name: &syn::Ident, library: &TokenStream) -> TokenStream {
+    quote! {
+        impl #library::RootSchema for #name {
+            #[inline(always)]
+            fn __layout() -> #library::__private::CheckedLayout<'static> {
+                #library::__layout_of!(#name)
+            }
+        }
+    }
+}
+
+pub(crate) fn expand_payload(
+    item: TokenStream,
+    library: &TokenStream,
+    payload: &crate::schema_read::Payload,
+) -> syn::Result<TokenStream> {
+    expand_inner(Options::default(), item, library, Some(payload))
 }
 
 fn expand_inner(
     options: Options,
     input: TokenStream,
     library: &TokenStream,
+    payload: Option<&crate::schema_read::Payload>,
 ) -> syn::Result<TokenStream> {
     let item = syn::parse2::<Item>(input)?;
     let Item::Struct(mut item) = item else {
@@ -175,10 +202,10 @@ fn expand_inner(
     }
     let name = &item.ident;
     let init_name = format_ident!("{}Init", name.unraw());
-    let ref_name = format_ident!("{}Ref", name.unraw());
-    let mut_name = format_ident!("{}Mut", name.unraw());
+    let (ref_name, mut_name) = crate::schema_read::view_names(name, payload);
     let owned_name = format_ident!("{}Owned", name.unraw());
-    let readers = crate::schema_read::expand(&item, library, options.account)?;
+    let readers = crate::schema_read::expand(&item, library, options.account, payload)?;
+    let read_field_visibility = payload.is_some().then(|| quote!(#[doc(hidden)]));
     let read_storage = options.account.then(|| {
         quote! {
             storage_len: #library::__private::checked_add(12, view.bytes().len() as ::core::primitive::u32)?,
@@ -209,15 +236,11 @@ fn expand_inner(
     let mut init_fields = Vec::new();
     let mut owned_fields = Vec::new();
     let mut owned_decodings = Vec::new();
-    let mut fixed_copies = Vec::new();
     for (index, field) in fields.named.iter().enumerate() {
         let ident = field.ident.as_ref().expect("named field");
         let ty = &field.ty;
         let vis = &field.vis;
         let ordinal = index as u16;
-        fixed_copies.push(quote_spanned! { field.span()=>
-            #ident: <#ty as #library::Schema>::__read_fixed(view.field(#ordinal)?)?
-        });
         let mut attrs = Vec::new();
         for attribute in &field.attrs {
             if attribute.path().is_ident("blubber") {
@@ -252,25 +275,13 @@ fn expand_inner(
     let borrowed =
         crate::product::project(&field_refs, quote!(init), quote!(borrowed), library, false);
     let owned = crate::product::project(&field_refs, quote!(value), quote!(owned), library, false);
-    let children =
-        fields
-            .named
-            .iter()
-            .rev()
-            .fold(quote!(#library::__private::Nil), |tail, field| {
-                let ty = &field.ty;
-                quote!(#library::__private::Cons<#ty, #tail>)
-            });
+    let children = children(field_types.iter().copied(), library);
+    let root = root(name, library);
 
     let field_count = fields.named.len();
-    let metadata = options.account.then(|| {
-        crate::account::expand(
-            &item,
-            library,
-            options.discriminator,
-            options.constraint_fields.unwrap_or(true),
-        )
-    });
+    let metadata = options
+        .account
+        .then(|| crate::account::expand(&item, library, options.discriminator));
     let account = if options.account {
         let namespace = options
             .namespace
@@ -295,8 +306,8 @@ fn expand_inner(
             quote! {
                 /// Creates or allocates the account, initializes it, and commits rent.
                 ///
-                /// Validates input before CPI. Allocation retains prefunded lamports;
-                /// creation requires zero lamports. PDA methods take the complete
+                /// Validates input before CPI. Existing lamports on an empty
+                /// System-owned account count toward rent. PDA methods take the complete
                 /// seeds including bump, derived against the calling program_id.
                 /// Propagate errors on-chain to roll back CPIs and initialization.
                 pub fn #method(
@@ -428,8 +439,8 @@ fn expand_inner(
                     /// Opens an edit session and commits once when the callback succeeds.
                     ///
                     /// On callback Err, skips commit and drops the store: completed
-                    /// edits remain and Drop only attempts trimming, without rent
-                    /// settlement. Propagate errors on-chain for transaction rollback.
+                    /// edits remain and Drop can release unused headroom.
+                    /// Propagate errors on-chain for transaction rollback.
                     /// Default opening uses existing spare without speculative growth.
                     /// Use `with_edit_options` to request a growth budget.
                     /// The result cannot borrow the temporary account session.
@@ -471,9 +482,9 @@ fn expand_inner(
                         "#[schema(account)]\nstruct Queue { values: List<u64> }\n",
                         "fn push_two(account: &mut AccountView, owner: &Address) -> ",
                         stringify!(#library), "::Result<()> {\n",
-                        "    Queue::with_edit_checked_options(account, owner, EditOptions {\n",
-                        "        funding: Funding::Prepaid, headroom: Headroom::UpTo(16), refund: None,\n",
-                        "    }, |queue| {\n",
+                        "    Queue::with_edit_checked_options(\n",
+                        "        account, owner, EditOptions::default().with_headroom(Headroom::UpTo(16)),\n",
+                        "        |queue| {\n",
                         "        queue.values_mut().push(1)?;\n",
                         "        queue.values_mut().push(2)\n",
                         "    })?;\n    Ok(())\n}\n```",
@@ -485,12 +496,7 @@ fn expand_inner(
                         options: #library::pinocchio::EditOptions<'a>,
                         edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
                     ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = #library::pinocchio::Store::new_with_headroom(
-                            account, program_id, options.funding, options.headroom,
-                        )?;
-                        if let ::core::option::Option::Some(recipient) = options.refund {
-                            store = store.with_refund(recipient)?;
-                        }
+                        let mut store = options.__open_account::<Self>(account, program_id)?;
                         let mut account = Self::load_mut(&mut store)?;
                         let value = edit(&mut account)?;
                         let receipt = account.commit()?;
@@ -512,8 +518,8 @@ fn expand_inner(
                     /// Opens an edit session and commits once when the callback succeeds.
                     ///
                     /// On callback Err, skips commit and drops the store: completed
-                    /// edits remain and Drop only attempts trimming, without rent
-                    /// settlement. Propagate errors on-chain for transaction rollback.
+                    /// edits remain and Drop can release unused headroom.
+                    /// Propagate errors on-chain for transaction rollback.
                     /// The result cannot borrow the temporary account session.
                     /// Validates the complete encoding before invoking the callback.
                     pub fn with_edit_checked<R>(
@@ -544,12 +550,7 @@ fn expand_inner(
                         options: #library::pinocchio::EditOptions<'a>,
                         edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
                     ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = #library::pinocchio::Store::new_with_headroom(
-                            account, program_id, options.funding, options.headroom,
-                        )?;
-                        if let ::core::option::Option::Some(recipient) = options.refund {
-                            store = store.with_refund(recipient)?;
-                        }
+                        let mut store = options.__open_account::<Self>(account, program_id)?;
                         let mut account = Self::load_checked_mut(&mut store)?;
                         let value = edit(&mut account)?;
                         let receipt = account.commit()?;
@@ -573,6 +574,7 @@ fn expand_inner(
 
         #(#conditional)*
         #(#lints)*
+        #read_field_visibility
         #[doc = #init_doc]
         #[derive(::core::clone::Clone, ::core::marker::Copy)]
         #[forbid(unsafe_code)]
@@ -581,6 +583,7 @@ fn expand_inner(
         #library::__private::with_alloc! {
             #(#conditional)*
             #(#lints)*
+            #read_field_visibility
             /// Independent owned mirror with fallible recursive wire codecs.
             #[forbid(unsafe_code)]
             #visibility struct #owned_name { #(#owned_fields),* }
@@ -611,12 +614,7 @@ fn expand_inner(
                 #library::__private::assert_schema::<#name>(#library::__private::MAX_DEPTH);
             };
 
-            impl #library::RootSchema for #name {
-                #[inline(always)]
-                fn __layout() -> #library::__private::CheckedLayout<'static> {
-                    #library::__layout_of!(#name)
-                }
-            }
+            #root
 
             impl #library::Schema for #name {
                 const __PROJECT_FIELDS: ::core::primitive::bool = true;
@@ -627,12 +625,6 @@ fn expand_inner(
                 const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
                     &#library::identity::WireDescriptor::Struct(
                         &#library::__private::product::wire::<#representation, #field_count>());
-                fn __read_fixed(view: #library::View<'_>) -> #library::Result<Self::Init<'static>> {
-                    if <Self as #library::Schema>::FIXED_SIZE.is_none() {
-                        return ::core::result::Result::Err(#library::ErrorKind::InvalidSchema.into());
-                    }
-                    ::core::result::Result::Ok(#init_name { #(#fixed_copies),* })
-                }
                 const KIND: #library::Kind = if #variable_count == 0 {
                     #library::Kind::Fixed
                 } else {
@@ -666,6 +658,10 @@ fn expand_inner(
 
                 #library::__private::with_alloc! {
                     type Owned = #owned_name;
+
+                    fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
+                        <Self as #library::Schema>::decode_owned(read.view)
+                    }
 
                     fn measure_owned(value: &Self::Owned) -> #library::Result<::core::primitive::u32> {
                         #library::__private::product::measure_owned::<#representation>(&#owned)

@@ -14,7 +14,7 @@ SCHEMA = re.compile(rf'#\s*\[\s*(?:blubber::)?schema\b[^\]]*\]\s*(?:pub\s+)?stru
 # Rust syntax, application arguments, SDK names and benchmark case labels.
 NON_API = {
     'str', 'Vec', 'String', 'Copy', 'FnMut', 'Ok', 'Err', 'Some', 'None',
-    'true', 'false', 'unsafe', 'no_std', 'derive', 'inline',
+    'true', 'false', 'unsafe', 'no_std', 'derive', 'inline', 'repr', 'non_exhaustive', 'match',
     'account', 'namespace', 'semantic_epoch', 'discriminator', 'RequestHeapFrame',
     'mut_iter', 'mut_try_iter', 'cursor_set',
     'core::str::from_utf8',

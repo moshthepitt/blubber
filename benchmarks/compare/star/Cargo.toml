@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "compare-star"
 version = "0.1.0"
 edition = "2021"
@@ -10,8 +10,10 @@ crate-type = ["cdylib"]
 
 [features]
 heap = []
+enums = ["compare-program/enums", "dep:bytemuck"]
 
 [dependencies]
+bytemuck = { version = "1.25.2", optional = true }
 compare-program = { path = "../program", features = ["no-entrypoint"] }
 star_frame = { git = "https://github.com/staratlasmeta/star_frame", rev = "6936d582a942760b67728059be651473645ee099", version = "0.30.0" }
 pinocchio = { version = "0.9.3", features = ["std"] }

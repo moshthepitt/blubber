@@ -77,14 +77,11 @@ fn push(
     Queue::with_edit_options(
         state,
         program_id,
-        EditOptions {
-            funding: Funding::TopUp {
-                payer,
-                system_program,
-            },
-            headroom: Headroom::UpTo(8), // One u64, with no spare bytes at opening.
-            refund: None,
-        },
+        EditOptions::new(Funding::TopUp {
+            payer,
+            system_program,
+        })
+        .with_headroom(Headroom::UpTo(8)), // One u64, with no spare bytes at opening.
         |queue| {
             if queue.try_authority()? != signer {
                 return Err(ErrorKind::Unauthorized.into());

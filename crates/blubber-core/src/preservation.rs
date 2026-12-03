@@ -5,7 +5,8 @@
 
 use crate::layout::{descriptor_valid, width_spec};
 use crate::validation::{
-    child_count, child_layout, child_span, child_valid, children_valid, local_valid, schema_valid,
+    active_child_layout, child_count, child_layout, child_span, child_valid, children_valid,
+    local_valid, schema_valid,
 };
 use crate::words::le_word;
 use crate::{Layout, LayoutHead, Span, MAX_DEPTH};
@@ -109,6 +110,7 @@ pub(crate) proof fn parent_join(before: Seq<u8>, after: Seq<u8>, layout: Layout,
     assert forall|i: int| 0 <= i < child_count(after, layout)
         implies #[trigger] child_valid(after, layout, i, (budget - 1) as nat, semantic) by {
         if i != selected {
+            assert(!matches!(layout.head(), LayoutHead::Enum { .. }));
             assert(sibling_same(before, after, layout, i));
             let old = child_span(before, layout, i);
             let new = child_span(after, layout, i);
@@ -138,9 +140,11 @@ pub(crate) open spec fn framed_path(before: Seq<u8>, after: Seq<u8>, layout: Lay
         &&& 0 <= selected < child_count(before, layout)
         &&& old.start <= old.end <= before.len()
         &&& new.start <= new.end <= after.len()
+        &&& active_child_layout(before, layout, selected) == active_child_layout(after, layout, selected)
+        &&& (layout.head() is Enum ==> before[0] == after[0])
         &&& siblings_same(before, after, layout, selected)
         &&& framed_path(before.subrange(old.start as int, old.end as int),
-            after.subrange(new.start as int, new.end as int), child_layout(layout, selected),
+            after.subrange(new.start as int, new.end as int), active_child_layout(before, layout, selected),
             path.subrange(1, path.len() as int), semantic)
     }
 }
@@ -153,7 +157,7 @@ pub(crate) open spec fn edited_path_valid(after: Seq<u8>, layout: Layout, path: 
     if path.len() == 0 { schema_valid(after, layout, budget, semantic) } else {
         let span = child_span(after, layout, path[0]);
         budget > 0 && edited_path_valid(after.subrange(span.start as int, span.end as int),
-            child_layout(layout, path[0]), path.subrange(1, path.len() as int),
+            active_child_layout(after, layout, path[0]), path.subrange(1, path.len() as int),
             (budget - 1) as nat, semantic)
     }
 }
@@ -178,7 +182,7 @@ pub(crate) proof fn nested_schema_join(before: Seq<u8>, after: Seq<u8>, layout: 
         let new = child_span(after, layout, selected);
         child_from_children(before, layout, 0, selected, (budget - 1) as nat, semantic);
         nested_schema_join(before.subrange(old.start as int, old.end as int),
-            after.subrange(new.start as int, new.end as int), child_layout(layout, selected),
+            after.subrange(new.start as int, new.end as int), active_child_layout(before, layout, selected),
             path.subrange(1, path.len() as int), (budget - 1) as nat, semantic);
         parent_join(before, after, layout, selected, budget, semantic);
     }

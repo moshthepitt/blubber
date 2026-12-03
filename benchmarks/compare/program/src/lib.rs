@@ -10,6 +10,8 @@ pub mod blubber_checked_adapter;
 pub mod bytemuck_adapter;
 #[cfg(feature = "baselines")]
 pub mod critbit_adapter;
+#[cfg(feature = "enums")]
+pub mod enum_rows;
 #[cfg(feature = "light")]
 pub mod light_adapter;
 #[cfg(feature = "manifest")]
@@ -128,6 +130,12 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     let n = u16::from_le_bytes([*lo, *hi]) as usize;
     if n > CAPACITY || !state.owned_by(id) || !state.is_writable() {
         return Err(ProgramError::InvalidAccountData);
+    }
+    #[cfg(feature = "enums")]
+    if matches!(*w, enum_rows::VARIABLE | enum_rows::FIXED) {
+        let checksum = enum_rows::run(id, state, *lib, *w, *op)?;
+        pinocchio::cpi::set_return_data(&checksum.to_le_bytes());
+        return Ok(());
     }
     let checksum = match lib {
         0 => owned::borsh_run(state, *w, *op, n)?,

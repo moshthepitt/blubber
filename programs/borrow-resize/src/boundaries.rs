@@ -74,8 +74,13 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
 
 fn resize(id: &Address, state: &mut AccountView, target: usize) -> ProgramResult {
     // Cross-invocation controls intentionally discover the full SDK window.
+    let shrinking = target < state.data_len();
     let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::Max)?;
-    store.resize(target)?;
+    if shrinking {
+        store.shrink_to_fit(target as u32)?;
+    } else {
+        store.resize(target)?;
+    }
     store.bytes_mut()[8..12].copy_from_slice(&(target as u32).to_le_bytes());
     store.bytes_mut()[12] = 42;
     store.commit(target as u32)?;

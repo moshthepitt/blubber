@@ -235,6 +235,8 @@ proof fn lazy_map_walk_witness()
     reveal_with_fuel(crate::layout::descriptor_valid, 4);
     let bytes = seq![2u8,0,0,0,2,1,0,0,0,4,2,0,0,0,97,98];
     let layout = witnesses::INDEXED_MAP;
+    assert(words::le_word(bytes, 0) == 2);
+    assert(crate::map_layout::value_width(layout).is_none());
     assert(indexed_header(bytes, layout));
     assert(crate::map_layout::map_shape(bytes, layout));
     assert(crate::search::keys_ordered(bytes, layout, 2)) by {

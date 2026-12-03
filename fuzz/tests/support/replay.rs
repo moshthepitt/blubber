@@ -12,6 +12,39 @@ fn validation_seed_mutations() {
             }
         }
     }
+    for bytes in [
+        [0, 2, 1, 0x34].as_slice(),
+        [0, 2, 255].as_slice(),
+        [0, 2, 255, 7, 0xff].as_slice(),
+        [0, 2].as_slice(),
+    ] {
+        blubber_fuzz::validate(bytes);
+    }
+    // Literal spec-derived rebase expectations: ordinary offset, exact u32::MAX sentinel,
+    // and already-unlocated fault preservation.
+    let located = blubber::Error::Fault {
+        kind: blubber::ErrorKind::InvalidUtf8,
+        offset: 2,
+    };
+    assert_eq!(
+        located.rebase(12),
+        blubber::Error::Fault {
+            kind: blubber::ErrorKind::InvalidUtf8,
+            offset: 14,
+        }
+    );
+    assert_eq!(
+        located.rebase(u32::MAX - 2),
+        blubber::Error::Fault {
+            kind: blubber::ErrorKind::ArithmeticOverflow,
+            offset: u32::MAX,
+        }
+    );
+    let unlocated = blubber::Error::Fault {
+        kind: blubber::ErrorKind::InvalidTag,
+        offset: u32::MAX,
+    };
+    assert_eq!(unlocated.rebase(12), unlocated);
 }
 
 #[test]

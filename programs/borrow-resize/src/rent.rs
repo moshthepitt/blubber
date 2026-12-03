@@ -25,6 +25,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     let action = *ix.get(4).ok_or(ProgramError::InvalidInstructionData)?;
     let expected = 0xB100 + u32::from(*ix.get(13).unwrap_or(&0));
     let original = state.data_len();
+    let mut opening = original;
     let mut alias = *state;
     let mut payer_alias = *payer;
     let mut recipient_alias = *recipient;
@@ -36,13 +37,19 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         } else {
             original - 37
         };
+        let shrinking = first_len < state.data_len();
         let mut first = Store::new_with_headroom(state, id, funding, mode)?;
-        first.resize(first_len)?;
+        if shrinking {
+            first.shrink_to_fit(first_len as u32)?;
+        } else {
+            first.resize(first_len)?;
+        }
         first.bytes_mut()[8..12].copy_from_slice(&(first_len as u32).to_le_bytes());
         let receipt = first.commit(first_len as u32)?;
         assert_eq!(receipt.storage_len as usize, first_len);
         assert_eq!(receipt.topped_up, 0);
         drop(first);
+        opening = first_len;
     }
     let opened = Store::new_with_headroom(state, id, funding, mode);
     if matches!(action, 6 | 8) {
@@ -83,7 +90,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     let mut store = attached?;
     let used = word(ix, 5)?;
     let retained = word(ix, 9)?;
-    let resized = store.resize(used as usize);
+    let resized = if (used as usize) < opening {
+        store.shrink_to_fit(used).map(|_| ())
+    } else {
+        store.resize(used as usize)
+    };
     if action == 4 {
         assert_eq!(resized, Err(ErrorKind::RentShortfall.into()));
         assert!(!store.is_poisoned());

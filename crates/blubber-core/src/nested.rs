@@ -42,7 +42,7 @@ pub(super) closed spec fn nested_apply(bytes: Seq<u8>, layout: Layout, path: Seq
         let span = validation::child_span(bytes, layout, selected);
         rebuild(bytes, layout, selected,
             nested_apply(bytes.subrange(span.start as int, span.end as int),
-                validation::child_layout(layout, selected), path.subrange(1, path.len() as int),
+                validation::active_child_layout(bytes, layout, selected), path.subrange(1, path.len() as int),
                 replacement))
     }
 }
@@ -129,6 +129,9 @@ pub(super) proof fn child_bounds(bytes: Seq<u8>, layout: Layout, index: int, sem
                 assert(validation::child_span(bytes, layout, index).end == raw.1);
             }
         },
+        LayoutHead::Enum { .. } => {
+            crate::leaves::enum_partition_metadata(bytes,layout,MAX_DEPTH as nat);
+        },
         _ => {},
     }
 }
@@ -181,7 +184,10 @@ proof fn prefix_exact(bytes: Seq<u8>, run: PatchRun, end: int, delta: i64)
 
 /// Wire ordinals of a suffix of the checked ancestor trail.
 pub(super) open spec fn ordinals(plan: Plan, first: int) -> Seq<int> {
-    Seq::new((plan.trail.depth - first) as nat, |i: int| plan.trail.nodes[first + i].ordinal as int)
+    Seq::new((plan.trail.depth - first) as nat, |i: int| {
+        let n = plan.trail.nodes[first + i];
+        active_ordinal(n.layout, n.ordinal as int)
+    })
 }
 
 /// Exact live bytes of one ancestor after the common signed splice.
@@ -209,12 +215,12 @@ pub(super) proof fn trail_schema(before: Seq<u8>, plan: Plan, budget: nat, seman
         let next = plan.trail.nodes[i];
         assert(edge_valid(before, n, plan.path.steps[i - 1], next));
         let bytes = node_bytes(before, n);
-        preservation::child_from_children(bytes, n.layout, 0, n.ordinal as int,
+        preservation::child_from_children(bytes, n.layout, 0, active_ordinal(n.layout, n.ordinal as int),
             (budget - i) as nat, semantic);
         reveal(validation::child_valid);
-        let span = validation::child_span(bytes, n.layout, n.ordinal as int);
+        let span = validation::child_span(bytes, n.layout, active_ordinal(n.layout, n.ordinal as int));
         assert(validation::schema_valid(bytes.subrange(span.start as int, span.end as int),
-            validation::child_layout(n.layout, n.ordinal as int), (budget - i) as nat, semantic));
+            validation::active_child_layout(bytes, n.layout, active_ordinal(n.layout, n.ordinal as int)), (budget - i) as nat, semantic));
         assert(bytes.subrange(span.start as int, span.end as int) =~= node_bytes(before, next));
     }
 }
@@ -364,7 +370,7 @@ proof fn production_parent(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, pl
         validation::schema_valid(before.subrange(12, plan.old_used as int),
             plan.trail.root, budget, semantic),
     ensures node_after(after, plan, i) == rebuild(node_bytes(before, plan.trail.nodes[i]),
-        plan.trail.nodes[i].layout, plan.trail.nodes[i].ordinal as int, node_after(after, plan, i + 1)),
+        plan.trail.nodes[i].layout, active_ordinal(plan.trail.nodes[i].layout, plan.trail.nodes[i].ordinal as int), node_after(after, plan, i + 1)),
 {
     hide(validation::local_valid);
     hide(validation::schema_valid);
@@ -378,15 +384,15 @@ proof fn production_parent(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, pl
     let old = node_bytes(before, n);
     let new = node_after(after, plan, i);
     let edited = node_after(after, plan, i + 1);
-    let span = validation::child_span(old, n.layout, n.ordinal as int);
+    let span = validation::child_span(old, n.layout, active_ordinal(n.layout, n.ordinal as int));
     assert(edge_valid(before, n, plan.path.steps[i], child));
     valid_local(old, n.layout, (budget - i) as nat, semantic);
-    run_is_header(old, n.layout, n.ordinal as int, semantic);
-    let run = expected_run(old, n.layout, n.ordinal as int);
+    run_is_header(old, n.layout, active_ordinal(n.layout, n.ordinal as int), semantic);
+    let run = expected_run(old, n.layout, active_ordinal(n.layout, n.ordinal as int));
     assert(child.region.start <= child.region.end + plan.delta <= n.region.end + plan.delta);
     assert(n.region.start <= n.region.end + plan.delta <= plan.new_used);
     let prefix = patched_prefix(old, run, span.start as int, plan.delta as int);
-    let rebuilt = rebuild(old, n.layout, n.ordinal as int, edited);
+    let rebuilt = rebuild(old, n.layout, active_ordinal(n.layout, n.ordinal as int), edited);
     assert(edited.len() as int - (span.end - span.start) == plan.delta);
     assert(rebuilt.len() == new.len());
     assert forall|p: int| 0 <= p < span.start && !run_changed(run, run.count as int, p)
@@ -429,6 +435,7 @@ proof fn production_parent(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, pl
 
 /// Induction identifies all production ancestors with the recursive encoding.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 pub(super) proof fn production_nested(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan,
     budget: nat, semantic: bool, i: int)
     requires replacement_checked(before, plan), replacement_result(before, encoded, after, plan),
@@ -446,7 +453,7 @@ pub(super) proof fn production_nested(before: Seq<u8>, encoded: Seq<u8>, after: 
         assert(edge_valid(before, plan.trail.nodes[i], plan.path.steps[i], plan.trail.nodes[i + 1]));
         let old = node_bytes(before, plan.trail.nodes[i]);
         let span = validation::child_span(old, plan.trail.nodes[i].layout,
-            plan.trail.nodes[i].ordinal as int);
+            active_ordinal(plan.trail.nodes[i].layout, plan.trail.nodes[i].ordinal as int));
         assert(old.subrange(span.start as int, span.end as int) =~= node_bytes(before, plan.trail.nodes[i + 1]));
         assert(ordinals(plan, i).subrange(1, ordinals(plan, i).len() as int) =~= ordinals(plan, i + 1));
     }
@@ -594,6 +601,10 @@ proof fn fixed_child_delta(before: Seq<u8>, layout: Layout, selected: int, child
             assert(before.len() == 1 + width_spec(value).unwrap());
             assert(validation::child_span(before, layout, selected).start == 1);
             assert(validation::child_span(before, layout, selected).end == before.len());
+        },
+        LayoutHead::Enum { .. } => {
+            reveal(crate::layout_head::head_spec);
+            assert(width_spec(validation::child_layout(layout, selected)).is_none());
         },
         _ => { assert(false); },
     }
@@ -1313,6 +1324,7 @@ proof fn rebuild_words_option(before: Seq<u8>, after: Seq<u8>, layout: Layout, s
 proof fn rebuild_words(before: Seq<u8>, after: Seq<u8>, layout: Layout, selected: int,
     child: Seq<u8>, budget: nat, semantic: bool)
     requires validation::local_valid(before, layout, semantic),
+        !matches!(layout.head(), LayoutHead::Enum { .. }),
         0 <= selected < validation::child_count(before, layout),
         validation::schema_valid(child, validation::child_layout(layout, selected), budget, semantic),
         after == rebuild(before, layout, selected, child), after.len() <= u32::MAX,
@@ -1652,9 +1664,44 @@ proof fn rebuild_all_siblings(before: Seq<u8>, after: Seq<u8>, layout: Layout, s
 proof fn edited_child_valid(after: Seq<u8>, layout: Layout, selected: int, child: Seq<u8>, budget: nat, semantic: bool)
     requires after.subrange(validation::child_span(after, layout, selected).start as int,
             validation::child_span(after, layout, selected).end as int) == child,
-        validation::schema_valid(child, validation::child_layout(layout, selected), budget, semantic),
+        validation::schema_valid(child, validation::active_child_layout(after, layout, selected), budget, semantic),
     ensures validation::child_valid(after, layout, selected, budget, semantic),
 { }
+
+/// A projected enum replaces only the suffix and retains its admitted tag.
+#[verifier::spinoff_prover]
+proof fn enum_rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout,
+    child: Seq<u8>, budget: nat, semantic: bool)
+    requires layout.head() is Enum,
+        validation::schema_valid(before, layout, budget, semantic),
+        validation::child_count(before, layout) == 1,
+        validation::schema_valid(child, validation::active_child_layout(before, layout, 0),
+            (budget - 1) as nat, semantic),
+        after == rebuild(before, layout, 0, child), after.len() <= u32::MAX,
+    ensures validation::schema_valid(after, layout, budget, semantic),
+        preservation::framed_path(before, after, layout, seq![0int], semantic),
+        after.subrange(1, after.len() as int) == child,
+{
+    reveal(validation::schema_valid);
+    assert(crate::layout::descriptor_valid(layout, MAX_DEPTH as nat));
+    crate::leaves::enum_partition_metadata(before, layout, MAX_DEPTH as nat);
+    let selected = validation::active_child_layout(before, layout, 0);
+    let span = validation::child_span(before, layout, 0);
+    assert(before.len() > 0);
+    assert(span.start == 1 && span.end == before.len());
+    assert(patched_prefix(before, empty_run(), 1, child.len() - (before.len() - 1)) =~= seq![before[0]]);
+    assert(after =~= seq![before[0]] + child);
+    assert(after.subrange(1, after.len() as int) =~= child);
+    if width_spec(selected).is_some() {
+        fixed_extent(child, selected, (budget - 1) as nat, semantic);
+    }
+    crate::leaves::enum_payload_replacement(before, after, layout, selected);
+    assert(validation::child_count(after, layout) == 1);
+    assert(validation::local_valid(after, layout, semantic));
+    edited_child_valid(after, layout, 0, child, (budget - 1) as nat, semantic);
+    preservation::parent_join(before, after, layout, 0, budget, semantic);
+    reveal_with_fuel(preservation::framed_path, 2);
+}
 
 /// One independently rebuilt parent preserves its complete recursive schema.
 #[verifier::spinoff_prover]
@@ -1663,7 +1710,7 @@ proof fn rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout, sele
     child: Seq<u8>, budget: nat, semantic: bool)
     requires validation::schema_valid(before, layout, budget, semantic),
         0 <= selected < validation::child_count(before, layout),
-        validation::schema_valid(child, validation::child_layout(layout, selected), (budget - 1) as nat, semantic),
+        validation::schema_valid(child, validation::active_child_layout(before, layout, selected), (budget - 1) as nat, semantic),
         after == rebuild(before, layout, selected, child), after.len() <= u32::MAX,
         run_safe(before, expected_run(before, layout, selected), (after.len() as int - before.len()) as i64),
     ensures validation::schema_valid(after, layout, budget, semantic),
@@ -1678,6 +1725,13 @@ proof fn rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout, sele
     hide(patched_prefix);
     hide(validation::schema_valid);
     hide(validation::local_valid);
+    if layout.head() is Enum {
+        enum_rebuild_preserves(before, after, layout, child, budget, semantic);
+        assert(validation::child_span(after, layout, selected) == (Span {
+            start: 1, end: after.len() as u32,
+        })) by { reveal(validation::child_span); }
+        return;
+    }
     valid_local(before, layout, budget, semantic);
     rebuild_words(before, after, layout, selected, child, (budget - 1) as nat, semantic);
     child_bounds(before, layout, selected, semantic);
@@ -1707,7 +1761,7 @@ proof fn local_run_safe(before: Seq<u8>, plan: Plan, budget: nat, semantic: bool
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, budget, semantic),
     ensures run_safe(node_bytes(before, plan.trail.nodes[i]),
         expected_run(node_bytes(before, plan.trail.nodes[i]), plan.trail.nodes[i].layout,
-            plan.trail.nodes[i].ordinal as int), plan.delta),
+            active_ordinal(plan.trail.nodes[i].layout, plan.trail.nodes[i].ordinal as int)), plan.delta),
 {
     hide(validation::schema_valid);
     hide(validation::local_valid);
@@ -1716,9 +1770,9 @@ proof fn local_run_safe(before: Seq<u8>, plan: Plan, budget: nat, semantic: bool
     let old = node_bytes(before, n);
     valid_local(old, n.layout, (budget - i) as nat, semantic);
     assert(edge_valid(before, n, plan.path.steps[i], plan.trail.nodes[i + 1]));
-    run_is_header(old, n.layout, n.ordinal as int, semantic);
-    let span = validation::child_span(old, n.layout, n.ordinal as int);
-    let run = expected_run(old, n.layout, n.ordinal as int);
+    run_is_header(old, n.layout, active_ordinal(n.layout, n.ordinal as int), semantic);
+    let span = validation::child_span(old, n.layout, active_ordinal(n.layout, n.ordinal as int));
+    let run = expected_run(old, n.layout, active_ordinal(n.layout, n.ordinal as int));
     assert(edge_valid(before, n, plan.path.steps[i], plan.trail.nodes[i + 1]));
     assert forall|k: int| 0 <= k < run.count implies #[trigger]
         patch_safe_at(old, run, plan.delta, k) by {
@@ -1734,7 +1788,7 @@ proof fn local_run_safe(before: Seq<u8>, plan: Plan, budget: nat, semantic: bool
 proof fn ordinal_suffix(plan: Plan, i: int)
     requires 0 <= i <= plan.trail.depth,
     ensures ordinals(plan, i).len() == plan.trail.depth - i,
-        i < plan.trail.depth ==> ordinals(plan, i)[0] == plan.trail.nodes[i].ordinal as int,
+        i < plan.trail.depth ==> ordinals(plan, i)[0] == active_ordinal(plan.trail.nodes[i].layout, plan.trail.nodes[i].ordinal as int),
         i < plan.trail.depth ==> ordinals(plan, i).subrange(1, ordinals(plan, i).len() as int) == ordinals(plan, i + 1),
 {
     if i < plan.trail.depth {
@@ -1757,7 +1811,7 @@ proof fn prepend_frame(before: Seq<u8>, after: Seq<u8>, layout: Layout, selected
                 validation::child_span(before, layout, selected).end as int),
             after.subrange(validation::child_span(after, layout, selected).start as int,
                 validation::child_span(after, layout, selected).end as int),
-            validation::child_layout(layout, selected), path.subrange(1, path.len() as int), semantic),
+            validation::active_child_layout(before, layout, selected), path.subrange(1, path.len() as int), semantic),
     ensures preservation::framed_path(before, after, layout, path, semantic),
 {
     hide(validation::child_span);
@@ -1807,11 +1861,11 @@ pub(super) proof fn lift_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq
         assert(new.len() == old.len() + plan.delta);
         assert(edited.len() == child.region.end - child.region.start + plan.delta);
         assert((budget - i - 1) as nat == (budget - (i + 1)) as nat);
-        rebuild_preserves(old, new, n.layout, n.ordinal as int, edited, (budget - i) as nat, semantic);
-        let span = validation::child_span(old, n.layout, n.ordinal as int);
+        rebuild_preserves(old, new, n.layout, active_ordinal(n.layout, n.ordinal as int), edited, (budget - i) as nat, semantic);
+        let span = validation::child_span(old, n.layout, active_ordinal(n.layout, n.ordinal as int));
         assert(old.subrange(span.start as int, span.end as int) =~= node_bytes(before, child));
         assert(ordinals(plan, i).subrange(1, ordinals(plan, i).len() as int) == ordinals(plan, i + 1));
-        prepend_frame(old, new, n.layout, n.ordinal as int, ordinals(plan, i), semantic);
+        prepend_frame(old, new, n.layout, active_ordinal(n.layout, n.ordinal as int), ordinals(plan, i), semantic);
     } else {
         empty_frame(node_bytes(before, plan.trail.nodes[i]), node_after(after, plan, i),
             plan.trail.nodes[i].layout, ordinals(plan, i), semantic);

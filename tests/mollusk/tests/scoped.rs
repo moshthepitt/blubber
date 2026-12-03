@@ -103,29 +103,26 @@ fn generated_creation_paths_commit_and_release_at_runtime_rent() {
             } else {
                 STATE
             };
-            for balance in if action >= 3 {
-                &[1, 10_000_000][..]
-            } else {
-                &[0][..]
-            } {
-                let original = accounts(state, *balance);
+            let dust = mollusk.sysvars.rent.minimum_balance(0);
+            for balance in [0, dust, 10_000_000] {
+                let original = accounts(state, balance);
                 let result = run(&mollusk, action, &original, 1, None);
                 let inner = &result.inner_instructions[0].instruction;
-                let opcode: u32 = if action < 3 { 0 } else { 13 };
+                let opcode: u32 = if action < 3 && balance == 0 { 0 } else { 13 };
                 assert_eq!(&inner.data[..4], &opcode.to_le_bytes());
                 let keys = result.message.as_ref().unwrap().account_keys();
                 assert_eq!(keys[inner.program_id_index as usize], SYSTEM);
                 let account = result.get_account(&state).unwrap();
                 assert_eq!(account.owner, OWNER);
                 let minimum = mollusk.sysvars.rent.minimum_balance(account.data.len());
-                if action >= 3 {
+                if opcode == 13 {
                     assert_eq!(keys[inner.accounts[0] as usize], state);
-                    assert_eq!(inner.accounts.len(), 1 + usize::from(*balance < minimum));
+                    assert_eq!(inner.accounts.len(), 1 + usize::from(balance < minimum));
                 }
-                assert_eq!(account.lamports, (*balance).max(minimum));
+                assert_eq!(account.lamports, balance.max(minimum));
                 assert_eq!(
                     result.get_account(&PAYER).unwrap().lamports,
-                    original[1].1.lamports - minimum.saturating_sub(*balance)
+                    original[1].1.lamports - minimum.saturating_sub(balance)
                 );
             }
         }
@@ -366,4 +363,168 @@ fn state_len(accounts: &[(Pubkey, Account)]) -> usize {
         .1
         .data
         .len()
+}
+
+#[test]
+fn failed_admission_preserves_the_non_blubber_account() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let mut input = accounts(STATE, mollusk.sysvars.rent.minimum_balance(48));
+        input[0].1.owner = OWNER;
+        input[0].1.data = vec![0xa5; 32];
+        input[0].1.data[8..12].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(run(&mollusk, 24, &input, 0, None).resulting_accounts, input);
+    }
+}
+
+#[test]
+fn invalid_refund_in_edit_options_rejects_before_speculative_headroom_resize() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let created = run(&mollusk, 17, &accounts(STATE, 0), 1, None).resulting_accounts;
+        let mut ix = instruction(35, STATE);
+        ix.accounts[1] = AccountMeta::new_readonly(PAYER, false);
+        let result = mollusk.process_and_validate_instruction(
+            &ix,
+            &created,
+            &[Check::success(), Check::inner_instruction_count(0)],
+        );
+        assert_eq!(result.resulting_accounts, created);
+    }
+}
+
+#[test]
+fn direct_store_speculative_headroom_cannot_admit_a_truncated_account() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let mut input = accounts(STATE, mollusk.sysvars.rent.minimum_balance(64));
+        input[0].1.owner = OWNER;
+        let mut data = b"FIXWORD1".to_vec();
+        data.extend_from_slice(&20u32.to_le_bytes());
+        data.extend_from_slice(&[1, 2, 3, 4]);
+        assert_eq!(data.len(), 16);
+        input[0].1.data = data;
+        assert_eq!(run(&mollusk, 36, &input, 0, None).resulting_accounts, input);
+    }
+}
+
+#[test]
+fn grandfathered_account_appends_into_existing_spare_after_rent_increase() {
+    for profile in 0..3 {
+        let mut mollusk = runtime(profile);
+        mollusk.sysvars.rent.lamports_per_byte = 6960;
+        let created = run(&mollusk, 17, &accounts(STATE, 0), 1, None).resulting_accounts;
+        let used = state_len(&created);
+        let reserved = used + 24;
+        let mut with_spare = created;
+        with_spare[0].1.lamports = mollusk.sysvars.rent.minimum_balance(reserved);
+        let seeded = run(&mollusk, 27, &with_spare, 0, None).resulting_accounts;
+        assert_eq!(state_len(&seeded), reserved);
+        let opening_lamports = seeded[0].1.lamports;
+        // Double rent so the opening balance is below the new minimum for `reserved`.
+        mollusk.sysvars.rent.lamports_per_byte *= 2;
+        assert!(opening_lamports < mollusk.sysvars.rent.minimum_balance(reserved));
+        for action in [37u8, 38u8] {
+            let mut input = seeded.clone();
+            // Zero payer balance confirms TopUp requires no transfer when growing into spare.
+            input[1].1.lamports = 0;
+            let result = run(&mollusk, action, &input, 0, None);
+            let state = result.get_account(&STATE).unwrap();
+            assert_eq!(state.data.len(), reserved);
+            assert_eq!(state.lamports, opening_lamports);
+            assert_eq!(&state.data[8..12], &((used + 8) as u32).to_le_bytes());
+            assert_eq!(result.get_account(&PAYER).unwrap().lamports, 0);
+        }
+    }
+}
+
+#[test]
+fn swallowed_growth_error_releases_the_guard_and_preserves_the_poisoned_extent() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let mut bytes = b"TXTFAIL1".to_vec();
+        bytes.extend_from_slice(&20u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(b"seed");
+        let opening = bytes.len();
+        let mut input = accounts(STATE, mollusk.sysvars.rent.minimum_balance(opening + 16));
+        input[0].1.owner = OWNER;
+        input[0].1.data = bytes;
+        let result = run(&mollusk, 32, &input, 0, None);
+        assert_eq!(state_len(&result.resulting_accounts), opening + 16);
+        assert_eq!(
+            result.get_account(&STATE).unwrap().lamports,
+            input[0].1.lamports
+        );
+    }
+}
+
+#[test]
+fn reserve_survives_reopen_and_completion_can_keep_or_trim_it() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let mut input = run(&mollusk, 17, &accounts(STATE, 0), 1, None).resulting_accounts;
+        let used = state_len(&input);
+        let reserved = used + 24;
+        let rent = &mollusk.sysvars.rent;
+        let surplus = 10_000_000;
+        input[0].1.lamports = rent.minimum_balance(reserved) + surplus;
+        let grown = run(&mollusk, 27, &input, 0, None).resulting_accounts;
+        assert_eq!(state_len(&grown), reserved);
+        input = run(&mollusk, 28, &grown, 0, None).resulting_accounts;
+        assert_eq!(state_len(&input), reserved);
+        assert_eq!(&input[0].1.data[16..used], &3u64.to_le_bytes());
+        assert_eq!(&input[0].1.data[8..12], &(used as u32).to_le_bytes());
+        for (action, length, refunded) in [
+            (
+                25,
+                used,
+                rent.minimum_balance(reserved) - rent.minimum_balance(used),
+            ),
+            (26, used, input[0].1.lamports - rent.minimum_balance(used)),
+            (29, used, 0),
+            (30, reserved, 0),
+        ] {
+            let result = run(&mollusk, action, &input, 0, None);
+            let state = result.get_account(&STATE).unwrap();
+            assert_eq!(state.data.len(), length);
+            assert_eq!(state.lamports, input[0].1.lamports - refunded);
+            let payer = result.get_account(&PAYER).unwrap();
+            assert_eq!(payer.lamports, input[1].1.lamports + refunded);
+            assert_eq!(
+                state.lamports + payer.lamports,
+                input[0].1.lamports + input[1].1.lamports
+            );
+        }
+    }
+}
+
+#[test]
+fn the_same_account_can_pay_for_growth_and_receive_a_shrink_refund() {
+    for profile in 0..3 {
+        let mollusk = runtime(profile);
+        let created = run(&mollusk, 17, &accounts(STATE, 0), 1, None);
+        let grown = run(&mollusk, 33, &created.resulting_accounts, 1, None);
+        let shrunk = run(&mollusk, 34, &grown.resulting_accounts, 0, None);
+        let opening = created.get_account(&STATE).unwrap();
+        let expanded = grown.get_account(&STATE).unwrap();
+        let closed = shrunk.get_account(&STATE).unwrap();
+        let after_minimum = mollusk.sysvars.rent.minimum_balance(opening.data.len() + 8);
+        let delta = after_minimum - opening.lamports;
+        assert_eq!(expanded.data.len(), opening.data.len() + 8);
+        assert_eq!(expanded.lamports, after_minimum);
+        assert_eq!(closed.data.len(), opening.data.len());
+        assert_eq!(closed.lamports, opening.lamports);
+        let payer = |result: &InstructionResult| result.get_account(&PAYER).unwrap().lamports;
+        assert_eq!(payer(&grown), payer(&created) - delta);
+        assert_eq!(payer(&shrunk), payer(&created));
+        assert_eq!(
+            expanded.lamports + payer(&grown),
+            opening.lamports + payer(&created)
+        );
+        assert_eq!(
+            closed.lamports + payer(&shrunk),
+            opening.lamports + payer(&created)
+        );
+    }
 }

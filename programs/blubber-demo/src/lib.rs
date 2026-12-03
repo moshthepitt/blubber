@@ -57,14 +57,11 @@ pub fn process_instruction(
                 state,
                 program_id,
                 // The tour grows nested lists, maps and strings in one session.
-                EditOptions {
-                    funding: Funding::TopUp {
-                        payer,
-                        system_program,
-                    },
-                    headroom: Headroom::Max,
-                    refund: None,
-                },
+                EditOptions::new(Funding::TopUp {
+                    payer,
+                    system_program,
+                })
+                .with_headroom(Headroom::Max),
                 |acct| exercise::exercise(acct, actor),
             )?;
         }

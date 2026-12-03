@@ -23,6 +23,25 @@ pub(crate) mod private {
 
     use crate::ErrorKind;
 
+    impl EditAccess<'_> {
+        #[inline(always)]
+        pub(crate) fn is_empty_tail(
+            &self,
+            offset: u32,
+            discriminator: [u8; 8],
+            minimum: u32,
+        ) -> bool {
+            let Some(expected) = offset.checked_add(16) else {
+                return false;
+            };
+            blubber_core::read_u32(self.bytes, 8) == Ok(expected)
+                && expected as usize <= self.hard_limit.min(self.limit)
+                && blubber_core::raw::account_used(self.bytes, discriminator, minimum)
+                    == Ok(expected)
+                && self.bytes[expected as usize - 4..expected as usize] == [0; 4]
+        }
+    }
+
     /// The hook's borrow excludes another session loan until this one ends.
     #[cfg(feature = "pinocchio")]
     #[derive(Clone, Copy, Default)]
@@ -54,7 +73,7 @@ pub(crate) mod private {
     }
 
     /// Sealed borrowing boundary for immediate typed operations.
-    pub trait Write {
+    pub trait Write: super::Resize {
         /// Initialization ignores the uninitialized envelope's stored used word.
         fn check_initialize_resize(&self, needed: usize) -> crate::Result<()>;
 
@@ -63,7 +82,57 @@ pub(crate) mod private {
         fn authenticated(&self) -> bool {
             false
         }
+        #[cfg(feature = "pinocchio")]
+        fn admit_envelope(&mut self, _: super::Writer) {}
+
+        #[cfg(feature = "pinocchio")]
+        fn mark_initialized(&mut self, _: super::Writer) {}
+
+        /// Byte extent eligible for envelope admission before the first load or
+        /// initialization on a store with speculative opening headroom.
+        fn admission_len(&self) -> Option<usize> {
+            None
+        }
+
+        fn read_open(&self, allow_poison: bool) -> crate::Result<&[u8]> {
+            if self.is_closed() {
+                return Err(ErrorKind::Closed.into());
+            }
+            if self.is_poisoned() && !allow_poison {
+                return Err(ErrorKind::Poisoned.into());
+            }
+            Ok(self.bytes())
+        }
+
+        fn read_admission(&self, allow_poison: bool) -> crate::Result<&[u8]> {
+            let bytes = self.read_open(allow_poison)?;
+            Ok(match self.admission_len() {
+                Some(limit) if limit < bytes.len() => &bytes[..limit],
+                _ => bytes,
+            })
+        }
+
         fn edit_access(&mut self) -> EditAccess<'_>;
+        fn edit_access_open(&mut self) -> crate::Result<EditAccess<'_>> {
+            if self.is_closed() {
+                return Err(ErrorKind::Closed.into());
+            }
+            if self.is_poisoned() {
+                return Err(ErrorKind::Poisoned.into());
+            }
+            Ok(self.edit_access())
+        }
+
+        fn is_empty_tail(
+            &mut self,
+            offset: u32,
+            discriminator: [u8; 8],
+            minimum: u32,
+        ) -> crate::Result<bool> {
+            Ok(self
+                .edit_access_open()?
+                .is_empty_tail(offset, discriminator, minimum))
+        }
         /// Lends bytes and poison after the caller checks session state.
         /// Like `edit_access`, this raw operation remains available while
         /// poisoned; exact encoders use it between poison publication and clear.
@@ -174,6 +243,25 @@ pub trait Backend: Resize + private::Write {
     /// Subsequent attempts return `Closed`. Host receipts have no rent changes.
     fn commit(&mut self, used_len: u32) -> Result<CommitInfo>;
 
+    #[doc(hidden)]
+    fn commit_root(
+        &mut self,
+        _: Writer,
+        discriminator: [u8; 8],
+        minimum: u32,
+    ) -> Result<CommitInfo> {
+        let used = self
+            .read_open(false)
+            .and_then(|bytes| blubber_core::raw::account_used(bytes, discriminator, minimum));
+        match used {
+            Ok(used) => self.commit(used),
+            Err(error) => {
+                close_invalid_root(self);
+                Err(error)
+            }
+        }
+    }
+
     /// Ensures room for `additional` bytes beyond the supplied logical extent.
     ///
     /// The typed root supplies its checked `used_len`. A length beyond current
@@ -205,9 +293,26 @@ pub trait Backend: Resize + private::Write {
         let used = check_used_len(self.storage_len(), used_len)?;
         Ok(self.resize(used).is_ok())
     }
+
+    #[doc(hidden)]
+    fn shrink_root(&mut self, _: Writer, discriminator: [u8; 8], minimum: u32) -> Result<bool> {
+        let used = blubber_core::raw::account_used(self.read_open(false)?, discriminator, minimum)?;
+        self.shrink_to_fit(used)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn close_invalid_root(store: &mut (impl Backend + ?Sized)) {
+    if !store.is_closed() {
+        // Poison closes the backend without trimming or settling.
+        store.set_poisoned(true);
+        let _ = store.commit(0);
+    }
 }
 
 /// Receipt from explicitly completing a storage session.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
     /// Logical account length, including its envelope.
@@ -446,6 +551,11 @@ impl<'a> VecStore<'a> {
         }
     }
 
+    #[cfg(all(test, feature = "derive", not(feature = "verify-on-load")))]
+    pub(crate) fn corrupt_byte_after_growth(&mut self, offset: usize, value: u8) {
+        self.test_mode.corrupt_after_growth = Some((offset, value));
+    }
+
     fn resize_buffer(&mut self, new_len: usize) -> Result<()> {
         let old_len = self.buffer.len();
         if new_len == old_len {
@@ -575,6 +685,12 @@ impl Backend for VecStore<'_> {
         }
         let shrinking = new_len <= self.buffer.len();
         let result = self.resize_buffer(new_len);
+        #[cfg(test)]
+        if !shrinking && result.is_ok() {
+            if let Some((offset, value)) = self.test_mode.corrupt_after_growth.take() {
+                self.buffer[offset] = value;
+            }
+        }
         if shrinking {
             self.state.shrink_error = result.err();
         }
@@ -599,6 +715,7 @@ struct TestMode {
     resize_calls: usize,
     // Some(true) fails the next growth; Some(false) the next shrink.
     fail_next: Option<bool>,
+    corrupt_after_growth: Option<(usize, u8)>,
 }
 
 #[cfg(all(test, feature = "alloc"))]

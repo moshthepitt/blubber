@@ -119,6 +119,7 @@ pub fn run<const TRUSTED: bool>(
                     5 => {
                         if n > 0 {
                             root.value_mut().remove(0)?;
+                            root.shrink_to_fit()?;
                         }
                     }
                     _ => unreachable!(),
@@ -140,6 +141,7 @@ pub fn run<const TRUSTED: bool>(
                     3 => {
                         root.value_mut()
                             .remove(&Address::new_from_array(middle_key(n)))?;
+                        root.shrink_to_fit()?;
                     }
                     4 => root.value_mut().fill_values(SET)?,
                     _ => unreachable!(),

@@ -208,7 +208,7 @@ fn wrap(
                 layout = Box::leak(Box::new(Layout::Option { value: layout }));
                 old.insert(0, 1);
                 new.insert(0, 1);
-                selector = Step::Some;
+                selector = Step::Variant(1);
             }
         }
         steps.insert(0, selector);

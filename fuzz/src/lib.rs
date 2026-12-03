@@ -14,6 +14,7 @@ mod bridge;
 #[cfg(feature = "sdk-fuzz")]
 pub mod corrupt;
 mod edits;
+mod enum_oracle;
 #[path = "../../crates/blubber/tests/support/keyless_differential.rs"]
 mod keyless_differential;
 #[path = "../../crates/blubber/tests/support/differential/oracle.rs"]
@@ -437,6 +438,7 @@ pub fn validate(data: &[u8]) {
     if let [selector, probe, bytes @ ..] = data {
         use validation::check;
         dispatch!(*selector, check, bytes, *probe);
+        validation::check_enum(bytes, *probe);
     }
 }
 
@@ -452,6 +454,7 @@ pub fn edit(data: &[u8]) {
     if let [selector, rest @ ..] = data {
         use edits::check;
         dispatch!(*selector, check, rest);
+        edits::check_enum(rest);
     }
 }
 
@@ -500,6 +503,20 @@ pub fn validation_seeds() -> Vec<(String, Vec<u8>)> {
         ("overlong-utf8", 13, vec![0xc0, 0x80]),
         ("surrogate-utf8", 13, vec![0xed, 0xa0, 0x80]),
         ("none-with-tail", 14, vec![0, b'x']),
+        ("enum-unit-valid", 0, vec![0]),
+        ("enum-unit-tail", 0, vec![0, 0xff]),
+        ("enum-tuple-valid", 0, vec![1, 0x34, 0x12]),
+        ("enum-tuple-trunc", 0, vec![1, 0x34]),
+        ("enum-named-valid", 0, vec![255, 7, b'o', b'k']),
+        ("enum-named-bad-utf8", 0, vec![255, 7, 0xff]),
+        ("enum-unknown-tag", 0, vec![99]),
+        ("enum-fixed-valid", 0, vec![3, 1]),
+        ("enum-fixed-bad-bool", 0, vec![9, 2]),
+        (
+            "enum-account-valid",
+            0,
+            enum_oracle::sample_account().encode_root(),
+        ),
     ] {
         let mut seed = vec![selector, 0];
         seed.extend(bytes);
@@ -552,6 +569,21 @@ pub fn edit_seeds() -> Vec<(String, Vec<u8>)> {
         seed.extend(root);
         for i in 0..32u8 {
             seed.extend_from_slice(&[i, 0, 1, 255, 0, i, 255, 2]);
+        }
+        seeds.push((name.into(), seed));
+    }
+    let mut corrupt_enum = enum_oracle::sample_account().encode_root();
+    corrupt_enum[14] = 99;
+    for (name, mode, initial) in [
+        ("enum-slice-valid", 1u8, vec![]),
+        ("enum-vec-release", 2u8, vec![]),
+        ("enum-corrupt-root", 3u8, corrupt_enum),
+    ] {
+        let mut seed = vec![0, mode, 255, 1];
+        seed.extend_from_slice(&(initial.len() as u16).to_le_bytes());
+        seed.extend_from_slice(&initial);
+        for i in 0..16u8 {
+            seed.extend_from_slice(&[i % 8, i, i.wrapping_mul(3), i % 6]);
         }
         seeds.push((name.into(), seed));
     }

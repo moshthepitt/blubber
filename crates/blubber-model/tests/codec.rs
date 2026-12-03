@@ -138,6 +138,75 @@ fn boolean_domains_are_exhaustive_for_scalars_and_keys() {
 }
 
 #[test]
+fn floats_canonicalize_nans_and_reject_non_canonical_wire_nans() {
+    assert_eq!(Schema::F32.fixed_width(), Ok(Some(4)));
+    assert_eq!(Schema::F64.fixed_width(), Ok(Some(8)));
+
+    let f32_cases = [
+        0.0f32.to_bits(),
+        (-0.0f32).to_bits(),
+        1u32,
+        0x007f_ffff,
+        f32::INFINITY.to_bits(),
+        f32::NEG_INFINITY.to_bits(),
+        0x7fc0_0000,
+    ];
+    for bits in f32_cases {
+        let bytes = bits.to_le_bytes().to_vec();
+        let value = Value::F32(f32::from_bits(bits));
+        assert_eq!(Schema::F32.encode(&value), Ok(bytes.clone()));
+        assert_eq!(Schema::F32.decode(&bytes), Ok(value));
+    }
+    for non_canonical in [0x7f80_0001u32, 0x7fc0_0001, 0xffc0_0000, 0xffff_ffff] {
+        let value = Value::F32(f32::from_bits(non_canonical));
+        assert_eq!(
+            Schema::F32.encode(&value),
+            Ok(0x7fc0_0000u32.to_le_bytes().to_vec())
+        );
+        assert_eq!(
+            Schema::F32.decode(&non_canonical.to_le_bytes()),
+            Err(Error::InvalidFloat)
+        );
+    }
+    assert_eq!(Schema::F32.decode(&[0; 3]), Err(Error::InvalidLength));
+    assert_eq!(Schema::F32.decode(&[0; 5]), Err(Error::InvalidLength));
+
+    let f64_cases = [
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,
+        0x000f_ffff_ffff_ffff,
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_0000,
+    ];
+    for bits in f64_cases {
+        let bytes = bits.to_le_bytes().to_vec();
+        let value = Value::F64(f64::from_bits(bits));
+        assert_eq!(Schema::F64.encode(&value), Ok(bytes.clone()));
+        assert_eq!(Schema::F64.decode(&bytes), Ok(value));
+    }
+    for non_canonical in [
+        0x7ff0_0000_0000_0001u64,
+        0x7ff8_0000_0000_0001,
+        0xfff8_0000_0000_0000,
+        0xffff_ffff_ffff_ffff,
+    ] {
+        let value = Value::F64(f64::from_bits(non_canonical));
+        assert_eq!(
+            Schema::F64.encode(&value),
+            Ok(0x7ff8_0000_0000_0000u64.to_le_bytes().to_vec())
+        );
+        assert_eq!(
+            Schema::F64.decode(&non_canonical.to_le_bytes()),
+            Err(Error::InvalidFloat)
+        );
+    }
+    assert_eq!(Schema::F64.decode(&[0; 7]), Err(Error::InvalidLength));
+    assert_eq!(Schema::F64.decode(&[0; 9]), Err(Error::InvalidLength));
+}
+
+#[test]
 fn raw_arrays_and_pubkeys_have_exact_positive_widths() {
     for width in [1, 2, 4, 16, 32, 33, 257] {
         let bytes: Vec<_> = (0..width).map(|index| index as u8).collect();

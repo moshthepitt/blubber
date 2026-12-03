@@ -2,7 +2,9 @@
 use super::*;
 
 fn fail_progress(message: &str) -> ! {
-    std::eprintln!("{message}");
+    use std::io::Write as _;
+
+    let _ = writeln!(std::io::stderr(), "{message}");
     // A caught unwind must not turn a violated work contract into a passing test.
     std::process::exit(101)
 }

@@ -342,3 +342,53 @@ impl MapKey for crate::Address {
         Self::decode(bytes)
     }
 }
+
+impl Fixed for f32 {
+    const __ENCODER_AUDITED: bool = true;
+    const SIZE: u32 = 4;
+    type Encoded = [u8; 4];
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let exact = exact_array::<4>(bytes)?;
+        if !blubber_core::is_valid_f32_bytes(&exact) {
+            return Err(Error::new(ErrorKind::InvalidFloat, 0));
+        }
+        Ok(f32::from_le_bytes(exact))
+    }
+
+    #[inline(always)]
+    fn encode(self) -> Self::Encoded {
+        let raw = self.to_bits();
+        let bits = if (raw & 0x7fff_ffff) > 0x7f80_0000 {
+            0x7fc0_0000
+        } else {
+            raw
+        };
+        bits.to_le_bytes()
+    }
+}
+
+impl Fixed for f64 {
+    const __ENCODER_AUDITED: bool = true;
+    const SIZE: u32 = 8;
+    type Encoded = [u8; 8];
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let exact = exact_array::<8>(bytes)?;
+        if !blubber_core::is_valid_f64_bytes(&exact) {
+            return Err(Error::new(ErrorKind::InvalidFloat, 0));
+        }
+        Ok(f64::from_le_bytes(exact))
+    }
+
+    #[inline(always)]
+    fn encode(self) -> Self::Encoded {
+        let raw = self.to_bits();
+        let bits = if (raw & 0x7fff_ffff_ffff_ffff) > 0x7ff0_0000_0000_0000 {
+            0x7ff8_0000_0000_0000
+        } else {
+            raw
+        };
+        bits.to_le_bytes()
+    }
+}

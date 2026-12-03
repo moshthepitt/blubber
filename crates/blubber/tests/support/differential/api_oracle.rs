@@ -30,6 +30,8 @@ fn patch(schema: &Schema, value: &Value, salt: u64) -> Patch {
                     | Schema::Unsigned(_)
                     | Schema::Signed(_)
                     | Schema::Bool
+                    | Schema::F32
+                    | Schema::F64
                     | Schema::Pubkey
                     | Schema::Array(_)
             )

@@ -6,17 +6,74 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{ext::IdentExt, spanned::Spanned, ItemStruct};
 
+pub(crate) struct Payload {
+    pub name: syn::Ident,
+    pub enum_owned: syn::Ident,
+    pub variant: syn::Ident,
+}
+
+pub(crate) fn view_names(name: &syn::Ident, payload: Option<&Payload>) -> (syn::Ident, syn::Ident) {
+    let stem = payload.map_or(name, |payload| &payload.name).unraw();
+    (format_ident!("{}Ref", stem), format_ident!("{}Mut", stem))
+}
+
+pub(crate) fn accessor(attrs: &[syn::Attribute]) -> syn::Result<Option<syn::Ident>> {
+    let mut accessor = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("blubber")) {
+        let mut found = false;
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("accessor") || accessor.is_some() {
+                return Err(meta.error("expected accessor = \"name\", without duplicates"));
+            }
+            let value: syn::LitStr = meta.value()?.parse()?;
+            let mut name = syn::parse_str::<syn::Ident>(&value.value()).map_err(|_| {
+                syn::Error::new_spanned(&value, "accessor must be a Rust identifier")
+            })?;
+            name.set_span(value.span());
+            accessor = Some(name);
+            found = true;
+            Ok(())
+        })?;
+        if !found {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "expected accessor = \"name\"",
+            ));
+        }
+    }
+    Ok(accessor)
+}
+
 pub(crate) fn expand(
     item: &ItemStruct,
     library: &TokenStream,
     account: bool,
+    payload: Option<&Payload>,
 ) -> syn::Result<TokenStream> {
     let lifetime = crate::hygiene::lifetime(item);
     let name = &item.ident;
-    let ref_name = format_ident!("{}Ref", name.unraw());
-    let mut_name = format_ident!("{}Mut", name.unraw());
+    let (ref_name, mut_name) = view_names(name, payload);
     let owned_name = format_ident!("{}Owned", name.unraw());
     let visibility = &item.vis;
+    let (owned_return, owned_conversion) = match payload {
+        Some(payload) => {
+            let enum_owned = &payload.enum_owned;
+            let variant = &payload.variant;
+            let fields = item
+                .fields
+                .iter()
+                .map(|field| &field.ident)
+                .collect::<Vec<_>>();
+            (
+                enum_owned,
+                quote! {
+                    let #owned_name { #(#fields),* } = owned;
+                    ::core::result::Result::Ok(#enum_owned::#variant { #(#fields),* })
+                },
+            )
+        }
+        None => (&owned_name, quote!(::core::result::Result::Ok(owned))),
+    };
     let attributes = item
         .attrs
         .iter()
@@ -54,34 +111,7 @@ pub(crate) fn expand(
     let offset_local = crate::fresh_ident(item, "__blubber_offset");
     for (index, field) in item.fields.iter().enumerate() {
         let ident = field.ident.as_ref().expect("named field");
-        let mut accessor = None;
-        for attr in field
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("blubber"))
-        {
-            let mut found = false;
-            attr.parse_nested_meta(|meta| {
-                if !meta.path.is_ident("accessor") || accessor.is_some() {
-                    return Err(meta.error("expected accessor = \"name\", without duplicates"));
-                }
-                let value: syn::LitStr = meta.value()?.parse()?;
-                let mut name = syn::parse_str::<syn::Ident>(&value.value()).map_err(|_| {
-                    syn::Error::new_spanned(&value, "accessor must be a Rust identifier")
-                })?;
-                name.set_span(value.span());
-                accessor = Some(name);
-                found = true;
-                Ok(())
-            })?;
-            if !found {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "expected accessor = \"name\"",
-                ));
-            }
-        }
-        let accessor = accessor.unwrap_or_else(|| ident.clone());
+        let accessor = accessor(&field.attrs)?.unwrap_or_else(|| ident.clone());
         let plain = accessor.unraw().to_string();
         let try_name = format_ident!("try_{}", plain, span = accessor.span());
         for method in [
@@ -119,7 +149,7 @@ pub(crate) fn expand(
             #[allow(dead_code)]
             #[inline(always)]
             #vis fn #accessor(#receiver) -> <#ty as #library::Schema>::Read<#lifetime> {
-                self.#try_name().expect("invalid Blubber field")
+                #library::__private::infallible_read(self.#try_name())
             }
             #[doc = #try_doc]
             #[allow(dead_code)]
@@ -214,7 +244,7 @@ pub(crate) fn expand(
             #[allow(dead_code)]
             #[inline(always)]
             #vis fn #accessor(&self) -> <#ty as #library::Schema>::Read<'_> {
-                self.#try_name().expect("invalid Blubber field")
+                #library::__private::infallible_read(self.#try_name())
             }
             #[doc = #try_doc]
             #[allow(dead_code)]
@@ -275,12 +305,13 @@ pub(crate) fn expand(
                     self.edit.reserve(additional)
                 }
                 /// Attempts or schedules physical compaction to the logical length.
+                #[inline(always)]
                 pub fn shrink_to_fit(&mut self) -> #library::Result<::core::primitive::bool> {
                     self.edit.shrink_to_fit()
                 }
                 /// Consumes the root and completes its storage session.
                 #[inline(always)]
-                pub fn commit(self) -> #library::Result<#library::CommitInfo> { self.edit.commit() }
+                pub fn commit(mut self) -> #library::Result<#library::CommitInfo> { self.edit.__commit() }
         }
     });
     let mut_doc = format!(
@@ -313,8 +344,9 @@ pub(crate) fn expand(
             #library::__private::with_alloc! {
                 /// Validates and copies this subtree, returning allocation failures.
                 #[allow(dead_code)]
-                pub fn to_owned(&self) -> #library::Result<#owned_name> {
-                    <#name as #library::Schema>::decode_owned(self.view)
+                pub fn to_owned(&self) -> #library::Result<#owned_return> {
+                    let owned = <#name as #library::Schema>::decode_owned(self.view)?;
+                    #owned_conversion
                 }
             }
             #root_verify
@@ -348,8 +380,9 @@ pub(crate) fn expand(
             #library::__private::with_alloc! {
                 /// Validates and copies this selection before any account mutation.
                 #[allow(dead_code)]
-                pub fn to_owned(&self) -> #library::Result<#owned_name> {
-                    <#name as #library::Schema>::decode_owned(self.edit.view()?)
+                pub fn to_owned(&self) -> #library::Result<#owned_return> {
+                    let owned = <#name as #library::Schema>::decode_owned(self.edit.view()?)?;
+                    #owned_conversion
                 }
             }
             #lifecycle

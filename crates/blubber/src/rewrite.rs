@@ -69,32 +69,21 @@ pub(crate) fn source(
         }
         return Ok((view.word(0)?, None));
     }
-    let (count, total, actual_fixed_map) = if map {
-        let h = view.map_header()?;
-        (
-            h.count,
-            match h.width {
-                Some(width) => crate::schema::mul(h.count, width)?,
-                // This pass admits the source. Indexed maps can plan zero
-                // output bytes here because replacements are measured later.
-                None => 0,
-            },
-            h.width.is_some(),
-        )
-    } else {
+    if !map {
         let h = view.list_header()?;
-        (
-            h.count,
-            match h.width {
-                Some(width) => crate::schema::mul(h.count, width)?,
-                None => view.bytes().len() as u32 - h.payload,
-            },
-            false,
-        )
+        view.relative(blubber_core::partition_list(view.bytes(), &view.layout()))?;
+        return Ok((h.count, None));
+    }
+    let h = view.map_header()?;
+    let count = h.count;
+    let total = match h.width {
+        Some(width) => crate::schema::mul(count, width)?,
+        // Indexed maps can admit the source before measuring replacements.
+        None => 0,
     };
     // A certified empty map has an exact four-byte extent and no stored keys
     // or ends to scan before building the write-free plan.
-    let source_plan = if !map || count != 0 || !matches!(view.layout(), Layout::Flat { .. }) {
+    let source_plan = if count != 0 || !matches!(view.layout(), Layout::Flat { .. }) {
         Some(view.relative(RewritePlan::check(
             view.bytes(),
             &view.layout(),
@@ -104,7 +93,7 @@ pub(crate) fn source(
     } else {
         None
     };
-    if actual_fixed_map != fixed_map {
+    if h.width.is_some() != fixed_map {
         return Err(ErrorKind::InvalidSchema.into());
     }
     Ok((count, source_plan))
@@ -139,12 +128,16 @@ pub fn prepare_fill<T: crate::Schema>(
     key_width: u32,
     value: &T::Init<'_>,
 ) -> Result<(RewritePlan, (u32, u32))> {
-    prepare_fill_policy::<T>(view, admitted, map, key_width, value)
-        .map_err(PreparationError::into_error)
+    let result = if map {
+        prepare_fill_policy::<T, true>(view, admitted, true, key_width, value)
+    } else {
+        prepare_fill_policy::<T, true>(view, admitted, false, key_width, value)
+    };
+    result.map_err(PreparationError::into_error)
 }
 
 #[inline(always)]
-pub(crate) fn prepare_fill_policy<T: crate::Schema>(
+pub(crate) fn prepare_fill_policy<T: crate::Schema, const PREFLIGHT_ONLY: bool>(
     view: View<'_>,
     admitted: bool,
     map: bool,
@@ -187,7 +180,11 @@ pub(crate) fn prepare_fill_policy<T: crate::Schema>(
         return Ok((collection.typed(T::FIXED_SIZE, key_width, map)?, (0, 0)));
     }
     let len = T::measure(value).map_err(PreparationError::input)?;
-    let total = crate::schema::mul(count, len)?;
+    let total = if PREFLIGHT_ONLY && count == 1 {
+        len
+    } else {
+        crate::schema::mul(count, len)?
+    };
     Ok((
         plan(view, count, total, fixed_map)?.typed(T::FIXED_SIZE, key_width, map)?,
         (count, len),
@@ -265,7 +262,7 @@ fn prepare_values<T: crate::Schema>(
 #[cfg(feature = "alloc")]
 pub(crate) struct StagedStrings {
     text: String,
-    ends: Vec<usize>,
+    ends: Vec<u32>,
     uniform: Option<u32>,
 }
 
@@ -303,45 +300,47 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
     bytes.resize(output_capacity, 0);
     let mut output = bytes.as_mut_slice();
     let mut old_strings = map.try_iter_batched();
-    let (_, first) = old_strings
-        .next()
+    let first = old_strings
+        .next_value()
         .ok_or_else(|| {
             PreparationError::source(Error::new(ErrorKind::InvalidBoundary, view.base()))
         })?
         .map_err(PreparationError::source)?;
     let width = transform(first, output).map_err(PreparationError::input)?;
     output = output.get_mut(width..).ok_or(ErrorKind::Capacity)?;
-    for (index, item) in old_strings.enumerate() {
-        let (_, old) = item.map_err(PreparationError::source)?;
-        let prior = output_capacity - output.len();
+    let mut index = 0usize;
+    while let Some(item) = old_strings.next_value() {
+        let old = item.map_err(PreparationError::source)?;
         let written = transform(old, output).map_err(PreparationError::input)?;
         output = output.get_mut(written..).ok_or(ErrorKind::Capacity)?;
         // The first differing length is enough to reconstruct the earlier ends.
-        if written != width && ends.is_empty() {
-            ends.try_reserve_exact((count - 1) as usize)
-                .map_err(|_| ErrorKind::Allocation)?;
-            for previous in 1..=index {
-                ends.push(previous * width);
-            }
-        }
         if !ends.is_empty() || written != width {
-            ends.push(prior);
+            let prior = output_capacity - output.len() - written;
+            if ends.is_empty() {
+                ends.try_reserve_exact((count - 1) as usize)
+                    .map_err(|_| ErrorKind::Allocation)?;
+                for previous in 1..=index {
+                    ends.push((previous * width) as u32);
+                }
+            }
+            ends.push(prior as u32);
         }
+        index += 1;
     }
     let used = output_capacity - output.len();
     bytes.truncate(used);
     let text = String::from_utf8(bytes).map_err(|error| {
-        PreparationError::input(Error::new(
+        PreparationError::input(crate::Error::new(
             ErrorKind::InvalidUtf8,
             error.utf8_error().valid_up_to() as u32,
         ))
     })?;
-    let uniform = ends.is_empty() && count > 1;
+    let uniform = ends.is_empty();
     let check_end = |end| {
         if text.get(..end).is_some() {
             Ok(())
         } else {
-            Err(PreparationError::input(Error::new(
+            Err(PreparationError::input(crate::Error::new(
                 ErrorKind::InvalidUtf8,
                 end as u32,
             )))
@@ -353,7 +352,7 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
         }
     } else {
         for &end in &ends {
-            check_end(end)?;
+            check_end(end as usize)?;
         }
     }
     let plan = plan(view, count, used as u32, false)?.typed(None, K::SIZE, true)?;
@@ -370,62 +369,9 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
 
 #[cfg(feature = "alloc")]
 impl StagedStrings {
+    #[inline(always)]
     pub(crate) fn encode(self, stream: &mut RewriteStream<'_>, key: u32) -> Result<()> {
-        if let Some(width) = self.uniform {
-            return stream.fill_uniform(
-                width,
-                key,
-                &UniformStrings {
-                    remaining: core::cell::Cell::new(self.text.as_bytes()),
-                    width,
-                    key,
-                },
-            );
-        }
-        let mut remaining = self.text.as_bytes();
-        // Staging already admitted every boundary. Each byte slice matches its exact loan.
-        let mut start = 0;
-        for end in self.ends {
-            let len = end - start;
-            let (value, rest) = remaining
-                .split_at_checked(len)
-                .ok_or(ErrorKind::InvalidPlan)?;
-            stream.prepare_slot(len as u32)?;
-            stream.destination().copy_from_slice(value);
-            stream.advance(len)?;
-            remaining = rest;
-            start = end;
-        }
-        stream.prepare_slot(remaining.len() as u32)?;
-        stream.destination().copy_from_slice(remaining);
-        stream.advance(remaining.len())
-    }
-}
-
-#[cfg(feature = "alloc")]
-struct UniformStrings<'a> {
-    remaining: core::cell::Cell<&'a [u8]>,
-    width: u32,
-    key: u32,
-}
-
-#[cfg(feature = "alloc")]
-impl blubber_core::fill::ValueEncoder for UniformStrings<'_> {
-    #[inline(always)]
-    fn geometry(&self) -> (u32, u32) {
-        (self.width, self.key)
-    }
-
-    #[inline(always)]
-    fn encode(&self, slot: &mut [u8]) -> Result<usize> {
-        let (value, rest) = self
-            .remaining
-            .get()
-            .split_at_checked(slot.len())
-            .ok_or(ErrorKind::InvalidPlan)?;
-        slot.copy_from_slice(value);
-        self.remaining.set(rest);
-        Ok(slot.len())
+        stream.write_contiguous(self.text.as_bytes(), &self.ends, self.uniform, key)
     }
 }
 
@@ -589,11 +535,12 @@ pub(crate) fn rewrite_collection_policy<I>(
     measure: impl FnOnce(View<'_>) -> Preparation<(RewritePlan, I)>,
     encode: impl FnOnce(I, &mut RewriteStream<'_>) -> Result<()>,
 ) -> Result<()> {
-    rewrite_collection_impl(store, lazy, layout, path, account, measure, encode)
+    // AccountEdit checks state before checking its saved path.
+    rewrite_collection_impl::<false, _, _>(store, lazy, layout, path, account, measure, encode)
 }
 
 #[inline(always)]
-fn rewrite_collection_impl<I, F: MeasureFault>(
+fn rewrite_collection_impl<const CHECK_STATE: bool, I, F: MeasureFault>(
     store: &mut dyn Resize,
     lazy: bool,
     layout: &Layout,
@@ -602,11 +549,13 @@ fn rewrite_collection_impl<I, F: MeasureFault>(
     measure: impl FnOnce(View<'_>) -> core::result::Result<(RewritePlan, I), F>,
     encode: impl FnOnce(I, &mut RewriteStream<'_>) -> Result<()>,
 ) -> Result<()> {
-    if store.is_closed() {
-        return Err(ErrorKind::Closed.into());
-    }
-    if store.is_poisoned() {
-        return Err(ErrorKind::Poisoned.into());
+    if CHECK_STATE {
+        if store.is_closed() {
+            return Err(ErrorKind::Closed.into());
+        }
+        if store.is_poisoned() {
+            return Err(ErrorKind::Poisoned.into());
+        }
     }
     let mut encode = Some(encode);
     let mut measure = Some(measure);
@@ -840,7 +789,7 @@ pub fn rewrite_collection<I>(
     measure: impl FnOnce(View<'_>) -> Result<(RewritePlan, I)>,
     encode: impl FnOnce(I, &mut RewriteStream<'_>) -> Result<()>,
 ) -> Result<()> {
-    rewrite_collection_impl(store, false, layout, path, account, measure, encode)
+    rewrite_collection_impl::<true, _, _>(store, false, layout, path, account, measure, encode)
 }
 
 #[cfg(test)]

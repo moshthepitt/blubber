@@ -52,8 +52,11 @@ fn creates_and_pushes_with_exact_lengths_and_rent() {
     let payer_balance = 10_000_000;
     let mut accounts = vec![
         (STATE, Account::default()),
-        (AUTHORITY, Account::new(1, 0, &SYSTEM)),
-        (PAYER, Account::new(payer_balance, 0, &SYSTEM)),
+        (AUTHORITY, Account::new_with_data(1, vec![], &SYSTEM)),
+        (
+            PAYER,
+            Account::new_with_data(payer_balance, vec![], &SYSTEM),
+        ),
         mollusk_svm::program::keyed_account_for_system_program(),
     ];
     let values = [4, 9];
@@ -103,7 +106,7 @@ fn creates_and_pushes_with_exact_lengths_and_rent() {
     wrong_owner.owner = SYSTEM;
     assert!(read_queue(STATE, &wrong_owner).is_none());
 
-    accounts.push((OTHER_SIGNER, Account::new(1, 0, &SYSTEM)));
+    accounts.push((OTHER_SIGNER, Account::new_with_data(1, vec![], &SYSTEM)));
     let rejected = mollusk.process_and_validate_instruction(
         &instruction(OTHER_SIGNER, Some(11)),
         &accounts,
@@ -148,8 +151,8 @@ fn migration_accounts(mollusk: &Mollusk, values: &[u64]) -> Vec<(Pubkey, Account
     let rent = mollusk.sysvars.rent.minimum_balance(data.len());
     vec![
         (STATE, Account::new_with_data(rent, data, &PROGRAM)),
-        (AUTHORITY, Account::new(1, 0, &SYSTEM)),
-        (PAYER, Account::new(10_000_000, 0, &SYSTEM)),
+        (AUTHORITY, Account::new_with_data(1, vec![], &SYSTEM)),
+        (PAYER, Account::new_with_data(10_000_000, vec![], &SYSTEM)),
         mollusk_svm::program::keyed_account_for_system_program(),
     ]
 }
@@ -235,7 +238,7 @@ fn migration_rejects_wrong_authority_and_owner() {
     );
 
     instruction.accounts[1] = AccountMeta::new_readonly(OTHER_SIGNER, true);
-    accounts.push((OTHER_SIGNER, Account::new(1, 0, &SYSTEM)));
+    accounts.push((OTHER_SIGNER, Account::new_with_data(1, vec![], &SYSTEM)));
     rejected_migration(
         &mollusk,
         &instruction,

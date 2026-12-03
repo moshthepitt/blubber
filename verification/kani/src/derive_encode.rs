@@ -447,47 +447,6 @@ fn derive_encode_prepared_replay() {
 }
 
 #[kani::proof]
-#[kani::unwind(32)]
-fn derive_encode_init_publication() {
-    use blubber_core::encoding_publication::{publish, settle, withdraw};
-    let failed: [bool; 3] = [kani::any(), kani::any(), kani::any()];
-    let offset: u32 = kani::any();
-    let errors = [
-        blubber::Error::new(ErrorKind::InvalidBoundary, offset),
-        blubber::Error::new(ErrorKind::BorrowConflict, offset),
-        blubber::Error::new(ErrorKind::InvalidBool, offset),
-    ];
-    let encoded = if failed[0] { Err(errors[0]) } else { Ok(23u32) };
-    let acquired = if failed[1] { Err(errors[1]) } else { Ok(()) };
-    let admitted = if failed[2] { Err(errors[2]) } else { Ok(7u32) };
-    let mut new = true;
-    let mut prefix = Some(5u32);
-    withdraw(&mut new, &mut prefix);
-    assert!(!new && prefix.is_none());
-    let result = settle(encoded, acquired).and_then(|receipt| {
-        publish(&mut prefix, admitted)?;
-        Ok(receipt)
-    });
-    let expected = if failed[0] {
-        Err(errors[0])
-    } else if failed[1] {
-        Err(errors[1])
-    } else if failed[2] {
-        Err(errors[2])
-    } else {
-        Ok(23)
-    };
-    assert_eq!(result, expected);
-    assert_eq!(prefix.is_some(), !failed[0] && !failed[1] && !failed[2]);
-    kani::cover!(failed == [false; 3], "all stages admit publication");
-    kani::cover!(failed == [true, true, false], "earlier encoder error wins");
-    kani::cover!(
-        failed == [false, false, true],
-        "admission fault keeps prefix withdrawn"
-    );
-}
-
-#[kani::proof]
 #[kani::unwind(2)]
 fn derive_encode_init_policy() {
     use blubber_core::encoding_product::Markers;

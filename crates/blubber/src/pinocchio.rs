@@ -2,16 +2,17 @@
 
 //!
 //! Accounts must come from the Pinocchio runtime entrypoint. Complete a mutable
-//! lease before CPI. Explicit commit trims storage and settles rent when needed.
+//! lease before CPI. Commit preserves opening capacity and settles rent.
 //!
 //! Generated account schemas expose `with_edit_options` for a scoped lease.
 //! The default `Headroom::UpTo(0)` uses existing spare without speculative growth.
 //! Request the positive encoded growth beyond opening spare for known edits
 //! (including directory/ancestor bytes), or select [`Headroom::Max`].
 //! The callback commits once on success; errors retain completed edits and Drop
-//! attempts trimming without rent settlement. Propagate errors for rollback.
+//! can release unused headroom without rent settlement. Propagate errors for rollback.
 //!
 //! ```
+//! # #[cfg(feature = "derive")] {
 //! use blubber::{schema, List, Str};
 //! use blubber::pinocchio::{EditOptions, Funding, Headroom};
 //! use blubber::pinocchio_sdk::{AccountView, Address};
@@ -21,18 +22,25 @@
 //!     // A nonempty string list needs 3 payload bytes plus a 4-byte end word.
 //!     // Existing parent end words are patched; the trailing note moves.
 //!     // With 4 bytes of opening spare, reserve 7 - 4 = 3 additional bytes.
-//!     Messages::with_edit_checked_options(account, owner, EditOptions {
-//!         funding: Funding::Prepaid, headroom: Headroom::UpTo(3), refund: None,
-//!     }, |messages| messages.items_mut().push("new"))?;
+//!     Messages::with_edit_checked_options(
+//!         account,
+//!         owner,
+//!         EditOptions::default().with_headroom(Headroom::UpTo(3)),
+//!         |messages| messages.items_mut().push("new"),
+//!     )?;
 //!     Ok(())
 //! }
 //! fn append_in_spare(account: &mut AccountView, owner: &Address) -> blubber::Result<()> {
 //!     // The caller knows at least 7 spare bytes are already allocated.
-//!     Messages::with_edit_checked_options(account, owner, EditOptions {
-//!         funding: Funding::Prepaid, headroom: Headroom::UpTo(0), refund: None,
-//!     }, |messages| messages.items_mut().push("new"))?;
+//!     Messages::with_edit_checked_options(
+//!         account,
+//!         owner,
+//!         EditOptions::from(Funding::Prepaid),
+//!         |messages| messages.items_mut().push("new"),
+//!     )?;
 //!     Ok(())
 //! }
+//! # }
 //! ```
 //!
 //! Rent uses the SDK's checked SIMD-0194 quote, including 128 bytes of account
@@ -58,6 +66,7 @@ use crate::{storage::private, CommitInfo, ErrorKind, ReadStorage, Result};
 pub(crate) mod creation;
 
 /// Funding policy for completing an account session.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Funding<'a> {
     /// The caller supplies the account's rent balance.
@@ -73,6 +82,7 @@ pub enum Funding<'a> {
 }
 
 /// When to acquire additional physical storage.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Headroom {
     /// Probe through current length plus 10,240, bounded by the 10 MiB cap.
@@ -86,11 +96,12 @@ pub enum Headroom {
     UpTo(usize),
     /// Grow only when an edit needs room, using a working global allocator.
     ///
-    /// Each growth attempt leaks an 8-byte handle slot on SBF, including failed
-    /// requests. A 32 KiB heap holds at most 4,095 slots before other allocations.
-    /// Bound total growth events across accounts and reopens. `no_allocator!`
-    /// can abort on growth; compiler allocation elision is not a guarantee.
-    #[cfg(feature = "alloc")]
+    /// Requires the `alloc` crate feature; without `alloc`, opening returns
+    /// [`ErrorKind::Allocation`]. Each growth attempt leaks an 8-byte handle
+    /// slot on SBF, including failed requests. A 32 KiB heap holds at most
+    /// 4,095 slots before other allocations. Bound total growth events across
+    /// accounts and reopens. `no_allocator!` can abort on growth; compiler
+    /// allocation elision is not a guarantee.
     OnDemand,
 }
 
@@ -111,23 +122,74 @@ impl Default for Headroom {
 ///
 /// ```
 /// use blubber::pinocchio::{EditOptions, Funding, Headroom};
-/// let options = EditOptions {
-///     funding: Funding::Prepaid,
-///     headroom: Headroom::UpTo(8 + 8), // Two u64 list pushes.
-///     refund: None,
-/// };
+/// let options = EditOptions::default().with_headroom(Headroom::UpTo(8 + 8)); // Two u64 list pushes.
 /// assert_eq!(options.headroom, Headroom::UpTo(16));
 /// let default_options = EditOptions::from(Funding::Prepaid);
 /// assert_eq!(default_options.headroom, Headroom::UpTo(0));
 /// ```
+#[non_exhaustive]
+#[derive(Default)]
 pub struct EditOptions<'a> {
     /// Covers the final net rent deficit, with at most one transfer.
     pub funding: Funding<'a>,
     /// Opening lease policy. Exact realloc constraints select UpTo(0).
     pub headroom: Headroom,
-    /// Receives excess rent after trim; authorize it in the application.
-    /// It must be distinct from the state, payer and System Program accounts.
+    /// Receives rent freed by shrink. The application must authorize it.
+    /// The payer can also receive the refund. State and System cannot.
     pub refund: Option<&'a mut AccountView>,
+    /// Sends all surplus above the final rent minimum to the refund recipient.
+    /// Defaults to false. Has no effect without a recipient.
+    pub sweep_surplus: bool,
+}
+
+impl<'a> EditOptions<'a> {
+    /// Creates options with the given funding policy and default headroom.
+    pub fn new(funding: Funding<'a>) -> Self {
+        Self::from(funding)
+    }
+
+    /// Sets the funding policy.
+    pub fn with_funding(mut self, funding: Funding<'a>) -> Self {
+        self.funding = funding;
+        self
+    }
+
+    /// Sets the opening headroom policy.
+    pub fn with_headroom(mut self, headroom: Headroom) -> Self {
+        self.headroom = headroom;
+        self
+    }
+
+    /// Sets an authorized rent-refund recipient.
+    pub fn with_refund(mut self, refund: &'a mut AccountView) -> Self {
+        self.refund = Some(refund);
+        self
+    }
+
+    /// Controls whether all surplus above the final rent minimum is sent to
+    /// the refund recipient.
+    pub fn with_sweep_surplus(mut self, sweep_surplus: bool) -> Self {
+        self.sweep_surplus = sweep_surplus;
+        self
+    }
+
+    /// Opens the lease for a generated scoped editor.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn __open(self, account: &'a mut AccountView, owner: &Address) -> Result<Store<'a>> {
+        Store::open_with_options(account, owner, self, None)
+    }
+
+    /// Validates the account envelope before speculative headroom growth and opens the lease.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn __open_account<T: crate::AccountSchema>(
+        self,
+        account: &'a mut AccountView,
+        owner: &Address,
+    ) -> Result<Store<'a>> {
+        Store::open_with_options(account, owner, self, Some((T::DISCRIMINATOR, T::MIN_SIZE)))
+    }
 }
 
 impl<'a> From<Funding<'a>> for EditOptions<'a> {
@@ -136,6 +198,7 @@ impl<'a> From<Funding<'a>> for EditOptions<'a> {
             funding,
             headroom: Headroom::default(),
             refund: None,
+            sweep_surplus: false,
         }
     }
 }
@@ -205,19 +268,23 @@ impl ReadStorage for ReadStore<'_> {
 /// OnDemand (with `alloc`) keeps the opening guard and re-leases on growth before
 /// any edit write. References always borrow this store, never a leaked slot.
 /// Complete the session before CPI. Commit releases the guard before trimming;
-/// Drop attempts the envelope's used length without settling rent. Forgetting
+/// Drop can trim an admitted, unpoisoned envelope without settling rent. Forgetting
 /// retains exclusion until invocation teardown. AccountView's valid runtime
 /// memory contract remains SDK trust; leaked handles do not extend that memory.
 ///
-/// Explicit commit closes the lease and trims before settling rent. If final
+/// Commit and Drop keep the opening length and any requested reserve by default,
+/// releasing unused session headroom. Call `shrink_to_fit` to clear that floor.
+/// Commit closes the lease and trims before settling rent. If final
 /// storage equals its opening length, the balance is unchanged and no refund is
-/// attached, it skips the Rent sysvar and settlement. Shrinks settle against the
-/// final length so legacy rent-paying accounts can become rent-exempt. This does not replace the
-/// runtime's transaction rent checks. Otherwise Prepaid rejects a deficit and
-/// TopUp funds it once. Growing edits and reservations preflight prospective
-/// affordability before changing bytes or poison; equal-size and shrinking
-/// edits perform no rent lookup. Only immutable rent parameters are cached;
-/// each growth checks current balances. An attached refund receives only excess final rent. Propagate commit errors on-chain to roll
+/// attached, it skips the Rent sysvar and settlement. Non-growing sessions settle
+/// against the lesser of the current rent minimum and opening balance under
+/// SIMD-0392. This does not replace the runtime's transaction rent checks.
+/// Otherwise Prepaid rejects a deficit and TopUp funds it once. Growing edits
+/// and reservations preflight prospective affordability before changing bytes
+/// or poison; equal-size and shrinking edits perform no rent lookup. Only
+/// immutable rent parameters are cached; each growth checks current balances.
+/// An attached refund receives the rent freed by physical shrink, capped at the
+/// surplus above the final rent minimum. Propagate commit errors on-chain to roll
 /// back edits and CPIs; catching an error retains completed work. Drop never
 /// funds or refunds.
 pub struct Store<'a> {
@@ -226,11 +293,11 @@ pub struct Store<'a> {
     #[cfg(feature = "alloc")]
     headroom: Headroom,
     storage_len: usize,
-    opening_len: usize,
-    opening_lamports: u64,
     growth_limit: usize,
     growth_limited: bool,
     poisoned: bool,
+    admitted: bool,
+    sweep_surplus: bool,
     rent_check: RentCheck<'a>,
     refund: Option<&'a mut AccountView>,
     owner: Address,
@@ -243,6 +310,9 @@ pub(crate) struct RentCheck<'a> {
     funding: Funding<'a>,
     rent: Cell<Option<Rent>>,
     retained: Cell<usize>,
+    opening_len: usize,
+    opening_lamports: u64,
+    initialized: Cell<bool>,
 }
 
 impl RentCheck<'_> {
@@ -251,7 +321,7 @@ impl RentCheck<'_> {
         if required == 0 {
             return Ok(());
         }
-        match self.check_growth(required) {
+        match self.check_affordability(required, !self.initialized.get()) {
             Ok(()) => Ok(()),
             Err(ProgramError::AccountNotRentExempt) => Err(ErrorKind::RentShortfall.into()),
             Err(error) => Err(error.into()),
@@ -259,18 +329,42 @@ impl RentCheck<'_> {
     }
 
     #[inline(always)]
-    fn check_growth(&self, required: usize) -> core::result::Result<(), ProgramError> {
-        let minimum = self.minimum(required.max(self.retained.get()))?;
-        let balance = self.account.lamports();
-        if balance >= minimum {
+    fn check_initialize(&self, required: usize) -> Result<()> {
+        if required == 0 {
             return Ok(());
         }
-        if let Funding::TopUp { payer, .. } = self.funding {
-            if payer.lamports() >= minimum - balance {
-                return Ok(());
-            }
+        match self.check_affordability(required, false) {
+            Ok(()) => Ok(()),
+            Err(ProgramError::AccountNotRentExempt) => Err(ErrorKind::RentShortfall.into()),
+            Err(error) => Err(error.into()),
         }
-        Err(ProgramError::AccountNotRentExempt)
+    }
+
+    #[inline(always)]
+    fn check_affordability(
+        &self,
+        required: usize,
+        allow_grandfathered: bool,
+    ) -> core::result::Result<(), ProgramError> {
+        let final_len = required.max(self.retained.get());
+        let current_minimum = self.minimum(final_len)?;
+        let payer_lamports = match self.funding {
+            Funding::Prepaid => None,
+            Funding::TopUp { payer, .. } => Some(payer.lamports()),
+        };
+        if preflight_affordable(
+            self.opening_len,
+            self.opening_lamports,
+            final_len,
+            current_minimum,
+            self.account.lamports(),
+            payer_lamports,
+            allow_grandfathered,
+        ) {
+            Ok(())
+        } else {
+            Err(ProgramError::AccountNotRentExempt)
+        }
     }
 
     #[inline(always)]
@@ -333,6 +427,26 @@ impl<'a> Store<'a> {
         funding: Funding<'a>,
         headroom: Headroom,
     ) -> Result<Self> {
+        Self::open_with_options(
+            account,
+            owner,
+            EditOptions {
+                funding,
+                headroom,
+                refund: None,
+                sweep_surplus: false,
+            },
+            None,
+        )
+    }
+
+    #[inline(always)]
+    fn open_with_options(
+        account: &'a mut AccountView,
+        owner: &Address,
+        options: EditOptions<'a>,
+        expected: Option<([u8; 8], u32)>,
+    ) -> Result<Self> {
         authenticate(account, owner)?;
         if !account.is_writable() {
             return Err(ErrorKind::NotWritable.into());
@@ -340,31 +454,33 @@ impl<'a> Store<'a> {
         account
             .check_borrow_mut()
             .map_err(|_| ErrorKind::BorrowConflict)?;
-        check_funding(account, funding)?;
+        check_funding(account, options.funding)?;
+        if let Some(recipient) = options.refund.as_deref() {
+            check_refund(account, recipient)?;
+        }
+        let headroom = options.headroom;
         let current = account.data_len();
         let opening_lamports = account.lamports();
-        let (discovered, growth_limit, growth_limited) = match headroom {
-            #[cfg(feature = "alloc")]
-            Headroom::OnDemand => (current, current, true),
-            _ => {
-                let (target, cap) = probe_target(current, headroom)?;
-                let discovered = session_limit(current, target, |len| account.resize(len))?;
-                (
-                    discovered,
-                    discovered,
-                    headroom == Headroom::Max || discovered < target || target == cap,
-                )
-            }
-        };
-        let mut handle = *account;
+        let preview = *account;
+        let (discovered, growth_limit, growth_limited) = open_extent(
+            current,
+            headroom,
+            #[inline(always)]
+            || {
+                if let Some((discriminator, min_size)) = expected {
+                    let bytes = preview
+                        .try_borrow()
+                        .map_err(|_| ErrorKind::BorrowConflict)?;
+                    crate::view::check_account_envelope(&bytes, discriminator, min_size)?;
+                }
+                Ok(())
+            },
+            |len| account.resize(len),
+        )?;
+        let handle = *account;
         let guard = match account.try_borrow_mut() {
             Ok(guard) => guard,
-            Err(_) => {
-                if handle.data_len() != current {
-                    let _ = handle.resize(current);
-                }
-                return Err(ErrorKind::BorrowConflict.into());
-            }
+            Err(_) => return Err(rollback_borrow_conflict(handle, current)),
         };
         Ok(Self {
             guard: Some(guard),
@@ -372,35 +488,45 @@ impl<'a> Store<'a> {
             #[cfg(feature = "alloc")]
             headroom,
             storage_len: discovered,
-            opening_len: current,
-            opening_lamports,
             growth_limit,
             growth_limited,
             poisoned: false,
+            admitted: false,
+            sweep_surplus: options.sweep_surplus,
             rent_check: RentCheck {
                 account: handle,
-                funding,
+                funding: options.funding,
                 rent: Cell::new(None),
-                retained: Cell::new(0),
+                retained: Cell::new(current),
+                opening_len: current,
+                opening_lamports,
+                initialized: Cell::new(false),
             },
-            refund: None,
+            refund: options.refund,
             owner: *owner,
         })
     }
 
-    /// Sends excess final rent lamports to a program-authorized recipient.
+    /// Sends rent freed by physical shrink to a program-authorized recipient.
     ///
     /// The caller must authorize this recipient before attaching it. It must be
-    /// writable, non-executable, unborrowed and distinct from state and payer.
+    /// writable, non-executable, unborrowed and distinct from state and System.
     /// Checks run now and again at commit; failure consumes and drops the lease.
     pub fn with_refund(mut self, recipient: &'a mut AccountView) -> Result<Self> {
-        self.check_open()?;
-        check_refund(&self.rent_check.account, self.rent_check.funding, recipient)?;
-        self.refund = Some(recipient);
+        self.attach_refund(recipient, false)?;
         Ok(self)
     }
 
     #[inline(always)]
+    fn attach_refund(&mut self, recipient: &'a mut AccountView, sweep_surplus: bool) -> Result<()> {
+        self.check_open()?;
+        check_refund(&self.rent_check.account, recipient)?;
+        self.refund = Some(recipient);
+        self.sweep_surplus = sweep_surplus;
+        Ok(())
+    }
+
+    #[cfg_attr(target_os = "solana", inline(never))]
     fn settle(&mut self) -> Result<(u64, u64)> {
         if matches!(self.rent_check.funding, Funding::Prepaid) && self.refund.is_none() {
             self.settle_prepaid()?;
@@ -413,7 +539,30 @@ impl<'a> Store<'a> {
     #[inline(always)]
     fn settle_prepaid(&self) -> Result<()> {
         authenticate(&self.rent_check.account, &self.owner)?;
-        if self.rent_check.account.lamports() < self.rent_check.minimum(self.storage_len)? {
+        let balance = self.rent_check.account.lamports();
+        if !self.rent_check.initialized.get()
+            && self.storage_len <= self.rent_check.opening_len
+            && balance >= self.rent_check.opening_lamports
+        {
+            return Ok(());
+        }
+        self.settle_prepaid_rent(balance)
+    }
+
+    #[inline(never)]
+    fn settle_prepaid_rent(&self, balance: u64) -> Result<()> {
+        let minimum = self.rent_check.minimum(self.storage_len)?;
+        let required = if self.rent_check.initialized.get() {
+            minimum
+        } else {
+            settlement_minimum(
+                self.rent_check.opening_len,
+                self.rent_check.opening_lamports,
+                self.storage_len,
+                minimum,
+            )
+        };
+        if balance < required {
             return Err(ErrorKind::RentShortfall.into());
         }
         Ok(())
@@ -424,29 +573,72 @@ impl<'a> Store<'a> {
         // Admission checked the addresses, which stay fixed during the lease.
         // Recheck live account state and borrows before moving lamports.
         authenticate(&self.rent_check.account, &self.owner)?;
-        if let Funding::TopUp {
-            payer,
-            system_program,
-        } = self.rent_check.funding
-        {
-            if !system_program.executable() {
-                return Err(ErrorKind::InvalidPayer.into());
+        let payer = match self.rent_check.funding {
+            Funding::TopUp {
+                payer,
+                system_program,
+            } => {
+                if !system_program.executable() {
+                    return Err(ErrorKind::InvalidPayer.into());
+                }
+                check_payer_access(payer)?;
+                Some(payer)
             }
-            check_payer_access(payer)?;
-        }
-        if let Some(recipient) = self.refund.as_deref() {
+            Funding::Prepaid => None,
+        };
+        let refund = self.refund.as_deref_mut();
+        if let Some(recipient) = &refund {
             check_refund_access(recipient)?;
         }
-        let minimum = self.rent_check.minimum(self.storage_len)?;
-        settle_minimum(
-            &mut self.rent_check.account,
-            match self.rent_check.funding {
-                Funding::Prepaid => None,
-                Funding::TopUp { payer, .. } => Some(payer),
-            },
-            self.refund.as_deref_mut(),
-            minimum,
-        )
+        // The lease is closed, so settlement can use the quote without caching it.
+        let rent = self.rent_check.rent.get().map_or_else(Rent::get, Ok)?;
+        let minimum = rent.try_minimum_balance(self.storage_len)?;
+        let required = if self.rent_check.initialized.get() {
+            minimum
+        } else {
+            settlement_minimum(
+                self.rent_check.opening_len,
+                self.rent_check.opening_lamports,
+                self.storage_len,
+                minimum,
+            )
+        };
+        let balance = self.rent_check.account.lamports();
+        if balance < required {
+            let deficit = required - balance;
+            let Some(payer) = payer else {
+                return Err(ErrorKind::RentShortfall.into());
+            };
+            if payer.lamports() < deficit {
+                return Err(ErrorKind::RentShortfall.into());
+            }
+            pinocchio_system::instructions::Transfer {
+                from: payer,
+                to: &self.rent_check.account,
+                lamports: deficit,
+            }
+            .invoke()?;
+            return Ok((deficit, 0));
+        }
+        if let Some(recipient) = refund {
+            let available = balance.saturating_sub(minimum);
+            let refunded = if self.sweep_surplus {
+                available
+            } else if self.rent_check.opening_len > self.storage_len {
+                let opening_minimum = rent.try_minimum_balance(self.rent_check.opening_len)?;
+                available.min(opening_minimum.saturating_sub(minimum))
+            } else {
+                0
+            };
+            if refunded != 0 {
+                let (state_balance, recipient_balance) =
+                    refund_balances(balance, recipient.lamports(), refunded)?;
+                self.rent_check.account.set_lamports(state_balance);
+                recipient.set_lamports(recipient_balance);
+                return Ok((0, refunded));
+            }
+        }
+        Ok((0, 0))
     }
 
     #[cfg(feature = "alloc")]
@@ -476,6 +668,7 @@ impl<'a> Store<'a> {
         }
     }
 
+    #[inline(always)]
     fn check_open(&self) -> Result<()> {
         if self.guard.is_none() {
             Err(ErrorKind::Closed.into())
@@ -507,13 +700,14 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
+    #[inline(always)]
     fn check_growth_funding(&self, required: usize) -> Result<()> {
-        let used = self
-            .guard
-            .as_deref()
-            .and_then(|bytes| bytes.get(8..12))
-            .map(|word| u32::from_le_bytes(word.try_into().expect("used word")) as usize)
-            .unwrap_or(0);
+        let used = match self.guard.as_deref() {
+            Some(bytes) if bytes.len() >= 12 => {
+                u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize
+            }
+            _ => 0,
+        };
         if required > used {
             self.rent_check.check(required)?;
         }
@@ -545,12 +739,36 @@ impl ReadStorage for Store<'_> {
 impl private::Write for Store<'_> {
     fn check_initialize_resize(&self, needed: usize) -> Result<()> {
         self.check_capacity(needed)?;
-        self.rent_check.check(needed)
+        self.rent_check.check_initialize(needed)
     }
 
     #[inline(always)]
     fn authenticated(&self) -> bool {
         true
+    }
+
+    #[inline(always)]
+    fn admit_envelope(&mut self, _: crate::storage::Writer) {
+        self.admitted = true;
+    }
+
+    #[inline(always)]
+    fn mark_initialized(&mut self, _: crate::storage::Writer) {
+        self.rent_check.initialized.set(true);
+    }
+
+    #[inline(always)]
+    fn admission_len(&self) -> Option<usize> {
+        (!self.admitted).then_some(self.rent_check.opening_len)
+    }
+
+    #[inline(always)]
+    fn read_open(&self, allow_poison: bool) -> Result<&[u8]> {
+        let bytes = self.guard.as_deref().ok_or(ErrorKind::Closed)?;
+        if self.poisoned && !allow_poison {
+            return Err(ErrorKind::Poisoned.into());
+        }
+        Ok(bytes)
     }
 
     fn exact_access(&mut self) -> private::FixedAccess<'_> {
@@ -570,6 +788,7 @@ impl private::Write for Store<'_> {
             poisoned: &mut self.poisoned,
         })
     }
+    #[inline(always)]
     fn edit_access(&mut self) -> private::EditAccess<'_> {
         let limit = self.growth_limit.min(MAX_STORAGE);
         #[cfg(feature = "alloc")]
@@ -597,6 +816,12 @@ impl private::Write for Store<'_> {
                 ErrorKind::Capacity
             },
         }
+    }
+
+    #[inline(always)]
+    fn edit_access_open(&mut self) -> Result<private::EditAccess<'_>> {
+        self.check_open()?;
+        Ok(self.edit_access())
     }
 }
 
@@ -652,16 +877,22 @@ impl Resize for Store<'_> {
         if self.poisoned {
             return Err(ErrorKind::Poisoned.into());
         }
-        let used = self.check_used(used_len)?;
-        let final_len = used.max(self.rent_check.retained.get());
-        let (storage_len, shrink_result) = trim(self.storage_len, final_len, |len| {
+        let final_len = (used_len as usize).max(self.rent_check.retained.get());
+        if final_len > self.storage_len {
+            return Err(ErrorKind::UsedLength.into());
+        }
+        let (_, shrink_result) = trim(self.storage_len, final_len, |len| {
             let result = self.rent_check.account.resize(len);
-            (self.rent_check.account.data_len(), result)
+            if result.is_ok() {
+                self.storage_len = len;
+            } else {
+                self.storage_len = self.rent_check.account.data_len();
+            }
+            (self.storage_len, result)
         });
-        self.storage_len = storage_len;
         let (topped_up, refunded) = if settlement_unchanged(
-            self.opening_len,
-            self.opening_lamports,
+            self.rent_check.opening_len,
+            self.rent_check.opening_lamports,
             self.storage_len,
             self.rent_check.account.lamports(),
             self.refund.is_some(),
@@ -700,18 +931,61 @@ impl Resize for Store<'_> {
         self.rent_check.retained.set(0);
         Ok(true)
     }
+
+    #[inline(always)]
+    fn shrink_root(&mut self, _: crate::storage::Writer, _: [u8; 8], _: u32) -> Result<bool> {
+        // Live typed roots already admitted the envelope. The exclusive guard
+        // keeps it valid between edits, and an interrupted edit leaves poison.
+        self.check_open()?;
+        self.rent_check.retained.set(0);
+        Ok(true)
+    }
 }
 
 impl Drop for Store<'_> {
+    #[inline(always)]
     fn drop(&mut self) {
-        let used = self.guard.as_deref().and_then(|bytes| {
-            let word: [u8; 4] = bytes.get(8..12)?.try_into().ok()?;
+        if let Some(guard) = self.guard.take() {
+            if !self.poisoned {
+                self.drop_open(guard);
+            }
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn rollback_borrow_conflict(mut handle: AccountView, current: usize) -> crate::Error {
+    if handle.data_len() != current {
+        let _ = handle.resize(current);
+    }
+    ErrorKind::BorrowConflict.into()
+}
+
+impl Store<'_> {
+    #[cold]
+    #[inline(never)]
+    fn drop_open(&mut self, guard: RefMut<'_, [u8]>) {
+        let target = if self.admitted {
+            let Some(word) = guard.get(8..12).and_then(|word| word.try_into().ok()) else {
+                return;
+            };
             let used = u32::from_le_bytes(word) as usize;
-            (used >= 12 && used <= bytes.len()).then_some(used)
-        });
-        drop(self.guard.take());
-        if let Some(used) = used.filter(|used| *used != self.storage_len) {
-            let _ = self.rent_check.account.resize(used);
+            if used < 12 {
+                return;
+            }
+            used.max(self.rent_check.retained.get())
+        } else {
+            // Undo speculative opening growth without interpreting the bytes.
+            #[cfg(feature = "alloc")]
+            if self.headroom == Headroom::OnDemand {
+                return;
+            }
+            self.rent_check.opening_len
+        };
+        drop(guard);
+        if target < self.storage_len {
+            let _ = self.rent_check.account.resize(target);
         }
     }
 }
@@ -730,39 +1004,73 @@ fn authenticate(account: &AccountView, owner: &Address) -> Result<()> {
     Ok(())
 }
 
+// Under SIMD-0392, a non-growing account remains valid at its opening balance
+// even when the current rent quote has risen above it.
 #[inline(always)]
-fn settle_minimum(
-    account: &mut AccountView,
-    payer: Option<&AccountView>,
-    refund: Option<&mut AccountView>,
-    minimum: u64,
-) -> Result<(u64, u64)> {
-    let balance = account.lamports();
-    if balance < minimum {
-        let deficit = minimum - balance;
-        let Some(payer) = payer else {
-            return Err(ErrorKind::RentShortfall.into());
-        };
-        if payer.lamports() < deficit {
-            return Err(ErrorKind::RentShortfall.into());
-        }
-        pinocchio_system::instructions::Transfer {
-            from: payer,
-            to: account,
-            lamports: deficit,
-        }
-        .invoke()?;
-        return Ok((deficit, 0));
+fn settlement_minimum(
+    opening_len: usize,
+    opening_lamports: u64,
+    final_len: usize,
+    current_minimum: u64,
+) -> u64 {
+    if final_len <= opening_len {
+        current_minimum.min(opening_lamports)
+    } else {
+        current_minimum
     }
-    if let Some(recipient) = refund.filter(|_| balance > minimum) {
-        let refunded = balance - minimum;
-        let (state_balance, recipient_balance) =
-            refund_balances(balance, recipient.lamports(), refunded)?;
-        account.set_lamports(state_balance);
-        recipient.set_lamports(recipient_balance);
-        return Ok((0, refunded));
+}
+
+#[inline(always)]
+fn preflight_affordable(
+    opening_len: usize,
+    opening_lamports: u64,
+    final_len: usize,
+    current_minimum: u64,
+    balance: u64,
+    payer_lamports: Option<u64>,
+    allow_grandfathered: bool,
+) -> bool {
+    let minimum = if allow_grandfathered {
+        settlement_minimum(opening_len, opening_lamports, final_len, current_minimum)
+    } else {
+        current_minimum
+    };
+    if balance >= minimum {
+        return true;
     }
-    Ok((0, 0))
+    matches!(payer_lamports, Some(payer) if payer >= minimum - balance)
+}
+
+#[inline(always)]
+fn open_extent(
+    current: usize,
+    headroom: Headroom,
+    check_envelope: impl FnOnce() -> Result<()>,
+    resize: impl FnMut(usize) -> core::result::Result<(), ProgramError>,
+) -> Result<(usize, usize, bool)> {
+    match headroom {
+        Headroom::UpTo(0) if current <= MAX_STORAGE => {
+            Ok((current, current, current == MAX_STORAGE))
+        }
+        #[cfg(feature = "alloc")]
+        Headroom::OnDemand => Ok((current, current, true)),
+        #[cfg(not(feature = "alloc"))]
+        Headroom::OnDemand => Err(ErrorKind::Allocation.into()),
+        Headroom::Max => {
+            check_envelope()?;
+            let (target, _) = probe_target(current, Headroom::Max)?;
+            let discovered = session_limit(current, target, resize)?;
+            Ok((discovered, discovered, true))
+        }
+        Headroom::UpTo(limit) => {
+            if limit > 0 {
+                check_envelope()?;
+            }
+            let (target, cap) = probe_target(current, Headroom::UpTo(limit))?;
+            let discovered = session_limit(current, target, resize)?;
+            Ok((discovered, discovered, discovered < target || target == cap))
+        }
+    }
 }
 
 #[inline(always)]
@@ -778,6 +1086,7 @@ fn refund_balances(state: u64, recipient: u64, amount: u64) -> Result<(u64, u64)
 
 // Compare actual post-trim storage with the snapshot taken before headroom
 // discovery. A failed trim or retained reserve can still require settlement.
+#[inline(always)]
 fn settlement_unchanged(
     opening_len: usize,
     opening_lamports: u64,
@@ -789,6 +1098,7 @@ fn settlement_unchanged(
 }
 
 // SDK failure and final physical length stay coupled, including failed trims.
+#[inline(always)]
 fn trim(
     current: usize,
     target: usize,
@@ -800,6 +1110,7 @@ fn trim(
     resize(target)
 }
 
+#[inline(always)]
 fn probe_target(current: usize, headroom: Headroom) -> Result<(usize, usize)> {
     if current > MAX_STORAGE {
         return Err(ErrorKind::Capacity.into());
@@ -810,7 +1121,6 @@ fn probe_target(current: usize, headroom: Headroom) -> Result<(usize, usize)> {
         .min(MAX_STORAGE);
     let target = match headroom {
         Headroom::Max => cap,
-        #[cfg(feature = "alloc")]
         Headroom::OnDemand => current,
         Headroom::UpTo(n) => current
             .checked_add(n)
@@ -822,13 +1132,31 @@ fn probe_target(current: usize, headroom: Headroom) -> Result<(usize, usize)> {
 
 // Private limit-provider boundary. A future safe SDK max_resize_len() can
 // replace probing here without changing constructors or the user-facing modes.
+#[inline(always)]
 fn session_limit(
     current: usize,
     target: usize,
     mut resize: impl FnMut(usize) -> core::result::Result<(), ProgramError>,
 ) -> Result<usize> {
+    if target == current {
+        return Ok(current);
+    }
+    match resize(target) {
+        Ok(()) => Ok(target),
+        Err(ProgramError::InvalidRealloc) => session_limit_slow(current, target, resize),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn session_limit_slow(
+    current: usize,
+    target: usize,
+    mut resize: impl FnMut(usize) -> core::result::Result<(), ProgramError>,
+) -> Result<usize> {
     let mut physical = current;
-    let result = discover(current, target, |len| {
+    let result = discover_interval(current, target, |len| {
         resize(len)?;
         physical = len;
         Ok(())
@@ -889,6 +1217,25 @@ fn re_lease<G>(
 // mutation and accepted lengths form an interval. Other errors propagate. Keep
 // the SBF canary across upgrades; runtime memory faults are not returned errors.
 // Keep the accepted lower bound and rejected upper bound; every success grows.
+#[inline(always)]
+fn discover_interval(
+    current: usize,
+    target: usize,
+    mut resize: impl FnMut(usize) -> core::result::Result<(), ProgramError>,
+) -> Result<usize> {
+    let (mut low, mut high) = (current, target);
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        match resize(mid) {
+            Ok(()) => low = mid,
+            Err(ProgramError::InvalidRealloc) => high = mid,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(low)
+}
+
+#[cfg(test)]
 fn discover(
     current: usize,
     target: usize,
@@ -902,16 +1249,7 @@ fn discover(
         Err(ProgramError::InvalidRealloc) => (),
         Err(error) => return Err(error.into()),
     }
-    let (mut low, mut high) = (current, target);
-    while high - low > 1 {
-        let mid = low + (high - low) / 2;
-        match resize(mid) {
-            Ok(()) => low = mid,
-            Err(ProgramError::InvalidRealloc) => high = mid,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(low)
+    discover_interval(current, target, resize)
 }
 
 #[cfg(test)]
@@ -963,9 +1301,9 @@ fn check_payer_access(payer: &AccountView) -> Result<()> {
     Ok(())
 }
 
-fn check_refund(state: &AccountView, funding: Funding<'_>, recipient: &AccountView) -> Result<()> {
+fn check_refund(state: &AccountView, recipient: &AccountView) -> Result<()> {
     if address_eq(state.address(), recipient.address())
-        || matches!(funding, Funding::TopUp { payer, .. } if address_eq(payer.address(), recipient.address()))
+        || address_eq(recipient.address(), &pinocchio_system::ID)
     {
         return Err(ErrorKind::DuplicateAccount.into());
     }

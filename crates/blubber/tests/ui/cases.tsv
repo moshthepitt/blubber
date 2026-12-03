@@ -1,15 +1,5 @@
 metadata/aliases_and_renamed_dependency.rs	-
-metadata/variable_field_is_absent.rs	no field `text`
-metadata/aliased_variable_field_is_absent.rs	no field `values`
-metadata/prefix_type_and_binding_hygiene.rs	-
-metadata/wide_prefix_rejected.rs	copied constraint prefix exceeds 1024 bytes
-metadata/native_padding_rejected.rs	copied constraint prefix exceeds 1024 bytes
-metadata/wide_opt_out.rs	-
-metadata/opt_out_field_is_absent.rs	no field `counter`
-metadata/private_prefix_field.rs	field `secret`
-metadata/requires_account.rs	constraint_fields requires account
 metadata/duplicate_option.rs	without duplicates
-metadata/non_boolean_option.rs	constraint_fields requires true or false
 readers/primitive_alias_and_helper_const_hygiene.rs	-
 readers/review_hygiene.rs	-
 readers/schema_macro_self.rs	Self inside a field macro cannot be relocated; use the explicit owner type `Owner` instead
@@ -123,10 +113,35 @@ readers/keyless_map_rewrite_input_cannot_alias_destination.rs	error[E0502]
 readers/map_fill_input_cannot_alias_destination.rs	error[E0502]
 readers/bound_parent_allows_nested_list.rs	-
 readers/temporary_parent_projection.rs	error[E0716]	temporary value dropped while borrowed	consider using a `let` binding
-readers/unsupported_field_type_span.rs	f64: Schema	@primary E0277 unsupported_field_type_span.rs:7:16
+readers/unsupported_field_type_span.rs	usize: Schema	@primary E0277 unsupported_field_type_span.rs:7:16
+readers/float32_map_key.rs	f32: MapKey
+readers/float64_map_key.rs	f64: MapKey
 readers/mutable_reference_cannot_escape_local_editor.rs	cannot return value referencing local variable
 scoped/child_across_resize.rs	error[E0499]
 scoped/child_escape.rs	lifetime may not live long enough
 scoped/parent_across_callback.rs	error[E0501]	error[E0500]
 scoped/read_across_edit.rs	error[E0502]
 scoped/read_escape.rs	lifetime may not live long enough
+metadata/enum_schema_no_std.rs	-
+metadata/enum_schema_missing_repr.rs	enum requires #[repr(u8)]
+metadata/enum_schema_missing_tag.rs	variant requires an explicit integer tag
+metadata/enum_schema_duplicate_tag.rs	duplicate enum tag 0
+metadata/enum_schema_out_of_range.rs	variant tag must be an integer literal in 0..=255
+metadata/enum_schema_non_literal.rs	variant tag must be an integer literal in 0..=255
+metadata/enum_schema_empty.rs	enum requires at least one variant
+metadata/enum_schema_generic.rs	generic enums are unsupported
+metadata/enum_schema_account.rs	enum account roots are unsupported
+metadata/enum_schema_tuple.rs	tuple variants require one field	use named fields
+metadata/enum_schema_empty_payload.rs	use a unit variant without braces
+metadata/enum_schema_collision.rs	accessor collision for `variant_mut`
+metadata/enum_schema_companion_collision.rs	enum companion type collision for `StateVariantMut`
+metadata/enum_schema_field_override.rs	accessor override requires a schema variant or a field of a multi-field schema variant
+metadata/enum_schema_conditional.rs	conditional enum variants and payload fields are unsupported
+metadata/enum_fixed_not_copy.rs	State: Copy
+metadata/enum_fixed_wrong_width.rs	Fixed enum variants must have identical payload widths
+metadata/enum_fixed_unit_and_payload.rs	Fixed enum variants must have identical payload widths
+metadata/enum_fixed_variable.rs	Str: blubber::Fixed
+metadata/enum_fixed_size.rs	Fixed enum encoded size must be at most 128 bytes
+metadata/enum_fixed_override.rs	accessor override requires a schema variant or a field of a multi-field schema variant
+metadata/enum_fixed_non_literal.rs	variant tag must be an integer literal in 0..=255
+metadata/enum_fixed_missing_repr.rs	enum requires #[repr(u8)]

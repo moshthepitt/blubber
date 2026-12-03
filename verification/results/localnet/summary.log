@@ -1,31 +1,31 @@
 localnet-replay: ok
 cluster=http://127.0.0.1:8899
-source-head=3215f8e3a60f7d18193ee321e64bb7339a79cf99 source-sha256=83ad1a5837b09309b68e7cb74abdb41f2983541a1b4265ee11172c5e6c75dd1b
-slot=143377 feature-set=3718597879 mapping=direct
-payer=Cwi7ayVteRvmGiUSJywXfUruafWcya8imbzG7D3WCb9R
-base-peak-SOL=26.333459840 base-fees-estimate-SOL=0.244100000
-large-peak-SOL=99.088413000 large-fees-estimate-SOL=0.092110000
-balance-lamports=99672681200 total-fees-lamports=304490000
-cases-run=1308 passed=1308 mismatches=0 base=1284 large=24
-planned-base=1292 planned-large=24 approved-local-only=8
-cu-delta-min=150 max=150 sum=196200
+source-head=ef54cf716a51c04e554c376fe1b888ed68607a97 source-sha256=a084e78568d23f88aeb13594094a21a714a85d19d36ee005bdc0f105161822ae
+slot=1185 feature-set=3718597879 mapping=direct
+payer=6GosP9yiGBJjivPobXNEL6SoMUuHbCmBoAYL1V65cQGq
+base-peak-SOL=30.477856920 base-fees-estimate-SOL=0.259230000
+large-peak-SOL=103.232275080 large-fees-estimate-SOL=0.106460000
+balance-lamports=103648076200 total-fees-lamports=329095000
+cases-run=1318 passed=1318 mismatches=0 base=1294 large=24
+planned-base=1302 planned-large=24 approved-local-only=8
+cu-delta-min=150 max=150 sum=197700
 Programs run sequentially; inputs close after each result; ProgramData rent returns after each variant.
 Loader-v3 program shells may retain rent; estimates include this retained balance.
 validator-version=4.0.0 commitment=confirmed ticks-per-slot=8 slot-ms=50.0
-feature-set-source=https://api.devnet.solana.com genesis=GtDhRgf25uebbpfmyZyzwhBkazNu6obUtSNtWqdYswsR
+feature-set-source=https://api.devnet.solana.com genesis=AHSwJPmUimhcXvV4e6AQj8Bigu2q5AA7xt3WioeUcqzt
 devnet-paired-base-cases=1284 per-case-field=input_lamports
 feature=virtual_address_space_adjustments active=True activation-slot=0
 feature=account_data_direct_mapping active=True activation-slot=0
-elf=borrow-no-alloc-v0 sha256=aa2dc9a1c2689e4d8bb9389b77f705b558fb2892540e0393c5fb3308b2cb100a
-elf=borrow-alloc-v0 sha256=d3f429cefa2a0c18285d2658d1236ebfdde47d3a92469e05080b1eaed57a4fa8
-elf=policy-off-v0 sha256=ba7eebbd080453a3ece485371b97c5ad5fe86a9107b4a3276c71267e8f99b073
-elf=policy-on-v0 sha256=4e093aa24c574f680c19234f9e96da20833d99a9f3c7b31e7af0946bb0d2f23c
-elf=borrow-no-alloc-v3 sha256=e62952b2190b49f570bce01a2ad6ae280379979a773245b8070fc8cdb892ec83
-elf=borrow-alloc-v3 sha256=4a75ab583dec89ec8a00f4e179e82fae8d4e2895c1bf34f499de46f275d6a6b9
-elf=policy-off-v3 sha256=062604f40587fba0a30ea42344b13fac7fdf5e87ab65f4137fa2a52a67fe7251
-elf=policy-on-v3 sha256=c27175b890fcd5326440e0b5a4b89f8453ec4558c2237ad2abdd921e9a3ae0d5
+elf=borrow-no-alloc-v0 sha256=67ef7f3bd35399922d67c0a0a3f738e88be93367a26d3ccefbc3a6f344589a71
+elf=borrow-alloc-v0 sha256=b3ee4954c0ad151e12e0a082d8f6d1f8afafff79b9ca894de423eac282138336
+elf=policy-off-v0 sha256=dd48d914862f7ae5aec704937bcce814d328c18a7ebc52d5ffac6d52e0db25ec
+elf=policy-on-v0 sha256=8565c922be2b782c75d88783e66b9d2a833cce6308ea34a81e93a11ce71fe282
+elf=borrow-no-alloc-v3 sha256=4d6f9fdfd6b897192ae4433e87d4201dd1a665a4d9117da60823c76365c525f5
+elf=borrow-alloc-v3 sha256=b10557fc7904cb86590ab31d01b643465d7278154afc724206797488a373270e
+elf=policy-off-v3 sha256=08b5a5c1ab5acd2617d7011df449cc359316c045656c7aff7509f9c2e3cb1d2c
+elf=policy-on-v3 sha256=964be92f6c9ec3d687b6ab6152efd2f0667252651288172311bb7a3c6ab8f0ae
 elf=input-owner sha256=3eb5d0701f54da2e2bdbdb08b53b39b910ec2a99e47552f69f2e0d11f8c86666
-programs={"base-borrow-no-alloc-v0":{"id":"E8gc9XLFtGG1B5PLSZoq7ohfwnVqZrdmDQyFTE8YgsWk","state":"closed"},"large-borrow-no-alloc-v0":{"id":"9SQrWu52aXxWBhVwQfTrhcKSmYCATsTHsVzmwWy5QhcL","state":"closed"},"base-borrow-alloc-v0":{"id":"Gvhnh3Aju1bazVsodoVbXzoCKh1EWgEFJWjSJJ7LC5ep","state":"closed"},"large-borrow-alloc-v0":{"id":"6kmBc6qG1FNsQKpnFswuCeD2LSs8Rs6riYSCMDQrLScU","state":"closed"},"base-policy-off-v0":{"id":"7jYtQaEGNPLUibHYcv8NpRoTA4rCSfsd3K8STYNyYhNs","state":"closed"},"base-policy-on-v0":{"id":"5pp7WU3gid3yMDcchisZ1QP3skxMCgQwQKk3jFqAXmoB","state":"closed"},"base-borrow-no-alloc-v3":{"id":"DhiHyrCjFBc7458D1GqcH3rvc3tvNjWi31qYN4KnACxX","state":"closed"},"large-borrow-no-alloc-v3":{"id":"GMGp9m7q8WWc51njGjaoevMrmtbEYjtXx4fay5jnMz6G","state":"closed"},"base-borrow-alloc-v3":{"id":"CtCWUwpPqPkxnu2EQx586YEVcr1ZaBSRDD8uJjD4uVTV","state":"closed"},"large-borrow-alloc-v3":{"id":"GjMKX7FXUTjqyRSVyEGbfKT3UHSwisSmod5b1xiJ9RCD","state":"closed"},"base-policy-off-v3":{"id":"7gWXPpot15NMqQggCfHJGWy9QGMUgx6q5YwkmffanvBW","state":"closed"},"base-policy-on-v3":{"id":"7NbGm9KUm5SSiPJqLTkBXK2FDhFaF5AFR9jSufKPX21D","state":"closed"},"owner-borrow-alloc-v0-op13-s128-plain-w1-owner1-exec0-a0":{"id":"87Z83U7ChUTetN2QrRBAhLp8nhEaC9wYEASgLKXdAmv5","state":"closed"},"owner-borrow-alloc-v0-op14-s128-plain-w1-owner1-exec0-a0":{"id":"GRdVCTQ8jkistAY3kJfcwZxAwQ6hAkYkGxtWHcuKWjEY","state":"closed"},"owner-borrow-no-alloc-v0-op13-s128-plain-w1-owner1-exec0-a0":{"id":"831H7JMi5FHdHUkftZAnZypRV7n1GTpp4F5zv2FwQq77","state":"closed"},"owner-borrow-no-alloc-v0-op14-s128-plain-w1-owner1-exec0-a0":{"id":"HHcgnxChgqz61MaVbvNyvKBh35oevo9JKD7kPyxYqHUK","state":"closed"},"owner-borrow-alloc-v3-op13-s128-plain-w1-owner1-exec0-a0":{"id":"3CDQeVtxHQxTCVHNt7cVNNoaC47yZE7ocG3BSRHDRGYq","state":"closed"},"owner-borrow-alloc-v3-op14-s128-plain-w1-owner1-exec0-a0":{"id":"75TptA7BxdL7jowjJz18MkcrNN46rQYWN3dWZrmRRm8U","state":"closed"},"owner-borrow-no-alloc-v3-op13-s128-plain-w1-owner1-exec0-a0":{"id":"2BUPwf7kiEAh34YJm35Zomy9h54CDyNp5VRGRzTupg8y","state":"closed"},"owner-borrow-no-alloc-v3-op14-s128-plain-w1-owner1-exec0-a0":{"id":"86DYykSSZzH37gswiSNYHLVH3Sw9AQTLk2wzo1Zhihht","state":"closed"}}
+programs={"base-borrow-no-alloc-v0":{"id":"JAKW5GhazUf8vbbPfLrop1mHkELXc4P6RXoXxSF5a3TB","state":"closed"},"large-borrow-no-alloc-v0":{"id":"5SpcFQzt8T4yoxpSkbdXiQf39bd8BRWuu56aVkWvUriz","state":"closed"},"base-borrow-alloc-v0":{"id":"2Zn1eNHe2F9AyfUyGosbUW4moYT6HAJUD763t5yBsXCZ","state":"closed"},"large-borrow-alloc-v0":{"id":"5LzB2VMjPzhgXbUAFg19JNpJotKqMDCsQVcbyKB8YG56","state":"closed"},"base-policy-off-v0":{"id":"Hpab2rMNVsJTxNCcDj3Gsa4qYF4gqiQ4xn1HayAJUuNF","state":"closed"},"base-policy-on-v0":{"id":"G99xgf4KS7K8NHtrSqdkTjxCYsiPepz2zmFh9dUNgBCz","state":"closed"},"base-borrow-no-alloc-v3":{"id":"8NAsNR5krhtbfCXFDgReQyuJRdThsfXcMpMCWSsesJgR","state":"closed"},"large-borrow-no-alloc-v3":{"id":"7yJ3dBfMR4JiRWBuCdcLLrNLKKzQR9kdBZAJLp111jDd","state":"closed"},"base-borrow-alloc-v3":{"id":"JBTu7okgGDdvkfSJohVnBBhJz5cqooMbaezNFhXM7TD4","state":"closed"},"large-borrow-alloc-v3":{"id":"8inVEfNy58EPggfSRx4zwkP6dx94RHZqpxu35rnPWv3n","state":"closed"},"base-policy-off-v3":{"id":"9e9vZmGDw8vwFDw2mi9UCGJBgQzEtb1kEzqawMS51k9k","state":"closed"},"base-policy-on-v3":{"id":"7rX9uirKTJxPHEmm54zX6KWfCbxuEvbWHgD2Ro4izkxG","state":"closed"},"owner-borrow-alloc-v0-op13-s128-plain-w1-owner1-exec0-a0":{"id":"76nXmU9iqYP7GRoF6JydKN6tssiE9uCGV1DJ7XbPbBGp","state":"closed"},"owner-borrow-alloc-v0-op14-s128-plain-w1-owner1-exec0-a0":{"id":"8ZQE8qfdF6DtCtHNFFkC5wcH3ZcxJDoL7v5eGvcr9iEo","state":"closed"},"owner-borrow-no-alloc-v0-op13-s128-plain-w1-owner1-exec0-a0":{"id":"5pvctFpS5jQUWeZ53JNXmY6EKeMzVKRA2Ca7jvWpzGX7","state":"closed"},"owner-borrow-no-alloc-v0-op14-s128-plain-w1-owner1-exec0-a0":{"id":"Edac4Hzo8RS8sCKBfCkqqEmyPs6Gte6nE22yTnMej8eS","state":"closed"},"owner-borrow-alloc-v3-op13-s128-plain-w1-owner1-exec0-a0":{"id":"5UUV439p5YbEzRu7dbbzYYxkFrhdDmR1Zr2w66ozCs9w","state":"closed"},"owner-borrow-alloc-v3-op14-s128-plain-w1-owner1-exec0-a0":{"id":"HUjj1MxFq4L8XHwMCMjT8m6HqhrRDs4qErL95ai6eFbi","state":"closed"},"owner-borrow-no-alloc-v3-op13-s128-plain-w1-owner1-exec0-a0":{"id":"DfEStnXcccpXsgZmDZxhe3JqLPQPrWvpo2drKGQiUwCo","state":"closed"},"owner-borrow-no-alloc-v3-op14-s128-plain-w1-owner1-exec0-a0":{"id":"Dp9aKbdCWxNHTnuNFb9TwiSf8x7mRx6u9kqdR5rZkn6k","state":"closed"}}
 local-only=borrow-no-alloc-v0/op13-s128-plain-w1-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
 local-only=borrow-no-alloc-v0/op14-s128-plain-w0-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
 local-only=borrow-alloc-v0/op13-s128-plain-w1-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
@@ -34,6 +34,6 @@ local-only=borrow-no-alloc-v3/op13-s128-plain-w1-owner0-exec1 reason=fixture-own
 local-only=borrow-no-alloc-v3/op14-s128-plain-w0-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
 local-only=borrow-alloc-v3/op13-s128-plain-w1-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
 local-only=borrow-alloc-v3/op14-s128-plain-w0-owner0-exec1 reason=fixture-owned executable data account cannot be created on devnet
-rent-slot=143382 rate=6960 threshold=1.0 burn=50 bytes=301b000000000000000000000000f03f32
-seed-balances=summary.json records=1308 historical-cases=0
-fixture-cu-delta={"min":0,"max":0,"sum":0,"count":1308}
+rent-slot=1189 rate=6960 threshold=1.0 burn=50 bytes=301b000000000000000000000000f03f32
+seed-balances=summary.json records=1318 historical-cases=0
+fixture-cu-delta={"min":0,"max":0,"sum":0,"count":1318}

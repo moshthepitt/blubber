@@ -509,16 +509,16 @@ pub fn check(data: &[u8], edit: bool) -> Coverage {
     let mut expected = vec![0; COMMANDS * RECORD];
     let (records, _) = expected.as_chunks_mut::<RECORD>();
     let eager = cfg!(feature = "verify-on-load");
-    let mut len = bytes.len();
+    let len = bytes.len();
     if edit {
         let mut store = SliceStore::new(&mut bytes);
         for (command, out) in commands.as_chunks::<8>().0.iter().zip(records) {
             let op = command[0] % 16;
             if op == 14 || op == 15 {
-                // Mirror SDK Drop: trim to a well-formed used length. Poison is
-                // volatile, so the new session opens clean; that is not recovery.
+                // Mirror SDK Drop: opening length is preserved by default unless
+                // `shrink_to_fit` was requested. Poison is volatile, so the new
+                // session opens clean; that is not recovery.
                 coverage.reopened += u32::from(store.is_poisoned());
-                len = used(&bytes[..len]).unwrap_or(len);
                 store = SliceStore::new(&mut bytes[..len]);
             }
             let poisoned = store.is_poisoned();
@@ -706,18 +706,14 @@ pub fn check(data: &[u8], edit: bool) -> Coverage {
     );
     assert!(actual[TRACE + len..].iter().all(|byte| *byte == 0));
     let output = &result.resulting_accounts[0].1;
-    let drop_len = if edit {
-        used(&bytes[..len]).unwrap_or(len)
-    } else {
-        len
-    };
     assert_eq!(
         output.data,
-        bytes[..drop_len],
-        "ordinary best-effort Drop trim"
+        bytes[..len],
+        "ordinary Drop preserves opening storage length"
     );
     assert_eq!(output.lamports, accounts[0].1.lamports);
     assert_eq!(output.owner, owner);
+    check_enum_history(data, edit);
     coverage
 }
 
@@ -1274,5 +1270,419 @@ fn check_families() {
             poison,
             "lazy edit probe poison: {name}"
         );
+    }
+    check_enum_families();
+}
+
+// Additive directed enum corruption families verified alongside the D21 State families.
+fn check_enum_families() {
+    use super::enum_oracle::{
+        assert_account_reads_match, check_enum_identity, sample_account, FuzzEnumAccount,
+        FuzzOrderInit, FuzzSide, RefAccount,
+    };
+
+    check_enum_identity();
+
+    let eager = cfg!(feature = "verify-on-load");
+    let valid = sample_account();
+    let initial = valid.encode_account(32);
+    assert_eq!(RefAccount::decode_account(&initial), Ok(valid.clone()));
+    FuzzEnumAccount::load(&initial).expect("valid enum seed passes checked reads");
+    let mut copy = initial.clone();
+    FuzzEnumAccount::load_checked_mut(&mut SliceStore::new(&mut copy))
+        .expect("valid enum seed passes checked edits");
+
+    // Exact offsets for sample_account():
+    // 0..8: discriminator, 8..12: used_len, 12..14: fixed `side` [3, 1],
+    // 14..26: 3 variable directory ends (end0=4, end1=29, end2=37),
+    // 26..30: `state` = [255, 2, b'o', b'k'],
+    // 30..55: `orders` = count=3 (30..34), dir: (1,1)(34..39), (3,4)(39..44), (7,8)(44..49),
+    //         payload (49..57): [0], [1, 0xf4, 0x01], [255, 9, 0xce, 0xbb],
+    // 57..65: `fixed_list` = count=2 (57..61), [3, 0, 9, 1] (61..65),
+    // 65..69: `sibling` = b"tail".
+    let state_off = 26usize;
+    let map_val0_off = 49usize;
+    let fixed_list_item0_off = 61usize;
+    assert_eq!(initial[12..14], [3, 1]);
+    assert_eq!(&initial[state_off..state_off + 4], &[255, 2, b'o', b'k']);
+    assert_eq!(initial[map_val0_off], 0);
+    assert_eq!(
+        initial[fixed_list_item0_off..fixed_list_item0_off + 2],
+        [3, 0]
+    );
+
+    // Case 1: unknown tag on root variable enum `state`.
+    {
+        let mut bytes = initial.clone();
+        bytes[state_off] = 99;
+        let expected_fault = Error::new(ErrorKind::InvalidTag, state_off as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::InvalidTag)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        assert_eq!(
+            FuzzEnumAccount::load_checked_mut(&mut store).err(),
+            Some(expected_fault)
+        );
+        let lazy_read =
+            FuzzEnumAccount::load_trusted(&bytes).and_then(|r| r.try_state().map(|_| ()));
+        assert_eq!(lazy_read, Err(expected_fault));
+        let lazy_edit = FuzzEnumAccount::load_trusted_mut(&mut store)
+            .and_then(|mut r| r.state_mut().set(FuzzOrderInit::Idle));
+        assert_eq!(lazy_edit, Err(expected_fault));
+        assert_eq!(store.bytes(), bytes.as_slice());
+        assert_eq!(store.is_poisoned(), !eager);
+    }
+
+    // Case 2: unit variant tag 0 with trailing byte (end0 = 4, tag = 0 at offset 26 -> extra bytes at 27).
+    {
+        let mut bytes = initial.clone();
+        bytes[state_off] = 0;
+        let expected_fault = Error::new(ErrorKind::InvalidBoundary, (state_off + 1) as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::InvalidBoundary)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let lazy_edit = FuzzEnumAccount::load_trusted_mut(&mut store)
+            .and_then(|mut r| r.state_mut().set(FuzzOrderInit::Idle));
+        assert_eq!(lazy_edit, Err(expected_fault));
+        assert_eq!(store.bytes(), bytes.as_slice());
+        assert_eq!(store.is_poisoned(), !eager);
+    }
+
+    // Case 3: tuple variant tag 1 truncated (1 payload byte instead of 2).
+    {
+        let mut model = valid.clone();
+        // Construct state = Filled { count: 0, note: "" } (2 bytes: [255, 0]) and flip tag 255 -> 1.
+        model.state = super::enum_oracle::RefOrder::Filled {
+            count: 0,
+            note: String::new(),
+        };
+        let mut bytes = model.encode_account(16);
+        assert_eq!(&bytes[state_off..state_off + 2], &[255, 0]);
+        bytes[state_off] = 1;
+        let expected_fault = Error::new(ErrorKind::Truncated, (state_off + 1) as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::Truncated)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let lazy_edit = FuzzEnumAccount::load_trusted_mut(&mut store)
+            .and_then(|mut r| r.state_mut().queued_mut().map(|_| ()));
+        assert_eq!(lazy_edit, Err(expected_fault));
+        assert_eq!(store.bytes(), bytes.as_slice());
+        assert_eq!(store.is_poisoned(), !eager);
+    }
+
+    // Case 4: invalid UTF-8 inside active named variant `state.note` (offset 28).
+    {
+        let mut bytes = initial.clone();
+        bytes[state_off + 2] = 0xff;
+        let expected_fault = Error::new(ErrorKind::InvalidUtf8, (state_off + 2) as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::InvalidUtf8)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let lazy_sibling =
+            FuzzEnumAccount::load_trusted(&bytes).and_then(|r| r.try_sibling().map(str::to_owned));
+        if eager {
+            assert_eq!(lazy_sibling, Err(expected_fault));
+        } else {
+            assert_eq!(lazy_sibling, Ok("tail".to_string()));
+        }
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let lazy_note_edit = FuzzEnumAccount::load_trusted_mut(&mut store).and_then(|mut r| {
+            let mut state = r.state_mut();
+            state.filled_mut()?.note_mut().push_str("x")
+        });
+        assert_eq!(lazy_note_edit, Err(expected_fault));
+        assert_eq!(store.bytes(), bytes.as_slice());
+        assert_eq!(store.is_poisoned(), !eager);
+    }
+
+    // Case 5 & 6: fixed enum `side` invalid tag (offset 12) and invalid bool (offset 13).
+    for (offset, bad_byte, kind) in [
+        (12usize, 99u8, ErrorKind::InvalidTag),
+        (13usize, 2u8, ErrorKind::InvalidBool),
+    ] {
+        let mut bytes = initial.clone();
+        bytes[offset] = bad_byte;
+        let expected_fault = Error::new(kind, offset as u32);
+        assert_eq!(RefAccount::decode_account(&bytes), Err(kind));
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let lazy_repair = FuzzEnumAccount::load_trusted_mut(&mut store)
+            .and_then(|mut r| r.side_mut().set(FuzzSide::Ask { active: true }));
+        if eager {
+            assert_eq!(lazy_repair, Err(expected_fault));
+            assert_eq!(store.bytes(), bytes.as_slice());
+        } else {
+            assert_eq!(lazy_repair, Ok(()));
+            assert!(!store.is_poisoned());
+            assert_eq!(&store.bytes()[12..14], &[9, 1]);
+            FuzzEnumAccount::load(store.bytes()).expect("fixed overwrite repaired root");
+        }
+    }
+
+    // Case 7: unknown tag inside Map<u8, FuzzOrder> value (key 1 at offset 49).
+    {
+        let mut bytes = initial.clone();
+        bytes[map_val0_off] = 99;
+        let expected_fault = Error::new(ErrorKind::InvalidTag, map_val0_off as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::InvalidTag)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        // Lazy edit of untouched sibling succeeds without poison when verify-on-load is off.
+        let mut sibling_bytes = bytes.clone();
+        let mut sibling_store = SliceStore::new(&mut sibling_bytes);
+        let sib_res = FuzzEnumAccount::load_trusted_mut(&mut sibling_store)
+            .and_then(|mut r| r.sibling_mut().set("ok"));
+        if eager {
+            assert_eq!(sib_res, Err(expected_fault));
+        } else {
+            assert_eq!(sib_res, Ok(()));
+            assert!(!sibling_store.is_poisoned());
+        }
+        // Lazy edit of damaged map entry fails and poisons.
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let map_res = FuzzEnumAccount::load_trusted_mut(&mut store).and_then(|mut r| {
+            let mut orders = r.orders_mut();
+            orders.get_mut(&1)?.unwrap().set(FuzzOrderInit::Idle)
+        });
+        assert_eq!(map_res, Err(expected_fault));
+        assert_eq!(store.bytes(), bytes.as_slice());
+        assert_eq!(store.is_poisoned(), !eager);
+    }
+
+    // Case 8: unknown tag inside List<FuzzSide> element 0 (offset 61).
+    {
+        let mut bytes = initial.clone();
+        bytes[fixed_list_item0_off] = 99;
+        let expected_fault = Error::new(ErrorKind::InvalidTag, fixed_list_item0_off as u32);
+        assert_eq!(
+            RefAccount::decode_account(&bytes),
+            Err(ErrorKind::InvalidTag)
+        );
+        assert_eq!(FuzzEnumAccount::load(&bytes).err(), Some(expected_fault));
+        let mut store_bytes = bytes.clone();
+        let mut store = SliceStore::new(&mut store_bytes);
+        let lazy_read = FuzzEnumAccount::load_trusted(&bytes)
+            .and_then(|r| r.try_fixed_list()?.try_get(0).map(|_| ()));
+        assert_eq!(lazy_read, Err(expected_fault));
+        let lazy_repair = FuzzEnumAccount::load_trusted_mut(&mut store).and_then(|mut r| {
+            r.fixed_list_mut()
+                .with_mut(0, |slot| slot.set(FuzzSide::Bid(true)))
+        });
+        if eager {
+            assert_eq!(lazy_repair, Err(expected_fault));
+            assert_eq!(store.bytes(), bytes.as_slice());
+        } else {
+            assert_eq!(lazy_repair, Ok(Some(())));
+            assert!(!store.is_poisoned());
+            assert_eq!(
+                &store.bytes()[fixed_list_item0_off..fixed_list_item0_off + 2],
+                &[3, 1]
+            );
+            FuzzEnumAccount::load(store.bytes()).expect("fixed list overwrite repaired root");
+        }
+    }
+
+    // Verify all lazy and checked accessors on the valid seed match the independent model.
+    let loaded = FuzzEnumAccount::load(&initial).unwrap();
+    assert_account_reads_match(&loaded, &valid);
+    let trusted = FuzzEnumAccount::load_trusted(&initial).unwrap();
+    assert_account_reads_match(&trusted, &valid);
+}
+
+// Bounded host enum corrupt-history check invoked alongside `corrupt::check`.
+fn check_enum_history(data: &[u8], edit: bool) {
+    use super::enum_oracle::{
+        assert_account_reads_match, check_enum_identity, error_kind, sample_account,
+        FuzzEnumAccount, FuzzOrderInit, FuzzSide, RefAccount, EXPECTED_DISCRIMINATOR,
+    };
+
+    check_enum_identity();
+
+    let [_, flags, lo, hi, rest @ ..] = data else {
+        return;
+    };
+    let count = usize::from(u16::from_le_bytes([*lo, *hi])).min(rest.len());
+    let (raw, commands) = rest.split_at(count);
+    let mut bytes = if flags & 1 != 0 {
+        sample_account().encode_account(32)
+    } else if flags & 4 != 0 {
+        let mut out = EXPECTED_DISCRIMINATOR.to_vec();
+        out.extend_from_slice(&((12 + raw.len()) as u32).to_le_bytes());
+        out.extend_from_slice(raw);
+        out.resize(out.len() + 32, 0xa5);
+        out
+    } else {
+        raw.to_vec()
+    };
+
+    let eager = cfg!(feature = "verify-on-load");
+    if !edit {
+        let expected = RefAccount::decode_account(&bytes);
+        let actual = FuzzEnumAccount::load(&bytes);
+        assert_eq!(
+            actual.as_ref().err().copied().map(error_kind),
+            expected.as_ref().err().copied(),
+            "enum read-history load ErrorKind differs"
+        );
+        match expected {
+            Ok(model) => {
+                // Differential oracle path on valid bytes: checked and lazy reads must match.
+                assert_account_reads_match(&actual.unwrap(), &model);
+                let trusted = FuzzEnumAccount::load_trusted(&bytes).unwrap();
+                assert_account_reads_match(&trusted, &model);
+            }
+            Err(expected_kind) => {
+                if eager {
+                    assert_eq!(
+                        FuzzEnumAccount::load_trusted(&bytes).err().map(error_kind),
+                        Some(expected_kind)
+                    );
+                } else {
+                    // Unmodeled malformed-input lazy-read smoke check (panic-freedom).
+                    smoke_read_malformed_enum_account(&bytes);
+                }
+            }
+        }
+        return;
+    }
+
+    let mut store = SliceStore::new(&mut bytes);
+    for cmd in commands.as_chunks::<8>().0.iter().take(8) {
+        let before = store.bytes().to_vec();
+        let was_poisoned = store.is_poisoned();
+        let checked = flags & 2 != 0;
+        let valid_before = RefAccount::decode_account(&before);
+
+        // Compute the modeled post-edit state and capacity outcome BEFORE calling Blubber.
+        let modeled_valid = (!was_poisoned || checked)
+            .then(|| {
+                valid_before
+                    .as_ref()
+                    .ok()
+                    .map(|model| model.predict_corrupt_edit(cmd, before.len()))
+            })
+            .flatten();
+
+        let result = if checked {
+            FuzzEnumAccount::load_checked_mut(&mut store)
+        } else {
+            FuzzEnumAccount::load_trusted_mut(&mut store)
+        }
+        .and_then(|mut root| match cmd[0] % 5 {
+            0 => root.side_mut().set(if cmd[1] & 1 == 0 {
+                FuzzSide::Bid(cmd[2] & 1 != 0)
+            } else {
+                FuzzSide::Ask {
+                    active: cmd[2] & 1 != 0,
+                }
+            }),
+            1 => root.state_mut().set(match cmd[1] % 3 {
+                0 => FuzzOrderInit::Idle,
+                1 => FuzzOrderInit::Queued(u16::from_le_bytes([cmd[2], cmd[3]])),
+                _ => FuzzOrderInit::Filled {
+                    count: cmd[2],
+                    note: if cmd[3] & 1 == 0 { "ok" } else { "longer-note" },
+                },
+            }),
+            2 => root
+                .orders_mut()
+                .insert(cmd[1] % 4, FuzzOrderInit::Idle)
+                .map(|_| ()),
+            3 => root.orders_mut().remove(&(cmd[1] % 4)).map(|_| ()),
+            _ => root
+                .sibling_mut()
+                .set(if cmd[1] & 1 == 0 { "a" } else { "tail" }),
+        });
+        let after = store.bytes();
+
+        if was_poisoned && !checked {
+            assert_eq!(kind(&result), Some(ErrorKind::Poisoned));
+            assert_eq!(after, before);
+            assert!(store.is_poisoned());
+            continue;
+        }
+
+        if let Some(expected_after) = modeled_valid {
+            // Differential oracle path on valid roots: must NEVER poison and must agree
+            // exactly on Ok vs Capacity, post-edit bytes, physical frame, and lazy reads.
+            assert!(
+                !store.is_poisoned(),
+                "valid enum corrupt-history edit must never poison"
+            );
+            match (expected_after, result) {
+                (Ok(expected_model), Ok(())) => {
+                    let encoded = expected_model.encode_root();
+                    let new_used = 12 + encoded.len();
+                    assert_eq!(
+                        u32::from_le_bytes(after[8..12].try_into().unwrap()) as usize,
+                        new_used
+                    );
+                    assert_eq!(&after[12..new_used], encoded.as_slice());
+                    frame(&before, after, false);
+                    let loaded = FuzzEnumAccount::load(after).unwrap();
+                    assert_account_reads_match(&loaded, &expected_model);
+                }
+                (Err(expected_kind), Err(err)) => {
+                    assert_eq!(error_kind(err), expected_kind);
+                    assert_eq!(after, before);
+                }
+                (Ok(_), Err(err)) => {
+                    panic!("valid enum corrupt-history edit expected Ok, got {err:?}");
+                }
+                (Err(expected_kind), Ok(())) => {
+                    panic!(
+                        "valid enum corrupt-history edit expected Err({expected_kind:?}), got Ok"
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Unmodeled malformed-root safety checks.
+        let expected_fault_kind = valid_before.unwrap_err();
+        if checked || eager {
+            assert_eq!(kind(&result), Some(expected_fault_kind));
+            assert_eq!(after, before);
+            assert_eq!(store.is_poisoned(), was_poisoned);
+        } else if store.is_poisoned() {
+            assert!(result.is_err());
+            assert_eq!(after.get(..12), before.get(..12));
+        } else if result.is_err() {
+            assert_eq!(after, before);
+        } else {
+            frame(&before, after, false);
+        }
+    }
+}
+
+/// Unmodeled panic-freedom smoke walk on malformed enum account bytes.
+fn smoke_read_malformed_enum_account(bytes: &[u8]) {
+    use super::enum_oracle::FuzzEnumAccount;
+
+    if let Ok(root) = FuzzEnumAccount::load_trusted(bytes) {
+        let _ = root.try_side();
+        let _ = root.try_state();
+        let _ = root.try_orders().and_then(|m| m.try_get(&1));
+        let _ = root.try_fixed_list().and_then(|l| l.try_get(0));
+        let _ = root.try_sibling();
     }
 }

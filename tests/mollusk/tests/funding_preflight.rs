@@ -15,10 +15,10 @@ use solana_sdk_ids::system_program::ID as SYSTEM;
 mod invalid_rent;
 
 #[test]
+#[ignore = "requires BLUBBER_FUNDING_ELF SBF artifact; run via scripts/check-funding-preflight.sh"]
 fn growing_edits_preflight_prepaid_and_topup_before_writes() {
-    let Some(artifact) = std::env::var_os("BLUBBER_FUNDING_ELF") else {
-        return;
-    };
+    let artifact =
+        std::env::var_os("BLUBBER_FUNDING_ELF").expect("BLUBBER_FUNDING_ELF must be set");
     let owner = Pubkey::new_from_array([7; 32]);
     let key = Pubkey::new_from_array([8; 32]);
     let payer = Pubkey::new_from_array([9; 32]);
@@ -152,10 +152,10 @@ fn growing_edits_preflight_prepaid_and_topup_before_writes() {
 }
 
 #[test]
+#[ignore = "requires BLUBBER_FUNDING_ELF SBF artifact; run via scripts/check-funding-preflight.sh"]
 fn fixed_overwrite_does_not_query_out_of_range_rent() {
-    let Some(artifact) = std::env::var_os("BLUBBER_FUNDING_ELF") else {
-        return;
-    };
+    let artifact =
+        std::env::var_os("BLUBBER_FUNDING_ELF").expect("BLUBBER_FUNDING_ELF must be set");
     let owner = Pubkey::new_from_array([7; 32]);
     let key = Pubkey::new_from_array([8; 32]);
     let payer = Pubkey::new_from_array([9; 32]);
@@ -248,10 +248,10 @@ fn fixed_overwrite_does_not_query_out_of_range_rent() {
 }
 
 #[test]
+#[ignore = "requires BLUBBER_FUNDING_ELF SBF artifact; run via scripts/check-funding-preflight.sh"]
 fn initialization_funding_ignores_the_uninitialized_used_word() {
-    let Some(artifact) = std::env::var_os("BLUBBER_FUNDING_ELF") else {
-        return;
-    };
+    let artifact =
+        std::env::var_os("BLUBBER_FUNDING_ELF").expect("BLUBBER_FUNDING_ELF must be set");
     let owner = Pubkey::new_from_array([7; 32]);
     let key = Pubkey::new_from_array([8; 32]);
     let payer = Pubkey::new_from_array([9; 32]);

@@ -6,7 +6,7 @@ use blubber_core::{checked_u32, Layout, Leaf, MAX_DEPTH};
 
 use crate::{Address, Error, ErrorKind, Fixed, MapKey, Result, View};
 
-#[cfg(test)]
+#[cfg(any(test, blubber_progress_guards))]
 #[path = "schema_work.rs"]
 mod work;
 
@@ -93,10 +93,10 @@ pub trait Schema: Sized + 'static {
     /// Maximum metadata depth, including inactive children.
     #[doc(hidden)]
     const __DEPTH: usize = <Self::__Children as crate::__private::SchemaList>::DEPTH + 1;
-    /// CTFE-only header and declaration-ordered field ordinal/offset pairs.
+    /// CTFE-only node header followed by field ordinal/offset or enum tag/presence pairs.
     #[doc(hidden)]
     const __HEADER: &'static [u32];
-    /// CTFE-only child schema sequence.
+    /// CTFE-only child schema sequence. For enums, contains only payload arms in tag order.
     #[doc(hidden)]
     type __Children: crate::__private::SchemaList;
     /// Copied value or immutable view returned by checked reads.
@@ -107,15 +107,6 @@ pub trait Schema: Sized + 'static {
     type Init<'a>;
     /// Copied old value, or `()` when removal discards its bytes.
     type Removed;
-
-    /// Copies a fixed-kind value into its lifetime-independent initializer.
-    ///
-    /// Generated account metadata uses this only for fixed fields. Variable
-    /// schemas and unsupported handwritten codecs return `InvalidSchema`.
-    #[doc(hidden)]
-    fn __read_fixed(_view: View<'_>) -> Result<Self::Init<'static>> {
-        Err(ErrorKind::InvalidSchema.into())
-    }
 
     /// Reads an exact region, checking domains before creating references.
     ///
@@ -174,6 +165,16 @@ pub trait Schema: Sized + 'static {
     /// Independent native mirror, available with the `alloc` feature.
     #[cfg(feature = "alloc")]
     type Owned;
+
+    /// Converts a checked read into its owned mirror for inline enum payloads.
+    ///
+    /// Custom codecs with a read type that supports this conversion can override
+    /// the default. Raw-view decoding continues through `decode_owned`.
+    #[doc(hidden)]
+    #[cfg(feature = "alloc")]
+    fn __read_to_owned(_: &Self::Read<'_>) -> Result<Self::Owned> {
+        Err(ErrorKind::InvalidSchema.into())
+    }
 
     /// Checks sizes and canonical map order without allocating or writing.
     #[cfg(feature = "alloc")]
@@ -241,6 +242,9 @@ macro_rules! fixed_schema {
                 Leaf::Signed(n) => crate::identity::WireDescriptor::Signed(n as u32),
                 Leaf::Bool => crate::identity::WireDescriptor::Bool,
                 Leaf::Raw(n) => crate::identity::WireDescriptor::Raw(n),
+                Leaf::F32 => crate::identity::WireDescriptor::F32,
+                Leaf::F64 => crate::identity::WireDescriptor::F64,
+                _ => crate::identity::WireDescriptor::Unspecified,
             };
             const LAYOUT: &'static Layout = &Layout::Leaf($leaf);
             const __LEN: usize = 8;
@@ -250,6 +254,9 @@ macro_rules! fixed_schema {
                     Leaf::Signed(_) => 2,
                     Leaf::Bool => 3,
                     Leaf::Raw(_) => 4,
+                    Leaf::F32 => 13,
+                    Leaf::F64 => 14,
+                    _ => 0,
                 },
                 Self::SIZE,
                 1,
@@ -270,12 +277,12 @@ macro_rules! fixed_schema {
             type Init<'a> = Self;
             type Removed = Self;
 
-            fn __read_fixed(view: View<'_>) -> Result<Self> {
-                view.read_fixed::<Self>()
-            }
-
             #[cfg(feature = "alloc")]
             type Owned = Self;
+            #[cfg(feature = "alloc")]
+            fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+                Ok(*read)
+            }
             #[cfg(feature = "alloc")]
             fn measure_owned(value: &Self) -> Result<u32> {
                 Self::measure(value)
@@ -331,6 +338,8 @@ fixed_schema!(i32, Leaf::Signed(4));
 fixed_schema!(i64, Leaf::Signed(8));
 fixed_schema!(i128, Leaf::Signed(16));
 fixed_schema!(bool, Leaf::Bool);
+fixed_schema!(f32, Leaf::F32);
+fixed_schema!(f64, Leaf::F64);
 fixed_schema!(Address, Leaf::Raw(32));
 
 impl<const N: usize> Schema for [u8; N] {
@@ -355,12 +364,12 @@ impl<const N: usize> Schema for [u8; N] {
     type Init<'a> = Self;
     type Removed = Self;
 
-    fn __read_fixed(view: View<'_>) -> Result<Self> {
-        view.read_fixed::<Self>()
-    }
-
     #[cfg(feature = "alloc")]
     type Owned = Self;
+    #[cfg(feature = "alloc")]
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        Ok(*read)
+    }
     #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self) -> Result<u32> {
         Self::measure(value)
@@ -423,6 +432,10 @@ impl Schema for Str {
 
     #[cfg(feature = "alloc")]
     type Owned = alloc::string::String;
+    #[cfg(feature = "alloc")]
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        crate::owned::string(read)
+    }
     #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> Result<u32> {
         Self::measure(&value.as_str())
@@ -488,6 +501,10 @@ impl<T: Schema> Schema for Option<T> {
 
     #[cfg(feature = "alloc")]
     type Owned = Option<T::Owned>;
+    #[cfg(feature = "alloc")]
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.as_ref().map(T::__read_to_owned).transpose()
+    }
     #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> Result<u32> {
         check_depth::<Self>()?;
@@ -556,6 +573,10 @@ impl<T: Schema> Schema for List<T> {
 
     #[cfg(feature = "alloc")]
     type Owned = alloc::vec::Vec<T::Owned>;
+    #[cfg(feature = "alloc")]
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.to_owned()
+    }
     #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> Result<u32> {
         crate::owned::measure_list::<T>(value)
@@ -664,6 +685,10 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
     #[cfg(feature = "alloc")]
     type Owned = alloc::vec::Vec<(K, V::Owned)>;
     #[cfg(feature = "alloc")]
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.to_owned()
+    }
+    #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> Result<u32> {
         crate::owned::measure_map::<K, V>(value)
     }
@@ -693,7 +718,7 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
         } else {
             None
         };
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         work::record_map_width(fixed_width);
         blubber_core::encoding_map::measure(
             &crate::product::borrowed_map::<K, V>(init),

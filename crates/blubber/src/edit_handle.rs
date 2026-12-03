@@ -93,6 +93,7 @@ pub(crate) struct Region<'a> {
     pub(crate) base: u32,
     pub(crate) used: u32,
     pub(crate) storage_len: u32,
+    pub(crate) policy: WalkPolicy,
     pub(crate) error: Option<Error>,
 }
 
@@ -131,6 +132,7 @@ struct SlotMeta {
     base: u32,
     used: u32,
     storage_len: u32,
+    policy: WalkPolicy,
 }
 
 impl FixedMeta {
@@ -141,6 +143,7 @@ impl FixedMeta {
             base: self.base,
             used: self.used,
             storage_len: self.storage_len,
+            policy: self.lazy,
         }
     }
 }
@@ -190,6 +193,7 @@ impl<'a> Slot<'a> {
             base: self.meta.base.saturating_add(self.offset as u32),
             used: self.meta.used,
             storage_len: self.meta.storage_len,
+            policy: self.meta.policy,
             error: None,
         }
     }
@@ -291,8 +295,24 @@ impl Region<'_> {
             base: self.base,
             used: self.used,
             storage_len: self.storage_len,
+            policy: self.policy,
             error: self.error,
         }
+    }
+
+    fn variant_payload(
+        mut self,
+        base: u32,
+        span: blubber_core::Span,
+        child: CheckedLayout<'static>,
+    ) -> Result<Self> {
+        self.bytes = self
+            .bytes
+            .get_mut(span.start as usize..span.end as usize)
+            .ok_or(ErrorKind::InvalidBoundary)?;
+        self.base = base;
+        self.layout = child;
+        Ok(self)
     }
 
     #[cfg_attr(target_os = "solana", inline(never))]
@@ -397,6 +417,22 @@ enum ScalarState {
     Error(Error),
 }
 
+pub(crate) fn write_fixed_tagged<S: Schema>(
+    bytes: &mut [u8],
+    poisoned: &mut bool,
+    value: &S::Init<'_>,
+) -> Result<()> {
+    if S::FIXED_SIZE.map(|width| width as usize) != Some(bytes.len())
+        || S::measure(value)? as usize != bytes.len()
+    {
+        return Err(ErrorKind::InvalidBoundary.into());
+    }
+    *poisoned = true;
+    S::encode(value, bytes);
+    *poisoned = false;
+    Ok(())
+}
+
 impl ScalarRegion<'_> {
     #[inline(always)]
     fn check(&self) -> Result<()> {
@@ -456,9 +492,12 @@ fn read_scalar_region_slow<T: Fixed>(bytes: &[u8], base: u64) -> Result<T> {
 
 #[inline(never)]
 fn set_account_fixed<T: Fixed>(edit: &mut AccountEdit<'_>, value: T) -> Result<()> {
-    if let Some(result) = edit.set_fixed(value) {
-        return result;
-    }
+    edit.set_fixed(value)
+        .unwrap_or_else(|| set_account_fixed_planned(edit, value))
+}
+
+#[inline(never)]
+fn set_account_fixed_planned<T: Fixed>(edit: &mut AccountEdit<'_>, value: T) -> Result<()> {
     // Stage wide encodings after resolution. These callbacks run sequentially.
     let encoded = core::cell::Cell::new(None);
     edit.replace_with(
@@ -513,6 +552,11 @@ impl ScalarEdit<'_> {
     #[inline(always)]
     pub(crate) fn set_fixed<T: Fixed>(&mut self, value: T) -> Result<()> {
         match self {
+            // Inline the exact overwrite for register-sized inputs. Wide inputs
+            // and planned replacements keep their separate SBF frames.
+            Self::Account(edit) if core::mem::size_of::<T>() <= 8 => edit
+                .set_fixed(value)
+                .unwrap_or_else(|| set_account_fixed_planned(edit, value)),
             Self::Account(edit) => set_account_fixed(edit, value),
             Self::Region(region) => region.set(value),
         }
@@ -753,6 +797,18 @@ impl<'a> Edit<'a> {
         Edit {
             mode: match &mut self.mode {
                 Mode::Account(edit) | Mode::TailCandidate(edit) => {
+                    #[cfg(not(feature = "max-depth-16"))]
+                    if let (None, Some(prefix)) = (offset, tail_prefix) {
+                        if matches!(selected.header(0), 5 | 7 | 8) {
+                            return Edit {
+                                mode: Mode::TailCandidate(edit.reborrow_tail_field(
+                                    declaration,
+                                    selected,
+                                    prefix,
+                                )),
+                            };
+                        }
+                    }
                     let mut child = edit.reborrow();
                     child.field_certified_hint_mut(declaration, offset, selected, tail_prefix);
                     if tail_prefix.is_some() && matches!(selected.header(0), 7 | 8) {
@@ -950,7 +1006,7 @@ impl<'a> Edit<'a> {
     #[inline(always)]
     pub(crate) fn some(mut self) -> Self {
         if let Mode::Account(edit) | Mode::TailCandidate(edit) = &mut self.mode {
-            edit.select_mut(blubber_core::raw::Step::Some);
+            edit.select_mut(blubber_core::raw::Step::Variant(1));
             return self;
         }
         Self {
@@ -967,6 +1023,70 @@ impl<'a> Edit<'a> {
                     Mode::Region(region)
                 }
             },
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn select_variant_mut(&mut self, tag: u8) -> Result<Edit<'_>> {
+        let (base, span, child, fixed) = self.select_source(|edit| {
+            let view = edit.view()?;
+            let (span, layout) = view.relative(blubber_core::project_enum_payload(
+                view.bytes(),
+                &view.layout(),
+                tag,
+            ))?;
+            let Layout::Flat { checked: child } = layout else {
+                return Err(ErrorKind::InvalidSchema.into());
+            };
+            let base = blubber_core::checked_add(view.base() as usize, span.start as usize)?;
+            Ok((base as u32, span, child, view.enum_is_fixed()))
+        })?;
+        let mode = match self.reborrow().mode {
+            Mode::Region(region) => Mode::Region(region.variant_payload(base, span, child)?),
+            Mode::Slot(slot) => Mode::Region(slot.region().variant_payload(base, span, child)?),
+            Mode::Account(edit) | Mode::TailCandidate(edit) => {
+                if fixed {
+                    Mode::Region(edit.exact_region(base, span.end - span.start, child)?)
+                } else {
+                    Mode::Account(edit.variant_child(tag, child)?)
+                }
+            }
+            Mode::Indexed(loan) => {
+                let edit = loan.ok_or(ErrorKind::InvalidPlan)?.into_account();
+                if fixed {
+                    Mode::Region(edit.exact_region(base, span.end - span.start, child)?)
+                } else {
+                    Mode::Account(edit.variant_child(tag, child)?)
+                }
+            }
+        };
+        Ok(Edit { mode })
+    }
+
+    #[inline(never)]
+    pub(crate) fn set_tagged<S: Schema>(&mut self, value: &S::Init<'_>) -> Result<()> {
+        match &mut self.mode {
+            Mode::Account(edit) | Mode::TailCandidate(edit) => edit.set_tagged::<S>(value),
+            Mode::Indexed(loan) => loan
+                .as_mut()
+                .ok_or(ErrorKind::InvalidPlan)?
+                .set_tagged::<S>(value),
+            Mode::Region(region) => {
+                region.check()?;
+                write_fixed_tagged::<S>(region.bytes, region.poisoned, value)
+            }
+            Mode::Slot(slot) => {
+                slot.check()?;
+                write_fixed_tagged::<S>(slot.bytes, slot.poisoned, value)
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn check_index_path(&mut self, index: u32) -> Result<()> {
+        match &mut self.mode {
+            Mode::Account(edit) | Mode::TailCandidate(edit) => edit.check_index_path(),
+            _ => self.reborrow().index(index).check_path(),
         }
     }
 
@@ -1015,11 +1135,19 @@ impl<'a> Edit<'a> {
             Mode::Account(edit) | Mode::TailCandidate(edit) => edit.source_error(error),
             Mode::Indexed(loan) => loan.as_mut().unwrap().source_error(error),
             Mode::Region(region) => {
-                let _ = crate::edit::list_pass::source::<()>(Err(error), region.poisoned);
+                crate::edit::list_pass::poison_source_error(
+                    region.policy == WalkPolicy::Lazy,
+                    error,
+                    region.poisoned,
+                );
                 error
             }
             Mode::Slot(slot) => {
-                let _ = crate::edit::list_pass::source::<()>(Err(error), slot.poisoned);
+                crate::edit::list_pass::poison_source_error(
+                    slot.meta.policy == WalkPolicy::Lazy,
+                    error,
+                    slot.poisoned,
+                );
                 error
             }
         }
@@ -1111,14 +1239,40 @@ impl<'a> Edit<'a> {
     }
 
     /// Attempts or schedules physical compaction of the root account.
+    #[inline(always)]
     pub fn shrink_to_fit(&mut self) -> Result<bool> {
         self.account()?.shrink_to_fit()
     }
 
     /// Consumes and completes an account root; child selections are rejected.
     #[inline(always)]
-    pub fn commit(self) -> Result<CommitInfo> {
-        self.into_account()?.commit()
+    pub fn commit(mut self) -> Result<CommitInfo> {
+        self.commit_in_place()
+    }
+
+    #[inline(always)]
+    pub(crate) fn commit_in_place(&mut self) -> Result<CommitInfo> {
+        if let Mode::Account(edit) | Mode::TailCandidate(edit) = &mut self.mode {
+            return edit.commit();
+        }
+        self.commit_other()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn commit_other(&mut self) -> Result<CommitInfo> {
+        match &mut self.mode {
+            Mode::Account(_) | Mode::TailCandidate(_) => unreachable!("account edit dispatch"),
+            Mode::Indexed(loan) => loan.take().unwrap().into_account().commit(),
+            Mode::Slot(slot) => {
+                slot.check()?;
+                Err(ErrorKind::InvalidSchema.into())
+            }
+            Mode::Region(region) => {
+                region.check()?;
+                Err(ErrorKind::InvalidSchema.into())
+            }
+        }
     }
 }
 
@@ -1128,17 +1282,21 @@ fn read_selected_string<'s>(edit: &'s Edit<'_>) -> Result<&'s str> {
 }
 
 impl Edit<'_> {
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn replace_with<I>(
         &mut self,
         measure: impl FnOnce(View<'_>) -> Result<(u32, I)>,
         encode: impl FnOnce(I, &mut [u8]),
     ) -> Result<()> {
         if let Mode::Indexed(loan) = &mut self.mode {
-            return loan.as_mut().unwrap().replace_with(measure, encode);
+            return loan
+                .as_mut()
+                .ok_or(ErrorKind::InvalidPlan)?
+                .replace_with(measure, encode);
         }
-        self.account()?.replace_with::<I>(measure, encode)
+        self.account()?.replace_with(measure, encode)
     }
+
     #[inline(always)]
     fn replace_source_with<I>(
         &mut self,
@@ -1184,10 +1342,20 @@ impl Edit<'_> {
     }
     #[inline(always)]
     pub(crate) fn try_string(&mut self, input: &[u8]) -> Result<bool> {
-        if let Mode::Indexed(loan) = &mut self.mode {
-            return loan.as_mut().unwrap().try_string(input);
+        #[cfg(feature = "max-depth-16")]
+        {
+            if let Mode::Indexed(loan) = &mut self.mode {
+                return loan.as_mut().unwrap().try_string(input);
+            }
+            self.account()?.try_string(input)
         }
-        self.account()?.try_string(input)
+        #[cfg(not(feature = "max-depth-16"))]
+        match &mut self.mode {
+            Mode::TailCandidate(edit) => edit.try_string_inline(input),
+            Mode::Account(edit) => edit.try_string(input),
+            Mode::Indexed(loan) => loan.as_mut().unwrap().try_string(input),
+            Mode::Region(_) | Mode::Slot(_) => self.account()?.try_string(input),
+        }
     }
     #[inline(always)]
     pub(crate) fn replace_bytes(&mut self, input: &[u8]) -> Result<()> {
@@ -1269,6 +1437,20 @@ impl Edit<'_> {
         read_removed: impl FnOnce(Option<View<'_>>) -> Result<R>,
     ) -> Result<R> {
         let (edit, route) = self.account_route()?;
+        if V::FIXED_SIZE.is_some()
+            && core::mem::size_of::<R>() <= 512
+            && matches!(operation, blubber_core::raw::MapEdit::Remove)
+            && input.is_none()
+        {
+            let mut read_removed = Some(read_removed);
+            if matches!(route, AccountRoute::Tail) {
+                if let Some(result) = edit.try_tail_remove(0, Some(key), &mut read_removed)? {
+                    return Ok(result);
+                }
+            }
+            return edit
+                .map_remove_planned::<V, R>(key, read_removed.expect("unused removal reader"));
+        }
         if matches!(route, AccountRoute::Tail) {
             edit.map_tail_edit::<V, R>(operation, key, input, read_removed)
         } else {

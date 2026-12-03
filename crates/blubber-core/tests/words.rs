@@ -174,7 +174,7 @@ fn arbitrary_short_ranges_never_panic_or_partially_write() {
 }
 
 // Explicit pairs catch accidental changes to either discriminants or codes.
-const KINDS: [(ErrorKind, u16); 30] = [
+const KINDS: [(ErrorKind, u16); 32] = [
     (ErrorKind::Truncated, 1),
     (ErrorKind::Discriminator, 2),
     (ErrorKind::UsedLength, 3),
@@ -205,6 +205,8 @@ const KINDS: [(ErrorKind, u16); 30] = [
     (ErrorKind::Poisoned, 28),
     (ErrorKind::InvalidPlan, 29),
     (ErrorKind::InvalidSchema, 30),
+    (ErrorKind::WrongVariant, 31),
+    (ErrorKind::InvalidFloat, 32),
 ];
 
 #[test]

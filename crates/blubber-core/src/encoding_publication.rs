@@ -1,10 +1,4 @@
-//! Library-owned native handoff and prefix publication transitions.
-//!
-//! Safe SDK acquisition and store operations remain outside Verus. These
-//! transitions preserve encoding-error precedence and publish only after every
-//! returned acquisition/admission check succeeds. Host unwind cleanup keeps the
-//! prefix withdrawn; runtime aborts keep the existing instruction rollback.
-#![allow(clippy::question_mark)]
+//! Initialization policy for checked and authenticated lazy loads.
 
 use vstd::prelude::*;
 
@@ -37,9 +31,8 @@ pub const fn init_policy(markers: crate::encoding_product::Markers, checked: boo
 /// Covered lazy admission has the same validation and replay observations.
 ///
 /// The constructor trace comes from the generic writer proofs, not a validity
-/// premise. Prepared input owns the same projection across SDK handoffs. The
-/// common continuation includes prefix publication, errors, unwind and poison;
-/// SDK operations and trusted typed projections remain outside this proof.
+/// premise. Prepared input retains the same projection. The proof compares
+/// the continuation at the same validation and measurement observations.
 #[cfg(verus_only)]
 pub proof fn encoder_lazy_init_policy_equivalent<I: crate::encoding_replay::Input, O>(
     prepared: crate::encoding_replay::Prepared<I>, graph: crate::encoding_graph::Graph,
@@ -125,98 +118,6 @@ pub(crate) fn checked_fallback_witness()
     }
     assert(opaque.scan && opaque.replay && other.scan && other.replay);
     assert(checked.scan && !checked.replay && feature.scan && !feature.replay);
-}
-
-/// Withdraws typed access before releasing a native lease.
-#[inline(always)]
-pub fn withdraw<P: Copy>(new: &mut bool, prefix: &mut Option<P>)
-    ensures !*final(new), final(prefix).is_none(),
-    no_unwind
-{
-    *new = false;
-    *prefix = None;
-}
-
-/// Returned handoff result, preserving an earlier encoding error.
-pub open spec fn settled<R, E>(encoded: core::result::Result<R, E>, acquired: core::result::Result<(), E>)
-    -> core::result::Result<R, E> {
-    match encoded { Err(error) => Err(error), Ok(receipt) => match acquired {
-        Err(error) => Err(error), Ok(()) => Ok(receipt),
-    } }
-}
-
-/// Combines encoding and reacquisition without losing the first returned error.
-#[inline(always)]
-pub fn settle<R, E>(encoded: core::result::Result<R, E>, acquired: core::result::Result<(), E>)
-    -> (result: core::result::Result<R, E>)
-    ensures result == settled(encoded, acquired),
-{
-    match encoded { Err(error) => Err(error), Ok(receipt) => match acquired {
-        Err(error) => Err(error), Ok(()) => Ok(receipt),
-    } }
-}
-
-/// Publishes a fully admitted copied prefix, leaving failure terminal.
-#[inline(always)]
-pub fn publish<P: Copy, E: core::fmt::Debug>(prefix: &mut Option<P>, admitted: core::result::Result<P, E>)
-    -> (result: core::result::Result<(), E>)
-    requires old(prefix).is_none(),
-    ensures result.is_ok() == admitted.is_ok(),
-        admitted.is_ok() ==> result == Ok(()),
-        admitted.is_ok() ==> *final(prefix) == Some(admitted.unwrap()),
-        admitted.is_err() ==> final(prefix).is_none() && result.err() == admitted.err(),
-    no_unwind
-{
-    let value = match admitted { Ok(value) => value, Err(error) => return Err(error) };
-    *prefix = Some(value);
-    Ok(())
-}
-
-/// Native publication preserves replay equality and all failure outcomes.
-///
-/// `settle` is used after actual SDK reacquisition; `publish` is used after
-/// policy admission and copied-prefix validation. Before those transitions,
-/// prefix withdrawal covers returned failures and host unwinding. Neither
-/// transition can clear store poison or create root-history evidence.
-pub proof fn encoder_init_publication<R, P, E: core::fmt::Debug>(encoded: core::result::Result<R, E>,
-    acquired: core::result::Result<(), E>, admitted: core::result::Result<P, E>,
-    retained: core::result::Result<R, E>, elided: core::result::Result<R, E>,
-    prefix: Option<P>)
-    requires retained == settled(encoded, acquired), elided == settled(encoded, acquired),
-        prefix == (if retained.is_ok() && admitted.is_ok() { Some(admitted.unwrap()) } else { None }),
-    ensures retained == elided,
-        prefix.is_some() == (encoded.is_ok() && acquired.is_ok() && admitted.is_ok()),
-        encoded.is_err() ==> retained.err() == encoded.err() && prefix.is_none(),
-        encoded.is_ok() && acquired.is_err() ==> retained.err() == acquired.err() && prefix.is_none(),
-        retained.is_ok() && admitted.is_err() ==> prefix.is_none(),
-{ }
-
-/// Actual transitions exercise success, both error priorities and admission.
-#[cfg(verus_only)]
-pub(crate) fn init_publication_witness()
-    ensures true,
-{
-    let mut new = true; let mut prefix = Some(7u32);
-    withdraw(&mut new, &mut prefix);
-    assert(!new && prefix.is_none());
-    let encoded: core::result::Result<u32, u32> = Ok(23);
-    let acquired: core::result::Result<(), u32> = Ok(());
-    let first = settle(encoded, acquired); let second = settle(encoded, acquired);
-    let admitted: core::result::Result<u32, u32> = Ok(7);
-    let published = publish(&mut prefix, admitted); assert(published == Ok(()));
-    proof { encoder_init_publication(encoded, acquired, admitted, first, second, prefix); }
-    let bad: core::result::Result<u32, u32> = Err(31);
-    let lost: core::result::Result<(), u32> = Err(37);
-    let a = settle(bad, lost); let b = settle(bad, lost);
-    proof { encoder_init_publication(bad, lost, admitted, a, b, None); }
-    assert(a == Err(31));
-    let a = settle(encoded, lost); let b = settle(encoded, lost);
-    proof { encoder_init_publication(encoded, lost, admitted, a, b, None); }
-    assert(a == Err(37));
-    let mut denied: Option<u32> = None;
-    let invalid: core::result::Result<u32, u32> = Err(41);
-    let rejected = publish(&mut denied, invalid); assert(rejected == Err(41));
-    proof { encoder_init_publication(encoded, acquired, invalid, first, second, denied); }
 }
 
 }

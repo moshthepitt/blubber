@@ -1,10 +1,10 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-mollusk"
 description = "Host runtime tests and compute-unit benchmarks for Blubber"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97.1"
+rust-version = "1.100.0"
 publish = false
 
 [features]
@@ -19,7 +19,8 @@ solana-instruction.workspace = true
 solana-pubkey.workspace = true
 
 [dev-dependencies]
-solana-svm-log-collector = "4.3.0"
+blubber-cu-fixture-enums = { path = "../../programs/cu-fixture-enums" }
+solana-svm-log-collector = "4.4.1"
 borsh = "1.8.1"
 solana-sdk-ids = "3.1.0"
 solana-system-interface = { version = "3.3.0", features = ["bincode"] }
@@ -30,10 +31,13 @@ pinocchio.workspace = true
 blubber = { workspace = true, features = ["pinocchio"] }
 mollusk-svm = { workspace = true, features = ["inner-instructions", "register-tracing"] }
 # Keep trace decoding on the runtime cohort already pinned by Cargo.lock.
-solana-transaction-status-client-types = "4.3.0"
+solana-transaction-status-client-types = "4.4.1"
 mollusk-svm-bencher.workspace = true
 solana-account.workspace = true
-solana-svm = { version = "4.3.0", features = ["agave-unstable-api"] }
+solana-instruction-error.workspace = true
+agave-feature-set = { workspace = true, features = ["agave-unstable-api"] }
+solana-svm-feature-set.workspace = true
+solana-svm = { version = "4.4.1", features = ["agave-unstable-api"] }
 
 [lints]
 workspace = true
@@ -52,6 +56,10 @@ required-features = ["sbf-tests"]
 
 [[test]]
 name = "bulk_copy"
+required-features = ["sbf-tests"]
+
+[[test]]
+name = "enums"
 required-features = ["sbf-tests"]
 
 [[test]]

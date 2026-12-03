@@ -53,6 +53,13 @@ pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]
     if ix.first() == Some(&40) {
         return rent::run(id, accounts, ix);
     }
+    if ix.first() == Some(&35) {
+        return enum_transitions::run_headroom(id, accounts);
+    }
+    #[cfg(feature = "alloc")]
+    if ix.first() == Some(&36) {
+        return enum_transitions::run_on_demand(id, accounts);
+    }
     #[cfg(feature = "alloc")]
     let opcode = *ix.first().ok_or(ProgramError::InvalidInstructionData)?;
     #[cfg(feature = "alloc")]
@@ -65,6 +72,7 @@ pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]
 #[cfg(feature = "runtime")]
 mod boundaries;
 
+mod enum_transitions;
 mod initialize;
 mod rent;
 mod scoped;
@@ -145,6 +153,9 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
                 store.resize(store.growth_limit() + 1),
                 Err(ErrorKind::GrowthLimit.into())
             );
+            if current > original {
+                store.shrink_to_fit(original as u32)?;
+            }
             store.commit(original as u32)?;
         }
         0 => {
@@ -190,11 +201,13 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
             // No remaining growth: all search probes fail and current is kept.
             let mut third = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
             assert_eq!(third.growth_limit(), original + INCREASE);
+            third.shrink_to_fit(original as u32)?;
             third.commit(original as u32)?;
         }
         2 => {
             let shrunk = original - 37;
             let mut first = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
+            first.shrink_to_fit(shrunk as u32)?;
             first.commit(shrunk as u32)?;
             drop(first);
             let mut second =
@@ -252,9 +265,8 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
                 let used = if opcode == 17 { 0u32 } else { 11u32 };
                 store.bytes_mut()[8..12].copy_from_slice(&used.to_le_bytes());
                 drop(store);
-                assert_eq!(account.data_len(), original + INCREASE);
+                assert_eq!(account.data_len(), original);
                 assert!(!account.is_borrowed());
-                account.resize(original)?;
                 return Ok(());
             }
             store.bytes_mut()[12] = 42;
@@ -264,13 +276,12 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
             assert!(!account.is_borrowed());
         }
         6 => {
-            // Invalid envelope: guard still drops, physical trim is skipped.
+            // Failed admission leaves the opening length and releases the guard.
             let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
             store.bytes_mut()[8..12].fill(0xff);
             drop(store);
-            assert_eq!(account.data_len(), original + INCREASE);
+            assert_eq!(account.data_len(), original);
             assert!(!account.is_borrowed());
-            account.resize(original)?;
         }
         7 => {
             let mut alias = *account;
@@ -327,6 +338,7 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
             // Exercise the generated root through the sealed adapter.
             let mut root = Lease::load_mut(&mut store)?;
             root.value_mut().set(77)?;
+            root.shrink_to_fit()?;
             root.commit()?;
         }
         11 => {
@@ -372,6 +384,7 @@ fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
                 store.check_resize(original + INCREASE + 1),
                 Err(ErrorKind::GrowthLimit.into())
             );
+            store.shrink_to_fit(original as u32)?;
             store.commit(original as u32)?;
         }
         _ => return Err(ProgramError::InvalidInstructionData),

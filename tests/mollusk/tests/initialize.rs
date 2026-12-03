@@ -14,8 +14,6 @@ use solana_sdk_ids::system_program::ID as SYSTEM;
 
 #[path = "support/invalid_rent.rs"]
 mod invalid_rent;
-#[path = "support/rent.rs"]
-mod rent_check;
 
 const OWNER: Pubkey = Pubkey::new_from_array([7; 32]);
 const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
@@ -161,6 +159,12 @@ impl Case {
         expected.extend_from_slice(&42u32.to_le_bytes());
         expected.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         expected.extend_from_slice(payload);
+        let opening = if self.ix.data[1] == 3 {
+            self.accounts[0].1.data.len()
+        } else {
+            u32::from_le_bytes(self.ix.data[4..8].try_into().unwrap()) as usize
+        };
+        expected.resize(expected.len().max(opening), 0);
         assert_eq!(account.data, expected);
         assert_eq!(account.owner, OWNER);
         let space = u32::from_le_bytes(self.ix.data[4..8].try_into().unwrap()) as usize;
@@ -241,17 +245,14 @@ fn the_complete_sixteen_seed_group_is_preserved_for_signed_cpis() {
 }
 
 #[test]
-fn creation_rejects_occupied_data_owner_and_prefunded_addresses() {
+fn creation_rejects_nonempty_data_and_non_system_owners() {
     for action in 0..=2 {
-        for occupied in 0..3 {
-            if action == 2 && occupied == 2 {
-                continue;
-            }
+        for occupied in 0..2 {
             let mut case = Case::new(action, 0, 1);
+            case.accounts[0].1.lamports = 1;
             match occupied {
                 0 => case.accounts[0].1.data = vec![0; 16],
-                1 => case.accounts[0].1.owner = OWNER,
-                _ => case.accounts[0].1.lamports = 1,
+                _ => case.accounts[0].1.owner = OWNER,
             }
             case.run(Some(ErrorKind::AlreadyInitialized.into()), &[]);
         }
@@ -376,11 +377,10 @@ fn up_to_zero_exact_bounds_and_partial_grants_preflight_before_writes() {
         case.word(8, WINDOW);
         case.payload(WINDOW + 1 - 20);
         case.init_error(ErrorKind::GrowthLimit, 1);
-        let result = rent_check::rejected(&mut case.mollusk, &case.ix, &case.accounts, 1);
-        case.check_cpis(&result, &[0]);
+        let result = case.run(None, &[0]);
         let state = result.get_account(&case.accounts[0].0).unwrap();
         assert_eq!(state.owner, OWNER);
-        assert_eq!(state.data, vec![0; WINDOW]);
+        assert_eq!(state.data, vec![0; 64]);
         assert_eq!(state.lamports, (128 + 64) * 19);
     }
 }

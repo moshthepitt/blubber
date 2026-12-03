@@ -4770,7 +4770,7 @@ fn fixed_map_remove_move(right: bool) {
     let source = 4 + if right { 0 } else { distance as usize };
     let destination = 4 + if right { distance as usize } else { 0 };
     assert_eq!(
-        blubber_core::raw::fixed_removal_move_model(
+        blubber_core::raw::move_bytes(
             &mut bytes,
             blubber_core::Span {
                 start: source as u32,
@@ -4846,7 +4846,7 @@ fn record_fixed_map_remove_remove() {
         end: 18 + 2 * i as u32,
     });
     assert_eq!(loan.removed_span(), expected_span);
-    loan.finish_fixed_map();
+    loan.finish();
     let mut expected = before;
     if let Some(index) = index {
         word(&mut expected, 8, 18);

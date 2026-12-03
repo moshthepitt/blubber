@@ -3,9 +3,8 @@
 #![cfg_attr(verus_only, allow(missing_docs))]
 
 use super::*;
-use crate::LayoutHead;
 #[cfg(verus_only)]
-use crate::{map_layout, search};
+use crate::{map_layout, search, LayoutHead};
 
 verus! {
 
@@ -113,6 +112,7 @@ pub fn plan_map_edit<'key>(bytes: &[u8], used_len: u32, layout: &Layout, path: &
 
 #[allow(clippy::too_many_arguments)]
 #[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 #[cfg_attr(all(target_os = "solana", not(feature = "max-depth-16")), inline(always))]
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 pub(super) fn map_in_resolved<'key>(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath,
@@ -139,17 +139,13 @@ pub(super) fn map_in_resolved<'key>(bytes: &[u8], used_len: u32, layout: &Layout
     let (key_width, value_width) = if let Layout::Flat {checked} = trail.selected {
         proof { reveal(crate::layout_head::head_spec); }
         if checked.header(0) != 8 {return Err(ErrorKind::InvalidSchema.into());}
-        let value = Layout::Flat {checked:checked.only_child()};
-        let width = match fixed_width(&value) {
+        let width = match crate::layout::flat_fixed_width(checked.only_child()) {
             Some(width) => width, None => return Err(ErrorKind::InvalidSchema.into()),
         };
         (checked.header(6), width)
-    } else {match trail.selected.head() {
-        LayoutHead::Map { key, value } => (key.width, match fixed_width(&value) {
-            Some(width) => width, None => return Err(ErrorKind::InvalidSchema.into()),
-        }),
-        _ => return Err(ErrorKind::InvalidSchema.into()),
-    }};
+    } else {
+        ancestor_edit::unflat_collection_widths::<true>(&trail.selected)?
+    };
     let local = &bytes[n.region.start as usize..n.region.end as usize];
     if !trail.local { crate::validate_map_keys(local, &trail.selected).map_err(|e: Error| e.rebase(n.region.start))?; }
     let count = read_u32(local, 0)?;

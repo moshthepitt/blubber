@@ -327,10 +327,21 @@ fn on_demand_retries_exact_only_for_invalid_realloc() {
 #[test]
 fn exact_budget_selection_uses_zero_or_one_resize() {
     assert_eq!(Headroom::default(), Headroom::UpTo(0));
+    let defaults = EditOptions::default();
+    assert_eq!(defaults.funding, Funding::Prepaid);
+    assert_eq!(defaults.headroom, Headroom::UpTo(0));
+    assert!(defaults.refund.is_none());
+    assert!(!defaults.sweep_surplus);
+    let built = EditOptions::default()
+        .with_headroom(Headroom::OnDemand)
+        .with_sweep_surplus(true);
+    assert_eq!(built.headroom, Headroom::OnDemand);
+    assert!(built.sweep_surplus);
     assert_eq!(
         EditOptions::from(Funding::Prepaid).headroom,
         Headroom::UpTo(0)
     );
+    assert!(!EditOptions::from(Funding::Prepaid).sweep_surplus);
     for current in [12, 128, MAX_STORAGE - 8] {
         for room in [0, 8] {
             let (target, _) = probe_target(current, Headroom::UpTo(room)).unwrap();
@@ -349,4 +360,168 @@ fn exact_budget_selection_uses_zero_or_one_resize() {
         probe_target(12, Headroom::UpTo(usize::MAX)),
         Err(ErrorKind::ArithmeticOverflow.into())
     );
+}
+
+#[test]
+fn non_growing_settlement_uses_opening_balance_cap_under_rent_increase() {
+    let old_rent = Rent::from_bytes(&6960u64.to_le_bytes()).unwrap();
+    let new_rent = Rent::from_bytes(&(6960u64 * 2).to_le_bytes()).unwrap();
+    let opening_len = 128;
+    let opening_lamports = old_rent.try_minimum_balance(opening_len).unwrap();
+    assert_eq!(opening_lamports, 1_781_760);
+
+    // Shrink after rent doubles: current minimum exceeds opening balance,
+    // so non-growing settlement requires min(current_min, opening_lamports).
+    let shrunk_min = new_rent.try_minimum_balance(64).unwrap();
+    assert_eq!(shrunk_min, 2_672_640);
+    assert_eq!(
+        settlement_minimum(opening_len, opening_lamports, 64, shrunk_min),
+        opening_lamports
+    );
+    // Equal length after rent doubles also uses min(current_min, opening_lamports).
+    let equal_min = new_rent.try_minimum_balance(opening_len).unwrap();
+    assert_eq!(
+        settlement_minimum(opening_len, opening_lamports, opening_len, equal_min),
+        opening_lamports
+    );
+    // Growth after rent doubles requires the full new rent minimum.
+    let grown_min = new_rent.try_minimum_balance(opening_len + 1).unwrap();
+    assert_eq!(
+        settlement_minimum(opening_len, opening_lamports, opening_len + 1, grown_min),
+        grown_min
+    );
+    // When opening balance already exceeds the new minimum (e.g. normal rent or
+    // overfunded account), the current minimum still applies.
+    let normal_shrunk_min = old_rent.try_minimum_balance(64).unwrap();
+    assert_eq!(
+        settlement_minimum(opening_len, opening_lamports, 64, normal_shrunk_min),
+        normal_shrunk_min
+    );
+
+    // Grandfathered account growing logically into existing spare after a rent
+    // increase passes affordability preflight in both Prepaid and TopUp with
+    // zero payer balance, matching settlement.
+    assert!(preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports,
+        None,
+        true,
+    ));
+    assert!(preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports,
+        Some(0),
+        true,
+    ));
+    // A debit below opening balance still fails Prepaid and requires payer TopUp.
+    assert!(!preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports - 1,
+        None,
+        true,
+    ));
+    assert!(!preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports - 1,
+        Some(0),
+        true,
+    ));
+    assert!(preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports - 1,
+        Some(1),
+        true,
+    ));
+    // Growing beyond opening_len requires the full new rent minimum.
+    assert!(!preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len + 1,
+        grown_min,
+        opening_lamports,
+        None,
+        true,
+    ));
+    assert!(!preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len + 1,
+        grown_min,
+        opening_lamports,
+        Some(grown_min - opening_lamports - 1),
+        true,
+    ));
+    assert!(preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len + 1,
+        grown_min,
+        opening_lamports,
+        Some(grown_min - opening_lamports),
+        true,
+    ));
+    // Fresh initialization (allow_grandfathered = false) always requires full minimum.
+    assert!(!preflight_affordable(
+        opening_len,
+        opening_lamports,
+        opening_len,
+        equal_min,
+        opening_lamports,
+        None,
+        false,
+    ));
+}
+
+#[test]
+fn speculative_open_checks_account_envelope_before_any_resize() {
+    for headroom in [
+        Headroom::Max,
+        Headroom::UpTo(16),
+        Headroom::UpTo(usize::MAX),
+    ] {
+        let mut resizes = 0usize;
+        let result = open_extent(
+            32,
+            headroom,
+            || Err(crate::Error::new(ErrorKind::Discriminator, 0)),
+            |_| {
+                resizes += 1;
+                panic!("resize must not run when account envelope check fails");
+            },
+        );
+        assert_eq!(result, Err(crate::Error::new(ErrorKind::Discriminator, 0)));
+        assert_eq!(resizes, 0);
+    }
+    // UpTo(0) never resizes and skips the extra pre-resize envelope check.
+    let mut checks = 0usize;
+    let mut resizes = 0usize;
+    let result = open_extent(
+        32,
+        Headroom::UpTo(0),
+        || {
+            checks += 1;
+            Ok(())
+        },
+        |_| {
+            resizes += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(result, Ok((32, 32, false)));
+    assert_eq!((checks, resizes), (0, 0));
 }

@@ -369,7 +369,13 @@ impl Model {
 fn copied(schema: &Schema) -> bool {
     matches!(
         schema,
-        Schema::Unsigned(_) | Schema::Signed(_) | Schema::Bool | Schema::Pubkey | Schema::Array(_)
+        Schema::Unsigned(_)
+            | Schema::Signed(_)
+            | Schema::Bool
+            | Schema::F32
+            | Schema::F64
+            | Schema::Pubkey
+            | Schema::Array(_)
     )
 }
 
@@ -379,6 +385,8 @@ pub fn default_value(schema: &Schema) -> Result<Value, Error> {
         Schema::Unsigned(_) => Value::Unsigned(0),
         Schema::Signed(_) => Value::Signed(0),
         Schema::Bool => Value::Bool(false),
+        Schema::F32 => Value::F32(0.0),
+        Schema::F64 => Value::F64(0.0),
         Schema::Pubkey => Value::Pubkey([0; 32]),
         Schema::Array(n) => Value::Array(vec![0; *n as usize]),
         Schema::Str => Value::Str(String::new()),

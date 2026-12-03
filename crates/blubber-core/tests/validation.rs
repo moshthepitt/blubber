@@ -258,6 +258,37 @@ fn fault(bytes: &[u8], layout: &Layout, kind: ErrorKind, offset: u32) {
     );
 }
 
+#[test]
+fn fixed_float_children_validate_in_native_lists_and_maps() {
+    for (leaf, canonical) in [
+        (&Layout::Leaf(Leaf::F32), &[0, 0, 0xc0, 0x7f][..]),
+        (
+            &Layout::Leaf(Leaf::F64),
+            &[0, 0, 0, 0, 0, 0, 0xf8, 0x7f][..],
+        ),
+    ] {
+        let list = Layout::List { element: leaf };
+        let map = Layout::Map {
+            key: KeyLayout {
+                width: 1,
+                domain: KeyDomain::Unsigned,
+            },
+            value: leaf,
+        };
+        for (layout, first, second) in [(&list, &[][..], &[][..]), (&map, &[1][..], &[2][..])] {
+            let mut bytes = 2u32.to_le_bytes().to_vec();
+            bytes.extend_from_slice(first);
+            bytes.extend_from_slice(canonical);
+            bytes.extend_from_slice(second);
+            let value_at = bytes.len();
+            bytes.extend_from_slice(canonical);
+            assert_eq!(validate(&bytes, layout, MAX_DEPTH), Ok(()));
+            bytes[value_at] = 1;
+            fault(&bytes, layout, ErrorKind::InvalidFloat, value_at as u32);
+        }
+    }
+}
+
 fn indexed(values: &[Vec<u8>]) -> Vec<u8> {
     let mut out = (values.len() as u32).to_le_bytes().to_vec();
     let mut end = 0u32;

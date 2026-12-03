@@ -243,7 +243,7 @@
     },
     {
       "name": "unicode",
-      "namespace": "ledger:λ\u0000v1",
+      "namespace": "ledger:\u03bb\u0000v1",
       "epoch": 4294967295,
       "wire": {
         "struct": [
@@ -408,6 +408,160 @@
       },
       "descriptor_hex": "01000000092000000001000000000000000100000000000000000000000000000000050000000420000000",
       "identity_hex": "9f9d2bf6c16701de"
+    },
+    {
+      "name": "f32",
+      "namespace": "test:state",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          "f32"
+        ]
+      },
+      "descriptor_hex": "01000000090400000001000000000000000100000000000000000000000000000000010000000d",
+      "identity_hex": "037e4c1f0c7ee0ad"
+    },
+    {
+      "name": "f64",
+      "namespace": "test:state",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          "f64"
+        ]
+      },
+      "descriptor_hex": "01000000090800000001000000000000000100000000000000000000000000000000010000000e",
+      "identity_hex": "a2f4d617241bcdc4"
+    }
+  ],
+  "enum_vectors": [
+    {
+      "name": "label",
+      "namespace": "test:enum",
+      "epoch": 0,
+      "wire": {
+        "enum": {
+          "rule": 1,
+          "variants": [
+            {
+              "tag": 0
+            },
+            {
+              "tag": 7,
+              "child": "str"
+            }
+          ]
+        }
+      },
+      "descriptor_hex": "010000000b0102000000000007010100000005",
+      "identity_hex": "8408ff45d74eb0c5"
+    },
+    {
+      "name": "price",
+      "namespace": "test:enum",
+      "epoch": 0,
+      "wire": {
+        "enum": {
+          "rule": 2,
+          "variants": [
+            {
+              "tag": 3,
+              "child": {
+                "unsigned": 2
+              }
+            },
+            {
+              "tag": 9,
+              "child": {
+                "unsigned": 2
+              }
+            }
+          ]
+        }
+      },
+      "descriptor_hex": "010000000b020200000003010500000001020000000901050000000102000000",
+      "identity_hex": "0095b052898e18aa"
+    },
+    {
+      "name": "variable_price",
+      "namespace": "test:enum",
+      "epoch": 0,
+      "wire": {
+        "enum": {
+          "rule": 1,
+          "variants": [
+            {
+              "tag": 3,
+              "child": {
+                "unsigned": 2
+              }
+            },
+            {
+              "tag": 9,
+              "child": {
+                "unsigned": 2
+              }
+            }
+          ]
+        }
+      },
+      "descriptor_hex": "010000000b010200000003010500000001020000000901050000000102000000",
+      "identity_hex": "fb27959165af340e"
+    },
+    {
+      "name": "derived_label_account",
+      "namespace": "test:derived_label_account",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          {
+            "enum": {
+              "rule": 1,
+              "variants": [
+                {
+                  "tag": 0
+                },
+                {
+                  "tag": 7,
+                  "child": "str"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "descriptor_hex": "010000000900000000000000000100000001000000000000000100000000000000000f0000000b0102000000000007010100000005",
+      "identity_hex": "0c1b381267b57c22"
+    },
+    {
+      "name": "derived_price_account",
+      "namespace": "test:derived_price_account",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          {
+            "enum": {
+              "rule": 2,
+              "variants": [
+                {
+                  "tag": 3,
+                  "child": {
+                    "unsigned": 2
+                  }
+                },
+                {
+                  "tag": 9,
+                  "child": {
+                    "unsigned": 2
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "descriptor_hex": "010000000903000000010000000000000001000000000000000000000000000000001c0000000b020200000003010500000001020000000901050000000102000000",
+      "identity_hex": "12b79be1ffb72495"
     }
   ]
 }

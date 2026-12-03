@@ -217,6 +217,8 @@ macro_rules! fixed {
 }
 
 fixed!(bool, ModelSchema::Bool, Bool, |v| v, |v: &bool| *v);
+fixed!(f32, ModelSchema::F32, F32, |v| v, |v: &f32| *v);
+fixed!(f64, ModelSchema::F64, F64, |v| v, |v: &f64| *v);
 fixed!(
     Address,
     ModelSchema::Pubkey,

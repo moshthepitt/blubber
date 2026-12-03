@@ -8,7 +8,7 @@ use solana_pubkey::Pubkey;
 const OWNER: Pubkey = Pubkey::new_from_array([7; 32]);
 const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
 
-pub(crate) fn depth_eight_physical_grow_shrink_regrow_preserves_untouched_branches(
+pub(crate) fn depth_eight_grow_shrink_regrow_preserves_capacity_and_untouched_branches(
     vm: &Mollusk,
     profile: u8,
     emit: bool,
@@ -39,9 +39,12 @@ pub(crate) fn depth_eight_physical_grow_shrink_regrow_preserves_untouched_branch
     for (ordinal, op) in [5, 6, 22, 24, 5].into_iter().enumerate() {
         case.op = op;
         value = case.expected(value);
-        let expected = schema
-            .encode_account(disc, &value, 12 + schema.encode(&value).unwrap().len())
-            .unwrap();
+        let storage = accounts[0]
+            .1
+            .data
+            .len()
+            .max(12 + schema.encode(&value).unwrap().len());
+        let expected = schema.encode_account(disc, &value, storage).unwrap();
         let result = vm.process_and_validate_instruction(
             &case.instruction(op),
             &accounts,

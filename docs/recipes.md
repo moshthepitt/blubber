@@ -51,20 +51,20 @@ In this host test, the `SliceStore` opens with 7<!-- num:recipe.indexed_append.h
 
 ## Pay rent or refund excess
 
-The rent-exempt minimum is the lamport balance required for the physical allocation. Pinocchio's `Rent::get()?.try_minimum_balance(len)?` quotes it under SIMD-0194. When an account's physical allocation changes, its lamports must still cover rent exemption.
+The rent-exempt minimum is the lamport balance required for the physical allocation. Pinocchio's `Rent::get()?.try_minimum_balance(len)?` quotes it under SIMD-0194. When an account grows, its lamports must cover the new rent-exempt minimum. When an account does not grow, both `Funding::TopUp` and `Funding::Prepaid` keep the grandfathered rent floor (the lower of the current minimum and the opening lamports), so a network rent-rate hike does not fail shrinks or same-size edits.
 
-You configure funding and headroom in `EditOptions`:
+`EditOptions` is `#[non_exhaustive]`, so build it from `EditOptions::from(funding)` with `.with_headroom(...)`, `.with_refund(...)` and `.with_sweep_surplus(true)`:
 - `Funding::Prepaid` uses the account's existing lamport balance. Growth that the balance cannot cover is rejected before the payload changes.
 - `Funding::TopUp { payer, system_program }` transfers any net rent deficit from `payer` using at most one System Program transfer. The `payer` must be writable, a signer, System-owned, and data-empty, or Blubber rejects the payer.
-- `refund: Some(recipient)` sends excess lamports above the final physical allocation's rent requirement to `recipient`. Your handler must check that the recipient is authorised to receive those funds, and Blubber checks writability and aliasing.
+- `.with_refund(recipient)` refunds only the shrink rent delta by default; chain `.with_sweep_surplus(true)` to also sweep surplus lamports above the final physical allocation's rent requirement. Passing the same account for `payer` and `refund` is allowed. Your handler must check that the recipient is authorised to receive those funds, and Blubber checks writability and aliasing.
 
-Passing `EditOptions::from(funding)` keeps your `Funding` choice with `Headroom::UpTo(0)`<!-- num-code:"Headroom::UpTo({{num:runtime.headroom.default_bytes}})" --> and `refund: None`.
+Passing `EditOptions::from(funding)` keeps your `Funding` choice with `Headroom::UpTo(0)`<!-- num-code:"Headroom::UpTo({{num:runtime.headroom.default_bytes}})" --> and no refund recipient.
 
-Commit finishes the edit session and releases the Pinocchio account borrow. A successful scoped edit commits once for you and returns your closure's result alongside `CommitInfo`. Direct `commit` consumes the root editor, closes the store, releases the borrow guard, attempts to trim to the used length or retained reservation, and settles rent if needed at the actual final `storage_len`.
+Commit finishes the edit session and releases the Pinocchio account borrow. A successful scoped edit commits once for you and returns your closure's result alongside `CommitInfo`. Direct `commit` consumes the root editor, closes the store, releases the borrow guard, preserves at least the opening physical length unless trimming is requested, and settles rent if needed at the actual final `storage_len`.
 
-If an edit shrinks the logical `used_len` without trimming physical space, the extra capacity stays as spare bytes. If a requested physical trim fails, the valid encoded bytes stay intact and `CommitInfo` reports it in `shrink_error` if commit otherwise succeeds. If your edit callback returns an error, Blubber skips rent settlement and only attempts physical trim on drop.
+By default, shrinking the logical `used_len` keeps freed bytes as spare capacity instead of trimming the physical allocation. If a requested physical trim fails, the valid encoded bytes stay intact and `CommitInfo` reports it in `shrink_error` if commit otherwise succeeds. If your edit callback returns an error, Blubber skips rent settlement and only attempts physical trim on drop; dropping an uncommitted store skips physical trim when the account was never admitted or is poisoned. Always return edit errors from your handler; never swallow an edit error and return `Ok(())`.
 
-See [`docs/guide.md#size-and-fund-an-edit`](guide.md#size-and-fund-an-edit) for the entry walkthrough.
+When initialising a new PDA account, `create_pda` handles already-prefunded PDA addresses safely, and `allocate_pda` remains available beside it. See [`docs/guide.md#size-and-fund-an-edit`](guide.md#size-and-fund-an-edit) for the entry walkthrough.
 
 ## Edit a selected value
 
@@ -221,9 +221,9 @@ Running the migration a second time fails the old-discriminator check. The addre
 
 An in-place shift only works when the wire layouts match. Borsh strings carry a length word while Blubber gives `Str` an exact byte region, map key encodings and ordering can differ, and reordered fields change wire positions.
 
-For those accounts, parse and validate the old values, build the new schema's typed input, and call `initialize` into a staging buffer. For schemas with variable-size fields, the generated `encoded_len_of` gives the staging length, while [`crates/blubber/tests/migration.rs`](../crates/blubber/tests/migration.rs) shows the staging and publish order in a fixed-size buffer. On chain, check growth and funding before writing, copy the verified encoding from byte 8<!-- num:wire.account.discriminator_bytes --> onward under an exclusive borrow, verify the destination, write the new discriminator last, and reopen with a checked load.
+For those accounts, parse and validate the old values, build the new schema's typed input, and call `initialize` into a staging buffer. For schemas with variable-size fields, the generated `encoded_len_of` gives the staging length, while [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) shows the staging and publish order in a fixed-size buffer. On chain, check growth and funding before writing, copy the verified encoding from byte 8<!-- num:wire.account.discriminator_bytes --> onward under an exclusive borrow, verify the destination, write the new discriminator last, and reopen with a checked load. Borsh enums use a variant index byte followed by Borsh-encoded fields, whereas Blubber variable enums use Format 1 nested framing (and fixed enums pad every variant to the enum's fixed width), so migrate Borsh enums through the decode-and-stage path above.
 
-Blubber 0.1.2<!-- num:release.blubber.version --> has no allocator-free general converter; your program supplies the old decoder and the staging space. A larger conversion may need an allocator or a migration planned across instructions; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
+Blubber 0.2.0<!-- num:release.blubber.version --> has no allocator-free general converter; your program supplies the old decoder and the staging space. A larger conversion may need an allocator or a migration planned across instructions; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
 
 ## Call another program
 

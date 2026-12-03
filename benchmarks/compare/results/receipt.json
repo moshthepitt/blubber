@@ -1,25 +1,25 @@
 {
   "artifacts": {
-    "calibration-v0/blubber_cu_fixture.so": "93218fea93203a6be1576018878099a376b46626b29b4d89d627d847596dc5bf",
-    "calibration-v3/blubber_cu_fixture.so": "5dc47b1e14e6bb00ce7bd212f8ddd8de37235d6c980257b470e939c9768addb1",
-    "heap-v0/compare_program.so": "b6dd032d1c723cf235cd7106654aa88a257c85ffed862f13f9dfb97e69dd8b4e",
-    "heap-v0/compare_slab.so": "8dcb60d0ec9523093c39ae876b39a6f45b213608919f41f40aa335e973b2c716",
-    "heap-v0/compare_star.so": "5786d12e74aadd25048df8a12d2e54998153d2babc2eed89a6af1902a126f736",
-    "heap-v3/compare_program.so": "59bb88c5459f1382345249c39fdafddc4bf36369487fa11fca057030fff701e9",
-    "heap-v3/compare_slab.so": "ab6dd8bc328f6ff54ee1ee07e30852194079c5b16ad7532e170f70384bc0d458",
-    "heap-v3/compare_star.so": "e3474656ad4f45227df0b639ea66f2300a6b8ab67c2cb09fa999b8d7434f0652",
-    "v0/compare_program.so": "c8eb17f89840ed8e91508048cc6400a8d4e43fb4cb137c483a6a8e32c8d716f1",
-    "v0/compare_slab.so": "8b49666a030bc82084e22db43b1185131d0695d7d0011d89a4ab6676c9656c8f",
-    "v0/compare_star.so": "203e4bf369c25a5ff1f99e0c82fd6227f0352f4285b2e4e0ee44c92c94174ef9",
-    "v3/compare_program.so": "01445cc7f33f3fba267d18671fd5678166118846b7ac3af3ef8532cbad252014",
-    "v3/compare_slab.so": "4cda5a432b1609b0be219ec9729940f7c4a3ff490103b6851b1dce71c92353a5",
-    "v3/compare_star.so": "a4f75f1043a6a1948c7e6932777789e7d1bf94089d0d5d5b462b3aff40f2d6b0"
+    "calibration-v0/blubber_cu_fixture.so": "587ac268bafa61774a748d6821bdeb710238b5aa75933e84709a7c7d7be33d22",
+    "calibration-v3/blubber_cu_fixture.so": "c4f4e33b58a579c06a6e7ce51933ae8e1f66354de882edfe6474bd44e7bf3b12",
+    "heap-v0/compare_program.so": "3c459ad7e77f1d8fff10ba26cacd515fe40103593c2cc56019d6d7bff566e9fb",
+    "heap-v0/compare_slab.so": "3a5fd98bcfb3bc2940c71936886070d802650fcc9c452c70f88b4811c3566974",
+    "heap-v0/compare_star.so": "4afde9fb9337cc5f0a1e649304c6fddfcea3435133cc32ebd57476dd9f9dab4b",
+    "heap-v3/compare_program.so": "0e089884159b0ee0ee5a39ccea5466070df8406d82f62c2fbd8ba16a33bf0a16",
+    "heap-v3/compare_slab.so": "44caee671c833d6c800fa2f49d511042ac9da4b77a55ec2631aeb9162c0cc0fc",
+    "heap-v3/compare_star.so": "6e7d203215de48e52dcacdaa25ef81cced0011dfabec37b9d12a3fa9644ca2ae",
+    "v0/compare_program.so": "535e7aefb9a05dd8fc9d3c58e4271595bd7ccb56af4a6f5634455c36190b1872",
+    "v0/compare_slab.so": "58804a7b6a458666df9bcda7ba86384e58a0f2cc727713407d90c70d42a1ac70",
+    "v0/compare_star.so": "a747ac38831e596190a25ee8747b8bea31da87cf44bef9626f92a62a40fd7341",
+    "v3/compare_program.so": "af0bfd9817940f07a12eae457d33d94c2ab8ed0b520990afbbbcb1adbfb2b7b5",
+    "v3/compare_slab.so": "ca75f11f4965de3a452af7b1aab980ae4fdd8348d022b1abb9ac4e07495a6d98",
+    "v3/compare_star.so": "0ed53851f129746f3ab9ff1544a8be88c87a1a2a33b5d9eb5dee06daa01749d0"
   },
   "competitors": {
     "anchor_slab": {
       "capabilities": {
+        "account_integration": "native SDK / native Slab<H,T>",
         "formal": "Kani capacity/length harnesses and Miri regression suites present; not rerun",
-        "pinocchio_anchor_v2": "native SDK / native Slab<H,T>",
         "realloc": "resize_to_capacity(n+1) before push; truncate retains capacity; rent prepaid",
         "storage": "growable contiguous slab of fixed-size entries",
         "validation": "owner, discriminator, header/tail extent and alignment, len<=capacity; genuine SDK exclusion; default guardrails on"
@@ -56,68 +56,68 @@
     },
     "blubber": {
       "capabilities": {
+        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "pinocchio_anchor_v2": "native Pinocchio / Anchor v2 lazy and checked managed lifecycle (pinned SDK)",
         "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
         "storage": "unsized borrowed",
         "validation": "raw reads: whole root including key order; authenticated mutable Store loads: lazy touched checks"
       },
-      "commit": "4a1b9af7e77a49a8d220a8f16488360355b26ad8",
-      "commit_date": "2026-11-24",
-      "license": "MIT",
+      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
+      "commit_date": "2026-12-02",
+      "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "a1372f18ce763d090cfcca570d144388df620509f3f2c5731bdc83e83cc50047",
+      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     "blubber_checked": {
       "capabilities": {
+        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "pinocchio_anchor_v2": "native Pinocchio / Anchor v2 lazy and checked managed lifecycle (pinned SDK)",
         "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
         "storage": "unsized borrowed",
         "validation": "explicit checked reads and mutable loads: complete root, strict keys and UTF-8"
       },
-      "commit": "4a1b9af7e77a49a8d220a8f16488360355b26ad8",
-      "commit_date": "2026-11-24",
-      "license": "MIT",
+      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
+      "commit_date": "2026-12-02",
+      "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "a1372f18ce763d090cfcca570d144388df620509f3f2c5731bdc83e83cc50047",
+      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     "blubber_trusted": {
       "capabilities": {
+        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "pinocchio_anchor_v2": "native Pinocchio / Anchor v2 lazy and checked managed lifecycle (pinned SDK)",
         "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
         "storage": "unsized borrowed",
         "validation": "O(1) envelope/discriminator; caller guarantees valid program-written bytes; touched paths checked lazily"
       },
-      "commit": "4a1b9af7e77a49a8d220a8f16488360355b26ad8",
-      "commit_date": "2026-11-24",
-      "license": "MIT",
+      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
+      "commit_date": "2026-12-02",
+      "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "a1372f18ce763d090cfcca570d144388df620509f3f2c5731bdc83e83cc50047",
+      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     "borsh": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "No proof inventory found in inspected crate",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "exact resize, encode on mutation",
         "storage": "dynamic owned",
         "validation": "whole decode; lengths and UTF-8; default BTreeMap does not enforce input key order"
@@ -139,8 +139,8 @@
     },
     "bytemuck": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "No formal proof inventory found in inspected crate",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "none; full capacity reserved",
         "storage": "fixed 1000",
         "validation": "POD size/alignment; adapter length<=1000; u64 has no invalid bit patterns"
@@ -173,8 +173,8 @@
     },
     "critbit": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "Fuzz targets present; no formal proof inventory found",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "none; full capacity reserved",
         "storage": "fixed 1000 leaves + 2000 tree nodes; projected 128-bit keys",
         "validation": "configured POD size/alignment; short inputs can panic; links and prefixes unchecked"
@@ -200,8 +200,8 @@
     },
     "light": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "No container proof inventory found in inspected crate",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "none; capacity fixed at initialization",
         "storage": "fixed runtime 1000",
         "validation": "extent/alignment and length<=capacity; u64 has no invalid bit patterns"
@@ -220,8 +220,8 @@
     },
     "manifest": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "Certora hypertree/RB specs with proof-build modeling; not rerun",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "exact one-slot realloc on exhaustion; free-list reuse; no shrink; rent prepaid",
         "storage": "growable arena; 56-byte slots, 32-byte caller header",
         "validation": "caller header geometry only; native tree constructor assumes a well-formed graph"
@@ -245,8 +245,8 @@
     },
     "manifest_checked": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "same Certora evidence; upstream graph validator measured",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "same exact slot growth/free-list policy as native view",
         "storage": "growable arena; 56-byte slots, 32-byte caller header",
         "validation": "upstream reachable-graph bounds/alignment, cycles, parents, colours, black height, ordering and cached max; equal keys allowed; free list remains caller trust"
@@ -270,8 +270,8 @@
     },
     "pinapod": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "Kani including generated compact schemas; Miri present; not rerun",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "count changes resize; W3 String<17> has a fixed 18-byte slot",
         "storage": "compact vector bound 1001; W3 fixed 17-byte strings",
         "validation": "whole compact schema: lengths, allocation geometry and UTF-8"
@@ -298,8 +298,8 @@
     },
     "sokoban": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "No formal proof inventory found in inspected crate",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "none; full capacity reserved",
         "storage": "fixed 1000",
         "validation": "POD size/alignment; no tree-link, colour, or key-order validation"
@@ -325,8 +325,8 @@
     },
     "star_frame": {
       "capabilities": {
+        "account_integration": "native older SDK / custom integration",
         "formal": "Miri tests present; no formal proof inventory found",
-        "pinocchio_anchor_v2": "native older SDK / custom integration",
         "realloc": "native SDK resizes during edits; no reserve",
         "storage": "unsized borrowed",
         "validation": "fixed bit patterns and geometry; indexed children/UTF-8 checked on access; no map key-order scan"
@@ -374,8 +374,8 @@
     },
     "wincode": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "Audits/fuzzing documented; no formal proof inventory found",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "exact resize and encode; numeric slice set in place",
         "storage": "dynamic owned/borrowed",
         "validation": "checked lengths, allocation limits, UTF-8, alignment; borrowed numeric map assumes key order"
@@ -418,8 +418,8 @@
     },
     "zeropod": {
       "capabilities": {
+        "account_integration": "raw bytes / raw bytes",
         "formal": "Kani field-move harness and Miri present; not rerun",
-        "pinocchio_anchor_v2": "raw bytes / raw bytes",
         "realloc": "owned replacement; exact resize before root edit",
         "storage": "unsized borrowed",
         "validation": "whole value lengths and UTF-8; map ordering not checked"
@@ -452,25 +452,25 @@
   },
   "compute_unit_limit": 40000000,
   "handwritten_unsafe_syntax": 0,
-  "harness_sha256": "8a1abe28404eb7de9642fd29a9a45ddfb034bc72085d169d620312c7d48606ff",
+  "harness_sha256": "b2fcbeb821455b705282ea96285c681d29b59eeafbe057743f089635fc907269",
   "heap_limit": 262144,
-  "lock_sha256": "dde0168a58f04edd2cb9879324b22842607e24b101582c1aa118797fc63ac2a9",
+  "lock_sha256": "3550bd1920fe07d3f6b853bcdfce6185f0aa9cf7ca2a1eebdba720a9739118f0",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,
     "lto": "fat",
     "overflow-checks": true
   },
-  "recorded_utc": "2026-11-24T07:28:02.111540+00:00",
+  "recorded_utc": "2026-12-03T01:43:47.991051+00:00",
   "result_files": {
-    "benchmarks/compare/results/all.csv": "010f8ce1301dc1783bdfde4e5f9919d9aed9e84ab440f4eb7e4f556d6c78400d",
-    "benchmarks/compare/results/all.json": "3bcf50041eeb5864d3ae4aa4b0d8e730936b47e9a740bce9865f7d6d49923ec2",
-    "benchmarks/compare/results/calibration-v0.json": "e2bb63ed1bdd6796cf5d9bd7ce4a00be82fb981cfb957775743805d5ac5b7637",
-    "benchmarks/compare/results/calibration-v3.json": "256dd1a2da284d420af08abccf2195651db55f9f9a156c92fcd6243c7a4ee531",
-    "benchmarks/compare/results/heap-v0.json": "b9372b5fc986c96848f66747229aece2fbf3f7f812b9a60d1d05a4c2259f8b58",
-    "benchmarks/compare/results/heap-v3.json": "1e304d148b3921b3f1015deca6c0271dc3045ab86ad92737abb12f6ca5de652b",
-    "benchmarks/compare/results/v0.json": "92394e8733ac85b4ff360a04861a382ac6b0e07ce362988a31603a1128e2104e",
-    "benchmarks/compare/results/v3.json": "e0a49760a465cb853fef5c23b904c43fea1359080fb986b4425c3086feabdc50"
+    "benchmarks/compare/results/all.csv": "cfbc3e1ed9ea73e79197413eedf11f8139c54a2367a9e5fc8b1e1e5ba3e77fe7",
+    "benchmarks/compare/results/all.json": "46cad48d2b5dfcbd401c307f1c6ed0ab1d911f0e69670c4eb110f516fe155cdc",
+    "benchmarks/compare/results/calibration-v0.json": "7713bce1a8694c534654eefb9b78a280afdc1e0dea39dafbb5d6d320b495defc",
+    "benchmarks/compare/results/calibration-v3.json": "ff5ab47d5e799a5b29b86c119d07c5726f37aa7a9b0a8a35a92097b03b2a312c",
+    "benchmarks/compare/results/heap-v0.json": "fdcb413578af4ea287ec4e24df9b87627562616d5e8c8b9c27d0898436479c20",
+    "benchmarks/compare/results/heap-v3.json": "3869543df6034bd0925ad71a85342e72dc01ff83d0c4deea7952b650d3b734fe",
+    "benchmarks/compare/results/v0.json": "84d0f314aa8aa75aa8ae110e7d8e447fcb04a1d427948144d60f7b2f9e92d255",
+    "benchmarks/compare/results/v3.json": "3ae055efee98a43ce27718ad307fb1ce3a69b471f33fc133ce37af9d9bc81421"
   },
   "rows": 1740,
   "sbf_features": {
@@ -480,7 +480,7 @@
     "compare-star": "native entrypoint; shared helpers no-entrypoint",
     "diagnostic": "heap"
   },
-  "source_sha256": "8d4f98f61d9e6981ae0061dea230dc72d20a71f82fcc3ccf45306ca30854b517",
+  "source_sha256": "d43edffdb7967a0f150ae82500affe8026d33652389f986c8ab2324c048f2884",
   "tools": {
     "cargo-build-sbf": {
       "path": "sbf-builder/cargo-build-sbf",

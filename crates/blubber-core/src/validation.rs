@@ -9,9 +9,9 @@ use crate::struct_layout::struct_variable_field_at;
 use crate::words::add_bounded;
 use crate::LayoutHead;
 use crate::{
-    check_layout, fixed_region, partition_list, partition_map, partition_option, partition_struct,
-    validate_fixed, validate_utf8, Error, ErrorKind, Layout, ListPartition, MapPartition, Result,
-    Span, StructPartition, MAX_DEPTH,
+    check_layout, fixed_region, partition_enum, partition_list, partition_map, partition_option,
+    partition_struct, validate_fixed, validate_utf8, Error, ErrorKind, Layout, ListPartition,
+    MapPartition, Result, Span, StructPartition, MAX_DEPTH,
 };
 #[cfg(verus_only)]
 use crate::{leaves, list_layout, map_layout, search, struct_layout, utf8, words};
@@ -45,6 +45,9 @@ pub open spec fn local_valid(bytes: Seq<u8>, layout: Layout, semantic: bool) -> 
         LayoutHead::Str => bytes.len() <= u32::MAX && (!semantic || utf8::utf8_valid(bytes, 0)),
         LayoutHead::Struct { .. } => struct_layout::struct_shape(bytes, layout),
         LayoutHead::Option { .. } => leaves::option_shape(bytes, layout),
+        LayoutHead::Enum { .. } => bytes.len() <= u32::MAX
+            && leaves::enum_partition(bytes, layout).is_ok()
+            && (width_spec(layout).is_some() ==> width_spec(layout).unwrap() == bytes.len()),
         LayoutHead::List { .. } => list_layout::list_shape(bytes, layout),
         LayoutHead::Map { .. } => map_layout::map_shape(bytes, layout)
             && (!semantic || (search::keys_canonical(bytes, layout, words::le_word(bytes, 0))
@@ -57,6 +60,10 @@ pub open spec fn child_count(bytes: Seq<u8>, layout: Layout) -> int {
     match layout.head() {
         LayoutHead::Struct { fixed, variable, .. } => fixed.len() + variable.len(),
         LayoutHead::Option { .. } => if bytes.len() > 0 && bytes[0] == 1 { 1int } else { 0int },
+        LayoutHead::Enum { .. } => match leaves::enum_partition(bytes, layout) {
+            Ok(p) if p.payload.is_some() => 1,
+            _ => 0,
+        },
         LayoutHead::List { .. } | LayoutHead::Map { .. } => words::le_word(bytes, 0),
         _ => 0,
     }
@@ -74,6 +81,17 @@ pub open spec fn child_layout(layout: Layout, index: int) -> Layout {
     }
 }
 
+/// Child schema after dispatching a tagged enum to its active payload.
+pub open spec fn active_child_layout(bytes: Seq<u8>, layout: Layout, index: int) -> Layout {
+    match layout.head() {
+        LayoutHead::Enum { .. } => match leaves::enum_partition(bytes, layout) {
+            Ok(p) if p.payload.is_some() => p.payload.unwrap().1,
+            _ => Layout::Str,
+        },
+        _ => child_layout(layout, index),
+    }
+}
+
 /// Declarative child interval in its immediate parent's exact slice.
 pub open spec fn child_span(bytes: Seq<u8>, layout: Layout, index: int) -> Span {
     match layout.head() {
@@ -81,7 +99,7 @@ pub open spec fn child_span(bytes: Seq<u8>, layout: Layout, index: int) -> Span 
             Span { start: fixed.view()[index].offset,
                 end: (fixed.view()[index].offset + width_spec(fixed.view()[index].layout).unwrap()) as u32 }
         } else { struct_layout::variable_span(bytes, layout, (index - fixed.len()) as u16) },
-        LayoutHead::Option { .. } => Span { start: 1, end: bytes.len() as u32 },
+        LayoutHead::Option { .. } | LayoutHead::Enum { .. } => Span { start: 1, end: bytes.len() as u32 },
         LayoutHead::List { .. } => list_layout::element_span(bytes, layout, index as u32),
         LayoutHead::Map { .. } => map_layout::value_span(bytes, layout, index as u32),
         _ => Span { start: 0, end: 0 },
@@ -96,14 +114,16 @@ pub open spec fn child_valid(
 {
     let span = child_span(bytes, layout, index);
     schema_valid(bytes.subrange(span.start as int, span.end as int),
-        child_layout(layout, index), budget, semantic)
+        active_child_layout(bytes, layout, index), budget, semantic)
 }
 
 /// Exposes the exact byte interval of one independent child-validity query.
 pub(crate) proof fn child_definition(bytes: Seq<u8>, layout: Layout, index: int, budget: nat, semantic: bool)
     ensures child_valid(bytes, layout, index, budget, semantic) == schema_valid(
         bytes.subrange(child_span(bytes, layout, index).start as int, child_span(bytes, layout, index).end as int),
-        child_layout(layout, index), budget, semantic),
+        active_child_layout(bytes, layout, index), budget, semantic),
+        !matches!(layout.head(), LayoutHead::Enum { .. })
+            ==> active_child_layout(bytes, layout, index) == child_layout(layout, index),
 {
     reveal_with_fuel(child_valid, 2);
 }
@@ -182,8 +202,14 @@ pub open spec fn local_fault(
         && crate::error::fault_within(error, bytes.len())
         && (semantic && layout == Layout::Leaf(crate::Leaf::Bool) && bytes.len() == 1
             ==> error == (Error::Fault { kind: ErrorKind::InvalidBool, offset: 0 }))
+        && (semantic && layout == Layout::Leaf(crate::Leaf::F32) && bytes.len() == 4
+            ==> error == (Error::Fault { kind: ErrorKind::InvalidFloat, offset: 0 }))
+        && (semantic && layout == Layout::Leaf(crate::Leaf::F64) && bytes.len() == 8
+            ==> error == (Error::Fault { kind: ErrorKind::InvalidFloat, offset: 0 }))
         && (semantic && layout == Layout::Str && bytes.len() <= u32::MAX
             ==> utf8::utf8_iff(Err(error), bytes))
+        && (matches!(layout.head(), LayoutHead::Enum { .. })
+            ==> leaves::enum_partition(bytes, layout) == Err(error))
 }
 
 /// Mathematical coordinate translation, used only for contained diagnostics.
@@ -216,7 +242,7 @@ pub open spec fn located_fault(
                     &&& 0 <= i < child_count(bytes, layout)
                     &&& span.start <= span.end <= bytes.len()
                     &&& located_fault(bytes.subrange(span.start as int, span.end as int),
-                        child_layout(layout, i), (budget - 1) as nat, semantic, inner)
+                        active_child_layout(bytes, layout, i), (budget - 1) as nat, semantic, inner)
                     &&& error == absolute_fault(inner, span.start as int)
                 })),
         _ => false,
@@ -318,7 +344,7 @@ proof fn lift_child_faults(
         let span = child_span(local, node, index);
         faults_lift(bytes, root, depth,
             Span { start: (region.start + span.start) as u32, end: (region.start + span.end) as u32 },
-            child_layout(node, index), (budget - 1) as nat, semantic)
+            active_child_layout(local, node, index), (budget - 1) as nat, semantic)
     }),
 {
     let local = bytes.subrange(region.start as int, region.end as int);
@@ -328,7 +354,7 @@ proof fn lift_child_faults(
     let child_bytes = bytes.subrange(child_region.start as int, child_region.end as int);
     assert(child_bytes =~= local.subrange(span.start as int, span.end as int));
     reveal(faults_lift);
-    assert forall|error: Error| subtree_fault(child_bytes, child_layout(node, index),
+    assert forall|error: Error| subtree_fault(child_bytes, active_child_layout(local, node, index),
         (budget - 1) as nat, semantic, error)
         implies subtree_fault(bytes, root, depth, semantic,
             absolute_fault(error, child_region.start as int)) by {
@@ -343,7 +369,7 @@ proof fn lift_child_faults(
                     &&& 0 <= i < child_count(local, node)
                     &&& s.start <= s.end <= local.len()
                     &&& located_fault(local.subrange(s.start as int, s.end as int),
-                        child_layout(node, i), (budget - 1) as nat, semantic, inner)
+                        active_child_layout(local, node, i), (budget - 1) as nat, semantic, inner)
                     &&& parent_error == absolute_fault(inner, s.start as int)
                 });
             }
@@ -365,8 +391,12 @@ pub(crate) open spec fn parts_valid(parts: Parts, bytes: Seq<u8>, layout: Layout
     }
 }
 
-// Local checks run once per node. Map keys precede value traversal.
-pub(crate) fn enter(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result<Parts>)
+#[cold]
+#[inline(never)]
+fn enter_float(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result<Parts>)
+    requires
+        descriptor_valid(*layout, MAX_DEPTH as nat),
+        matches!(layout.head(), LayoutHead::Leaf(crate::Leaf::F32 | crate::Leaf::F64)),
     ensures
         match result {
             Ok(parts) => parts_valid(parts, bytes@, *layout, semantic),
@@ -376,29 +406,55 @@ pub(crate) fn enter(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: R
 {
     proof { reveal(crate::layout_head::head_spec); }
     reveal(local_fault);
+    if semantic {
+        validate_fixed(bytes, layout)?;
+    } else {
+        fixed_region(bytes, layout)?;
+    }
+    Ok(Parts::Done)
+}
+
+// Local checks run once per node. Map keys precede value traversal.
+pub(crate) fn enter(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result<Parts>)
+    ensures
+        match result {
+            Ok(parts) => parts_valid(parts, bytes@, *layout, semantic),
+            Err(error) => if !matches!(layout.head(), LayoutHead::Enum { .. }) {
+                !local_valid(bytes@, *layout, semantic) && local_fault(bytes@, *layout, semantic, error)
+            } else {
+                error == (Error::Fault { kind: ErrorKind::InvalidSchema, offset: Error::NO_OFFSET })
+            },
+        },
+{
+    proof { reveal(crate::layout_head::head_spec); }
+    reveal(local_fault);
     check_layout(layout, MAX_DEPTH)?;
-    let parts = match layout.tag() {
-        1..=4 => {
+    let tag = layout.tag();
+    let parts = if tag <= 8 {
+        if tag <= 4 {
             if semantic { validate_fixed(bytes, layout)?; }
             else { fixed_region(bytes, layout)?; }
             Parts::Done
-        },
-        5 => {
+        } else if tag == 5 {
             if bytes.len() > u32::MAX as usize {
                 return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
             }
             if semantic { validate_utf8(bytes)?; }
             Parts::Done
-        },
-        9 => Parts::Struct(partition_struct(bytes, layout)?),
-        6 => Parts::Option(partition_option(bytes, layout)?),
-        7 => Parts::List(partition_list(bytes, layout)?),
-        8 => {
+        } else if tag == 6 {
+            Parts::Option(partition_option(bytes, layout)?)
+        } else if tag == 7 {
+            Parts::List(partition_list(bytes, layout)?)
+        } else {
             let p = partition_map(bytes, layout)?;
             if semantic { crate::search::validate_partition_keys(bytes, layout, &p)?; }
             Parts::Map(p)
-        },
-        _=>{assert(false);return Err(ErrorKind::InvalidSchema.into());},
+        }
+    } else if tag == 9 {
+        Parts::Struct(partition_struct(bytes, layout)?)
+    } else {
+        if tag == 11 { return Err(ErrorKind::InvalidSchema.into()); }
+        return enter_float(bytes, layout, semantic);
     };
     Ok(parts)
 }
@@ -450,7 +506,7 @@ proof fn fixed_bounds(
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(120)]
+#[verifier::rlimit(240)]
 pub(crate) fn child(
     bytes: &[u8], layout: &Layout, parts: &Parts, index: u32, _semantic: bool,
 ) -> (result: Result<(Span, Layout)>)
@@ -463,6 +519,7 @@ pub(crate) fn child(
         Err(_) => false,
     },
 {
+    hide(crate::words::le_word);
     if let Layout::Flat{checked}=layout {
         checked.witness();
         proof{reveal(crate::layout_head::head_spec);}
@@ -695,11 +752,32 @@ pub(crate) proof fn leaf_span_bounds(bytes:Seq<u8>,layout:Layout,i:int,semantic:
     }
 }
 
+#[cold]
+#[inline(never)]
+fn check_float_leaf(bytes:&[u8],is_f64:bool,Ghost(layout):Ghost<Layout>)
+    ->(result:Result<()>)
+    requires descriptor_valid(layout,MAX_DEPTH as nat),bytes.len()<=u32::MAX,
+        is_f64 ==> matches!(layout.head(),LayoutHead::Leaf(crate::Leaf::F64)),
+        !is_f64 ==> matches!(layout.head(),LayoutHead::Leaf(crate::Leaf::F32)),
+        width_spec(layout)==Some(bytes.len() as u32),
+    ensures result.is_ok()==local_valid(bytes@,layout,true),
+        result.is_err() ==> local_fault(bytes@,layout,true,result.unwrap_err()),
+{
+    reveal(local_fault);
+    reveal(crate::layout_head::head_spec);
+    if (is_f64 && !crate::leaves::is_valid_f64_bytes(bytes))
+        || (!is_f64 && !crate::leaves::is_valid_f32_bytes(bytes)) {
+        return Err(Error::new(ErrorKind::InvalidFloat,0));
+    }
+    Ok(())
+}
+
 #[inline(always)]
-fn scan_leaf(bytes:&[u8],is_str:bool,is_bool:bool,semantic:bool,Ghost(layout):Ghost<Layout>)
+fn scan_nonfloat_leaf(bytes:&[u8],is_str:bool,is_bool:bool,semantic:bool,Ghost(layout):Ghost<Layout>)
     ->(result:Result<()>)
     requires descriptor_valid(layout,MAX_DEPTH as nat),bytes.len()<=u32::MAX,
         matches!(layout.head(),LayoutHead::Leaf(_)|LayoutHead::Str),
+        !matches!(layout.head(),LayoutHead::Leaf(crate::Leaf::F32)|LayoutHead::Leaf(crate::Leaf::F64)),
         is_str==matches!(layout.head(),LayoutHead::Str),
         is_bool==matches!(layout.head(),LayoutHead::Leaf(crate::Leaf::Bool)),
         !is_str ==> width_spec(layout)==Some(bytes.len() as u32),
@@ -882,6 +960,7 @@ fn stream_leaf_span(bytes:&[u8],g:&LeafGeometry,p:LeafPosition,Ghost(semantic):G
 proof fn leaf_child_outcome(bytes:Seq<u8>,layout:Layout,leaf:Layout,i:int,span:Span,
     budget:nat,semantic:bool,result:Result<()>)
     requires local_valid(bytes,layout,semantic),0<=i<child_count(bytes,layout),
+        !matches!(layout.head(), LayoutHead::Enum { .. }),
         budget>1,budget<=MAX_DEPTH,span==child_span(bytes,layout,i),span.start<=span.end<=bytes.len(),
         leaf==child_layout(layout,i),matches!(leaf.head(),LayoutHead::Leaf(_)|LayoutHead::Str),
         result.is_ok()==local_valid(bytes.subrange(span.start as int,span.end as int),leaf,semantic),
@@ -920,6 +999,7 @@ spec fn string_context(bytes:Seq<u8>,layout:Layout,leaf:Layout,payload:u32,count
 proof fn string_facts(bytes:Seq<u8>,layout:Layout,leaf:Layout,payload:u32,count:u32,map:bool,key:usize,semantic:bool)
     requires string_context(bytes,layout,leaf,payload,count,map,key,semantic),
     ensures local_valid(bytes,layout,semantic),descriptor_valid(leaf,MAX_DEPTH as nat),
+        matches!(layout.head(),LayoutHead::List{..}|LayoutHead::Map{..}),
         matches!(leaf.head(),LayoutHead::Str),count>0,count==child_count(bytes,layout),
         payload<=bytes.len()<=u32::MAX,
         payload==4+(if map {count as int}else{count as int-1})*(key+4),
@@ -1036,6 +1116,7 @@ fn scan_strings<const MAP:bool,const KEY:usize,const SEM:bool>(bytes:&[u8],paylo
     while ends.len()>=stride
         invariant local_valid(bytes@,layout,SEM),descriptor_valid(leaf,MAX_DEPTH as nat),
             matches!(leaf.head(),LayoutHead::Str),count>0,1<budget<=MAX_DEPTH,
+            matches!(layout.head(),LayoutHead::List{..}|LayoutHead::Map{..}),
             count==child_count(bytes@,layout),KEY==if MAP {32usize}else{0usize},
             string_context(bytes@,layout,leaf,payload,count,MAP,KEY,SEM),
             forall|j:int| 0<=j<count ==> #[trigger] child_layout(layout,j)==leaf,
@@ -1068,7 +1149,7 @@ fn scan_strings<const MAP:bool,const KEY:usize,const SEM:bool>(bytes:&[u8],paylo
         }
         let len=crate::words::sub_bounded(end,previous);
         let region=&data[..len];
-        let checked=scan_leaf(region,true,false,SEM,Ghost(leaf));
+        let checked=scan_nonfloat_leaf(region,true,false,SEM,Ghost(leaf));
         proof {
             let span=child_span(bytes@,layout,i);
             assert(region@ =~= bytes@.subrange(span.start as int,span.end as int));
@@ -1090,9 +1171,10 @@ fn scan_strings<const MAP:bool,const KEY:usize,const SEM:bool>(bytes:&[u8],paylo
         previous=end;
         proof {i=i+1;}
     }
-    assert(i==stored);
+    assert(i==stored) by(nonlinear_arith)
+        requires 0<=i<=stored, stride>0, ends.len()==(stored-i)*stride, ends.len()<stride;
     if !MAP {
-        let checked=scan_leaf(data,true,false,SEM,Ghost(leaf));
+        let checked=scan_nonfloat_leaf(data,true,false,SEM,Ghost(leaf));
         proof {
             let span=child_span(bytes@,layout,i);
             string_interval(bytes@,layout,leaf,payload,count,MAP,KEY,SEM,i);
@@ -1128,7 +1210,7 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
         LayoutHead::Map{value,..}=>value,
         _=>return Ok(false),
     };
-    if leaf.tag()>5 || budget<=1 {return Ok(false);}
+    if leaf.tag() > 5 || budget <= 1 { return Ok(false); }
     let n=count(parts,layout,Ghost(bytes@),semantic);
     if n==0 {proof {reveal_with_fuel(children_valid,1);}return Ok(true);}
     proof {
@@ -1138,8 +1220,8 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
         assert(descriptor_valid(leaf,MAX_DEPTH as nat));
     }
     check_layout(&leaf,MAX_DEPTH)?;
-    let is_str=matches!(leaf.head(),LayoutHead::Str);
-    let is_bool=matches!(leaf.head(),LayoutHead::Leaf(crate::Leaf::Bool));
+    let is_str = matches!(leaf.head(), LayoutHead::Str);
+    let is_bool = matches!(leaf.head(), LayoutHead::Leaf(crate::Leaf::Bool));
     if is_str {
         match parts {
             Parts::List(p)=>return if semantic {
@@ -1163,6 +1245,8 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
         _=>{assert(false);return Ok(false);},
     };
     proof {
+        reveal_with_fuel(descriptor_valid,2);
+        reveal(crate::layout_head::head_spec);
         let tail=width.unwrap_or(4) as int;
         if stored_last {
             assert(4+n as int*(key+tail)<=bytes.len());
@@ -1173,10 +1257,15 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
     }
     let g=LeafGeometry{count:n,payload,width,#[cfg(verus_only)] key,stride:add_bounded(key as usize,width.unwrap_or(4) as usize),stored_last};
     let mut position=LeafPosition{index:0,at:if width.is_none(){payload as usize}else{add_bounded(4,key as usize)},cursor:add_bounded(4,key as usize)};
-    assert(leaf_scan_state(bytes@,*layout,leaf,g,position,semantic)) by {reveal(leaf_scan_state);}
+    assert(leaf_scan_state(bytes@,*layout,leaf,g,position,semantic)) by {
+        reveal(leaf_scan_state);
+        assert(g.width == width_spec(leaf));
+        assert(position.at == child_span(bytes@,*layout,0).start);
+    }
     while position.index<n
-        invariant budget>1,budget<=MAX_DEPTH,n==g.count,n==child_count(bytes@,*layout),
+        invariant 1<budget<=MAX_DEPTH,n==g.count,n==child_count(bytes@,*layout),
             leaf_scan_state(bytes@,*layout,leaf,g,position,semantic),
+            !matches!(leaf.head(),LayoutHead::Leaf(crate::Leaf::F32)|LayoutHead::Leaf(crate::Leaf::F64)),
             is_str==matches!(leaf.head(),LayoutHead::Str),
             is_bool==matches!(leaf.head(),LayoutHead::Leaf(crate::Leaf::Bool)),
             children_valid(bytes@,*layout,0,(budget-1) as nat,semantic)
@@ -1186,8 +1275,9 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
         let ghost index=position.index;
         let (span,next)=stream_leaf_span(bytes,&g,position,Ghost(semantic),Ghost(*layout),Ghost(leaf));
         let region=&bytes[span.start as usize..span.end as usize];
-        let checked=scan_leaf(region,is_str,is_bool,semantic,Ghost(leaf));
+        let checked=scan_nonfloat_leaf(region,is_str,is_bool,semantic,Ghost(leaf));
         proof {
+            reveal(leaf_scan_state);
             leaf_child_outcome(bytes@,*layout,leaf,index as int,span,budget as nat,semantic,checked);
             children_split(bytes@,*layout,index as int,(budget-1) as nat,semantic);
         }
@@ -1208,19 +1298,27 @@ fn skip_unrestricted(_bytes:&[u8],layout:&Layout,_parts:&Parts,budget:usize,_sem
     requires parts_valid(*_parts,_bytes@,*layout,_semantic), 0<budget<=MAX_DEPTH,
     ensures result ==> children_valid(_bytes@,*layout,0,(budget-1) as nat,_semantic),
 {
+    hide(parts_valid); hide(local_valid); hide(descriptor_valid);
+    hide(children_valid); hide(child_valid); hide(schema_valid);
+    proof { assert(local_valid(_bytes@,*layout,_semantic)) by { reveal(parts_valid); } }
     if let Layout::Flat{checked}=layout {
         checked.witness();
         proof { reveal(crate::layout_head::head_spec); }
         let tag=checked.header(0);
         if tag==9 && checked.is_unrestricted() && checked.header(2) as usize<=budget {
-            proof { unrestricted_struct_suffix(_bytes@,*checked,0,budget as nat,_semantic); }
+            proof {
+                assert(_bytes@.len() == checked.view()[checked.root_index()+1]) by {
+                    reveal(local_valid);
+                }
+                unrestricted_struct_suffix(_bytes@,*checked,0,budget as nat,_semantic);
+            }
             return true;
         }
         if tag==7 || tag==8 {
             let child=checked.only_child();
             if child.is_unrestricted() && (child.header(2) as usize)<budget {
                 proof {
-                    reveal(crate::layout_head::head_spec);
+                    assert(0 <= child_count(_bytes@,*layout));
                     unrestricted_collection_suffix(_bytes@,*layout,child,0,budget as nat,_semantic);
                 }
                 return true;
@@ -1331,7 +1429,7 @@ proof fn lift_subtree_fault(bytes:Seq<u8>,root:Layout,depth:nat,region:Span,node
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(120)]
+#[verifier::rlimit(240)]
 proof fn wrapper_schema(bytes:Seq<u8>,checked:crate::CheckedLayout,budget:nat,semantic:bool)
     requires checked.valid(), bytes.len()<=u32::MAX, 0<budget<=MAX_DEPTH,
         checked.view()[checked.root_index()]==9,
@@ -1348,8 +1446,13 @@ proof fn wrapper_schema(bytes:Seq<u8>,checked:crate::CheckedLayout,budget:nat,se
     reveal(crate::layout_head::head_spec);
     reveal_with_fuel(crate::flat_layout::struct_fields,2);
     assert(checked.view()[checked.root_index()+1]==0);
+    reveal_with_fuel(schema_valid,2);
     reveal_with_fuel(children_valid,3);
     assert(bytes.subrange(0,bytes.len() as int) =~= bytes);
+    assert(local_valid(bytes,Layout::Flat{checked},semantic));
+    assert(child_count(bytes,Layout::Flat{checked})==1);
+    assert(children_valid(bytes,Layout::Flat{checked},0,(budget-1) as nat,semantic)
+        == (budget>1 && schema_valid(bytes,child_layout(Layout::Flat{checked},0),(budget-1) as nat,semantic)));
 }
 
 // A certified leaf needs only its exact width and restricted byte domain.
@@ -1358,7 +1461,7 @@ proof fn wrapper_schema(bytes:Seq<u8>,checked:crate::CheckedLayout,budget:nat,se
 fn flat_leaf(bytes:&[u8],checked:crate::CheckedLayout<'static>,semantic:bool,Ghost(budget):Ghost<usize>)
     ->(result:Result<()>)
     requires bytes.len()<=u32::MAX,0<budget<=MAX_DEPTH,
-        1<=checked.view()[checked.root_index()]<=5,
+        crate::flat_layout::is_leaf_tag(checked.view()[checked.root_index()]),
     ensures result.is_ok()==schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic),
         result.is_err() ==> subtree_fault(bytes@,Layout::Flat{checked},budget as nat,semantic,result.unwrap_err()),
 {
@@ -1382,9 +1485,17 @@ fn flat_leaf(bytes:&[u8],checked:crate::CheckedLayout<'static>,semantic:bool,Gho
             return Err(Error::new(ErrorKind::InvalidBoundary,width));
         }
     }
-    let outcome=scan_leaf(bytes,tag==5,tag==3,semantic,Ghost(layout));
-    if let Err(error)=outcome {
-        proof {reveal(local_fault);reveal(located_fault);}
+    if tag == 13 || tag == 14 {
+        if semantic {
+            if let Err(error) = check_float_leaf(bytes, tag == 14, Ghost(layout)) {
+                proof { reveal(local_fault); reveal(located_fault); }
+                return Err(error);
+            }
+        }
+        return Ok(());
+    }
+    if let Err(error) = scan_nonfloat_leaf(bytes, tag == 5, tag == 3, semantic, Ghost(layout)) {
+        proof { reveal(local_fault); reveal(located_fault); }
         return Err(error);
     }
     Ok(())
@@ -1398,17 +1509,18 @@ fn simple_flat(bytes:&[u8],checked:crate::CheckedLayout<'static>,budget:usize,se
     ->(result:Result<bool>)
     requires bytes.len()<=u32::MAX, 0<budget<=MAX_DEPTH,
     ensures match result {
-        Ok(done)=>done ==> schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic),
+        Ok(done)=>if done { schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic) }
+            else { checked.view()[checked.root_index()] != 11 },
         Err(error)=>!schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic)
             && subtree_fault(bytes@,Layout::Flat{checked},budget as nat,semantic,error),
     },
-    decreases budget,
+    decreases budget, 1int,
 {
     checked.witness();
     proof {crate::layout::certified_descriptor(checked,MAX_DEPTH as nat);}
     let tag=checked.header(0);
     let layout=Layout::Flat{checked};
-    if matches!(tag,1..=5) {
+    if crate::flat_layout::leaf_tag(tag) {
         flat_leaf(bytes,checked,semantic,Ghost(budget))?;
         return Ok(true);
     }
@@ -1455,7 +1567,15 @@ fn simple_flat(bytes:&[u8],checked:crate::CheckedLayout<'static>,budget:usize,se
         let child=checked.only_child();
         if !child.is_unrestricted() && child.header(0)>5 {return Ok(false);}
         if budget<=1 {return Ok(false);}
-    } else if tag>5 {return Ok(false);}
+    } else {
+        if tag == 11 {
+            proof { reveal(crate::layout_head::head_spec); }
+            validate_enum_node(bytes, &layout, budget, semantic)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    proof { reveal(crate::layout_head::head_spec); }
     let parts=match enter(bytes,&layout,semantic) {
         Ok(parts)=>parts,
         Err(error)=>{
@@ -1463,10 +1583,6 @@ fn simple_flat(bytes:&[u8],checked:crate::CheckedLayout<'static>,budget:usize,se
             return Err(error);
         },
     };
-    if tag<=5 {
-        proof {reveal(crate::layout_head::head_spec);reveal_with_fuel(children_valid,2);}
-        return Ok(true);
-    }
     let done=if skip_unrestricted(bytes,&layout,&parts,budget,semantic) {true}
         else {scan_leaf_children(bytes,&layout,&parts,budget,semantic)?};
     Ok(done)
@@ -1486,11 +1602,108 @@ proof fn rejected_schema(bytes:Seq<u8>,layout:Layout,budget:nat,semantic:bool)
 }
 
 proof fn selected_child_schema(bytes:Seq<u8>,layout:Layout,index:int,span:Span,child:Layout,budget:nat,semantic:bool)
-    requires span==child_span(bytes,layout,index),child==child_layout(layout,index),
+    requires span==child_span(bytes,layout,index),child==active_child_layout(bytes,layout,index),
         span.start<=span.end<=bytes.len(),
     ensures child_valid(bytes,layout,index,budget,semantic)
         ==schema_valid(bytes.subrange(span.start as int,span.end as int),child,budget,semantic),
 {
+}
+
+#[cold]
+#[inline(never)]
+fn validate_enum_node(bytes: &[u8], layout: &Layout, budget: usize, semantic: bool)
+    -> (result: Result<()>)
+    requires bytes.len() <= u32::MAX, 0 < budget <= MAX_DEPTH,
+        matches!(layout.head(), LayoutHead::Enum { .. }),
+        descriptor_valid(*layout, MAX_DEPTH as nat),
+    ensures result.is_ok() == schema_valid(bytes@, *layout, budget as nat, semantic),
+        result.is_err() ==> subtree_fault(bytes@, *layout, budget as nat, semantic, result.unwrap_err()),
+    decreases budget, 0int,
+{
+    let ghost root = Span { start: 0, end: bytes.len() as u32 };
+    proof {
+        assert(bytes@.subrange(0, bytes.len() as int) =~= bytes@);
+        assert(faults_lift(bytes@,*layout,budget as nat,root,*layout,budget as nat,semantic))
+            by { reveal(faults_lift); }
+        leaves::enum_partition_metadata(bytes@, *layout, MAX_DEPTH as nat);
+        enum_validation_iff(bytes@,*layout,budget as nat,semantic);
+    }
+    let partition = match partition_enum(bytes, layout) {
+        Ok(partition) => partition,
+        Err(error) => {
+            proof {
+                reveal(crate::layout_head::head_spec);
+                reveal(local_fault);
+                assert(local_fault(bytes@, *layout, semantic, error));
+                lift_local_fault(bytes@,*layout,budget as nat,root,*layout,budget as nat,semantic,error);
+            }
+            return Err(error);
+        },
+    };
+    if let Some((span, child)) = partition.payload {
+        if budget == 1 { return Err(ErrorKind::DepthExceeded.into()); }
+        let candidate = &bytes[span.start as usize..span.end as usize];
+        if let Err(error) = validate_node(candidate, &child, budget-1, semantic) {
+            proof {
+                lift_child_faults(bytes@,*layout,budget as nat,root,*layout,budget as nat,semantic,0);
+                lift_subtree_fault(bytes@,*layout,budget as nat,span,child,(budget-1) as nat,semantic,error);
+            }
+            return Err(error.rebase(span.start));
+        }
+    }
+    Ok(())
+}
+
+/// Enum validity checks the admitted tag and exactly one payload schema when present.
+pub proof fn enum_validation_iff(bytes: Seq<u8>, layout: Layout, budget: nat, semantic: bool)
+    requires 0 < budget <= MAX_DEPTH,
+        matches!(layout.head(), LayoutHead::Enum { .. }),
+        descriptor_valid(layout, MAX_DEPTH as nat),
+    ensures schema_valid(bytes, layout, budget, semantic) == match leaves::enum_partition(bytes, layout) {
+        Ok(partition) => match partition.payload {
+            Some((span, child)) => budget > 1 &&
+                schema_valid(bytes.subrange(span.start as int, span.end as int), child, (budget-1) as nat, semantic),
+            None => true,
+        },
+        Err(_) => false,
+    },
+{
+    leaves::enum_partition_metadata(bytes,layout,MAX_DEPTH as nat);
+    reveal_with_fuel(children_valid, 3);
+    reveal_with_fuel(schema_valid, 2);
+}
+
+#[verifier::spinoff_prover]
+proof fn enum_validation_witness()
+{
+    let checked = crate::flat_layout::enum_checked_fixture();
+    let layout = Layout::Flat { checked };
+    crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
+    reveal(crate::layout_head::head_spec);
+    reveal(leaves::enum_partition);
+    reveal_with_fuel(crate::flat_layout::variant_index, 2);
+    let exact = seq![7u8, 1];
+    let invalid = seq![7u8, 2];
+    let child = Layout::Flat { checked: checked.retarget(0) };
+    let span = Span { start: 1, end: 2 };
+    checked.retarget_valid(0);
+    crate::layout::certified_width(checked.retarget(0));
+    assert(width_spec(child) == Some(1));
+    assert(crate::flat_layout::variant_index(checked.view(), 16, 7, 0) == 0);
+    assert(leaves::enum_partition(exact,layout) == Ok(crate::EnumPartition{tag:7,payload:Some((span,child))}));
+    assert(leaves::enum_partition(invalid,layout) == Ok(crate::EnumPartition{tag:7,payload:Some((span,child))}));
+    crate::layout::certified_descriptor(checked.retarget(0), MAX_DEPTH as nat);
+    reveal_with_fuel(children_valid,2);
+    assert(exact.subrange(1,2) =~= seq![1u8]);
+    assert(invalid.subrange(1,2) =~= seq![2u8]);
+    assert(schema_valid(exact.subrange(1,2),child,1,true));
+    assert(!schema_valid(invalid.subrange(1,2),child,1,true));
+    enum_validation_iff(exact,layout,2,true);
+    enum_validation_iff(exact,layout,1,true);
+    enum_validation_iff(invalid,layout,2,true);
+    assert(schema_valid(exact,layout,2,true));
+    assert(!schema_valid(exact,layout,1,true));
+    assert(!schema_valid(invalid,layout,2,true));
 }
 
 // Certified trees can use one bounded call frame per active node.
@@ -1500,10 +1713,11 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
     requires bytes.len()<=u32::MAX,0<budget<=MAX_DEPTH,
     ensures result.is_ok()==schema_valid(bytes@,*layout,budget as nat,semantic),
         result.is_err() ==> subtree_fault(bytes@,*layout,budget as nat,semantic,result.unwrap_err()),
-    decreases budget,
+    decreases budget, 2int,
 {
     hide(search::lex_less);hide(search::keys_ordered);hide(search::keys_canonical);hide(utf8::utf8_valid);
     hide(schema_valid);
+    proof { reveal(crate::layout_head::head_spec); }
     if let Layout::Flat{checked}=layout {
         match simple_flat(bytes,*checked,budget,semantic) {
             Ok(true)=>return Ok(()),
@@ -1534,6 +1748,7 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
             root_region.start==0,root_region.end==bytes.len(),
             faults_lift(bytes@,*layout,budget as nat,root_region,*layout,budget as nat,semantic),
             parts_valid(parts,bytes@,*layout,semantic),local_valid(bytes@,*layout,semantic),
+            !matches!(layout.head(), LayoutHead::Enum { .. }),
             n==child_count(bytes@,*layout),i<=n,
             schema_valid(bytes@,*layout,budget as nat,semantic)
                 ==children_valid(bytes@,*layout,0,(budget-1) as nat,semantic),
@@ -1573,15 +1788,64 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
     Ok(())
 }
 
+// Reuse the entry result slot. The stack discards the completed enum before
+// interpreting the returned parts as an entered frame.
+#[cold]
+#[inline(never)]
+fn enter_enum_frame(bytes: &[u8], layout: &Layout, budget: usize, semantic: bool)
+    -> (result: Result<Parts>)
+    requires bytes.len() <= u32::MAX, 0 < budget <= MAX_DEPTH,
+        match *layout {
+            Layout::Flat { checked } => checked.valid()
+                && checked.view()[checked.root_index()] == 11,
+            _ => false,
+        },
+    ensures match result {
+        Ok(parts) => matches!(parts, Parts::Done) && schema_valid(bytes@, *layout, budget as nat, semantic),
+        Err(error) => !schema_valid(bytes@, *layout, budget as nat, semantic)
+            && subtree_fault(bytes@, *layout, budget as nat, semantic, error),
+    },
+{
+    proof {
+        reveal(crate::layout_head::head_spec);
+        if let Layout::Flat { checked } = *layout {
+            checked.metadata();
+            crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
+        }
+    }
+    validate_enum_node(bytes, layout, budget, semantic)?;
+    Ok(Parts::Done)
+}
+
+proof fn popped_enum_frame(bytes:Seq<u8>, root:Layout, frames:Seq<Frame>, len:nat, budget:nat, semantic:bool)
+    requires 0 < len <= frames.len(), len <= budget <= MAX_DEPTH,
+        stack_faults(bytes,root,budget,frames,len,semantic),
+        frames[len-1].parts.is_none(),
+        schema_valid(frame_bytes(bytes,frames[len-1]),frames[len-1].layout,
+            (budget-len+1) as nat,semantic),
+    ensures
+        stack_faults(bytes,root,budget,frames,(len-1) as nat,semantic),
+        pending(bytes,frames,len,budget,semantic) == pending(bytes,frames,(len-1) as nat,budget,semantic),
+        pending_weight(bytes,frames,(len-1) as nat,budget) < pending_weight(bytes,frames,len,budget),
+{
+    preserve_stack_faults(bytes,root,budget,frames,frames,len,(len-1) as nat,semantic);
+    reveal_with_fuel(pending,2);
+    reveal_with_fuel(pending_weight,2);
+    assert(weight((budget-len+1) as nat) > 0);
+}
+
 // The arbitrary-layout stack invariant composes each arbitrary layout relation.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(480)]
+#[verifier::rlimit(720)]
 fn validate_stack(bytes:&[u8],layout:&Layout,max_depth:usize,semantic:bool)->(result:Result<()>)
     requires bytes.len()<=u32::MAX,0<max_depth<=MAX_DEPTH,
         descriptor_valid(*layout,MAX_DEPTH as nat),
     ensures result.is_ok()==schema_valid(bytes@,*layout,max_depth as nat,semantic),
         result.is_err() ==> subtree_fault(bytes@,*layout,max_depth as nat,semantic,result.unwrap_err()),
 {
+    hide(search::lex_less);hide(search::keys_ordered);hide(search::keys_canonical);hide(utf8::utf8_valid);
+    hide(descriptor_valid);hide(local_valid);hide(parts_valid);
+    hide(schema_valid);hide(children_valid);hide(child_valid);
     let root = Frame { layout: *layout, region: Span { start: 0, end: bytes.len() as u32 },
         parts: None, next: 0 };
     let mut frames = [root; MAX_DEPTH];
@@ -1616,22 +1880,54 @@ fn validate_stack(bytes:&[u8],layout:&Layout,max_depth:usize,semantic:bool)->(re
         }
         match frame.parts {
             None => {
-                let parts = match enter(region, &frame.layout, semantic) {
+                let is_enum = matches!(&frame.layout, Layout::Flat { checked } if checked.header(0) == 11);
+                assert(is_enum == matches!(frame.layout.head(), LayoutHead::Enum { .. })) by {
+                    reveal(crate::layout_head::head_spec);
+                }
+                let entered = if is_enum {
+                    enter_enum_frame(region, &frame.layout, max_depth-level, semantic)
+                } else {
+                    enter(region, &frame.layout, semantic)
+                };
+                let parts = match entered {
                     Ok(parts) => parts,
                     Err(error) => {
                         proof {
-                            lift_local_fault(bytes@, *layout, max_depth as nat, frame.region,
-                                frame.layout, (max_depth - level) as nat, semantic, error);
+                            if is_enum {
+                                lift_subtree_fault(bytes@,*layout,max_depth as nat,frame.region,
+                                    frame.layout,(max_depth-level) as nat,semantic,error);
+                            } else {
+                                lift_local_fault(bytes@, *layout, max_depth as nat, frame.region,
+                                    frame.layout, (max_depth - level) as nat, semantic, error);
+                                rejected_schema(region@, frame.layout, (max_depth - level) as nat, semantic);
+                            }
+                            assert(!pending(bytes@, frames@, len as nat, max_depth as nat, semantic)) by {
+                                reveal_with_fuel(pending, 2);
+                                assert(frame_bytes(bytes@, frame) =~= region@);
+                            }
                         }
                         return Err(error.rebase(frame.region.start));
                     },
                 };
+                if is_enum {
+                    len -= 1;
+                    proof {
+                        popped_enum_frame(bytes@,*layout,frames@,(len+1) as nat,max_depth as nat,semantic);
+                    }
+                    continue;
+                }
                 let skip = if skip_unrestricted(region,&frame.layout,&parts,max_depth-level,semantic) { true }
                     else { match scan_leaf_children(region,&frame.layout,&parts,max_depth-level,semantic) {
                         Ok(done)=>done,
                         Err(error)=>{
-                            proof { lift_subtree_fault(bytes@,*layout,max_depth as nat,frame.region,
-                                frame.layout,(max_depth-level) as nat,semantic,error); }
+                            proof {
+                                lift_subtree_fault(bytes@,*layout,max_depth as nat,frame.region,
+                                    frame.layout,(max_depth-level) as nat,semantic,error);
+                                assert(local_valid(region@, frame.layout, semantic)) by {
+                                    reveal(parts_valid);
+                                }
+                                schema_children(region@, frame.layout, (max_depth-level) as nat, semantic);
+                            }
                             return Err(error.rebase(frame.region.start));
                         },
                     } };
@@ -1654,15 +1950,19 @@ fn validate_stack(bytes:&[u8],layout:&Layout,max_depth:usize,semantic:bool)->(re
                     proof {
                         preserve_stack_faults(bytes@, *layout, max_depth as nat,
                             old_frames, frames@, (len + 1) as nat, len as nat, semantic);
+                        assert(pending(bytes@, frames@, (len+1) as nat, max_depth as nat, semantic)
+                            == pending(bytes@, frames@, len as nat, max_depth as nat, semantic)) by {
+                            reveal_with_fuel(children_valid, 1);
+                            reveal_with_fuel(pending, 2);
+                        }
                     }
                 } else {
                     if len == max_depth {
                         proof {
-                            reveal_with_fuel(children_valid, 2);
                             assert(!children_valid(region@, frame.layout, frame.next as int, 0, semantic)) by {
-                                let span = child_span(region@, frame.layout, frame.next as int);
-                                assert(!schema_valid(region@.subrange(span.start as int, span.end as int),
-                                    child_layout(frame.layout, frame.next as int), 0, semantic));
+                                children_split(region@, frame.layout, frame.next as int, 0, semantic);
+                                reveal(child_valid);
+                                reveal(schema_valid);
                                 assert(!child_valid(region@, frame.layout, frame.next as int, 0, semantic));
                             }
                         }
@@ -1678,17 +1978,23 @@ fn validate_stack(bytes:&[u8],layout:&Layout,max_depth:usize,semantic:bool)->(re
                     len += 1;
                     proof {
                         assert(frame_bytes(bytes@, child) =~= region@.subrange(span.start as int, span.end as int));
+                        assert(local_valid(region@, frame.layout, semantic)
+                            && !matches!(frame.layout.head(), LayoutHead::Enum { .. })) by {
+                            reveal(parts_valid);
+                        }
+                        let b = (max_depth - level) as nat;
+                        child_definition(region@, frame.layout, frame.next as int, (b - 1) as nat, semantic);
                         lift_child_faults(bytes@, *layout, max_depth as nat, frame.region,
-                            frame.layout, (max_depth - level) as nat, semantic, frame.next as int);
+                            frame.layout, b, semantic, frame.next as int);
                         preserve_stack_faults(bytes@, *layout, max_depth as nat,
                             old_frames, frames@, (len - 1) as nat, len as nat, semantic);
                         equal_prefix_weight(bytes@, old_frames, frames@, level as nat, max_depth as nat, semantic);
                         children_split(region@, frame.layout, frame.next as int,
-                            (max_depth - level - 1) as nat, semantic);
-                        reveal_with_fuel(pending, 3);
+                            (b - 1) as nat, semantic);
                         assert(pending(bytes@, old_frames, (len - 1) as nat, max_depth as nat, semantic)
-                            == pending(bytes@, frames@, len as nat, max_depth as nat, semantic));
-                        let b = (max_depth - level) as nat;
+                            == pending(bytes@, frames@, len as nat, max_depth as nat, semantic)) by {
+                            reveal_with_fuel(pending, 3);
+                        }
                         assert(frame_weight(bytes@, updated, b) + weight((b - 1) as nat)
                             < frame_weight(bytes@, frame, b)) by(nonlinear_arith)
                             requires frame.next < children,
@@ -1748,6 +2054,44 @@ pub fn validate(bytes: &[u8], layout: &Layout, max_depth: usize) -> (result: Res
         validate_fault(result, bytes@, *layout, max_depth, true),
 {
     validate_tree(bytes, layout, max_depth, true)
+}
+
+/// Float schema relation matches IEEE canonical domain validity at `budget`.
+pub proof fn float_validation_iff(bytes: Seq<u8>, layout: Layout, budget: nat)
+    requires
+        0 < budget <= MAX_DEPTH,
+        layout == Layout::Leaf(crate::Leaf::F32) || layout == Layout::Leaf(crate::Leaf::F64),
+    ensures
+        layout == Layout::Leaf(crate::Leaf::F32)
+            ==> schema_valid(bytes, layout, budget, true) == leaves::f32_bytes_valid(bytes),
+        layout == Layout::Leaf(crate::Leaf::F64)
+            ==> schema_valid(bytes, layout, budget, true) == leaves::f64_bytes_valid(bytes),
+{
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(children_valid, 2);
+    reveal(leaves::f32_bytes_valid);
+    reveal(leaves::f64_bytes_valid);
+}
+
+#[verifier::spinoff_prover]
+proof fn float_validation_witness()
+{
+    reveal(leaves::f32_bytes_valid);
+    reveal(leaves::f64_bytes_valid);
+    let f32_layout = Layout::Leaf(crate::Leaf::F32);
+    let f64_layout = Layout::Leaf(crate::Leaf::F64);
+    let canon32 = seq![0u8, 0, 0xc0, 0x7f];
+    let bad32 = seq![1u8, 0, 0xc0, 0x7f];
+    let canon64 = seq![0u8, 0, 0, 0, 0, 0, 0xf8, 0x7f];
+    let bad64 = seq![1u8, 0, 0, 0, 0, 0, 0xf8, 0x7f];
+    float_validation_iff(canon32, f32_layout, MAX_DEPTH as nat);
+    float_validation_iff(bad32, f32_layout, MAX_DEPTH as nat);
+    float_validation_iff(canon64, f64_layout, MAX_DEPTH as nat);
+    float_validation_iff(bad64, f64_layout, MAX_DEPTH as nat);
+    assert(schema_valid(canon32, f32_layout, MAX_DEPTH as nat, true));
+    assert(!schema_valid(bad32, f32_layout, MAX_DEPTH as nat, true));
+    assert(schema_valid(canon64, f64_layout, MAX_DEPTH as nat, true));
+    assert(!schema_valid(bad64, f64_layout, MAX_DEPTH as nat, true));
 }
 
 }

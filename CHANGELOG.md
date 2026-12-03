@@ -1,6 +1,43 @@
 # Changelog
 
-## 0.1.2<!-- num:release.blubber.version -->
+## 0.2.0<!-- num:release.blubber.v0_2_0 -->
+
+Released 2026-12-03.
+
+### Tagged enums and canonical floats
+
+- `#[blubber::schema]` now supports Format 1 `#[repr(u8)]` tagged enums with unit, single-field tuple, and struct variants. It generates lazy readers, borrowed variant editors, and opt-in owned mirrors under `alloc`. Whole-value replacement updates the tag and payload in one edit, and mismatched variant access returns `ErrorKind::WrongVariant`. Wide enum match dispatch shields SBF call frames (tested at 32+ variants).
+- `#[derive(blubber::Fixed)]` supports fixed-size `#[repr(u8)]` enums up to 128 bytes.
+- `f32` and `f64` are now built-in `Fixed` and `Schema` leaves (`WireDescriptor::F32` and `WireDescriptor::F64`). Encoding writes the canonical quiet NaN (`0x7fc0_0000` for `f32`, `0x7ff8_0000_0000_0000` for `f64`). Signed zero, subnormals, and infinities stay bit-exact. Checked loads, reads, and validation reject non-canonical NaN values with `ErrorKind::InvalidFloat` (custom code `0xB120`) at the exact byte offset, and encountering one during a lazy mutable session sets sticky poison. Floats do not implement `MapKey`.
+- Existing `0.1.x` account bytes and existing schema identities remain byte-for-byte identical under Format 1.
+
+### Breaking changes and migration
+
+- The licence switched from MIT to Apache-2.0. `0.1.x` releases remain under MIT.
+- Nine public types are now `#[non_exhaustive]`: `Error`, `ErrorKind`, `Leaf`, `Step`, `WireDescriptor`, `Headroom`, `Funding`, `EditOptions`, and `CommitInfo`. Add wildcard arms (`_`) when matching on these enums and `..` when destructuring `EditOptions` or `CommitInfo`. `EditOptions` now implements `Default`. Build `EditOptions` with `EditOptions::new`, `EditOptions::default()`, `.with_headroom(...)`, `.with_refund(...)`, and `.with_sweep_surplus(...)` instead of struct literals.
+- `Headroom::OnDemand` is now always present regardless of the `alloc` feature. Opening an edit session with `Headroom::OnDemand` without `alloc` returns `ErrorKind::Allocation`.
+- Raw path selector `Step::Some` is replaced by `Step::Variant(1)`.
+- `blubber` now requires exact matching versions (`=0.2.0`) of `blubber-core` and `blubber-derive`.
+- The parked Anchor adapter (`blubber-anchor`) and its generated account prefix API (`AccountSchema::Prefix`, `AccountSchema::read_prefix`, `MAX_CONSTRAINT_PREFIX_SIZE`, derived `NamePrefix` structs, and the `constraint_fields` macro option) are removed. Remove `constraint_fields` from `#[blubber::schema(account)]` attributes. Accounts with wide fixed fields no longer hit the old 1,024-byte prefix cap. Pinocchio remains the native integration.
+- `0.2.0` is the active release line.
+
+### Pinocchio adapter and reliability fixes
+
+- `create_pda` now handles already-prefunded PDA addresses safely. `allocate_pda` stays available beside it.
+- `EditOptions` keeps the opening physical account length by default and trims only when requested. Refunds cover only the shrink rent delta unless you opt into sweeping surplus lamports with `.with_sweep_surplus(true)`. `payer == refund` is now allowed.
+- Dropping an uncommitted mutable `Store` skips physical trim when the account was never admitted or is poisoned.
+- `with_edit_options` and `with_edit_checked_options` validate account type and refund eligibility before any speculative headroom resize. Non-growing accounts under rent-rate increases keep the grandfathered rent floor in both `Funding::TopUp` and `Funding::Prepaid`.
+- Fallible `try_replace_with` stops before publishing `used_len` or ancestor framing if the encoder returns an error.
+- Lazy `overwrite_fixed` destination failures and `InvalidTag`/`InvalidUtf8` errors follow the uniform sticky-poison contract.
+- `SPEC.md` clarifies `Fixed::decode` boundary wording: trailing bytes return `InvalidBoundary` at `SIZE`, and short inputs return `Truncated` at their length.
+
+### Performance
+
+One tiered `move_bytes` kernel replaces per-path byte-moving helpers. `MapMut<K, Str>::rewrite_values_with` now writes staged payloads in one contiguous copy plus directory fill instead of replaying items one by one.
+
+SBF stack frames and compute units were tightened across direct string and tagged writers, in-place map entry path validation, scalar overwrites, storage read/open paths, and commit/drop/funding checks. Every checked SBF v0 and v3 program build keeps its peak stack frame at or below 4,032 bytes with zero LLVM stack diagnostics.
+
+## 0.1.2<!-- num:release.blubber.v0_1_2 -->
 
 Released 2026-11-29.
 
@@ -28,7 +65,7 @@ Compared against 0.1.0<!-- num:release.blubber.v0_1_0 -->'s code rebuilt and mea
 
 ### Docs and publishing
 
-- In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 233,069<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 241,117<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 510,444<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
+- In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 233,063<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 240,083<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 510,435<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
 - `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1`<!-- num-code:"v{{num:release.blubber.v0_1_1}}" --> through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
 
 ### Upgrading

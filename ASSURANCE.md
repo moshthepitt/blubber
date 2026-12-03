@@ -4,14 +4,14 @@
 
 This file maps Blubber's assurance claims to their proof or test records and states where that evidence stops. For the wire and runtime rules themselves, see [`SPEC.md#find-a-contract`](SPEC.md#find-a-contract).
 
-The byte kernel is the low-level byte-moving and validation code in `blubber-core`. Verus is the contract verifier that checks those functions against their specifications (1,707<!-- num:proof.verus.verified --> verified items, 0<!-- num:proof.verus.errors --> errors in the pinned run). Kani is the bounded model checker that checks finite widths and unwind bounds. Miri is the host execution checker. A ground truth model is an independent owned implementation that computes expected values or bytes. A differential test feeds the same edits to the model and to production storage, then compares the result. A benchmark receipt is the recorded inputs, tools, hashes and output for a pinned run.
+The byte kernel is the low-level byte-moving and validation code in `blubber-core`. Verus is the contract verifier that checks those functions against their specifications (1,802<!-- num:proof.verus.verified --> verified items, 0<!-- num:proof.verus.errors --> errors in the pinned run). Kani is the bounded model checker that checks finite widths and unwind bounds. Miri is the host execution checker. A ground truth model is an independent owned implementation that computes expected values or bytes. A differential test feeds the same edits to the model and to production storage, then compares the result. A benchmark receipt is the recorded inputs, tools, hashes and output for a pinned run.
 
-First-party production, test and generated crate roots forbid `unsafe` Rust. Dependencies and the comparison workspace sit outside that rule. There has been no external audit yet, and I plan an external review; see [`SECURITY.md#release-support-and-review`](https://github.com/moshthepitt/blubber/blob/v0.1.0/SECURITY.md#release-support-and-review).
+First-party production, test and generated crate roots forbid `unsafe` Rust. Dependencies and the comparison workspace sit outside that rule. There has been no external audit yet, and I plan an external review; see [`SECURITY.md#release-support-and-review`](https://github.com/moshthepitt/blubber/blob/main/SECURITY.md#release-support-and-review).
 
 ## Find a claim
 
 - **Validation and byte-splice postconditions (`blubber-core`):** Verus checks under `--no-cheating` that valid encodings are accepted, byte moves preserve bytes outside the target range, and the specified destructive phases do not unwind under their stated premises. See [`#production-proofs-and-bounds`](#production-proofs-and-bounds).
-- **Payload writer and account initialisation:** Under trusted projected input, an exact measurement matching the input byte length, and a destination range that holds that slot, Verus checks that the payload writer succeeds without unwinding, splices the input into the exact slot and preserves outside bytes. Differential tests in `crates/blubber/tests/prepared.rs` compare full initialised account bytes against the independent model at and above the minimum size, detect a no-op encoder, and check that nothing is written below the minimum. See [`#encoders-and-initialization`](#encoders-and-initialization).
+- **Payload writer and account initialisation:** Under trusted projected input, an exact measurement matching the input byte length, and a destination range that holds that slot, Verus checks that the payload writer succeeds without unwinding, splices the input into the exact slot and preserves outside bytes. Differential tests in `crates/blubber/tests/it/prepared.rs` compare full initialised account bytes against the independent model at and above the minimum size, detect a no-op encoder, and check that nothing is written below the minimum. See [`#encoders-and-initialization`](#encoders-and-initialization).
 - **Bounded typed widths and unwind limits:** Kani checks finite harness widths and unwind bounds with required coverage. Variable typed graphs and callback wrappers beyond those bounds have separate proof and execution-test coverage. See [`#model-checking`](#model-checking).
 - **In-place edits, rent settlement, growth caps, allocation behaviour, schema identity and error rollback:** Native exhaustive tests, Miri, SBF runs, differential tests and fuzz targets exercise these paths in their recorded setups. See [`#native-exhaustive-and-runtime-testing`](#native-exhaustive-and-runtime-testing), [`#corrupted-byte-qa-evidence`](#corrupted-byte-qa-evidence) and [`fuzz/README.md#check-what-the-run-covered`](fuzz/README.md#check-what-the-run-covered).
 
@@ -34,11 +34,11 @@ there are no open obligations. The [core receipt](verification/results/core/all.
 records the production proof run.
 
 <!-- assurance-counts:start -->
-- 201 required root theorem queries, each bound to a concrete premise witness; no open obligations.
-- 574 inventoried executable bodies in the production core.
-- 361 Kani harnesses across 8 cohorts; per-harness widths, unwind limits and covers are inventoried.
+- 210 required root theorem queries, each bound to a concrete premise witness; no open obligations.
+- 613 inventoried executable bodies in the production core.
+- 367 Kani harnesses across 9 cohorts; per-harness widths, unwind limits and covers are inventoried.
 - 13 source control markers and 72 directed mutation controls.
-- 87 classified Miri integration modules.
+- 51 classified Miri integration modules.
 <!-- assurance-counts:end -->
 
 The [Kani receipt](verification/results/kani/all.log) binds the individual logs
@@ -48,13 +48,14 @@ for [arithmetic](verification/results/kani/arithmetic.log),
 [error codes](verification/results/kani/error_codes.log),
 [map keys](verification/results/kani/map_key.log),
 [fixed structs](verification/results/kani/fixed_struct.log),
-[records](verification/results/kani/record.log) and
+[records](verification/results/kani/record.log),
+[tagged enums](verification/results/kani/tagged.log) and
 [typed plans](verification/results/kani/typed_plan.log).
 
 | Public operations | Proof/test connection and limits |
 |---|---|
 | Core arithmetic, spans, words, moves, descriptor certification and partition selectors | Every executable body is inventoried in `core-proofs.tsv`; exact arithmetic, iff partitions, failure frames and no-unwind contracts. Core integration suites check boundaries and overlap. `Display`/error marker and optional SDK error conversions are outside Verus; host/Kani check stable errors and conversions. |
-| Full validation, root `verify()`, UTF-8, key order and binary search | Verus proves acceptance iff schema validity, depth limits, exact search on ordered input and bounded access on invalid input. `validation`, `leaves`, `utf8`, `search`, `verification_policy` and the runtime CU rows exercise the production paths. Root verification excludes spare bytes and preserves poison; selected `validate()` retains subtree scope. Local selectors prove conditional selection. |
+| Full validation, root `verify()`, UTF-8, key order and binary search | Verus proves acceptance iff schema validity, depth limits under the default 8-node configuration (`MAX_DEPTH = 8`), exact search on ordered input and bounded access on invalid input. Host, Kani and SBF depth-matrix suites check the opt-in `max-depth-16` feature. `validation`, `leaves`, `utf8`, `search`, `verification_policy` and the runtime CU rows exercise the production paths. Root verification excludes spare bytes and preserves poison; selected `validate()` retains subtree scope. Local selectors prove conditional selection. |
 | Generic replacement, fixed/indexed list/map plans, Prepared/Apply and bulk slots | Kernel refinement/frame/error/phase contracts and the pinned theorem inventory include nested and fast admissions, exact walks and streamed rewrites. Bulk validity assumes each encoded new element satisfies its schema, never whole replacement validity. `fixed_list`, `indexed_insert`, `indexed_remove`, `fixed_map`, `indexed_map`, `prepared` and typed exhaustive suites compare actual results. |
 | `Fixed`, `MapKey`, `Schema`, `RootSchema`; scalar/string/bytes/list/map/option codecs | `codecs`, `fixed_derive`, `schema_encode`, `identity` and the Kani leaf/map-key/fixed/derive cohorts cover built-ins and representative derives. Native padding is excluded. Arbitrary handwritten codecs remain caller obligations; Rust trait implementation alone establishes no semantic proof. |
 | `View::new/load/load_trusted`, fields, read/read_fixed/read_str/validate; collection constructors, get/try_get/contains, len/is_empty, iterators and validation | `readers`, `corrupt_reads`, `schema_read` and `flat_schema` check envelopes, exact child regions, absolute faults, spare bytes, fused iteration and distant corruption. Miri covers the generic host paths; runtime matrix cases check copied values, fallible/shared reads and iterator exhaustion. |
@@ -68,7 +69,7 @@ for [arithmetic](verification/results/kani/arithmetic.log),
 | `ReadStorage`, `Resize`, `SliceStore`, `VecStore`, `CommitInfo` and trait defaults | Host storage/relocation suites and private Miri controls cover object safety, initialized storage, zeroed regrowth, poison, first-commit closure, trim receipts, Drop/forget/swap and allocation failure. Safe Vec allocation is a trust boundary. |
 | Pinocchio ReadStore/Store typed `load/load_checked`, Funding, Headroom, refund binding, create/allocate signer/PDA; generated lazy/checked scoped helpers | `borrow_resize`, `rent`, `initialize`, `scoped`, `verification_policy` and `policy` exercise genuine guards, owner, identity and envelope checks, lazy touched checks, full checked scans, net rent/refund, leases, trim failures, rollback and aliases with both feature states. SDK/runtime behaviour remains outside the Verus/Kani adapter claim. |
 | `schema`/`Fixed` macros, generated constructors/accessors, constants, Ref/Mut/Init/Owned families and metadata support | `ui`, `derive_hygiene`, `review_hygiene`, encoding/reader/projection suites, host/MSRV consumers, real rust-analyzer and SBF depth/width matrix check representative expansions and diagnostics. Generated guards compile under forbid(unsafe_code). No proof quantifies over every macro input. |
-| `AccountSchema`, generated Prefix, `space` and fixed-copy metadata | `schema_encode` and `ui` check identity/override, detached copies, fixed aliases/markers, omitted variable fields, preserved visibility, opt-out, native padding and checked sizing with the runtime adapter disabled. Metadata and copies have compiler and host test evidence. |
+| `AccountSchema` and `space` | `identity` and `schema_encode` check identity/override. `schema_encode` and `ui` cover fixed aliases, and `schema_encode` checks fixed markers. `schema_encode` runs both the generated and `AccountSchema` `space` functions, checking the packed minimum, added reserve, the `u32::MAX` size limit and the overflow error above it. `ui` compiles (without running) a call to the `AccountSchema` sizing function with the runtime adapter disabled. |
 
 
 ## Production proofs and bounds
@@ -193,7 +194,7 @@ projection-swap negative test demonstrates why validity alone cannot certify
 field selection. Metadata flattening and proc macro expansion are not proved.
 The verified table checker establishes witness soundness independently.
 Generic nested schema encoding is supported and tested in
-[schema_encode.rs](crates/blubber/tests/schema_encode.rs), including nested
+[schema_encode.rs](crates/blubber/tests/it/schema_encode.rs), including nested
 lists, empty children, complete bytes and neighbouring frames.
 
 Account initialization writes the payload through the verified
@@ -207,9 +208,8 @@ Derives combine every relevant child; map keys have an independent encoder
 audit. A handwritten true marker is an implementer promise, not proof of custom
 code. Opaque/default-false graphs retain checked publication and required
 measurement calls. Tests check first-error/call order, exact bytes and spare,
-short/long encoding, changed widths, partial panic, New/Ready, prefix denial,
-reacquisition and successful fallback. Mutation runs compile and exercise these
-helpers. CPI reload always performs full validation independently of markers.
+short/long encoding, changed widths, partial panic and successful fallback.
+Mutation runs compile and exercise these helpers.
 
 ## Trust boundaries
 
@@ -242,11 +242,11 @@ lazy load CU from the whole instruction.
 
 | n | Feature off whole CU | Feature off delta CU | Feature on whole CU | Feature on delta CU |
 | ---: | ---: | ---: | ---: | ---: |
-| 0 | 2511/2451 | 2062/2004 | 4879/4761 | 2064/2006 |
-| 1 | 2588/2527 | 2139/2080 | 5033/4913 | 2141/2082 |
-| 10 | 2795/2734 | 2346/2287 | 5447/5327 | 2348/2289 |
-| 100 | 4865/4804 | 4416/4357 | 9587/9467 | 4418/4359 |
-| 1000 | 25565/25504 | 25116/25057 | 50987/50867 | 25118/25059 |
+| 0 | 2443/2441 | 1995/1995 | 4745/4743 | 1997/1997 |
+| 1 | 2519/2522 | 2071/2076 | 4897/4905 | 2073/2078 |
+| 10 | 2726/2738 | 2278/2292 | 5311/5337 | 2280/2294 |
+| 100 | 4796/4898 | 4348/4452 | 9451/9657 | 4350/4454 |
+| 1000 | 25496/26498 | 25048/26052 | 50851/52857 | 25050/26054 |
 
 With the feature on, the fixture scans at load and again at explicit verification. These fixture sizes
 establish neither a maximum affordable account size nor a general per-byte
@@ -285,20 +285,22 @@ operations may leave unvisited corrupted bytes intact.
 
 | Component | Cohort |
 | --- | --- |
-| Host Rust | 1.97.1 |
+| Host Rust | 1.100.0<!-- num:toolchain.rust.host --> |
 | Minimum supported Rust | 1.89.0, edition 2021 |
 | Verus | 0.2026.10.18.7d82994, commit `7d829946231d6413a398f6e4160cdfe951261dad`, isolated Rust 1.99.1 |
 | vstd | 0.0.0-2026-10-18-0147, default features disabled |
 | Kani / CBMC | 0.68.0 / 6.11.0, nightly-2026-08-21 |
 | Miri | nightly-2025-12-08, both alias models, strict provenance |
 | SBF | cargo-build-sbf 4.0.0, platform-tools v1.53, LLVM 20.1.7, v0/v3 |
-| Runtime | Mollusk/bencher 0.16.2, Agave 4.3.0 |
+| Runtime | Mollusk/bencher 0.17.1<!-- num:runtime.mollusk.version -->, Agave 4.4.1<!-- num:runtime.agave.version --> |
 | Account runtime SDK | Pinocchio 0.12.0 with copy, account-view and instruction-view 3.x, pinocchio-system 0.7.0 |
-| Fuzz | cargo-fuzz 0.12.0, libfuzzer-sys 0.4.13; SDK-backed ASan jobs use host Rust 1.97.1 |
-| IDE | Standalone rust-analyzer 0.3.3081, host Rust 1.97.1 |
+| Fuzz | cargo-fuzz 0.12.0, libfuzzer-sys 0.4.13; SDK-backed ASan jobs use host Rust 1.100.0<!-- num:toolchain.rust.host --> |
+| IDE | Standalone rust-analyzer 0.3.3081, host Rust 1.100.0<!-- num:toolchain.rust.host --> |
 
-Manifests use bare semver requirements with caret semantics; lockfiles bind
-resolved dependency versions. Tool wrappers enforce the verification/compiler
+The published crates (`blubber`, `blubber-core`, `blubber-derive`) use caret
+requirements for every versioned dependency except `vstd` in `blubber-core`,
+which is pinned with `=`; lockfiles bind resolved dependency versions.
+Tool wrappers enforce the verification/compiler
 cohort independently. [Toolchain receipts](verification/results/toolchains/)
 record availability, same-source smoke checks and binary/fixture hashes.
 Smoke checks establish tool operation; they do not prove production containers.
@@ -319,7 +321,7 @@ repository root. The scripts check the tool versions used by each command.
 | Instruction measurements | `bash scripts/reproduce.sh cu` |
 | Comparison measurements | `bash scripts/reproduce.sh cu compare` |
 
-CI runs formatting, Clippy, the workspace and doctests on Rust 1.97.1,
+CI runs formatting, Clippy, the workspace and doctests on Rust 1.100.0<!-- num:toolchain.rust.host -->,
 the minimum Rust build, package checks for `blubber-core` and `blubber-derive`,
 and local link checks. A second job runs Verus on `blubber-core` with
 `--no-cheating`.
@@ -331,4 +333,5 @@ inputs. Mutation controls run in the release gate. Their inventory records
 the changed condition and the expected rejection.
 
 The three library packages exclude the unpublished archive test oracle.
-The adapter and the support, program and test crates are unpublished.
+`blubber-model` and the program, test, benchmark,
+fuzz, tooling and verification crates are unpublished.

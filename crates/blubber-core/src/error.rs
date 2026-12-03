@@ -9,6 +9,7 @@ use vstd::prelude::*;
 verus! {
 
 /// A wire-format fault or a preserved SDK error code.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A Blubber fault at a byte offset, or [`Error::NO_OFFSET`].
@@ -26,6 +27,7 @@ pub enum Error {
 }
 
 /// Stable fault discriminants; adapter custom codes are `0xB100 + kind`.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum ErrorKind {
@@ -53,7 +55,7 @@ pub enum ErrorKind {
     IndexOutOfBounds = 11,
     /// A requested map key is absent.
     MissingKey = 12,
-    /// A requested option value is absent.
+    /// A requested value or variant payload is absent.
     MissingValue = 13,
     /// A string edit splits a UTF-8 code point.
     Utf8Boundary = 14,
@@ -92,6 +94,10 @@ pub enum ErrorKind {
     InvalidPlan = 29,
     /// A descriptor violates the schema construction rules.
     InvalidSchema = 30,
+    /// A mutable projection requested a different admitted enum variant.
+    WrongVariant = 31,
+    /// A floating-point encoding uses a non-canonical NaN payload.
+    InvalidFloat = 32,
 }
 
 /// The result of a checked Blubber operation.

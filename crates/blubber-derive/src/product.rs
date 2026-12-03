@@ -41,6 +41,25 @@ pub(crate) fn project(
     }
 }
 
+/// Projects fields already borrowed by an enum pattern.
+pub(crate) fn bind(
+    types: &[&syn::Type],
+    bindings: &[syn::Ident],
+    adapter: TokenStream,
+    library: &TokenStream,
+) -> TokenStream {
+    if let ([ty], [binding]) = (types, bindings) {
+        quote!(#library::__private::product::#adapter::<#ty>(#binding))
+    } else {
+        let middle = types.len() / 2;
+        let (left_types, right_types) = types.split_at(middle);
+        let (left_bindings, right_bindings) = bindings.split_at(middle);
+        let left = bind(left_types, left_bindings, adapter.clone(), library);
+        let right = bind(right_types, right_bindings, adapter, library);
+        quote!(#library::__private::Pair { left: #left, right: #right })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use quote::quote;

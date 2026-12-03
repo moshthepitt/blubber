@@ -10,6 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Scalar encoding and its leaf validity rule.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum Leaf {
     /// Unsigned little-endian integer, width 1, 2, 4, 8, or 16.
@@ -20,6 +21,10 @@ pub enum Leaf {
     Bool,
     /// An arbitrary, positive number of raw bytes.
     Raw(u32),
+    /// Four-byte IEEE 754 binary32 little-endian value with canonical NaN.
+    F32,
+    /// Eight-byte IEEE 754 binary64 little-endian value with canonical NaN.
+    F64,
 }
 
 /// Order-preserving map-key encoding domain.
@@ -115,13 +120,54 @@ pub open spec fn numeric_width(width: int) -> bool {
 /// Width classification of a descriptor head, before metadata validation.
 pub open spec fn width_spec(layout: Layout) -> Option<u32> {
     match layout.head() {
-        LayoutHead::Leaf(leaf) => Some(match leaf {
-            Leaf::Unsigned(width) | Leaf::Signed(width) => width as u32,
-            Leaf::Bool => 1u32,
-            Leaf::Raw(width) => width,
-        }),
+        LayoutHead::Leaf(Leaf::Unsigned(width) | Leaf::Signed(width)) => Some(width as u32),
+        LayoutHead::Leaf(Leaf::Bool) => Some(1u32),
+        LayoutHead::Leaf(Leaf::Raw(width)) => Some(width),
+        LayoutHead::Leaf(Leaf::F32) => Some(4u32),
+        LayoutHead::Leaf(Leaf::F64) => Some(8u32),
         LayoutHead::Struct { fixed_bytes, fixed: _, variable } =>
             if variable.len() == 0 { Some(fixed_bytes) } else { None },
+        LayoutHead::Enum { layout } => {
+            let width = layout.view()[layout.root_index()+1];
+            if width > 0 { Some(width) } else { None }
+        },
+        _ => None,
+    }
+}
+
+#[inline(always)]
+pub(crate) fn flat_fixed_width(checked: crate::CheckedLayout<'static>) -> (result: Option<u32>)
+    ensures result == width_spec(Layout::Flat { checked }),
+{
+    checked.witness();
+    proof {
+        certified_width(checked);
+        checked.metadata();
+        reveal(crate::layout_head::head_spec);
+    }
+    if checked.is_fixed() {
+        Some(checked.header(1))
+    } else {
+        None
+    }
+}
+
+#[inline(always)]
+fn unflat_fixed_width(layout: &Layout) -> (result: Option<u32>)
+    requires !matches!(layout, Layout::Flat { .. }),
+    ensures result == width_spec(*layout),
+{
+    proof { reveal(crate::layout_head::head_spec); }
+    match layout.head() {
+        LayoutHead::Leaf(leaf) => Some(match leaf {
+            Leaf::Unsigned(width) | Leaf::Signed(width) => width as u32,
+            Leaf::Bool => 1,
+            Leaf::Raw(width) => width,
+            Leaf::F32 => 4,
+            Leaf::F64 => 8,
+        }),
+        LayoutHead::Struct { fixed_bytes, fixed: _, variable } =>
+            if variable.is_empty() { Some(fixed_bytes) } else { None },
         _ => None,
     }
 }
@@ -130,26 +176,10 @@ pub open spec fn width_spec(layout: Layout) -> Option<u32> {
 pub(crate) fn fixed_width(layout: &Layout) -> (result: Option<u32>)
     ensures result == width_spec(*layout),
 {
-    if let Layout::Flat {checked}=layout {
-        checked.witness();
-        proof { certified_width(*checked); }
-        let tag=checked.header(0);
-        return if matches!(tag, 1..=4)
-            || (tag==9 && checked.header(4)==0) {
-            Some(checked.header(1))
-        } else { None };
+    if let Layout::Flat { checked } = layout {
+        return flat_fixed_width(*checked);
     }
-
-    match layout.head() {
-        LayoutHead::Leaf(leaf) => Some(match leaf {
-            Leaf::Unsigned(width) | Leaf::Signed(width) => width as u32,
-            Leaf::Bool => 1,
-            Leaf::Raw(width) => width,
-        }),
-        LayoutHead::Struct { fixed_bytes, fixed: _, variable } =>
-            if variable.is_empty() { Some(fixed_bytes) } else { None },
-        _ => None,
-    }
+    unflat_fixed_width(layout)
 }
 
 /// Metadata relation for the remaining declaration-ordered merge of two arrays.
@@ -208,15 +238,21 @@ pub(crate) proof fn descriptor_fields_step(
     reveal_with_fuel(descriptor_fields, 2);
 }
 
+/// Flat enum metadata holds independently of the current traversal budget.
+#[verifier::opaque]
+pub open spec fn enum_certificate(checked: crate::CheckedLayout) -> bool {
+    checked.valid()
+}
+
 /// Complete descriptor validity with a finite root-to-leaf node budget.
 pub open spec fn descriptor_valid(layout: Layout, budget: nat) -> bool
     decreases budget, 1int, 0int,
 {
     0 < budget <= crate::MAX_DEPTH && match layout.head() {
-        LayoutHead::Leaf(Leaf::Unsigned(width)) | LayoutHead::Leaf(Leaf::Signed(width)) =>
-            numeric_width(width as int),
+        LayoutHead::Leaf(Leaf::Unsigned(width) | Leaf::Signed(width)) => numeric_width(width as int),
         LayoutHead::Leaf(Leaf::Raw(width)) => width > 0,
         LayoutHead::Leaf(Leaf::Bool) | LayoutHead::Str => true,
+        LayoutHead::Leaf(Leaf::F32) | LayoutHead::Leaf(Leaf::F64) => true,
         LayoutHead::Option { value } | LayoutHead::Map { key: _, value } =>
             descriptor_valid(value, (budget - 1) as nat) && match layout.head() {
                 LayoutHead::Map { key, value: _ } => match key.domain {
@@ -231,6 +267,8 @@ pub open spec fn descriptor_valid(layout: Layout, budget: nat) -> bool
             0 < fixed.len() + variable.len() <= 65535
             && (variable.len() > 0 || fixed_bytes > 0)
             && descriptor_fields(fixed.view(), variable.view(), fixed_bytes, 0, 0, 0, budget),
+        LayoutHead::Enum { layout } => enum_certificate(*layout)
+            && layout.view()[layout.root_index()+2] <= budget,
     }
 }
 
@@ -302,6 +340,7 @@ pub(crate) proof fn certified_descriptor(checked: crate::CheckedLayout, budget: 
             certified_descriptor(checked.retarget(child), (budget-1) as nat);
         },
         9 => { certified_fields(checked,0,0,0,budget); },
+        11 => { reveal(enum_certificate); },
         _ => {},
     }
 }
@@ -353,7 +392,7 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
             let valid = match leaf {
                 Leaf::Unsigned(width) | Leaf::Signed(width) =>
                     width == 1 || width == 2 || width == 4 || width == 8 || width == 16,
-                Leaf::Bool => true,
+                Leaf::Bool | Leaf::F32 | Leaf::F64 => true,
                 Leaf::Raw(width) => width > 0,
             };
             if !valid { return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)); }
@@ -361,6 +400,13 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
         LayoutHead::Str => {},
         LayoutHead::Option { value } => { check_layout_inner(&value, max_depth - 1)?; },
         LayoutHead::List { element } => { check_layout_inner(&element, max_depth - 1)?; },
+        LayoutHead::Enum { layout: checked } => {
+            checked.witness();
+            proof { reveal(enum_certificate); }
+            if checked.header(2) as usize > max_depth {
+                return Err(ErrorKind::InvalidSchema.into());
+            }
+        },
         LayoutHead::Map { key, value } => {
             let valid = match key.domain {
                 KeyDomain::Unsigned | KeyDomain::Signed =>

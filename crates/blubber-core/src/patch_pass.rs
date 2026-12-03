@@ -279,11 +279,18 @@ pub fn write_empty_list(bytes: &mut [u8]) -> (result: Result<()>)
 }
 
 /// Discarding all indexed values produces a valid list without reading old ends.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 pub(crate) proof fn cleared_list_valid(layout: crate::Layout)
     requires crate::layout::descriptor_valid(layout, crate::MAX_DEPTH as nat),
         matches!(layout.head(), crate::LayoutHead::List { .. }),
     ensures crate::validation::schema_valid(seq![0u8,0,0,0], layout, crate::MAX_DEPTH as nat, true),
 {
+    let bytes = seq![0u8,0,0,0];
+    assert(crate::words::le_word(bytes, 0) == 0);
+    assert(crate::list_layout::list_shape(bytes, layout));
+    assert(crate::validation::child_count(bytes, layout) == 0);
+    assert(crate::validation::local_valid(bytes, layout, true));
     reveal_with_fuel(crate::validation::schema_valid, 1);
     reveal_with_fuel(crate::validation::children_valid, 1);
 }

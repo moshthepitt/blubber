@@ -25,3 +25,6 @@ mod record;
 
 #[cfg(kani)]
 mod typed_plan;
+
+#[cfg(kani)]
+mod tagged;

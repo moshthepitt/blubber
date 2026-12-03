@@ -1,0 +1,18 @@
+[package]
+license = "Apache-2.0"
+name = "blubber-cu-fixture-enums"
+description = "SBF enum compute and stack fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+blubber = { workspace = true, features = ["derive", "pinocchio"] }
+pinocchio.workspace = true
+
+[lints]
+workspace = true

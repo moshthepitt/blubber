@@ -118,6 +118,8 @@ pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path:
 
 #[allow(clippy::too_many_arguments)] // Shared checked request and movement geometry.
 /// Checks fixed-map lookup and request geometry before ancestor publication.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath,
     trail: Trail, operation: MapEdit, key: &'key [u8], input: u32, storage_limit: u32, hint: Option<crate::Search>)
     -> (result: Result<Plan<'key>>)
@@ -143,17 +145,13 @@ pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, pa
     let (key_width, value_width) = if let Layout::Flat {checked} = trail.selected {
         proof { reveal(crate::layout_head::head_spec); }
         if checked.header(0) != 8 {return Err(ErrorKind::InvalidSchema.into());}
-        let value = Layout::Flat {checked:checked.only_child()};
-        let width = match fixed_width(&value) {
+        let width = match crate::layout::flat_fixed_width(checked.only_child()) {
             Some(width) => width, None => return Err(ErrorKind::InvalidSchema.into()),
         };
         (checked.header(6), width)
-    } else {match trail.selected.head() {
-        LayoutHead::Map { key, value } => (key.width, match fixed_width(&value) {
-            Some(width) => width, None => return Err(ErrorKind::InvalidSchema.into()),
-        }),
-        _ => return Err(ErrorKind::InvalidSchema.into()),
-    }};
+    } else {
+        unflat_collection_widths::<true>(&trail.selected)?
+    };
     let local = &bytes[n.region.start as usize..n.region.end as usize];
     if !trail.local { crate::validate_map_keys(local, &trail.selected).map_err(|e: Error| e.rebase(n.region.start))?; }
     let count = read_u32(local, 0)?;
@@ -206,6 +204,54 @@ pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, pa
     Ok(plan)
 }
 
+#[cold]
+#[inline(never)]
+#[verifier::spinoff_prover]
+pub(super) fn unflat_collection_widths<const MAP: bool>(selected: &Layout) -> (result: Result<(u32, u32)>)
+    requires !matches!(selected, Layout::Flat { .. }),
+    ensures match selected.head() {
+        LayoutHead::List { element } if !MAP =>
+            result.is_ok() == width_spec(element).is_some()
+                && (result.is_ok() ==> result.unwrap().0 == 0
+                    && width_spec(element) == Some(result.unwrap().1)),
+        LayoutHead::Map { key, value } if MAP =>
+            result.is_ok() == width_spec(value).is_some()
+                && (result.is_ok() ==> result.unwrap().0 == key.width
+                    && width_spec(value) == Some(result.unwrap().1)),
+        _ => result.is_err(),
+    },
+{
+    let (key_width, element) = match selected.head() {
+        LayoutHead::List { element } if !MAP => (0, element),
+        LayoutHead::Map { key, value } if MAP => (key.width, value),
+        _ => return Err(ErrorKind::InvalidSchema.into()),
+    };
+    match fixed_width(&element) {
+        Some(w) => Ok((key_width, w)),
+        None => Err(ErrorKind::InvalidSchema.into()),
+    }
+}
+
+#[inline(always)]
+fn list_element_width(selected: &Layout) -> (result: Result<u32>)
+    ensures result.is_ok() ==> match selected.head() {
+        LayoutHead::List { element } => width_spec(element) == Some(result.unwrap()),
+        _ => false,
+    },
+{
+    if let Layout::Flat { checked } = selected {
+        proof { reveal(crate::layout_head::head_spec); }
+        if checked.header(0) != 7 { return Err(ErrorKind::InvalidSchema.into()); }
+        match crate::layout::flat_fixed_width(checked.only_child()) {
+            Some(width) => Ok(width),
+            None => Err(ErrorKind::InvalidSchema.into()),
+        }
+    } else {
+        let (_, width) = unflat_collection_widths::<false>(selected)?;
+        Ok(width)
+    }
+}
+
 #[verifier::spinoff_prover]
 fn list_headers(bytes:&[u8],used:u32,path:&InlinePath,trail:Trail,operation:ListEdit,input:u32,limit:u32)->(result:Result<Plan<'static>>)
     requires trail_valid(bytes@,trail.root,*path,trail,used),12<=used<=bytes.len()<=limit<=u32::MAX,words::le_word(bytes@,8)==used,
@@ -213,8 +259,7 @@ fn list_headers(bytes:&[u8],used:u32,path:&InlinePath,trail:Trail,operation:List
         && planned_for(result.unwrap(),used,trail.root,*path,input,limit)
         && result.unwrap().indexed.is_none() && result.unwrap().splice.is_none() && result.unwrap().variable_map.is_none(),
 {
-    let element=match trail.selected.head(){LayoutHead::List{element}=>element,_=>return Err(ErrorKind::InvalidSchema.into())};
-    let width=match fixed_width(&element){Some(w)=>w,None=>return Err(ErrorKind::InvalidSchema.into())};
+    let width = list_element_width(&trail.selected)?;
     entry_headers(bytes,used,&trail.root,path,trail,operation,input,width,limit)
 }
 
@@ -762,8 +807,7 @@ pub(super) fn prepare_entries<'a>(bytes:&'a mut [u8],used:u32,path:&InlinePath,t
             && prepared_list(result.unwrap(),operation),
 {
     if bytes.len()>limit as usize{return Err(ErrorKind::Capacity.into());}
-    let element=match trail.selected.head(){LayoutHead::List{element}=>element,_=>return Err(ErrorKind::InvalidSchema.into())};
-    let width=match fixed_width(&element){Some(w)=>w,None=>return Err(ErrorKind::InvalidSchema.into())};
+    let width = list_element_width(&trail.selected)?;
     let plan=match entry_headers(bytes,used,&trail.root,path,trail,operation,input,width,limit){Ok(p)=>p,Err(error)=>{return Err(error);}};
     match admit_ancestors(bytes,&plan){Ok(())=>(),Err(error)=>{return Err(error);}}
     let original=Ghost(bytes@);
@@ -852,9 +896,19 @@ proof fn map_entry_refinement(before:Seq<u8>,encoded:Seq<u8>,after:Seq<u8>,p:Pla
 {
     entry_refinement(before,encoded,after,p);
 }
-/// Nested nonempty fixed-list and map edits witness the shared ancestor contract.
+// Build a concrete nested list edit independently of the theorem calls.
 #[verifier::spinoff_prover]
-proof fn list_entry_witness()
+proof fn list_entry_premises() -> (witness: (Seq<u8>, Seq<u8>, Seq<u8>, Plan<'static>))
+    ensures ({
+        let (before, encoded, after, p) = witness;
+        &&& admitted(before,p) && p.required <= before.len()
+        &&& replacement_checked(before,p) && p.list.is_some() && p.map.is_none()
+        &&& matches!(p.trail.selected.head(),LayoutHead::List{..})
+        &&& replacement_result(before,encoded,after,p) && fixed_map::key_written(encoded,p)
+        &&& validation::schema_valid(before.subrange(12,p.old_used as int),p.trail.root,MAX_DEPTH as nat,true)
+        &&& validation::schema_valid(encoded.subrange(p.region.start as int,p.region.start+p.replacement_len),
+            validation::child_layout(p.trail.selected,0),(MAX_DEPTH-p.trail.depth-1) as nat,true)
+    }),
 {
     broadcast use vstd::array::group_array_axioms;
     reveal(crate::layout_head::head_spec);
@@ -885,7 +939,27 @@ proof fn list_entry_witness()
         assert(run_at(p.trail.nodes[0].run,0)==16);assert(run_changed(p.trail.nodes[0].run,1,at));
     }
     assert(replacement_result(before,encoded,after,p));
-    entry_containment(before,p);entry_refinement(before,encoded,after,p);
+    (before,encoded,after,p)
+}
+
+/// A nested nonempty fixed-list edit witnesses ancestor containment.
+#[verifier::spinoff_prover]
+proof fn list_entry_witness()
+{
+    hide(admitted); hide(replacement_checked); hide(replacement_result);
+    hide(validation::schema_valid); hide(validation::child_layout); hide(fixed_map::key_written);
+    let (before,_,_,p) = list_entry_premises();
+    entry_containment(before,p);
+}
+
+/// The same nested edit witnesses checked ancestor publication.
+#[verifier::spinoff_prover]
+proof fn list_refinement_witness()
+{
+    hide(admitted); hide(replacement_checked); hide(replacement_result);
+    hide(validation::schema_valid); hide(validation::child_layout); hide(fixed_map::key_written);
+    let (before,encoded,after,p) = list_entry_premises();
+    entry_refinement(before,encoded,after,p);
 }
 /// A nested nonempty map witnesses key-preserving checked ancestor publication.
 #[verifier::spinoff_prover]

@@ -848,13 +848,6 @@ proof fn retained_item(before: Seq<u8>, after: Seq<u8>, c: BulkListPlan, ends: S
 
 }
 
-/// Unfolds the validator's child relation without exposing recursive grandchildren.
-proof fn child_domain(bytes: Seq<u8>, layout: Layout, i: int, budget: nat, semantic: bool)
-    ensures validation::child_valid(bytes, layout, i, budget, semantic) == validation::schema_valid(
-        bytes.subrange(validation::child_span(bytes, layout, i).start as int,
-            validation::child_span(bytes, layout, i).end as int), validation::child_layout(layout, i), budget, semantic),
-{ }
-
 /// One resulting element is either a framed old child or an exact new slot.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(120)]
@@ -897,13 +890,13 @@ proof fn valid_item(before: Seq<u8>, after: Seq<u8>, c: BulkListPlan, ends: Seq<
             assert(validation::child_valid(old, layout, source, (budget - 1) as nat, semantic));
             assert(validation::child_layout(layout, source) == validation::child_layout(layout, 0));
             assert(validation::schema_valid(item(before, c, false, source), validation::child_layout(layout, 0),
-                (budget - 1) as nat, semantic)) by { child_domain(old, layout, source, (budget - 1) as nat, semantic); }
+                (budget - 1) as nat, semantic)) by { validation::child_definition(old, layout, source, (budget - 1) as nat, semantic); }
         }
         assert(validation::schema_valid(item(after, c, true, i), validation::child_layout(layout, 0), (budget - 1) as nat, semantic));
         assert(validation::child_layout(layout, i) == validation::child_layout(layout, 0));
         assert(validation::schema_valid(after.subrange(validation::child_span(after, layout, i).start as int,
             validation::child_span(after, layout, i).end as int), validation::child_layout(layout, i), (budget - 1) as nat, semantic));
-        child_domain(after, layout, i, (budget - 1) as nat, semantic);
+        validation::child_definition(after, layout, i, (budget - 1) as nat, semantic);
 }
 /// Valid old children and valid new slots establish the complete resulting list.
 #[verifier::spinoff_prover]

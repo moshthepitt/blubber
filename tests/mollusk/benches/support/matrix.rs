@@ -4,6 +4,7 @@ use super::{account, measured_stages, OWNER, STATE};
 use blubber_cu_fixture::matrix::*;
 use mollusk_svm::{result::Check, Mollusk};
 use mollusk_svm_bencher::MolluskComputeUnitBencher;
+use solana_instruction_error::InstructionError;
 use std::collections::BTreeMap;
 
 use blubber_mollusk::matrix::Case;
@@ -274,7 +275,7 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
         (false, true) => "blubber_cu_matrix_alloc",
         (true, true) => "blubber_cu_matrix_alloc_metrics",
     };
-    let mut vm = Mollusk::new_debuggable(&OWNER, artifact, trace.is_some());
+    let mut vm = super::new_vm(&OWNER, artifact, trace.is_some());
     // Scaling observations can exceed a transaction meter. Acceptance fixtures
     // and the complete tour retain the default 1,400,000-CU budget.
     vm.compute_budget.compute_unit_limit = 20_000_000;
@@ -285,7 +286,7 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
         let before = 12 + schema.encode(&value).unwrap().len();
         let data = schema.encode_account(disc, &value, before).unwrap();
         let expected_value = case.expected(value);
-        let after_len = 12 + schema.encode(&expected_value).unwrap().len();
+        let after_len = before.max(12 + schema.encode(&expected_value).unwrap().len());
         let expected = schema
             .encode_account(disc, &expected_value, after_len)
             .unwrap();
@@ -303,7 +304,7 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
             cu
         });
         let (total, after, stages) = if let Some(base) = trace.as_ref().filter(|_| case.n == 100) {
-            let mut traced = Mollusk::new_debuggable(&OWNER, artifact, true);
+            let mut traced = super::new_vm(&OWNER, artifact, true);
             traced.compute_budget.compute_unit_limit = 20_000_000;
             traced.invocation_inspect_callback = Box::new(
                 mollusk_svm::register_tracing::DefaultRegisterTracingCallback {
@@ -331,7 +332,7 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
             && case.n == 1000
             && case.op == 12
         {
-            let default_vm = Mollusk::new(&OWNER, artifact);
+            let default_vm = super::new_vm(&OWNER, artifact, false);
             let default_budget = default_vm.compute_budget.compute_unit_limit;
             let accounts = vec![(STATE, account(data.clone()))];
             // Fixed traversal retains its existing default-meter acceptance.
@@ -349,9 +350,7 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
                     &case.instruction(case.op),
                     &accounts,
                     &[
-                        Check::instruction_err(
-                            solana_instruction::error::InstructionError::ProgramFailedToComplete,
-                        ),
+                        Check::instruction_err(InstructionError::ProgramFailedToComplete),
                         Check::compute_units(default_budget),
                     ],
                 );
@@ -365,15 +364,13 @@ fn run_cases(metrics: bool, alloc: bool, extended: bool, cases: Vec<Case>, trace
             // Exhaustion remains tested as traversal gets faster, using the
             // same uninstrumented artifact as the measured whole instruction.
             let budget = total / 2;
-            let mut limited_vm = Mollusk::new(&OWNER, artifact);
+            let mut limited_vm = super::new_vm(&OWNER, artifact, false);
             limited_vm.compute_budget.compute_unit_limit = budget;
             let result = limited_vm.process_and_validate_instruction(
                 &case.instruction(case.op),
                 &accounts,
                 &[
-                    Check::instruction_err(
-                        solana_instruction::error::InstructionError::ProgramFailedToComplete,
-                    ),
+                    Check::instruction_err(InstructionError::ProgramFailedToComplete),
                     Check::compute_units(budget),
                 ],
             );

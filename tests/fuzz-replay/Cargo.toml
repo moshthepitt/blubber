@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-fuzz-replay"
 description = "Host replay of the shared fuzz oracles and small committed corpus"
 version.workspace = true
@@ -15,9 +15,9 @@ sdk-fuzz = ["dep:mollusk-svm", "dep:solana-account", "dep:solana-instruction", "
 verify-on-load = ["blubber/verify-on-load", "blubber-policy?/verify-on-load"]
 
 [dependencies]
-mollusk-svm = { version = "0.16.2", optional = true }
-solana-account = { version = "4.5.0", optional = true }
-solana-instruction = { version = "3.5.1", optional = true }
+mollusk-svm = { version = "0.17.1", optional = true }
+solana-account = { version = "5.4.0", optional = true }
+solana-instruction = { version = "4.0.0", optional = true }
 solana-pubkey = { version = "4.4.0", optional = true }
 blubber-policy = { path = "../../programs/policy", features = ["corrupt"], optional = true }
 blubber = { workspace = true, features = ["alloc", "derive"] }

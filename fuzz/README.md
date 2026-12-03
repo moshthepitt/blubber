@@ -22,7 +22,7 @@ bash scripts/reproduce.sh fuzz validate
 bash scripts/reproduce.sh fuzz edit
 ```
 
-SDK targets pin Rust 1.97.1<!-- num:fuzz.sdk.rust_version --> with `RUSTC_BOOTSTRAP=1`. The wrapper checks `cargo-build-sbf` and `platform-tools` versions, then builds corrupt-policy SBF fixtures with `verify-on-load` off for v0 and v3 before starting the fuzzer:
+SDK targets pin Rust 1.100.0<!-- num:fuzz.sdk.rust_version --> with `RUSTC_BOOTSTRAP=1`. The wrapper checks `cargo-build-sbf` and `platform-tools` versions, then builds corrupt-policy SBF fixtures with `verify-on-load` off for v0 and v3 before starting the fuzzer:
 
 ```bash
 bash scripts/reproduce.sh fuzz policy_read
@@ -40,7 +40,7 @@ You do not need `libFuzzer` or the nightly compiler to replay the committed host
 ```bash
 bash scripts/reproduce.sh test
 # or directly:
-cargo +1.97.1 test --workspace --locked
+cargo +1.100.0 test --workspace --locked
 ```
 <!-- num-fence:{"3": "cargo +{{num:fuzz.sdk.rust_version}} test --workspace --locked"} -->
 
@@ -49,14 +49,14 @@ cargo +1.97.1 test --workspace --locked
 To regenerate the directed host seeds, run:
 
 ```bash
-cargo +1.97.1 run --manifest-path fuzz/Cargo.toml --example seed --locked
+cargo +1.100.0 run --manifest-path fuzz/Cargo.toml --example seed --locked
 ```
 <!-- num-fence:{"1": "cargo +{{num:fuzz.sdk.rust_version}} run --manifest-path fuzz/Cargo.toml --example seed --locked"} -->
 
 To regenerate the SDK seeds without colliding with workspace build artifacts, set a separate target directory:
 
 ```bash
-CARGO_TARGET_DIR=target/fuzz-seed cargo +1.97.1 run --manifest-path fuzz/Cargo.toml --example seed --locked --features sdk-fuzz
+CARGO_TARGET_DIR=target/fuzz-seed cargo +1.100.0 run --manifest-path fuzz/Cargo.toml --example seed --locked --features sdk-fuzz
 ```
 <!-- num-fence:{"1": "CARGO_TARGET_DIR=target/fuzz-seed cargo +{{num:fuzz.sdk.rust_version}} run --manifest-path fuzz/Cargo.toml --example seed --locked --features sdk-fuzz"} -->
 

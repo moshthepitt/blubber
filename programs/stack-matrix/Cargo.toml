@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-stack-matrix"
 description = "SBF depth, value width and edit-family stack acceptance fixture"
 version.workspace = true
@@ -16,7 +16,6 @@ medium = []
 wide = []
 alloc = ["blubber/alloc", "pinocchio/alloc"]
 overflow = []
-constraint-prefix = []
 
 [dependencies]
 blubber = { workspace = true, features = ["derive", "pinocchio"] }

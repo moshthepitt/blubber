@@ -7,7 +7,7 @@ use crate::{ErrorKind, Fixed, MapKey, Result, Schema, Str, View};
 #[cfg(feature = "alloc")]
 use crate::{List, Map};
 
-#[cfg(test)]
+#[cfg(any(test, blubber_progress_guards))]
 #[path = "reader_work.rs"]
 mod work;
 
@@ -52,8 +52,10 @@ impl<'a, T: Schema> ListRef<'a, T> {
     }
 
     /// Returns the checked element count without visiting elements.
+    #[inline(always)]
     pub fn try_len(self) -> Result<usize> {
-        Ok(self.view.walk_list_header()?.count as usize)
+        // Construction already checked the count and extent of these bytes.
+        Ok(self.view.word(0)? as usize)
     }
 
     /// Returns the count, panicking on a malformed header or extent.
@@ -77,33 +79,52 @@ impl<'a, T: Schema> ListRef<'a, T> {
     /// cannot fit the wire index type. Header faults still take precedence.
     #[inline(always)]
     pub fn try_get(self, index: usize) -> Result<Option<T::Read<'a>>> {
-        if let Some(width) = self
-            .fixed_width
-            .filter(|width| Some(*width) == T::FIXED_SIZE)
-        {
-            let count = blubber_core::raw::indexed_read_word(self.view.bytes(), 0);
-            if index >= count as usize {
+        if let Some(width) = self.fixed_width {
+            let bytes = self.view.bytes();
+            // A fixed list with only its admitted count word has no elements.
+            if bytes.len() <= 4 {
                 return Ok(None);
             }
-            let (bytes, offset) =
-                blubber_core::point_read::fixed_region(self.view.bytes(), width, index as u32);
-            let layout = if T::__READ_REGION_NEEDS_LAYOUT {
-                self.view.list_element_layout()?
-            } else {
-                T::LAYOUT.into()
-            };
-            return T::read_region(
-                bytes,
-                layout,
-                blubber_core::raw::fixed_chunk_end(self.view.base(), offset as usize),
-            )
-            .map(Some);
+            if Some(width) == T::FIXED_SIZE {
+                let count = blubber_core::raw::indexed_read_word(bytes, 0);
+                if index >= count as usize {
+                    return Ok(None);
+                }
+                let (bytes, offset) =
+                    blubber_core::point_read::fixed_region(bytes, width, index as u32);
+                let layout = if T::__READ_REGION_NEEDS_LAYOUT {
+                    self.view.list_element_layout()?
+                } else {
+                    T::LAYOUT.into()
+                };
+                return T::read_region(
+                    bytes,
+                    layout,
+                    blubber_core::raw::fixed_chunk_end(self.view.base(), offset as usize),
+                )
+                .map(Some);
+            }
         }
-        let header = self.view.walk_list_header()?;
+        if T::FIXED_SIZE.is_some() {
+            Self::try_get_foreign_fixed(self.view, index)
+        } else {
+            Self::try_get_generic(self.view, index)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn try_get_foreign_fixed(view: View<'a>, index: usize) -> Result<Option<T::Read<'a>>> {
+        Self::try_get_generic(view, index)
+    }
+
+    #[inline(always)]
+    fn try_get_generic(view: View<'a>, index: usize) -> Result<Option<T::Read<'a>>> {
+        let header = view.walk_list_header()?;
         if index >= header.count as usize {
             return Ok(None);
         }
-        T::read(header.element(self.view, index as u32)?).map(Some)
+        T::read(header.element(view, index as u32)?).map(Some)
     }
 
     /// Returns an element or absence, panicking on detected corruption.
@@ -243,7 +264,12 @@ impl<'a> ListRef<'a, Str> {
     #[inline(always)]
     pub fn try_concat_str(self) -> Result<&'a str> {
         let element = self.view.list_element_layout()?;
-        if element.tag() != 5 {
+        let string_element = match element {
+            blubber_core::Layout::Str => true,
+            blubber_core::Layout::Flat { checked } => checked.header(0) == 5,
+            _ => false,
+        };
+        if !string_element {
             return Err(ErrorKind::InvalidSchema.into());
         }
         // Construction already admitted the immutable complete header. Four
@@ -362,10 +388,10 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
         })?;
         let mut lo = 0;
         let mut hi = header.count;
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         let mut probes = work::SearchProbes::new();
         while lo < hi {
-            #[cfg(test)]
+            #[cfg(any(test, blubber_progress_guards))]
             probes.step();
             let mid = lo + (hi - lo) / 2;
             let (candidate, base) = header.key(self.view, mid)?;
@@ -564,20 +590,7 @@ impl<'a, K: MapKey, V: Fixed + Schema> MapRef<'a, K, V> {
     #[inline(always)]
     pub fn try_values(self) -> TryMapValues<'a, K, V> {
         // from_view admitted the complete header; the immutable loan retains it.
-        let matches = match self.view.layout() {
-            blubber_core::Layout::Flat { checked } => {
-                checked.header(6) == K::SIZE
-                    && crate::view::width_for_region(&blubber_core::Layout::Flat {
-                        checked: checked.child(0, true),
-                    }) == Some(V::SIZE)
-            }
-            layout => match layout.head() {
-                blubber_core::LayoutHead::Map { key, value } => {
-                    key.width == K::SIZE && crate::view::width_for_region(&value) == Some(V::SIZE)
-                }
-                _ => false,
-            },
-        };
+        let matches = self.header.key_width == K::SIZE && self.header.width == Some(V::SIZE);
         match matches {
             true => TryMapValues {
                 remaining: &self.view.bytes()[4..],
@@ -769,13 +782,20 @@ impl<K: MapKey> Clone for TryBatchedMapIter<'_, K> {
     }
 }
 
-impl<'a, K: MapKey> Iterator for TryBatchedMapIter<'a, K> {
-    type Item = Result<(K, &'a str)>;
+impl<'a, K: MapKey> TryBatchedMapIter<'a, K> {
+    #[cfg(feature = "alloc")]
+    #[inline(always)]
+    pub(crate) fn next_value(&mut self) -> Option<Result<&'a str>> {
+        self.next_mapped(|_, value| value)
+    }
 
     #[inline(always)]
-    fn next(&mut self) -> Option<Self::Item> {
+    fn next_mapped<R>(&mut self, map_kv: impl FnOnce(K, &'a str) -> R) -> Option<Result<R>> {
         let MapState::Stream(state) = &mut self.inner.state else {
-            return self.inner.next();
+            return self
+                .inner
+                .next()
+                .map(|item| item.map(|(key, value)| map_kv(key, value)));
         };
         if state.next == state.count {
             return None;
@@ -817,7 +837,16 @@ impl<'a, K: MapKey> Iterator for TryBatchedMapIter<'a, K> {
         state.key_at = blubber_core::raw::indexed_coordinate(end_at, 1, 4);
         debug_assert!(next > state.next, "batch map iterator must advance");
         state.next = next;
-        Some(Ok((key, value)))
+        Some(Ok(map_kv(key, value)))
+    }
+}
+
+impl<'a, K: MapKey> Iterator for TryBatchedMapIter<'a, K> {
+    type Item = Result<(K, &'a str)>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_mapped(|key, value| (key, value))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -958,10 +987,10 @@ impl<'a, T: Schema> Iterator for TryListIter<'a, T> {
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         let before = work::list_remaining(&self.state);
         let result = self.next_with(|result| result);
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         work::assert_progress(before, work::list_remaining(&self.state), result.is_some());
         result
     }
@@ -1005,7 +1034,7 @@ impl<'a, T: Schema> Iterator for ListIter<'a, T> {
     type Item = T::Read<'a>;
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         let before = work::infallible_list_remaining(&self.state);
         let item = |result| match result {
             Ok(value) => value,
@@ -1015,7 +1044,7 @@ impl<'a, T: Schema> Iterator for ListIter<'a, T> {
             InfallibleListState::Fixed(fixed) => fixed.next_with::<T, _>(item),
             InfallibleListState::Other(iter) => iter.next_with(item),
         };
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         work::assert_progress(
             before,
             work::infallible_list_remaining(&self.state),
@@ -1238,13 +1267,13 @@ impl<'a, K: MapKey, V: Schema> Iterator for TryMapIter<'a, K, V> {
     type Item = Result<(K, V::Read<'a>)>;
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         let before = work::map_remaining(&self.state);
         if let MapState::Fixed(state) = &mut self.state {
             return state.next_with::<K, V, _>(|result| result);
         }
         let result = self.next_with(|result| result);
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         work::assert_progress(before, work::map_remaining(&self.state), result.is_some());
         result
     }
@@ -1293,7 +1322,7 @@ impl<'a, K: MapKey, V: Schema> Iterator for MapIter<'a, K, V> {
     type Item = (K, V::Read<'a>);
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         let before = work::infallible_map_remaining(&self.state);
         let decode = |result| match result {
             Ok(item) => item,
@@ -1303,7 +1332,7 @@ impl<'a, K: MapKey, V: Schema> Iterator for MapIter<'a, K, V> {
             InfallibleMapState::Fixed(state) => state.next_with::<K, V, _>(decode),
             InfallibleMapState::Other(iter) => iter.next_with(decode),
         };
-        #[cfg(test)]
+        #[cfg(any(test, blubber_progress_guards))]
         work::assert_progress(
             before,
             work::infallible_map_remaining(&self.state),

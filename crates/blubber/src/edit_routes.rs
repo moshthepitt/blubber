@@ -246,6 +246,45 @@ fn checked_ingress_avoids_redundant_key_scans_at_all_paths() {
 }
 
 #[test]
+fn checked_ingress_avoids_key_scans_through_an_enum_variant() {
+    #[blubber::schema]
+    #[repr(u8)]
+    enum State {
+        Active { entries: Map<u8, u16> } = 1,
+    }
+
+    #[blubber::schema(account)]
+    struct TaggedMap {
+        state: State,
+    }
+
+    let mut bytes = [0; 64];
+    let mut store = SliceStore::new(&mut bytes);
+    TaggedMap::initialize(
+        &mut store,
+        TaggedMapInit {
+            state: StateInit::Active {
+                entries: &[(1, 10), (3, 30)],
+            },
+        },
+    )
+    .unwrap();
+    let mut root = TaggedMap::load_mut(&mut store).unwrap();
+    counters::reset();
+    let mut visited = std::vec::Vec::new();
+    root.state_mut()
+        .active_mut()
+        .unwrap()
+        .try_for_each_mut(|key, value| {
+            visited.push((key, value.try_get()?));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(visited, [(1, 10), (3, 30)]);
+    assert_eq!(counters::get(3), 0);
+}
+
+#[test]
 fn equal_layout_words_reuse_ingress_after_a_pointer_miss() {
     let actual = <Nested as crate::RootSchema>::__layout().child(2, true);
     static WORDS: std::sync::OnceLock<std::boxed::Box<[u32]>> = std::sync::OnceLock::new();
@@ -372,4 +411,47 @@ fn string_dispatch_tries_only_final_variable_field() {
             assert_eq!(counters::get(4), 0);
         }
     }
+}
+
+#[test]
+fn sole_tail_string_uses_the_direct_writer() {
+    #[blubber::schema(account)]
+    struct SoleStr {
+        value: Str,
+    }
+
+    let mut bytes = [0; 32];
+    let mut store = SliceStore::new(&mut bytes);
+    SoleStr::initialize(&mut store, SoleStrInit { value: "old" }).unwrap();
+    let mut root = SoleStr::load_mut(&mut store).unwrap();
+    counters::reset();
+    root.value_mut().set("hello").unwrap();
+    assert_eq!(root.value(), "hello");
+    assert_eq!(counters::get(4), 1);
+}
+
+#[cfg(not(feature = "max-depth-16"))]
+#[test]
+fn inline_string_declines_a_struct_with_two_variable_fields() {
+    let mut bytes = [0; 32];
+    let mut store = SliceStore::new(&mut bytes);
+    Text::initialize(
+        &mut store,
+        TextInit {
+            first: "old",
+            last: "tail",
+        },
+    )
+    .unwrap();
+    let before: [u8; 32] = store.bytes().try_into().unwrap();
+    let mut first = crate::edit::AccountEdit::load::<Text>(
+        crate::raw::backend(&mut store),
+        Text::DISCRIMINATOR,
+    )
+    .unwrap()
+    .field(0);
+    counters::reset();
+    assert_eq!(first.try_string_inline(b"hello"), Ok(false));
+    assert_eq!(counters::get(4), 0);
+    assert_eq!(store.bytes(), before);
 }

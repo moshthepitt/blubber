@@ -17,8 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTENT = runpy.run_path(str(ROOT / 'scripts/docs-content.py'))
 EXCERPTS = runpy.run_path(str(ROOT / 'scripts/docs-excerpts.py'))
 CRATES = runpy.run_path(str(ROOT / 'scripts/check-crates-receipt.py'))['CRATES']
-CARGO = ['cargo', '+1.97.1']
-VSTD_VERSION = '0.0.0-2026-10-18-0147'
+HOST_CARGO = runpy.run_path(str(Path(__file__).with_name('host_toolchain.py')))['host_cargo']
+VSTD_VERSION = tomllib.loads((ROOT / 'Cargo.toml').read_text())[
+    'workspace']['dependencies']['vstd']['version'].removeprefix('=')
 
 
 def read_examples(root):
@@ -75,11 +76,12 @@ def check(root, scratch):
     command, example = read_examples(root)
     version, features, default_features = install_arguments(root, command)
 
+    cargo = HOST_CARGO()
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='readme-install-', dir=scratch) as directory:
         staging = Path(directory)
         target = staging / 'archives'
-        subprocess.run([*CARGO, 'package', '--allow-dirty', '--locked', '--no-verify',
+        subprocess.run([*cargo, 'package', '--allow-dirty', '--locked', '--no-verify',
                         '--target-dir', str(target), *(arg for name in CRATES for arg in ('-p', name))],
                        cwd=root, check=True)
         unpacked = staging / 'unpacked'
@@ -103,10 +105,10 @@ def check(root, scratch):
         ]))
         # This consumer starts without a lockfile and refreshes the registry index.
         online = dict(os.environ, CARGO_NET_OFFLINE='false')
-        metadata = subprocess.check_output([*CARGO, 'metadata', '--format-version', '1'],
+        metadata = subprocess.check_output([*cargo, 'metadata', '--format-version', '1'],
                                            cwd=project, env=online, text=True)
         check_resolution(json.loads(metadata)['packages'], version, sources)
-        subprocess.run([*CARGO, 'run', '--quiet', '--locked'], cwd=project, check=True)
+        subprocess.run([*cargo, 'run', '--quiet', '--locked'], cwd=project, check=True)
     print(f'Fresh archive resolution passed: {", ".join(CRATES)} {version}, vstd {VSTD_VERSION}')
     print('README install and host example passed')
 

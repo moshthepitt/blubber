@@ -8,10 +8,9 @@ use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
 #[test]
+#[ignore = "requires BLUBBER_POLICY_DIR SBF artifact; run via scripts/check-d21-policy.sh"]
 fn checked_policies_and_root_verification_on_all_mappings() {
-    let Some(directory) = std::env::var_os("BLUBBER_POLICY_DIR") else {
-        return;
-    };
+    let directory = std::env::var_os("BLUBBER_POLICY_DIR").expect("BLUBBER_POLICY_DIR must be set");
     let ops: u8 = std::env::var("BLUBBER_POLICY_OPS")
         .unwrap()
         .parse()
@@ -113,13 +112,14 @@ fn checked_policies_and_root_verification_on_all_mappings() {
 }
 
 #[test]
+#[ignore = "requires BLUBBER_POLICY_DIR SBF artifact; run via scripts/check-d21-policy.sh"]
 fn authenticated_ingress_rejects_privilege_identity_and_envelope_faults() {
-    let Some(directory) = std::env::var_os("BLUBBER_POLICY_DIR") else {
-        return;
-    };
-    if std::env::var("BLUBBER_POLICY_OPS").unwrap() != "21" {
-        return;
-    }
+    let directory = std::env::var_os("BLUBBER_POLICY_DIR").expect("BLUBBER_POLICY_DIR must be set");
+    assert_eq!(
+        std::env::var("BLUBBER_POLICY_OPS").expect("BLUBBER_POLICY_OPS must be set"),
+        "21",
+        "authenticated ingress test requires BLUBBER_POLICY_OPS=21"
+    );
     let owner = Pubkey::new_from_array([7; 32]);
     let key = Pubkey::new_from_array([8; 32]);
     let artifact = std::path::PathBuf::from(directory).join("blubber_cu_fixture");

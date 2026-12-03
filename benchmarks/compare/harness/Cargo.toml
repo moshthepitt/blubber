@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "compare-harness"
 version = "0.1.0"
 edition = "2021"
@@ -7,11 +7,12 @@ publish = false
 
 [dependencies]
 compare-program = { path = "../program" }
+blubber = { path = "../../../crates/blubber", optional = true }
 blubber-model = { path = "../../../crates/blubber-model" }
 blubber-cu-fixture = { path = "../../../programs/cu-fixture", features = ["matrix", "alloc"] }
-mollusk-svm = { version = "0.16.2", features = ["inner-instructions"] }
-solana-account = "4.5.0"
-solana-instruction = "3.5.1"
+mollusk-svm = { version = "0.17.1", features = ["inner-instructions"] }
+solana-account = "5.4.0"
+solana-instruction = "4.0.0"
 solana-pubkey = "4.4.0"
 borsh = "1.8.1"
 serde_json = "1.0.154"
@@ -22,4 +23,5 @@ solana-svm = { version = "4.3.0", features = ["agave-unstable-api"] }
 blubber-mollusk = { path = "../../../tests/mollusk" }
 
 [features]
+enums = ["dep:blubber", "compare-program/enums"]
 competitors = ["compare-program/manifest", "compare-program/baselines", "compare-program/zeropod", "compare-program/wincode", "compare-program/pinapod", "compare-program/light"]

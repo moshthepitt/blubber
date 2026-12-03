@@ -4,7 +4,7 @@
 //! Reader consumer.
 #[wire::schema]
 pub struct Unsupported {
-    pub value: f64,
+    pub value: usize,
 }
 
 use foreign as _;

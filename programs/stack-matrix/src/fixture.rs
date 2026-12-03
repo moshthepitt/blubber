@@ -100,6 +100,7 @@ fn initialize(state: &mut AccountView, id: &Address) -> Result<()> {
         },
     };
     let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(0))?;
+    blubber::raw::Resize::shrink_to_fit(&mut store, 0)?;
     Root::initialize(&mut store, RootInit { child: nested })?.commit()?;
     Ok(())
 }
@@ -360,11 +361,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     Root::with_edit_options(
         state,
         id,
-        blubber::pinocchio::EditOptions {
-            funding: Funding::Prepaid,
-            headroom: Headroom::Max,
-            refund: None,
-        },
+        blubber::pinocchio::EditOptions::default().with_headroom(Headroom::Max),
         |root| {
             match family {
                 1 => with_body(root, |body| leaves(body, op))?,

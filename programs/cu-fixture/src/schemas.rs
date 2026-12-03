@@ -31,6 +31,18 @@ pub struct AddressMap {
     /// Sorted fixed-value entries.
     pub value: Map<pinocchio::Address, u64>,
 }
+/// Float scalar fixture.
+#[blubber::schema(account)]
+pub struct FloatValue {
+    /// Binary64 scalar edited in place.
+    pub value: f64,
+}
+/// Fixed-stride float list fixture.
+#[blubber::schema(account)]
+pub struct FloatList {
+    /// Counted binary64 elements.
+    pub value: List<f64>,
+}
 // Keep the original acceptance program's monomorphization set unchanged.
 #[cfg(any(feature = "matrix", not(target_os = "solana")))]
 mod scaling {

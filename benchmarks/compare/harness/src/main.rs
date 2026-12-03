@@ -297,8 +297,10 @@ fn verify(lib: u8, bytes: &[u8], d: &Data) {
         assert_eq!(len, wanted.len());
         assert!(bytes.len() >= 16 + 8 * len && (bytes.len() - 16).is_multiple_of(8));
         let actual: Vec<u64> = bytes[16..16 + 8 * len]
-            .chunks_exact(8)
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&b| u64::from_le_bytes(b))
             .collect();
         assert_eq!(&actual, wanted);
         return;
@@ -315,8 +317,10 @@ fn verify(lib: u8, bytes: &[u8], d: &Data) {
             let len = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
             assert_eq!(len, v.len());
             let got: Vec<u64> = bytes[8..8 + 8 * len]
-                .chunks_exact(8)
-                .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&b| u64::from_le_bytes(b))
                 .collect();
             assert_eq!(&got, v);
             return;
@@ -402,7 +406,14 @@ fn check_slab_history(vm: &mut Mollusk, owner: Pubkey, state: Pubkey, lib: u8) {
 }
 
 mod calibrate;
+#[cfg(feature = "enums")]
+mod enum_rows;
 fn main() {
+    #[cfg(feature = "enums")]
+    if std::env::var_os("COMPARE_ENUMS").is_some() {
+        enum_rows::run();
+        return;
+    }
     if std::env::var_os("COMPARE_CALIBRATE").is_some() {
         calibrate::run();
         return;

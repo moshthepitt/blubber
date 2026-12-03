@@ -42,6 +42,109 @@ pub(crate) proof fn uniform_word_window(full:Seq<u8>,part:Seq<u8>,base:int,at:in
 {
 }
 
+/// Proves one directory-entry word store preserves prior words and all key bytes.
+pub(crate) proof fn directory_step_frame(
+    before: Seq<u8>,
+    prefix: Seq<u8>,
+    keys: Seq<u8>,
+    word: Seq<u8>,
+    done: int,
+    stride: int,
+    key: int,
+    value: int,
+) -> (updated: Seq<u8>)
+    requires
+        0 <= done,
+        0 <= key,
+        stride == key + 4,
+        0 <= value <= u32::MAX,
+        keys.len() == key,
+        word.len() == 4,
+        prefix.len() == done * stride,
+        before.len() >= prefix.len() + stride,
+        keys == before.subrange(prefix.len() as int, prefix.len() as int + key),
+        crate::words::le_word(word, 0) == value,
+        forall|p: int| 0 <= p < prefix.len() && p % stride < key ==> #[trigger] prefix[p] == before[p],
+    ensures
+        updated == prefix + keys + word,
+        updated.len() == (done + 1) * stride,
+        updated.subrange(0, prefix.len() as int) == prefix,
+        forall|i: int| 0 <= i < done
+            ==> #[trigger] crate::words::le_word(updated, i * stride + key)
+                == crate::words::le_word(prefix, i * stride + key),
+        crate::words::le_word(updated, done * stride + key) == value,
+        forall|p: int| 0 <= p < updated.len() && p % stride < key ==> #[trigger] updated[p] == before[p],
+{
+    let updated = prefix + keys + word;
+    assert(updated.len() == (done + 1) * stride) by(nonlinear_arith)
+        requires prefix.len() == done * stride, keys.len() + word.len() == stride,
+            updated.len() == prefix.len() + keys.len() + word.len();
+    assert(updated.subrange(0, prefix.len() as int) =~= prefix);
+    assert(updated.subrange(prefix.len() + key, updated.len() as int) =~= word);
+    assert forall|i: int| 0 <= i < done
+        implies #[trigger] crate::words::le_word(updated, i * stride + key)
+            == crate::words::le_word(prefix, i * stride + key) by {
+        assert(i * stride + key + 4 <= prefix.len()) by(nonlinear_arith)
+            requires i < done, i >= 0, prefix.len() == done * stride, stride == key + 4;
+        uniform_word_window(updated, prefix, 0, i * stride + key);
+    }
+    uniform_word_window(updated, word, prefix.len() + key, 0);
+    assert forall|p: int| 0 <= p < updated.len() && p % stride < key
+        implies #[trigger] updated[p] == before[p] by {
+        if p >= prefix.len() {
+            vstd::arithmetic::div_mod::lemma_mod_multiples_basic(done, stride);
+            vstd::arithmetic::div_mod::lemma_mod_adds(prefix.len() as int, p - prefix.len(), stride);
+            vstd::arithmetic::div_mod::lemma_small_mod((p - prefix.len()) as nat, stride as nat);
+            assert(p - prefix.len() < key);
+        }
+    }
+    updated
+}
+
+/// Writes one directory entry end word while leaving preceding key bytes untouched.
+#[inline(always)]
+pub(crate) fn write_directory_entry(
+    entry: &mut [u8],
+    key: usize,
+    value: u32,
+    Ghost(before): Ghost<Seq<u8>>,
+    Ghost(prefix): Ghost<Seq<u8>>,
+    Ghost(done): Ghost<int>,
+) -> (updated: Ghost<Seq<u8>>)
+    requires
+        0 <= done,
+        key + 4 <= u32::MAX,
+        old(entry).len() == key + 4,
+        prefix.len() == done * (key + 4),
+        before.len() >= prefix.len() + key + 4,
+        old(entry)@.subrange(0, key as int) == before.subrange(prefix.len() as int, prefix.len() as int + key as int),
+        forall|p: int| 0 <= p < prefix.len() && p % (key + 4) < key as int
+            ==> #[trigger] prefix[p] == before[p],
+    ensures
+        final(entry).len() == old(entry).len(),
+        updated@ == prefix + final(entry)@,
+        updated@.len() == (done + 1) * (key + 4),
+        updated@.subrange(0, prefix.len() as int) == prefix,
+        forall|i: int| 0 <= i < done
+            ==> #[trigger] crate::words::le_word(updated@, i * (key + 4) + key)
+                == crate::words::le_word(prefix, i * (key + 4) + key),
+        crate::words::le_word(updated@, done * (key + 4) + key) == value,
+        forall|p: int| 0 <= p < updated@.len() && p % (key + 4) < key as int
+            ==> #[trigger] updated@[p] == before[p],
+    no_unwind
+{
+    let (_keys, word) = entry.split_at_mut(key);
+    crate::words::write_contained_word(word, 0, value);
+    let ghost updated = directory_step_frame(
+        before, prefix, _keys@, word@, done, key as int + 4, key as int, value as int,
+    );
+    proof {
+        assert(final(entry)@ =~= _keys@ + word@);
+        assert(updated =~= prefix + final(entry)@);
+    }
+    Ghost(updated)
+}
+
 /// Paired, exact payload/directory loans preserve the completed prefix on every
 /// exit. Directory entries advance before the next callback, including unwinds.
 /// The caller admits the complete geometry before lending either slice.
@@ -127,28 +230,13 @@ pub(crate) fn uniform_stream<E: ValueEncoder>(directory:&mut[u8],payload:&mut[u8
         proof {
             let previous=prefix;
             let updated=prefix+_keys@+word@;
-            assert(updated.len()==(done+1)*stride) by(nonlinear_arith)
-                requires prefix.len()==done*stride,_keys.len()+word.len()==stride,
-                    updated.len()==prefix.len()+_keys.len()+word.len();
-            assert(updated.subrange(0,prefix.len() as int)==prefix);
-            assert(updated.subrange(prefix.len()+key,updated.len() as int)==word@);
+            assert(_keys@=~=before.subrange(prefix.len() as int,prefix.len() as int+key));
+            let _=directory_step_frame(
+                before,prefix,_keys@,word@,done,stride as int,key as int,next as int,
+            );
             assert forall|i:int|0<=i<done+1 implies #[trigger] crate::words::le_word(updated,i*stride+key)==(i+1)*width by {
                 if i<done {
-                    assert(i*stride+key+4<=prefix.len()) by(nonlinear_arith)
-                        requires i<done,i>=0,prefix.len()==done*stride,stride==key+4;
-                    uniform_word_window(updated,prefix,0,i*stride+key);
-                } else {
-                    assert(i==done);
-                    uniform_word_window(updated,word@,prefix.len()+key,0);
-                }
-            }
-            assert forall|p:int|0<=p<updated.len() && p%(stride as int)<key
-                implies #[trigger] updated[p]==before[p] by {
-                if p>=prefix.len() {
-                    vstd::arithmetic::div_mod::lemma_mod_multiples_basic(done,stride as int);
-                    vstd::arithmetic::div_mod::lemma_mod_adds(prefix.len() as int,p-prefix.len(),stride as int);
-                    vstd::arithmetic::div_mod::lemma_small_mod((p-prefix.len()) as nat,stride as nat);
-                    assert(p-prefix.len()<key);
+                    assert(crate::words::le_word(previous,i*stride+key)==(i+1)*width);
                 }
             }
             assert(rest.len()==(stores-(done+1))*stride) by(nonlinear_arith)

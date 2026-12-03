@@ -322,7 +322,7 @@ pub(super) fn plan_map<'key>(bytes: &[u8], used: u32, layout: &Layout, path: &In
 #[allow(clippy::too_many_arguments)]
 #[verifier::spinoff_prover]
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
-#[verifier::rlimit(160)]
+#[verifier::rlimit(240)]
 pub(super) fn map_in_resolved<'key>(bytes: &[u8], used: u32, _layout: &Layout, path: &InlinePath,
     trail: Trail, operation: MapEdit, key: &'key [u8], input: u32, limit: u32, hint: Option<crate::Search>)
     -> (result: Result<Plan<'key>>)
@@ -335,6 +335,15 @@ pub(super) fn map_in_resolved<'key>(bytes: &[u8], used: u32, _layout: &Layout, p
         && result.unwrap().variable_map.is_some(),
 {
     hide(search::lex_less); hide(search::keys_ordered); hide(search::keys_canonical); hide(words::le_word);
+    hide(edge_valid); hide(target_valid); hide(trail_valid);
+    proof {
+        assert(trail.root == *_layout && trail.depth < MAX_DEPTH
+            && trail.selected == trail.nodes[trail.depth as int].layout
+            && trail.nodes[trail.depth as int].region.start
+                <= trail.nodes[trail.depth as int].region.end <= bytes.len()) by {
+            reveal(trail_valid);
+        }
+    }
     let n = trail.nodes[trail.depth];
     let c = prepare(bytes, n.region, &trail.selected, operation, key, input, hint, trail.local)?;
     let delta = c.table_delta + c.input_len as i64 - (c.end_offset - c.offset) as i64;

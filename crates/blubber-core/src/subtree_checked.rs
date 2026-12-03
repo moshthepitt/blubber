@@ -498,8 +498,18 @@ pub(super) fn plan_headers(bytes: &[u8], used_len: u32, path: &InlinePath, trail
         old_used: used_len, replacement_len, delta, new_used, required, storage_limit })
 }
 
+#[cold]
+#[inline(never)]
+fn unflat_width(layout: &Layout) -> (result: Option<u32>)
+    requires !matches!(layout, Layout::Flat { .. }),
+    ensures result == crate::layout::width_spec(*layout),
+{
+    fixed_width(layout)
+}
+
 /// Prepares the same checked publication from an existing exclusive resolution.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(240)]
 #[inline(always)]
 pub(super) fn in_resolved<'a>(bytes: &'a mut [u8], used: u32, _path: &InlinePath,
     trail: Trail, input: u32, poisoned: &mut bool) -> (result: Result<CheckedSubtreeWrite<'a>>)
@@ -512,7 +522,12 @@ pub(super) fn in_resolved<'a>(bytes: &'a mut [u8], used: u32, _path: &InlinePath
         result.is_ok() ==> write_for(result.unwrap(),old(bytes)@,used,trail.root,*_path,input),
 {
     let region=trail.nodes[trail.depth].region;
-    if let Some(width)=fixed_width(&trail.selected) {
+    let width = if let Layout::Flat { checked } = trail.selected {
+        crate::layout::flat_fixed_width(checked)
+    } else {
+        unflat_width(&trail.selected)
+    };
+    if let Some(width)=width {
         if input!=width { return Err(ErrorKind::InvalidBoundary.into()); }
     }
     let delta=input as i64-(region.end-region.start) as i64;
@@ -558,6 +573,13 @@ pub(super) fn in_resolved<'a>(bytes: &'a mut [u8], used: u32, _path: &InlinePath
         proof {
             assert forall|j:int| 0<=j<=i implies #[trigger] runs[j]==trail.nodes[j].run
                 && payloads[j]==trail.nodes[j].payload_len by {
+                if j < i {
+                    assert(runs[j] == previous_runs[j]);
+                    assert(payloads[j] == previous_payloads[j]);
+                }
+            }
+            assert forall|j:int| 0<=j<=i && runs[j].stride!=4 implies #[trigger] run_safe(bytes@,runs[j],delta)
+                && (delta!=0 ==> run_payload(bytes@,runs[j],payloads[j])) by {
                 if j < i {
                     assert(runs[j] == previous_runs[j]);
                     assert(payloads[j] == previous_payloads[j]);
@@ -1276,8 +1298,8 @@ proof fn ancestor_witness()
     }
     assert(ancestors_delta(after,before,plan,1));
     assert(replacement_result(after,encoded,before,plan));
-    shrink_containment(after,plan);
     shrink_refinement(after,encoded,before,plan);
+    shrink_containment(after,plan);
 }
 
 /// Bounded Kani ingress to the production forward pass; no typed graph is modeled.

@@ -127,7 +127,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     assert!(store.bytes()[used..].iter().all(|byte| *byte == 0));
     let receipt = Initial::load_mut(&mut store)?.commit()?;
     assert_eq!(receipt.used_len as usize, 20 + payload.len());
-    assert_eq!(receipt.storage_len, receipt.used_len);
+    assert_eq!(receipt.storage_len as usize, original.max(used));
     assert_eq!(receipt.topped_up, 0);
     assert_eq!(receipt.shrink_error, None);
     drop(store);

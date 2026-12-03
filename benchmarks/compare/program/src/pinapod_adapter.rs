@@ -159,3 +159,6 @@ pub fn decode_words(bytes: &[u8]) -> Vec<String> {
         .map(|s| s.as_str().into())
         .collect()
 }
+
+#[cfg(feature = "enums")]
+pub mod enum_rows;

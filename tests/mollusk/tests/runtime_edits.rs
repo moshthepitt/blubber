@@ -36,9 +36,8 @@ fn execute(vm: &Mollusk, case: &Case) {
         .encode_account(disc, &value, 12 + schema.encode(&value).unwrap().len())
         .unwrap();
     let value = case.expected(value);
-    let expected = schema
-        .encode_account(disc, &value, 12 + schema.encode(&value).unwrap().len())
-        .unwrap();
+    let storage = data.len().max(12 + schema.encode(&value).unwrap().len());
+    let expected = schema.encode_account(disc, &value, storage).unwrap();
     let accounts = [(
         STATE,
         Account {
@@ -186,9 +185,9 @@ mod runtime_report;
 mod sequences;
 
 #[test]
-fn depth_eight_physical_grow_shrink_regrow_preserves_untouched_branches() {
+fn depth_eight_grow_shrink_regrow_preserves_capacity_and_untouched_branches() {
     for profile in 0..3 {
-        sequences::depth_eight_physical_grow_shrink_regrow_preserves_untouched_branches(
+        sequences::depth_eight_grow_shrink_regrow_preserves_capacity_and_untouched_branches(
             &runtime(profile),
             profile,
             false,

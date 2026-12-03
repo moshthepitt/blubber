@@ -15,9 +15,10 @@ cases across the 32 fixtures, each exercised on both stores):
 
 ```sh
 BLUBBER_DIFFERENTIAL_CASES=10000 BLUBBER_DIFFERENTIAL_SEEDS=0 \
-CARGO_BUILD_JOBS=8 cargo +1.97.1 test -p blubber --features alloc \
+CARGO_BUILD_JOBS=8 cargo +1.100.0 test -p blubber --features alloc \
     --test differential --locked
 ```
+<!-- num-fence:{"2": "CARGO_BUILD_JOBS=8 cargo +{{num:toolchain.rust.host}} test -p blubber --features alloc \\"} -->
 
 The extra directed cases run with either setting. They isolate each API route
 so removals cannot erase later witnesses, check one-byte-short and exact growth

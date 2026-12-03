@@ -6,7 +6,7 @@ use crate::{Error, ErrorKind, MapKey, Result, View};
 use blubber_core::raw::InlinePath;
 use blubber_core::{CheckedLayout, Layout, Span};
 
-#[cfg(all(test, feature = "derive"))]
+#[cfg(all(any(test, blubber_progress_guards), feature = "derive"))]
 #[path = "indexed_work.rs"]
 mod work;
 
@@ -418,7 +418,30 @@ impl<'a> IndexedLoan<'a> {
             Ok(value) => refreshed.map(|()| value),
         }
     }
-    #[inline(always)]
+    pub(crate) fn set_tagged<S: crate::Schema>(&mut self, value: &S::Init<'_>) -> Result<()> {
+        self.session
+            .refresh()
+            .map_err(|error| self.source_error(error))?;
+        let view = match self.view() {
+            Ok(view) => view,
+            Err(error) => return Err(self.source_error(error)),
+        };
+        let old_len = view.bytes().len();
+        view.admit_tagged()
+            .map_err(|error| self.source_error(error))?;
+        let len = S::measure(value)?;
+        if len as usize != old_len {
+            return self.with_account(|edit| edit.replace_measured_tagged::<S>(len, value));
+        }
+        let (destination, poisoned) = self.session.destination(len)?;
+        *poisoned = true;
+        S::encode(value, destination);
+        *poisoned = false;
+        self.session.finish_exact();
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn replace_with<I>(
         &mut self,
         measure: impl FnOnce(View<'_>) -> Result<(u32, I)>,
@@ -646,7 +669,7 @@ fn decode_indexed_string(
             // Preserve the known width across the pinned converter's call.
             if text.len() == window.len() {
                 if let Some(value) = text.get(low..).and_then(|tail| tail.get(..high - low)) {
-                    #[cfg(all(test, feature = "derive"))]
+                    #[cfg(all(any(test, blubber_progress_guards), feature = "derive"))]
                     work::string_window_hit();
                     return Ok(value);
                 }
@@ -824,5 +847,37 @@ mod tests {
         drop(result);
         assert_eq!(store.bytes(), before);
         assert!(!store.is_poisoned());
+    }
+
+    crate::__root_schema!(__IndexedCallerInput, crate::List<crate::Str>);
+
+    #[test]
+    #[cfg(not(feature = "verify-on-load"))]
+    fn indexed_caller_measurement_fault_with_offset_preserves_frame() {
+        let mut bytes = [0; 64];
+        let mut store = SliceStore::new(&mut bytes);
+        AccountEdit::initialize::<__IndexedCallerInput>(
+            &mut store,
+            *b"badinput",
+            &["first", "second"],
+        )
+        .unwrap();
+        let before = store.bytes().to_vec();
+        let fault = Error::new(ErrorKind::InvalidBoundary, 17);
+        let result = {
+            let edit = AccountEdit::load_trusted::<__IndexedCallerInput>(&mut store, *b"badinput")
+                .unwrap();
+            let mut walk = IndexedWalk::<false>::new(edit, None).unwrap().unwrap();
+            let mut loan = walk.next().unwrap().unwrap();
+            let result = loan.replace_with(
+                |_| Err::<(u32, ()), _>(fault),
+                |(), _| panic!("caller measurement failed before encoding"),
+            );
+            assert_eq!(loan.check(), Ok(()));
+            result
+        };
+        assert_eq!(result, Err(fault));
+        assert!(!store.is_poisoned());
+        assert_eq!(store.bytes(), before);
     }
 }

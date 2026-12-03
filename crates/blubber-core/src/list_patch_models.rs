@@ -22,7 +22,7 @@ fn numeric_plan(insert: bool, end: u32) -> (p: Plan<'static>)
     let node = Node { payload_len: 0, region, #[cfg(verus_only)] layout: Layout::Str, ordinal: 0, run: PatchRun { offset: 0, stride: 4, count: 0 } };
     Plan { key: &[], map: None, variable_map: None, indexed: None, splice: None, list: None,
         region, trail: Trail { root: Layout::Str, selected: Layout::Str, local: true,
-            nodes: [node; MAX_DEPTH], depth: 0 }, path: InlinePath { steps: [Step::Some; MAX_DEPTH], len: 0, overflow: false }, discriminator: [0;8],
+            nodes: [node; MAX_DEPTH], depth: 0 }, path: InlinePath { steps: [Step::Variant(1); MAX_DEPTH], len: 0, overflow: false }, discriminator: [0;8],
         old_used: 32, delta: if insert { 5i64 } else { -(4 + end as i64) },
         new_used: if insert { 37 } else { 28 - end },
         replacement_len: if insert { 25 } else { 16 - end }, required: if insert { 37 } else { 32 },

@@ -54,27 +54,41 @@ pub fn resolve_rewrite_tail(bytes:&[u8],discriminator:[u8;8],minimum:u32,layout:
 {
     if path.overflow || path.len!=1 {return Ok(None);}
     let id=match path.steps[0] {Step::Field(id)=>id,_=>return Ok(None)};
-    let direct=if let Layout::Flat{checked}=layout {
+    if let Layout::Flat { checked } = layout {
         checked.witness();
-        if checked.header(0)==9 && checked.header(4)==1 {
-            let used=tail_edit::account_used(bytes,discriminator,minimum)?;
-            let local=&bytes[12..used as usize];
-            let p=crate::struct_layout::partition_struct_header(local,layout)?;
-            let (declaration,_,child)=checked.field(0,true);
-            if declaration==id {
-                let ordinal=checked.header(3);
-                let s=Selection{payload_len:p.payload.end-p.payload.start,span:p.payload,
-                    layout:Layout::Flat{checked:child},ordinal,run:PatchRun{offset:0,stride:4,count:0}};
-                proof{reveal(crate::layout_head::head_spec);assert(selection_exact(s,local@,*layout,Step::Field(id)));}
-                Some((s,used))
-            }else{None}
-        }else{None}
-    }else{None};
-    let (s,used)=match direct {
-        Some(pair)=>pair,
-        None=>match tail_edit::direct_field(bytes,discriminator,minimum,layout,path)? {
-            Some(pair)=>pair,None=>return Ok(None),
-        },
+        if checked.header(0) == 9 && checked.header(4) == 1 {
+            let used = tail_edit::account_used(bytes, discriminator, minimum)?;
+            let local = &bytes[12..used as usize];
+            // A sole variable field has no directory and its payload ends at used.
+            let partition = crate::struct_layout::partition_struct_header(local, layout)?;
+            let (declaration, _, child) = checked.field(0, true);
+            if declaration == id {
+                let selected = Layout::Flat { checked: child };
+                if !matches!(selected.tag(), 7 | 8) {
+                    return Ok(None);
+                }
+                let span = partition.payload;
+                let ghost selection = Selection {
+                    payload_len: (span.end - span.start) as u32,
+                    span,
+                    layout: selected,
+                    ordinal: checked.view()[checked.root_index() + 3],
+                    run: PatchRun { offset: 0, stride: 4, count: 0 },
+                };
+                proof {
+                    reveal(crate::layout_head::head_spec);
+                    assert(selection_exact(selection, local@, *layout, Step::Field(id)));
+                }
+                return Ok(Some(RewriteTail {
+                    start: 12 + span.start, used, selected,
+                    original: Ghost(bytes@), root: Ghost(*layout), path: Ghost(*path), selection: Ghost(selection),
+                }));
+            }
+        }
+    }
+    let (s, used) = match tail_edit::direct_field(bytes, discriminator, minimum, layout, path)? {
+        Some(pair) => pair,
+        None => return Ok(None),
     };
     if !matches!(s.layout.tag(),7|8) || s.run.count!=0 || 12+s.span.end as usize!=used as usize {
         return Ok(None);
@@ -540,9 +554,490 @@ pub closed spec fn uniform_fill_result(before: RewriteStream, after: RewriteStre
         && after.end == after.plan.total && after.pending.is_none()
 }
 
+spec fn contiguous_ends(c: RewritePlan, ends: Seq<u32>, uniform: Option<u32>) -> Seq<int> {
+    if c.count == 0 {
+        seq![0int]
+    } else if uniform.is_some() {
+        Seq::new(c.count as nat + 1, |i: int| i * uniform.unwrap())
+    } else {
+        seq![0int] + Seq::new(ends.len() as nat, |i: int| ends[i] as int) + seq![c.total as int]
+    }
+}
+
+spec fn contiguous_valid(
+    s: RewriteStream,
+    payload: Seq<u8>,
+    ends: Seq<u32>,
+    uniform: Option<u32>,
+    key: u32,
+) -> bool {
+    &&& s.plan.width.is_none()
+    &&& key == s.plan.key
+    &&& s.done == 0
+    &&& s.pending.is_none()
+    &&& payload.len() == s.plan.total
+    &&& if s.plan.count == 0 {
+        ends.len() == 0
+    } else if uniform.is_some() {
+        ends.len() == 0 && s.plan.count * uniform.unwrap() == s.plan.total
+    } else {
+        ends.len() == s.plan.count - 1
+            && (forall|k: int| 0 <= k < ends.len() ==> 0 <= #[trigger] ends[k] <= s.plan.total)
+            && (forall|k: int| 0 <= k < ends.len() - 1 ==> #[trigger] ends[k] <= ends[k + 1])
+    }
+}
+
+/// Contiguous staged writes preserve headers/keys, match the payload, and fill exact directory ends.
+pub closed spec fn contiguous_write_result(
+    before: RewriteStream,
+    after: RewriteStream,
+    payload: Seq<u8>,
+    ends: Seq<u32>,
+    uniform: Option<u32>,
+    key: u32,
+    result: Result<()>,
+) -> bool {
+    &&& stream_checked(after)
+    &&& after.plan == before.plan
+    &&& after.original == before.original
+    &&& result.is_ok() == contiguous_valid(before, payload, ends, uniform, key)
+    &&& result.is_err() ==> after.bytes@ == before.bytes@
+        && after.done == before.done
+        && after.end == before.end
+        && after.pending == before.pending
+        && after.issued == before.issued
+        && after.ends@ == before.ends@
+    &&& result.is_ok() ==> after.done == after.plan.count
+        && after.end == after.plan.total
+        && after.pending.is_none()
+        && !after.issued
+        && after.plan.width.is_none()
+        && payload.len() == after.plan.total
+        && after.ends@ == contiguous_ends(after.plan, ends, uniform)
+        && rewrite_result(after.original@, after.bytes@, after.plan, after.ends@)
+        && after.bytes@.subrange(after.plan.payload as int, after.plan.len as int) == payload
+}
+
+#[cfg_attr(target_os = "solana", inline(never))]
+fn check_contiguous_ends(ends: &[u32], count: u32, total: u32) -> (valid: bool)
+    requires count > 0,
+    ensures valid == (ends.len() == count - 1
+        && (forall|k: int| 0 <= k < ends.len() ==> 0 <= #[trigger] ends@[k] <= total)
+        && (forall|k: int| 0 <= k < ends.len() - 1 ==> #[trigger] ends@[k] <= ends@[k + 1])),
+    no_unwind
+{
+    if ends.len() != (count - 1) as usize {
+        return false;
+    }
+    let mut previous = 0u32;
+    let mut idx = 0usize;
+    while idx < ends.len()
+        invariant
+            0 <= idx <= ends.len(),
+            ends.len() == count - 1,
+            previous == if idx == 0 { 0u32 } else { ends@[idx - 1] },
+            previous <= total,
+            forall|k: int| 0 <= k < idx ==> 0 <= #[trigger] ends@[k] <= total,
+            forall|k: int| 0 <= k < idx - 1 ==> #[trigger] ends@[k] <= ends@[k + 1],
+        decreases ends.len() - idx,
+    {
+        let end = ends[idx];
+        if end < previous || end > total {
+            return false;
+        }
+        previous = end;
+        idx += 1;
+    }
+    true
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
+proof fn contiguous_write_post(
+    original: Seq<u8>,
+    before: Seq<u8>,
+    after: Seq<u8>,
+    after_directory: Seq<u8>,
+    c: RewritePlan,
+    ends: Seq<u32>,
+    uniform: Option<u32>,
+    ends_seq: Seq<int>,
+)
+    requires
+        coordinates(c),
+        c.width.is_none(),
+        c.count > 0,
+        header_frame(original, before, c),
+        words::le_word(original, 0) == c.count,
+        after.len() == c.len,
+        before.len() == c.len,
+        after.subrange(0, 4) == before.subrange(0, 4),
+        after.subrange(4, c.payload as int) == after_directory,
+        after_directory.len() == c.payload - 4,
+        crate::fill::frame(before.subrange(4, c.payload as int), after_directory, 4, c.key as int),
+        ends_seq == contiguous_ends(c, ends, uniform),
+        if uniform.is_some() {
+            c.count * uniform.unwrap() == c.total && ends.len() == 0
+        } else {
+            ends.len() == c.count - 1
+                && (forall|k: int| 0 <= k < ends.len() ==> 0 <= #[trigger] ends[k] <= c.total)
+                && (forall|k: int| 0 <= k < ends.len() - 1 ==> #[trigger] ends[k] <= ends[k + 1])
+        },
+        forall|i: int| 0 <= i < crate::fill::uniform_stores(c.count as int, c.key as int)
+            ==> #[trigger] words::le_word(after_directory, i * c.stride + c.key) == ends_seq[i + 1],
+    ensures
+        header_frame(original, after, c),
+        directory(after, c, ends_seq),
+        prefix_ends(c, ends_seq),
+{
+    hide(words::le_word);
+    assert forall|p: int| 0 <= p < 4 || key_byte(c, p) implies #[trigger] after[p] == before[p] by {
+        if p < 4 {
+            assert(after.subrange(0, 4)[p] == after[p]);
+            assert(before.subrange(0, 4)[p] == before[p]);
+        } else if key_byte(c, p) {
+            rewrite_key_bounds(c, p);
+            let i = choose|i: int| 0 <= i < c.count && #[trigger] key_at(c, i) <= p < key_at(c, i) + c.key;
+            vstd::arithmetic::div_mod::lemma_mod_multiples_basic(i, c.stride as int);
+            vstd::arithmetic::div_mod::lemma_mod_adds(i * c.stride, p - 4 - i * c.stride, c.stride as int);
+            vstd::arithmetic::div_mod::lemma_small_mod((p - 4 - i * c.stride) as nat, c.stride as nat);
+            assert(after_directory[p - 4] == before.subrange(4, c.payload as int)[p - 4]);
+        }
+    }
+    assert forall|i: int| 0 <= i < ends_seq.len() - 1 && stored(c, i)
+        implies #[trigger] words::le_word(after, 4 + i * c.stride + c.key) == ends_seq[i + 1] by {
+        rewrite_end_bounds(c, i);
+        crate::fill::uniform_word_window(after, after_directory, 4, i * c.stride + c.key);
+    }
+    if let Some(width) = uniform {
+        assert forall|i: int| 0 <= i < ends_seq.len() implies 0 <= #[trigger] ends_seq[i] <= c.total by {
+            assert(0 <= i * width <= c.count * width) by(nonlinear_arith) requires 0 <= i <= c.count;
+        }
+        assert forall|i: int| 0 <= i < ends_seq.len() - 1 implies #[trigger] ends_seq[i] <= ends_seq[i + 1] by {
+            assert(i * width <= (i + 1) * width) by(nonlinear_arith);
+        }
+    } else {
+        assert(ends_seq.len() == c.count + 1);
+        assert(ends_seq[0] == 0);
+        assert(ends_seq[c.count as int] == c.total);
+        assert forall|i: int| 0 <= i < ends_seq.len() implies 0 <= #[trigger] ends_seq[i] <= c.total by {
+            if 0 < i < c.count {
+                assert(ends_seq[i] == ends[i - 1] as int);
+            }
+        }
+        assert forall|i: int| 0 <= i < ends_seq.len() - 1 implies #[trigger] ends_seq[i] <= ends_seq[i + 1] by {
+            if i == 0 {
+                if c.count > 1 {
+                    assert(ends_seq[1] == ends[0] as int);
+                }
+            } else if i + 1 == c.count {
+                assert(ends_seq[i] == ends[i - 1] as int);
+            } else {
+                assert(ends_seq[i] == ends[i - 1] as int);
+                assert(ends_seq[i + 1] == ends[i] as int);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+#[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
+fn fill_directory<const UNIFORM: bool>(
+    directory: &mut [u8],
+    width: u32,
+    ends: &[u32],
+    Ghost(count): Ghost<u32>,
+    key: u32,
+    total: u32,
+    map: bool,
+)
+    requires
+        0 < count,
+        map == (key > 0),
+        key + 4 <= u32::MAX,
+        if UNIFORM {
+            total == count * width && total <= u32::MAX && ends.len() == 0
+        } else {
+            ends.len() == count - 1
+        },
+        old(directory).len() == crate::fill::uniform_stores(count as int, key as int) * (key + 4),
+    ensures
+        final(directory).len() == old(directory).len(),
+        crate::fill::frame(old(directory)@, final(directory)@, 4, key as int),
+        forall|i: int| 0 <= i < crate::fill::uniform_stores(count as int, key as int)
+            ==> #[trigger] words::le_word(final(directory)@, i * (key + 4) + key)
+                == (if UNIFORM {
+                    (i + 1) * width
+                } else if i < count - 1 {
+                    ends@[i] as int
+                } else {
+                    total as int
+                }),
+    no_unwind
+{
+    hide(words::le_word);
+    let key_usize = key as usize;
+    let stride = key_usize + 4;
+    let ghost stores = crate::fill::uniform_stores(count as int, key as int);
+    let ghost loop_stores = if !UNIFORM && map { count as int - 1 } else { stores };
+    let ghost dir_before = directory@;
+    let ghost dir_future = final(directory)@;
+    let loop_len = if !UNIFORM && map {
+        proof {
+            assert(stores == count);
+            assert(directory.len() >= stride) by(nonlinear_arith)
+                requires directory.len() == count * stride, count > 0, stride > 0;
+        }
+        directory.len() - stride
+    } else {
+        directory.len()
+    };
+    let (mut dir_rest, last_entry) = directory.split_at_mut(loop_len);
+    proof {
+        assert(loop_stores <= stores);
+        assert(dir_rest.len() == loop_stores * stride) by(nonlinear_arith)
+            requires dir_before.len() == stores * stride,
+                loop_stores == if !UNIFORM && map { count as int - 1 } else { stores },
+                (!UNIFORM && map) ==> stores == count,
+                dir_rest.len() == if !UNIFORM && map { dir_before.len() as int - stride } else { dir_before.len() as int };
+    }
+    let mut next = 0u32;
+    let mut idx = 0usize;
+    let ghost mut dir_prefix = Seq::<u8>::empty();
+    while dir_rest.len() >= stride
+        invariant
+            0 < count,
+            map == (key > 0),
+            key + 4 <= u32::MAX,
+            key_usize + 4 == stride,
+            key_usize == key,
+            stores == crate::fill::uniform_stores(count as int, key as int),
+            0 <= stores <= count,
+            loop_stores == if !UNIFORM && map { count as int - 1 } else { stores },
+            loop_stores <= stores,
+            if UNIFORM {
+                total == count * width && total <= u32::MAX && ends.len() == 0
+                    && next == idx * width && next <= total
+            } else {
+                ends.len() == count - 1 && loop_stores == ends.len()
+            },
+            0 <= idx <= loop_stores,
+            dir_before.len() == stores * stride,
+            dir_rest.len() == (loop_stores - idx) * stride,
+            dir_prefix.len() == idx * stride,
+            dir_prefix.len() + dir_rest.len() == loop_stores * stride,
+            dir_future == dir_prefix + final(dir_rest)@ + final(last_entry)@,
+            dir_rest@ == dir_before.subrange(dir_prefix.len() as int, loop_stores * stride),
+            last_entry@ == dir_before.subrange(loop_stores * stride, dir_before.len() as int),
+            forall|p: int| 0 <= p < dir_prefix.len() && p % (stride as int) < key_usize
+                ==> #[trigger] dir_prefix[p] == dir_before[p],
+            forall|i: int| 0 <= i < idx ==> #[trigger] words::le_word(dir_prefix, i * stride + key_usize)
+                == (if UNIFORM { (i + 1) * width } else { ends@[i] as int }),
+        decreases dir_rest.len(),
+    {
+        proof {
+            assert(idx < loop_stores) by(nonlinear_arith)
+                requires dir_rest.len() >= stride, dir_rest.len() == (loop_stores - idx) * stride, stride > 0;
+            assert(dir_prefix.len() + stride <= loop_stores * stride);
+            assert(loop_stores * stride <= dir_before.len()) by(nonlinear_arith)
+                requires loop_stores <= stores, dir_before.len() == stores * stride, stride > 0;
+            if UNIFORM {
+                assert((idx + 1) * width <= total) by(nonlinear_arith)
+                    requires idx < loop_stores, loop_stores <= count, total == count * width;
+                assert(next + width == (idx + 1) * width) by(nonlinear_arith)
+                    requires next == idx * width;
+            }
+        }
+        let ghost directory_length = dir_rest.len();
+        let ghost before_rest = dir_rest@;
+        let (entry, rest) = dir_rest.split_at_mut(stride);
+        proof {
+            assert(entry@ == before_rest.subrange(0, stride as int));
+            assert(entry@.subrange(0, key_usize as int)
+                =~= dir_before.subrange(dir_prefix.len() as int, dir_prefix.len() as int + key_usize as int));
+        }
+        let value = if UNIFORM {
+            next = crate::words::add_bounded(next as usize, width as usize) as u32;
+            next
+        } else {
+            ends[idx]
+        };
+        let _updated = crate::fill::write_directory_entry(
+            entry,
+            key_usize,
+            value,
+            Ghost(dir_before),
+            Ghost(dir_prefix),
+            Ghost(idx as int),
+        );
+        proof {
+            let previous = dir_prefix;
+            assert forall|i: int| 0 <= i < idx + 1
+                implies #[trigger] words::le_word(_updated@, i * stride + key_usize)
+                    == (if UNIFORM { (i + 1) * width } else { ends@[i] as int }) by {
+                if i < idx {
+                    assert(words::le_word(previous, i * stride + key_usize)
+                        == if UNIFORM { (i + 1) * width } else { ends@[i] as int });
+                }
+            }
+            assert(rest.len() == (loop_stores - (idx + 1)) * stride) by(nonlinear_arith)
+                requires directory_length == (loop_stores - idx) * stride, rest.len() == directory_length - stride;
+            dir_prefix = _updated@;
+        }
+        dir_rest = rest;
+        idx += 1;
+    }
+    proof {
+        assert(idx == loop_stores) by(nonlinear_arith)
+            requires dir_rest.len() < stride, dir_rest.len() == (loop_stores - idx) * stride,
+                stride > 0, 0 <= idx <= loop_stores;
+        assert(dir_rest.len() == 0);
+    }
+    if !UNIFORM && map {
+        proof {
+            assert(last_entry@.subrange(0, key_usize as int)
+                =~= dir_before.subrange(dir_prefix.len() as int, dir_prefix.len() as int + key_usize as int));
+        }
+        let _updated = crate::fill::write_directory_entry(
+            last_entry,
+            key_usize,
+            total,
+            Ghost(dir_before),
+            Ghost(dir_prefix),
+            Ghost(idx as int),
+        );
+        proof {
+            let previous = dir_prefix;
+            assert(stores == count);
+            assert forall|i: int| 0 <= i < count - 1
+                implies #[trigger] words::le_word(_updated@, i * stride + key_usize) == ends@[i] as int by {
+                assert(words::le_word(previous, i * stride + key_usize) == ends@[i] as int);
+            }
+            assert(dir_future =~= _updated@);
+        }
+    } else {
+        proof {
+            assert(dir_future =~= dir_prefix);
+        }
+    }
+}
+
 impl<'a> RewriteStream<'a> {
     closed spec fn valid(self) -> bool {
         stream_shape(self.plan,self.original@,self.bytes@,self.ends@,self.done,self.end,self.pending,self.issued)
+    }
+
+    /// Writes a staged contiguous payload and fills directory ends in one pass.
+    /// Rejects mismatched geometry or invalid ends before writing any byte.
+    #[doc(hidden)]
+    #[inline(always)]
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(180)]
+    pub fn write_contiguous(
+        &mut self,
+        payload: &[u8],
+        ends: &[u32],
+        uniform: Option<u32>,
+        key: u32,
+    ) -> (result: Result<()>)
+        requires stream_checked(*old(self)),
+        ensures contiguous_write_result(*old(self), *final(self), payload@, ends@, uniform, key, result),
+        no_unwind
+    {
+        hide(words::le_word);
+        let c = self.plan;
+        if c.width.is_some() || key != c.key || self.done != 0 || self.pending.is_some() {
+            return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+        }
+        if payload.len() != c.total as usize {
+            return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+        }
+        if c.count == 0 {
+            if !ends.is_empty() {
+                return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+            }
+            proof {
+                assert(self.ends@ =~= seq![0int]);
+                assert(rewrite_result(self.original@, self.bytes@, c, self.ends@));
+                assert(self.bytes@.subrange(c.payload as int, c.len as int) =~= payload@);
+            }
+            return Ok(());
+        }
+        if let Some(width) = uniform {
+            if !ends.is_empty() {
+                return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+            }
+            let total = if c.count == 1 {
+                width
+            } else {
+                match c.count.checked_mul(width) {
+                    Some(total) => total,
+                    None => return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET)),
+                }
+            };
+            if total != c.total {
+                return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+            }
+        } else if !check_contiguous_ends(ends, c.count, c.total) {
+            return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
+        }
+
+        let ghost before = self.bytes@;
+        let ghost stores = crate::fill::uniform_stores(c.count as int, key as int);
+        proof {
+            if c.map {
+                assert(key + 4 <= u32::MAX) by(nonlinear_arith)
+                    requires c.payload == 4 + c.count * (key + 4), c.count > 0, c.payload <= u32::MAX;
+            }
+            assert(c.payload - 4 == stores * c.stride) by(nonlinear_arith)
+                requires c.payload == 4 + (if c.map { c.count as int } else { c.count - 1 }) * c.stride,
+                    c.stride == key + 4, c.map == (key > 0),
+                    stores == crate::fill::uniform_stores(c.count as int, key as int);
+        }
+        let ghost ends_seq = contiguous_ends(c, ends@, uniform);
+        let ghost mut after_directory = Seq::<u8>::empty();
+        let ghost mut after_payload = Seq::<u8>::empty();
+        {
+            let (header, dest_payload) = self.bytes.split_at_mut(c.payload as usize);
+            let (_, directory) = header.split_at_mut(4);
+            if let Some(width) = uniform {
+                fill_directory::<true>(directory, width, ends, Ghost(c.count), key, c.total, c.map);
+            } else {
+                fill_directory::<false>(directory, 0, ends, Ghost(c.count), key, c.total, c.map);
+            }
+            proof {
+                after_directory = directory@;
+            }
+            crate::encoding_text::encode_bytes(payload, dest_payload);
+            proof {
+                after_payload = dest_payload@;
+            }
+        }
+        proof {
+            assert(self.bytes@.subrange(0, 4) =~= before.subrange(0, 4));
+            assert(self.bytes@.subrange(4, c.payload as int) == after_directory);
+            assert(self.bytes@.subrange(c.payload as int, c.len as int) == after_payload);
+            assert(after_payload == payload@);
+            assert forall|i: int| 0 <= i < stores
+                implies #[trigger] words::le_word(after_directory, i * c.stride + c.key) == ends_seq[i + 1] by {
+                if uniform.is_some() {
+                    assert(ends_seq[i + 1] == (i + 1) * uniform.unwrap());
+                } else if i < c.count - 1 {
+                    assert(ends_seq[i + 1] == ends@[i] as int);
+                } else {
+                    assert(i == c.count - 1);
+                    assert(ends_seq[i + 1] == c.total as int);
+                }
+            }
+            contiguous_write_post(self.original@, before, self.bytes@, after_directory, c, ends@, uniform, ends_seq);
+        }
+        self.done = c.count as usize;
+        self.end = c.total as usize;
+        self.pending = None;
+        self.issued = false;
+        self.ends = Ghost(ends_seq);
+        Ok(())
     }
 
     /// Fills a fresh indexed stream through paired payload/directory loans.
@@ -1100,12 +1595,6 @@ proof fn rewrite_local_valid(before:Seq<u8>,after:Seq<u8>,c:RewritePlan,ends:Seq
     else {rewrite_list_shape(after,c,ends,layout);}
 }
 
-proof fn rewrite_child_domain(bytes:Seq<u8>,layout:Layout,i:int,budget:nat)
-    ensures validation::child_valid(bytes,layout,i,budget,true)==validation::schema_valid(
-        bytes.subrange(validation::child_span(bytes,layout,i).start as int,validation::child_span(bytes,layout,i).end as int),
-        validation::child_layout(layout,i),budget,true),
-{}
-
 /// Individual encoded-child validity suffices; completed validity is not assumed.
 #[verifier::spinoff_prover]
 proof fn rewrite_selected_preserves(before:Seq<u8>,after:Seq<u8>,c:RewritePlan,ends:Seq<int>,layout:Layout,budget:nat)
@@ -1128,7 +1617,7 @@ proof fn rewrite_selected_preserves(before:Seq<u8>,after:Seq<u8>,c:RewritePlan,e
         assert(span.end as int==slot_start(c,i,ends[i])+ends[i+1]-ends[i]);
         assert(validation::schema_valid(after.subrange(slot_start(c,i,ends[i]),slot_start(c,i,ends[i])+ends[i+1]-ends[i]),
             validation::child_layout(layout,i),(budget-1) as nat,true));
-        rewrite_child_domain(after,layout,i,(budget-1) as nat);
+        validation::child_definition(after,layout,i,(budget-1) as nat,true);
     }
     crate::preservation::children_from_all(after,layout,0,(budget-1) as nat,true);
     reveal_with_fuel(validation::schema_valid,1);
@@ -1655,6 +2144,30 @@ proof fn rewrite_typed_map_witness()
     rewrite_typed_publish(before_map,after_map,after_map,map_plan,m,ends);
 }
 
+/// Reframes the fixed collection count and keys across a value fill.
+#[verifier::spinoff_prover]
+proof fn rewrite_fixed_header_frame(before: Seq<u8>, after: Seq<u8>, c: RewritePlan)
+    requires coordinates(c), c.width.is_some(), c.width.unwrap() > 0,
+        before.len() == c.len, after.len() == c.len,
+        after.subrange(0,4) == before.subrange(0,4),
+        crate::fill::frame(before.subrange(4,before.len() as int),after.subrange(4,after.len() as int),
+            c.width.unwrap() as int,c.key as int),
+    ensures header_frame(before, after, c),
+{
+    let width = c.width.unwrap();
+    assert forall|p:int|0<=p<4 || key_byte(c,p) implies #[trigger] after[p]==before[p] by {
+        if 0 <= p < 4 { assert(after.subrange(0,4)[p]==after[p]); assert(before.subrange(0,4)[p]==before[p]); }
+        if key_byte(c,p) {
+            rewrite_key_bounds(c,p);
+            let i=choose|i:int|0<=i<c.count && #[trigger] key_at(c,i)<=p<key_at(c,i)+c.key;
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(i,p-4-i*c.stride,c.stride as int);
+            vstd::arithmetic::div_mod::lemma_small_mod((p-4-i*c.stride) as nat,c.stride as nat);
+            assert((p-4) % (width+c.key) < c.key);
+            assert(after.subrange(4,after.len() as int)[p-4]==before.subrange(4,before.len() as int)[p-4]);
+        }
+    }
+}
+
 /// Fixed value loans establish the same conditional collection preservation.
 #[verifier::spinoff_prover]
 proof fn rewrite_fixed_fill_preserves(before:Seq<u8>,after:Seq<u8>,c:RewritePlan,layout:Layout,budget:nat)
@@ -1673,17 +2186,7 @@ proof fn rewrite_fixed_fill_preserves(before:Seq<u8>,after:Seq<u8>,c:RewritePlan
     hide(crate::search::keys_canonical);hide(crate::search::keys_ordered);hide(crate::search::lex_less);
     let width=c.width.unwrap();
     let ends=Seq::new(c.count as nat+1,|i:int|i*width);
-    assert forall|p:int|0<=p<4 || key_byte(c,p) implies #[trigger] after[p]==before[p] by {
-        if 0 <= p < 4 { assert(after.subrange(0,4)[p]==after[p]); assert(before.subrange(0,4)[p]==before[p]); }
-        if key_byte(c,p) {
-            rewrite_key_bounds(c,p);
-            let i=choose|i:int|0<=i<c.count && #[trigger] key_at(c,i)<=p<key_at(c,i)+c.key;
-            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(i,p-4-i*c.stride,c.stride as int);
-            vstd::arithmetic::div_mod::lemma_small_mod((p-4-i*c.stride) as nat,c.stride as nat);
-            assert((p-4) % (width+c.key) < c.key);
-            assert(after.subrange(4,after.len() as int)[p-4]==before.subrange(4,before.len() as int)[p-4]);
-        }
-    }
+    rewrite_fixed_header_frame(before, after, c);
     assert forall|i:int|0<=i<ends.len() implies 0<=#[trigger] ends[i]<=c.total by {
         assert(0<=i*width<=c.total) by(nonlinear_arith)
             requires 0<=i<=c.count,c.total==c.count*width,width>0;
@@ -1809,6 +2312,8 @@ proof fn uniform_ancestor_publication(before:Seq<u8>,encoded:Seq<u8>,after:Seq<u
     ensures validation::schema_valid(after.subrange(12,plan.new_used as int),plan.trail.root,MAX_DEPTH as nat,true),
         words::le_word(after,8)==plan.new_used,
 {
+    hide(validation::schema_valid);
+    hide(corresponds);
     let ends=uniform_ends(c,len);
     assert forall|i:int| 0 <= i < c.count implies #[trigger] validation::schema_valid(
         encoded.subrange(plan.region.start+slot_start(c,i,ends[i]),plan.region.start+slot_start(c,i,ends[i])+ends[i+1]-ends[i]),
@@ -1882,6 +2387,138 @@ fn uniform_completion_witness() ensures true,
     let ghost complete=stream;
     let result=stream.finish();
     proof { uniform_final_total(complete,result); assert(result.is_ok()); }
+}
+
+/// Contiguous staged payload bytes partition into exact disjoint child slots.
+#[verifier::spinoff_prover]
+proof fn contiguous_slot_partition(after: Seq<u8>, c: RewritePlan, ends: Seq<int>, payload: Seq<u8>, i: int, j: int)
+    requires coordinates(c), c.width.is_none(), after.len() == c.len,
+        prefix_ends(c, ends), ends.len() == c.count + 1, ends[c.count as int] == c.total,
+        after.subrange(c.payload as int, c.len as int) == payload,
+        0 <= i < c.count, 0 <= j < c.count,
+    ensures c.payload <= slot_start(c, i, ends[i]) <= slot_start(c, i, ends[i]) + ends[i + 1] - ends[i] <= c.len,
+        i < j ==> slot_start(c, i, ends[i]) + ends[i + 1] - ends[i] <= slot_start(c, j, ends[j]),
+        after.subrange(slot_start(c, i, ends[i]), slot_start(c, i, ends[i]) + ends[i + 1] - ends[i])
+            == payload.subrange(ends[i], ends[i + 1]),
+{
+    rewrite_slots_partition(c, ends, i);
+    if i < j {
+        rewrite_prefix_order(c, ends, i + 1, j);
+    }
+    assert(after.subrange(slot_start(c, i, ends[i]), slot_start(c, i, ends[i]) + ends[i + 1] - ends[i])
+        =~= payload.subrange(ends[i], ends[i + 1]));
+}
+
+/// Contiguous staged encoding composes with the checked ancestor splice to preserve the root.
+#[verifier::spinoff_prover]
+proof fn contiguous_ancestor_publication(
+    before: Seq<u8>,
+    encoded: Seq<u8>,
+    after: Seq<u8>,
+    plan: Plan,
+    c: RewritePlan,
+    ends: Seq<int>,
+    payload: Seq<u8>,
+)
+    requires replacement_checked(before, plan), subtree_plan(plan), replacement_result(before, encoded, after, plan),
+        validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        c.width.is_none(),
+        rewrite_result(before.subrange(plan.region.start as int, plan.region.end as int),
+            encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len), c, ends),
+        encoded.subrange(plan.region.start + c.payload, plan.region.start + c.len) == payload,
+        corresponds(c, plan.trail.selected),
+        forall|i: int| 0 <= i < c.count ==> #[trigger] validation::schema_valid(
+            payload.subrange(ends[i], ends[i + 1]),
+            validation::child_layout(plan.trail.selected, i), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
+    ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        words::le_word(after, 8) == plan.new_used,
+{
+    hide(validation::schema_valid);
+    hide(corresponds);
+    let new = encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len);
+    assert(new.subrange(c.payload as int, c.len as int) =~= payload);
+    assert forall|i: int| 0 <= i < c.count implies #[trigger] validation::schema_valid(
+        encoded.subrange(plan.region.start + slot_start(c, i, ends[i]), plan.region.start + slot_start(c, i, ends[i]) + ends[i + 1] - ends[i]),
+        validation::child_layout(plan.trail.selected, i), (MAX_DEPTH - plan.trail.depth - 1) as nat, true) by {
+        contiguous_slot_partition(new, c, ends, payload, i, i);
+        assert(encoded.subrange(plan.region.start + slot_start(c, i, ends[i]), plan.region.start + slot_start(c, i, ends[i]) + ends[i + 1] - ends[i])
+            =~= new.subrange(slot_start(c, i, ends[i]), slot_start(c, i, ends[i]) + ends[i + 1] - ends[i]));
+    }
+    rewrite_publish(before, encoded, after, plan, c, ends);
+}
+
+#[cfg(verus_only)]
+#[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
+proof fn contiguous_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 6);
+    reveal_with_fuel(validation::schema_valid, 4);
+    reveal_with_fuel(validation::children_valid, 5);
+    reveal_with_fuel(crate::utf8::utf8_valid, 4);
+    let map = witnesses::INDEXED_MAP;
+    let old_map = seq![2u8, 0, 0, 0, 1, 1, 0, 0, 0, 3, 2, 0, 0, 0, 97, 98];
+    let new_map = seq![2u8, 0, 0, 0, 1, 0, 0, 0, 0, 3, 2, 0, 0, 0, 99, 100];
+    let m = RewritePlan { count: 2, payload: 14, total: 2, len: 16, key: 1, stride: 5, width: None, map: true };
+    let ends = seq![0int, 0, 2];
+    let payload = seq![99u8, 100];
+    crate::utf8::ascii_valid(seq![97u8]);
+    crate::utf8::ascii_valid(seq![98u8]);
+    crate::utf8::ascii_valid(seq![99u8, 100]);
+    assert(crate::search::same_prefix(seq![1u8], seq![3u8], 0));
+    assert(crate::search::lex_less(seq![1u8], seq![3u8]));
+    assert(crate::search::encoded_key(old_map, map, 0) == seq![1u8]);
+    assert(crate::search::encoded_key(old_map, map, 1) == seq![3u8]);
+    assert(validation::local_valid(old_map, map, true));
+    assert(new_map.subrange(14, 16) =~= payload);
+    contiguous_slot_partition(new_map, m, ends, payload, 0, 1);
+    let before_map = witnesses::account(old_map);
+    let after_map = witnesses::account(new_map);
+    let map_plan = witnesses::replacement(before_map, map, 16);
+    assert(before_map.subrange(12, 28) =~= old_map);
+    assert(after_map.subrange(12, 28) =~= new_map);
+    assert(after_map.subrange(26, 28) =~= payload);
+    rewrite_admission_matches_generic(before_map, map_plan, m, old_map);
+    assert(validation::schema_valid(old_map, map, MAX_DEPTH as nat, true));
+    assert(payload.subrange(0, 0) =~= Seq::<u8>::empty());
+    assert(payload.subrange(0, 2) =~= seq![99u8, 100]);
+    contiguous_ancestor_publication(before_map, after_map, after_map, map_plan, m, ends, payload);
+}
+
+#[cfg(verus_only)]
+fn contiguous_completion_witness()
+    ensures true,
+{
+    let mut bytes = [2u8, 0, 0, 0, 1, 1, 0, 0, 0, 3, 2, 0, 0, 0, 97, 98];
+    let c = RewritePlan { count: 2, payload: 14, total: 2, len: 16, key: 1, stride: 5, width: None, map: true };
+    proof {
+        broadcast use vstd::array::group_array_axioms;
+        assert(bytes@ == seq![2u8, 0, 0, 0, 1, 1, 0, 0, 0, 3, 2, 0, 0, 0, 97, 98]);
+    }
+    let ghost before = bytes@;
+    let ghost empty = seq![0int];
+    let mut stream = RewriteStream {
+        bytes: &mut bytes,
+        plan: c,
+        done: 0,
+        end: 0,
+        pending: None,
+        issued: false,
+        original: Ghost(before),
+        ends: Ghost(empty),
+    };
+    proof { assert(stream_checked(stream)); }
+    let payload = [99u8, 100];
+    let ends = [0u32];
+    let bad = [2u32, 1];
+    let err = stream.write_contiguous(&payload, &bad, None, 1);
+    proof { assert(err.is_err()); }
+    let ok = stream.write_contiguous(&payload, &ends, None, 1);
+    proof { assert(ok.is_ok()); }
+    let finished = stream.finish();
+    proof { assert(finished.is_ok()); }
 }
 
 }

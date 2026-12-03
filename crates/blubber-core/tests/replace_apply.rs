@@ -283,7 +283,13 @@ fn option_whole_replacement_and_present_child() {
     ] {
         check(old, new, &option, &[], new);
     }
-    check(b"\x01old", b"\x01longer", &option, &[Step::Some], b"longer");
+    check(
+        b"\x01old",
+        b"\x01longer",
+        &option,
+        &[Step::Variant(1)],
+        b"longer",
+    );
 }
 
 #[test]
@@ -420,7 +426,7 @@ fn maximum_depth_mixed_ancestors_preserve_relocated_sibling_subtrees() {
                     (
                         [vec![1], old.clone()].concat(),
                         [vec![1], new].concat(),
-                        Step::Some,
+                        Step::Variant(1),
                     )
                 }
                 1 => {

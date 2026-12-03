@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-cu-fixture"
 description = "Uninstrumented typed edit compute-unit fixtures"
 version.workspace = true

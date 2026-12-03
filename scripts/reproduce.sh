@@ -17,8 +17,10 @@ require_version() {
     fi
 }
 
+HOST_TOOLCHAIN=$(<"$root/verification/toolchain/rust-host.version")
+
 host() {
-    cargo +1.97.1 "$@"
+    cargo +"$HOST_TOOLCHAIN" "$@"
 }
 
 verus_version() {
@@ -76,6 +78,7 @@ runtime() {
         build blubber-quickstart "$out"
         build borrow-resize "$out"
         build cu-fixture "$out"
+        build cu-fixture-enums "$out"
         build borrow-resize "$variants" --features alloc
         cp "$variants/blubber_borrow_resize.so" "$out/blubber_borrow_resize_alloc.so"
         build borrow-resize "$variants" --features runtime
@@ -166,6 +169,22 @@ compare() {
     done
 }
 
+compare_enums() {
+    local arch out
+    export COMPARE_LIBS=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14
+    unset COMPARE_HEAP COMPARE_CALIBRATE
+    for arch in v0 v3; do
+        out="$scratch/compare-$arch-enums"
+        fresh_sbf_build benchmarks/compare/program/Cargo.toml compare-program "$arch" "$out" \
+            "$out/program.log" --features enums,zeropod,pinapod
+        fresh_sbf_build benchmarks/compare/star/Cargo.toml compare-star "$arch" "$out" \
+            "$out/star.log" --features enums
+        COMPARE_ENUMS=1 COMPARE_ARCH="$arch" COMPARE_OUT="$out/rows.json" SBF_OUT_DIR="$out" \
+            RUST_LOG=error host run --release --locked --manifest-path benchmarks/compare/Cargo.toml \
+            -p compare-harness --features competitors,enums
+    done
+}
+
 case "${1:-}" in
     test)
         [[ $# == 1 ]]
@@ -204,7 +223,7 @@ case "${1:-}" in
         manifest=verification/kani/Cargo.toml
         lock=$(sha256sum verification/kani/Cargo.lock)
         host metadata --manifest-path "$manifest" --locked --format-version 1 > /dev/null
-        for group in arithmetic leaf derive_encode error_codes map_key fixed_struct record typed_plan; do
+        for group in arithmetic leaf derive_encode error_codes map_key fixed_struct record typed_plan tagged; do
             cargo kani --manifest-path "$manifest" --force-build --harness "$group::" \
                 --jobs 1 -Z unstable-options --harness-timeout 600s --output-format terse
         done
@@ -258,8 +277,11 @@ case "${1:-}" in
                 rss=2048
                 ;;
             policy_read|policy_edit)
-                export RUSTUP_TOOLCHAIN=1.97.1
-                require_version 'rustc 1.97.1 (8bab26f4f 2026-07-14)' rustc
+                export RUSTUP_TOOLCHAIN="$HOST_TOOLCHAIN"
+                if [[ $(rustc --version) != "rustc $HOST_TOOLCHAIN "* ]]; then
+                    printf 'Expected rustc %s; got:\n%s\n' "$HOST_TOOLCHAIN" "$(rustc --version)" >&2
+                    return 1
+                fi
                 require_version 'cargo-fuzz 0.12.0' cargo fuzz
                 build_policy_fuzz_fixtures
                 export RUSTC_BOOTSTRAP=1
@@ -284,11 +306,12 @@ case "${1:-}" in
         case "${2:-}" in
             '') measure ;;
             compare) compare ;;
-            *) echo 'Expected cu or cu compare.' >&2; exit 2 ;;
+            compare-enums) compare_enums ;;
+            *) echo 'Expected cu, cu compare or cu compare-enums.' >&2; exit 2 ;;
         esac
         ;;
     *)
-        echo 'Usage: reproduce.sh test|docs|install|verus|kani|miri|sbf [smoke]|fuzz [TARGET [smoke]]|cu [compare]' >&2
+        echo 'Usage: reproduce.sh test|docs|install|verus|kani|miri|sbf [smoke]|fuzz [TARGET [smoke]]|cu [compare|compare-enums]' >&2
         exit 2
         ;;
 esac

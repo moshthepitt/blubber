@@ -161,6 +161,22 @@ fn encode(schema: &Schema, value: &Value) -> Result<Vec<u8>, Error> {
             Ok(value.to_le_bytes()[..width.bytes()].to_vec())
         }
         (Schema::Bool, Value::Bool(value)) => Ok(vec![u8::from(*value)]),
+        (Schema::F32, Value::F32(value)) => {
+            let bits = if value.is_nan() {
+                0x7fc0_0000
+            } else {
+                value.to_bits()
+            };
+            Ok(bits.to_le_bytes().to_vec())
+        }
+        (Schema::F64, Value::F64(value)) => {
+            let bits = if value.is_nan() {
+                0x7ff8_0000_0000_0000
+            } else {
+                value.to_bits()
+            };
+            Ok(bits.to_le_bytes().to_vec())
+        }
         (Schema::Pubkey, Value::Pubkey(value)) => Ok(value.to_vec()),
         (Schema::Array(width), Value::Array(value)) => {
             if value.len() != *width as usize {
@@ -320,6 +336,24 @@ fn decode(schema: &Schema, bytes: &[u8]) -> Result<Value, Error> {
             Ok(Value::Signed(signed(bytes)))
         }
         Schema::Bool => Ok(Value::Bool(boolean(bytes)?)),
+        Schema::F32 => {
+            exact(bytes, 4)?;
+            let bits = u32::from_le_bytes(bytes.try_into().map_err(|_| Error::InvalidLength)?);
+            let value = f32::from_bits(bits);
+            if value.is_nan() && bits != 0x7fc0_0000 {
+                return Err(Error::InvalidFloat);
+            }
+            Ok(Value::F32(value))
+        }
+        Schema::F64 => {
+            exact(bytes, 8)?;
+            let bits = u64::from_le_bytes(bytes.try_into().map_err(|_| Error::InvalidLength)?);
+            let value = f64::from_bits(bits);
+            if value.is_nan() && bits != 0x7ff8_0000_0000_0000 {
+                return Err(Error::InvalidFloat);
+            }
+            Ok(Value::F64(value))
+        }
         Schema::Pubkey => Ok(Value::Pubkey(
             bytes.try_into().map_err(|_| Error::InvalidLength)?,
         )),

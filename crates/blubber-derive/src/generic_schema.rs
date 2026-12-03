@@ -5,7 +5,7 @@ use syn::{ext::IdentExt, parse_quote, GenericParam, ItemStruct};
 
 pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<TokenStream> {
     // Reuse the reader generator's accessor and attribute validation.
-    crate::schema_read::expand(item, library, false)?;
+    crate::schema_read::expand(item, library, false, None)?;
     let lifetime = crate::hygiene::lifetime(item);
     let name = &item.ident;
     let init_name = format_ident!("{}Init", name.unraw());
@@ -68,7 +68,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
     let mut mut_reads = Vec::new();
     let mut projections = Vec::new();
     let mut field_contracts = Vec::new();
-    let mut fixed_copies = Vec::new();
     let children =
         item.fields
             .iter()
@@ -82,9 +81,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
         let ty = &field.ty;
         let fv = &field.vis;
         let ord = index as u16;
-        fixed_copies.push(quote! {
-            #id: <#ty as #library::Schema>::__read_fixed(view.field(#ord)?)?
-        });
         let mut accessor = id.clone();
         for attr in field.attrs.iter().filter(|a| a.path().is_ident("blubber")) {
             attr.parse_nested_meta(|meta| {
@@ -218,12 +214,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                 const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
                     &#library::identity::WireDescriptor::Struct(
                         &#library::__private::product::wire::<#representation, #count>());
-            fn __read_fixed(view: #library::View<'_>) -> #library::Result<Self::Init<'static>> {
-                if <Self as #library::Schema>::FIXED_SIZE.is_none() {
-                    return ::core::result::Result::Err(#library::ErrorKind::InvalidSchema.into());
-                }
-                ::core::result::Result::Ok(#init_name { #(#fixed_copies),* })
-            }
             const __LEN: ::core::primitive::usize = <Self::__Children as #library::__private::SchemaList>::LEN+8*(1+#count);
             const __HEADER: &'static [::core::primitive::u32] =
                 &#library::__private::product::header::<#representation, {8+2*#count}>();
@@ -253,6 +243,9 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
             }
             #library::__private::with_alloc! {
                 type Owned=#owned_name #tg;
+                fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
+                    <Self as #library::Schema>::decode_owned(read.view)
+                }
                 fn measure_owned(value:&Self::Owned)->#library::Result<::core::primitive::u32> {
                     #library::__private::check_schema_depth::<Self>()?;
                     #library::__private::product::measure_owned::<#representation>(&#owned)

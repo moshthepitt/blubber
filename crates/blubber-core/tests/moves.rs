@@ -185,3 +185,170 @@ fn every_small_range_matches_naive_loop_including_empty_slices() {
 
 #[path = "support/word_moves.rs"]
 mod word_moves;
+
+#[test]
+fn tiered_thresholds_and_twenty_kib_moves_match_naive_oracle() {
+    let cap = if cfg!(miri) { 8_192 } else { 24_576 };
+    let mut initial = vec![0u8; cap];
+    for (i, byte) in initial.iter_mut().enumerate() {
+        *byte = (i.wrapping_mul(73) ^ (i >> 8)) as u8;
+    }
+    for (start, end, dst) in [
+        // 40 B: small overlap vs disjoint
+        (10, 50, 18),
+        (18, 58, 10),
+        (10, 50, 50),
+        // 64 / 65 B tier boundary
+        (100, 164, 108),
+        (108, 172, 100),
+        (100, 165, 108),
+        (108, 173, 100),
+        // 1 KiB overlap vs disjoint
+        (64, 1088, 72),
+        (72, 1096, 64),
+        (64, 1088, 1088),
+        // 1025 B small-gap overlap vs len == 4 * gap above 1 KiB (gap = 257: len = 1028 strips vs 1029 buffer)
+        (64, 1089, 72),
+        (72, 1097, 64),
+        (100, 1128, 357),
+        (357, 1385, 100),
+        (100, 1129, 357),
+        (357, 1386, 100),
+        // len == 4 * gap around 1 KiB gap (gap = 1023: len = 4092 strips vs 4093 buffer; gap = 1024 strips)
+        (100, 4192, 1123),
+        (1123, 5215, 100),
+        (100, 4193, 1123),
+        (1123, 5216, 100),
+        (100, 4197, 1124),
+        (1124, 5221, 100),
+        // Non-multiple of 3,072 multi-chunk overlap (7,000 B) and 20 KiB overlap / strips / disjoint
+        (100, 7100, 116),
+        (116, 7116, 100),
+        (100, 7100, 1123),
+        (1123, 8123, 100),
+        (100, 20_580, 140),
+        (140, 20_620, 100),
+        (100, 20_580, 1124),
+        (1124, 21_604, 100),
+        (0, 20_480, 4096),
+        (4096, 24_576, 0),
+        (0, 12_288, 12_288),
+    ] {
+        if start <= initial.len() && end <= initial.len() && dst + (end - start) <= initial.len() {
+            let mut actual = initial.clone();
+            let mut expected = initial.clone();
+            support::naive(&mut expected, start, end, dst);
+            move_bytes(
+                &mut actual,
+                Span {
+                    start: start as u32,
+                    end: end as u32,
+                },
+                dst as u32,
+            )
+            .unwrap();
+            assert_eq!(actual, expected, "{start}..{end} -> {dst}");
+        }
+    }
+}
+
+#[test]
+fn multi_chunk_tail_remove_exercises_prefer_large_and_matches_naive_oracle() {
+    use blubber_core::raw::{prepare_tail_remove, InlinePath, Step};
+    use blubber_core::{KeyDomain, KeyLayout, Layout, Leaf, VariableField};
+    static U64: Layout = Layout::Leaf(Leaf::Unsigned(8));
+    static MAP: Layout = Layout::Map {
+        key: KeyLayout {
+            width: 8,
+            domain: KeyDomain::Unsigned,
+        },
+        value: &U64,
+    };
+    static ROOT: Layout = Layout::Struct {
+        fixed_bytes: 0,
+        fixed: &[],
+        variable: &[VariableField {
+            declaration: 0,
+            layout: &MAP,
+        }],
+    };
+    // 450 * 16 = 7,200 B payload -> removing key 0 shifts 7,184 B (> 3,072 B, not a multiple of 3,072).
+    let count = 450u32;
+    let used = 16 + count * 16;
+    let mut initial = Vec::with_capacity(used as usize + 64);
+    initial.extend_from_slice(b"tailmult");
+    initial.extend_from_slice(&used.to_le_bytes());
+    initial.extend_from_slice(&count.to_le_bytes());
+    for i in 0..count {
+        initial.extend_from_slice(&(i as u64 * 2 + 1).to_be_bytes());
+        initial.extend_from_slice(&(i as u64 ^ 0x5a5a_0000).to_le_bytes());
+    }
+    initial.resize(initial.len() + 64, 0xa5);
+    let mut expected = initial.clone();
+    support::naive(&mut expected, 32, used as usize, 16);
+    expected[(used - 16) as usize..used as usize].fill(0);
+    expected[8..12].copy_from_slice(&(used - 16).to_le_bytes());
+    expected[12..16].copy_from_slice(&(count - 1).to_le_bytes());
+    let mut actual = initial;
+    let mut path = InlinePath::new();
+    path.push(Step::Field(0)).unwrap();
+    let key = 1u64.to_be_bytes();
+    let loan = prepare_tail_remove(&mut actual, *b"tailmult", 4, &ROOT, &path, 0, Some(&key))
+        .unwrap()
+        .unwrap();
+    assert_eq!(loan.required_len(), used);
+    loan.finish();
+    assert_eq!(actual, expected);
+
+    macro_rules! fixed_stride_root {
+        ($stride:expr) => {{
+            static ELEM: Layout = Layout::Leaf(Leaf::Raw($stride));
+            static LIST: Layout = Layout::List { element: &ELEM };
+            static STRUCT_ROOT: Layout = Layout::Struct {
+                fixed_bytes: 0,
+                fixed: &[],
+                variable: &[VariableField {
+                    declaration: 0,
+                    layout: &LIST,
+                }],
+            };
+            (&STRUCT_ROOT, $stride)
+        }};
+    }
+
+    // Exercise prefer_large thresholds and fallback paths through TailRemove with varied element strides.
+    for ((root, stride), count, spare) in [
+        (fixed_stride_root!(257u32), 5u32, 2_048usize), // 1,028 B == 4 * 257 -> strip loop
+        (fixed_stride_root!(257u32), 6u32, 2_048usize), // 1,285 B > 4 * 257 -> prefer_large
+        (fixed_stride_root!(1_023u32), 5u32, 64usize),  // 4,092 B == 4 * 1,023 -> strip loop
+        (fixed_stride_root!(1_023u32), 6u32, 64usize), // 5,115 B > 4 * 1,023 -> multi-chunk prefer_large
+        (fixed_stride_root!(1_024u32), 6u32, 64usize), // gap == 1,024 -> fallback strip/disjoint
+        (fixed_stride_root!(16u32), 64u32, 0usize),    // bytes.len() <= 1,024 -> fallback
+        (fixed_stride_root!(16u32), 64u32, 1_024usize), // len = 1,008 <= 1,024 -> fallback
+    ] {
+        let list_used = 16 + count * stride;
+        let mut list_buf = Vec::with_capacity(list_used as usize + spare);
+        list_buf.extend_from_slice(b"tailmult");
+        list_buf.extend_from_slice(&list_used.to_le_bytes());
+        list_buf.extend_from_slice(&count.to_le_bytes());
+        for i in 0..count * stride {
+            list_buf.push((i.wrapping_mul(37) ^ (i >> 5)) as u8);
+        }
+        list_buf.resize(list_buf.len() + spare, 0xa5);
+        let mut expected_list = list_buf.clone();
+        support::naive(
+            &mut expected_list,
+            16 + stride as usize,
+            list_used as usize,
+            16,
+        );
+        expected_list[(list_used - stride) as usize..list_used as usize].fill(0);
+        expected_list[8..12].copy_from_slice(&(list_used - stride).to_le_bytes());
+        expected_list[12..16].copy_from_slice(&(count - 1).to_le_bytes());
+        let loan = prepare_tail_remove(&mut list_buf, *b"tailmult", 4, root, &path, 0, None)
+            .unwrap()
+            .unwrap();
+        loan.finish();
+        assert_eq!(list_buf, expected_list, "stride={stride} count={count}");
+    }
+}

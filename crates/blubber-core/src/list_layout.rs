@@ -145,6 +145,45 @@ pub(crate) fn partition_list_header(bytes: &[u8], layout: &Layout) -> (result: R
     partition_list_mode(bytes, layout, false)
 }
 
+/// Relates the shared stored-end checker to the list's independent shape.
+#[verifier::spinoff_prover]
+proof fn list_directory_relation(bytes: Seq<u8>, layout: Layout, count: u32, words: u32, payload: u32)
+    requires matches!(layout.head(), LayoutHead::List { .. }), element_width(layout).is_none(),
+        count == le_word(bytes, 0), words == if count == 0 { 0int } else { count - 1 },
+        payload == payload_start(bytes, layout), 4 <= payload <= bytes.len() <= u32::MAX,
+        count == 0 ==> bytes.len() == 4,
+    ensures crate::words::directory_sorted(bytes, payload as int, 0, 4, words as int) == list_shape(bytes, layout),
+{
+    reveal(crate::words::directory_sorted);
+    reveal(list_shape);
+    assert(matches!(layout.head(),LayoutHead::List{..}));
+    assert(element_width(layout).is_none());
+    if crate::words::directory_sorted(bytes,payload as int,0,4,words as int) {
+        assert forall|i:int| 0<=i<count as int-1 implies {
+            let end=#[trigger] le_word(bytes,4+4*i);
+            end<=bytes.len()-payload && (if i==0 {0<=end}else{le_word(bytes,4+4*(i-1))<=end})
+        } by {
+            assert(i<words);
+            assert(i*4==4*i) by(nonlinear_arith);
+            assert((i-1)*4==4*(i-1)) by(nonlinear_arith);
+            assert(le_word(bytes,4+i*4+0)<=bytes.len()-payload);
+        }
+        assert(list_shape(bytes,layout));
+    }
+    if list_shape(bytes,layout) {
+        assert forall|i:int| 0<=i<words implies {
+            let end=#[trigger] le_word(bytes,4+i*4+0);
+            end<=bytes.len()-payload && (if i==0 {0<=end}else{le_word(bytes,4+(i-1)*4+0)<=end})
+        } by {
+            assert(count>0 && i<count as int-1);
+            assert(i*4==4*i) by(nonlinear_arith);
+            assert((i-1)*4==4*(i-1)) by(nonlinear_arith);
+            assert(le_word(bytes,4+4*i)<=bytes.len()-payload);
+        }
+        assert(crate::words::directory_sorted(bytes,payload as int,0,4,words as int));
+    }
+}
+
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 #[cfg_attr(all(target_os = "solana", not(feature = "max-depth-16")), inline(always))]
 fn partition_list_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: Result<ListPartition>)
@@ -158,7 +197,7 @@ fn partition_list_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: 
         proof{reveal(crate::layout_head::head_spec);}
         if checked.header(0)!=7{return Err(ErrorKind::InvalidSchema.into());}
         proof{reveal(crate::layout_head::head_spec);}
-        fixed_width(&Layout::Flat{checked:checked.only_child()})
+        crate::layout::flat_fixed_width(checked.only_child())
     }else{match layout.head() {
         LayoutHead::List { element } => fixed_width(&element),
         _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
@@ -210,34 +249,7 @@ fn partition_list_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: 
             }
             assert(payload_start(bytes@,*layout)==payload);
             proof {
-                reveal(crate::words::directory_sorted);
-                reveal(list_shape);
-                assert(matches!(layout.head(),LayoutHead::List{..}));
-                assert(element_width(*layout).is_none());
-                if crate::words::directory_sorted(bytes@,payload as int,0,4,words as int) {
-                    assert forall|i:int| 0<=i<count as int-1 implies {
-                        let end=#[trigger] le_word(bytes@,4+4*i);
-                        end<=bytes.len()-payload && (if i==0 {0<=end}else{le_word(bytes@,4+4*(i-1))<=end})
-                    } by {
-                        assert(i<words);
-                        assert(i*4==4*i) by(nonlinear_arith);
-                        assert((i-1)*4==4*(i-1)) by(nonlinear_arith);
-                        assert(le_word(bytes@,4+i*4+0)<=bytes.len()-payload);
-                    }
-                    assert(list_shape(bytes@,*layout));
-                }
-                if list_shape(bytes@,*layout) {
-                    assert forall|i:int| 0<=i<words implies {
-                        let end=#[trigger] le_word(bytes@,4+i*4+0);
-                        end<=bytes.len()-payload && (if i==0 {0<=end}else{le_word(bytes@,4+(i-1)*4+0)<=end})
-                    } by {
-                        assert(count>0 && i<count as int-1);
-                        assert(i*4==4*i) by(nonlinear_arith);
-                        assert((i-1)*4==4*(i-1)) by(nonlinear_arith);
-                        assert(le_word(bytes@,4+4*i)<=bytes.len()-payload);
-                    }
-                    assert(crate::words::directory_sorted(bytes@,payload as int,0,4,words as int));
-                }
+                list_directory_relation(bytes@, *layout, count, words, payload);
             }
             assert(crate::words::directory_sorted(bytes@,payload as int,0,4,words as int)
                 ==list_shape(bytes@,*layout));

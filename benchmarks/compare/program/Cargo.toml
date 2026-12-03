@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "compare-program"
 version = "0.1.0"
 edition = "2021"
@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 manifest = ["dep:hypertree", "dep:bytemuck"]
 heap = []
+enums = []
 no-entrypoint = []
 baselines = ["dep:bytemuck", "dep:sokoban"]
 zeropod = ["dep:zeropod"]

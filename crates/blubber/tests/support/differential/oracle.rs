@@ -72,6 +72,22 @@ pub(crate) fn sample(schema: &Schema, entropy: &mut Entropy, expanded: bool) -> 
         Schema::Unsigned(w) => Value::Unsigned(unsigned(entropy.number(), w.bytes())),
         Schema::Signed(w) => Value::Signed(signed(entropy.number(), w.bytes())),
         Schema::Bool => Value::Bool(entropy.next() & 1 != 0),
+        Schema::F32 => {
+            let v = f32::from_bits(entropy.next() as u32);
+            Value::F32(if v.is_nan() {
+                f32::from_bits(0x7fc0_0000)
+            } else {
+                v
+            })
+        }
+        Schema::F64 => {
+            let v = f64::from_bits(entropy.next());
+            Value::F64(if v.is_nan() {
+                f64::from_bits(0x7ff8_0000_0000_0000)
+            } else {
+                v
+            })
+        }
         Schema::Pubkey => Value::Pubkey(entropy.bytes(32).try_into().unwrap()),
         Schema::Array(n) => Value::Array(entropy.bytes(*n as usize)),
         Schema::Str => Value::Str(entropy.string()),

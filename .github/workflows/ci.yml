@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all -- --check
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -105,16 +105,21 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/verus
-          key: verus-linux-x86-${{ env.VERUS_VERSION }}
+          key: verus-zip-linux-x86-${{ env.VERUS_VERSION }}
       - name: Install pinned Verus
         run: |
-          verus_dir="$HOME/.local/share/verus"
-          if [[ ! -x "$verus_dir/verus-x86-linux/verus" ]]; then
-            mkdir -p "$verus_dir"
+          verus_cache="$HOME/.local/share/verus"
+          archive="$verus_cache/verus-$VERUS_VERSION-x86-linux.zip"
+          if [[ ! -f "$archive" ]]; then
+            mkdir -p "$verus_cache"
             release="https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION"
             curl --fail --location --silent --show-error \
-              "$release/verus-$VERUS_VERSION-x86-linux.zip" -o "$RUNNER_TEMP/verus.zip"
-            unzip -q "$RUNNER_TEMP/verus.zip" -d "$verus_dir"
+              "$release/verus-$VERUS_VERSION-x86-linux.zip" -o "$archive"
           fi
+          echo "e9af03732d4bdd32b93a8fcf471706739c24c1473fa5086618d96c47237845dd  $archive" | sha256sum -c
+          verus_dir="$RUNNER_TEMP/verus"
+          rm -rf "$verus_dir"
+          mkdir -p "$verus_dir"
+          unzip -q "$archive" -d "$verus_dir"
           echo "$verus_dir/verus-x86-linux" >> "$GITHUB_PATH"
       - run: bash scripts/reproduce.sh verus

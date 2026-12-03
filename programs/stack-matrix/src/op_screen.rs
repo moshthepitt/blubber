@@ -645,9 +645,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         7 => op_account_with_edit(state, id)?,
         8 => {
             let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::Max)?;
-            match op {
-                _ => op_00_noop_store(&mut store)?,
-            }
+            op_00_noop_store(&mut store)?;
         }
         9..=12 => {
             let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::Max)?;

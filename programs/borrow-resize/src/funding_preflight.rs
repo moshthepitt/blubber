@@ -38,17 +38,12 @@ pub fn apply(store: &mut dyn blubber::Resize, operation: u8) -> blubber::Result<
     match operation {
         20 => TailList::load_mut(store)?.items_mut().push(42),
         22 => FundingState::load_mut(store)?.items_mut().at_mut(0)?.set(7),
-        21 => apply_tail_map(store),
+        21 => TailMap::load_mut(store)?
+            .items_mut()
+            .insert(1, 42)
+            .map(|_| ()),
         _ => edit(&mut FundingState::load_mut(store)?, operation),
     }
-}
-
-#[inline(never)]
-fn apply_tail_map(store: &mut dyn blubber::Resize) -> blubber::Result<()> {
-    TailMap::load_mut(store)?
-        .items_mut()
-        .insert(1, 42)
-        .map(|_| ())
 }
 
 /// Completes the appropriate root after checking the operation's frame.
@@ -287,8 +282,7 @@ pub fn run_initialize(
     let mut store = Store::new_with_headroom(account, id, funding, Headroom::UpTo(0))?;
     let mut before = [0; 64];
     before.copy_from_slice(store.bytes());
-    let result = TailList::initialize(&mut store, TailListInit { items: &[42] })
-        .and_then(|root| root.commit());
+    let result = initialize_tail(&mut store);
     let rejected = matches!(
         result,
         Err(blubber::Error::Fault {
@@ -304,4 +298,12 @@ pub fn run_initialize(
     }
     pinocchio::cpi::set_return_data(&[u8::from(rejected)]);
     Ok(())
+}
+
+#[inline(never)]
+fn initialize_tail(
+    store: &mut blubber::pinocchio::Store<'_>,
+) -> blubber::Result<blubber::CommitInfo> {
+    blubber::raw::Resize::shrink_to_fit(store, 0)?;
+    TailList::initialize(store, TailListInit { items: &[42] })?.commit()
 }

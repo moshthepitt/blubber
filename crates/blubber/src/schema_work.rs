@@ -1,9 +1,11 @@
 //! Metadata, source validation and measurement-route controls.
+#[cfg(test)]
 use super::*;
 use core::cell::Cell;
 
 std::thread_local! {
     static MAP_WIDTH: Cell<Option<Option<u32>>> = const { Cell::new(None) };
+    #[cfg(test)]
     static MEASURE_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -40,15 +42,6 @@ fn schema_depth_limit_rejects_deeper_containers() {
     assert_eq!(check_depth::<N7>(), Ok(()));
     assert_eq!(N16::__DEPTH, 17);
     assert_eq!(check_depth::<N16>(), Err(ErrorKind::InvalidSchema.into()));
-}
-
-#[test]
-fn variable_schema_rejects_fixed_initializer_read() {
-    let view = View::new(b"valid", Str::LAYOUT, 31).unwrap();
-    assert_eq!(
-        Str::__read_fixed(view),
-        Err(ErrorKind::InvalidSchema.into())
-    );
 }
 
 #[test]
@@ -93,8 +86,10 @@ fn map_measure_keeps_primitive_fixed_width_route() {
 
 // This handwritten fixed codec validates its caller's u8 initializer. Its
 // default-false reusable marker keeps those calls even at a constant wire size.
+#[cfg(test)]
 struct MeasuredBool;
 
+#[cfg(test)]
 impl Schema for MeasuredBool {
     const KIND: Kind = Kind::Fixed;
     const FIXED_SIZE: Option<u32> = Some(1);

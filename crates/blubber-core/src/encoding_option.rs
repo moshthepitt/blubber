@@ -1,8 +1,7 @@
 //! Generic tag and exact child loans for optional projected values.
-#![allow(clippy::question_mark)]
 
 use crate::encoding_product::Source;
-use crate::{Error, ErrorKind, Result};
+use crate::Result;
 #[cfg(verus_only)]
 use crate::{Layout, MAX_DEPTH};
 use vstd::prelude::*;
@@ -11,24 +10,17 @@ verus! {
 
 /// Exact tagged bytes of an optional projected source.
 pub open spec fn bytes<S: Source>(source: Option<&S>) -> Seq<u8> {
-    match source { None => seq![0u8], Some(value) => seq![1u8] + value.bytes() }
+    crate::encoding_tagged::bytes(if source.is_some() { 1 } else { 0 }, source)
 }
 
 /// A present child supplies its typed projection and codec contract.
 pub open spec fn trusted<S: Source>(source: Option<&S>) -> bool {
-    match source { None => true, Some(value) => value.trusted_input() }
+    crate::encoding_tagged::trusted(source)
 }
 
 /// Measures an option while retaining the original child call and first error.
 pub open spec fn measurement<S: Source>(source: Option<&S>) -> Result<u32> {
-    match source {
-        None => Ok(1),
-        Some(value) => match value.measurement() {
-            Err(error) => Err(error),
-            Ok(size) => if size < u32::MAX { Ok((size + 1) as u32) }
-                else { Err(crate::Error::Fault { kind: crate::ErrorKind::ArithmeticOverflow, offset: u32::MAX }) },
-        },
-    }
+    crate::encoding_tagged::measurement(source)
 }
 
 /// Measures an option with its complete deterministic first-fault observation.
@@ -40,16 +32,7 @@ pub fn measure<S: Source>(source: Option<&S>) -> (result: Result<u32>)
         result == measurement(source),
     no_unwind
 {
-    match source {
-        None => Ok(1),
-        Some(value) => {
-            let size = match value.measure() { Ok(size) => size, Err(error) => return Err(error) };
-            match size.checked_add(1) {
-                Some(size) => Ok(size),
-                None => Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET)),
-            }
-        }
-    }
+    crate::encoding_tagged::measure(source)
 }
 
 /// Writes an option's tag and exact child loan with no allocation.
@@ -63,15 +46,7 @@ pub fn encode<S: Source>(source: Option<&S>, destination: &mut [u8])
     ensures final(destination)@ == bytes(source),
     no_unwind
 {
-    match source {
-        None => crate::encoding_leaf::encode_array(&[0], destination),
-        Some(value) => {
-            let (tag, payload) = destination.split_at_mut(1);
-            tag[0] = 1;
-            value.encode(payload);
-            proof { assert(destination@ =~= seq![1u8] + value.bytes()); }
-        }
-    }
+    crate::encoding_tagged::encode(if source.is_some() { 1 } else { 0 }, source, destination);
 }
 
 /// Exact generic optional encoding establishes the independent schema relation.

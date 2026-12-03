@@ -1,7 +1,6 @@
-//! Prepared ownership, protocol byte frames and publication fault controls.
+//! Prepared ownership, protocol byte frames and cleanup controls.
 #![forbid(unsafe_code)]
 
-use blubber_core::encoding_publication::{publish, settle, withdraw};
 use blubber_core::encoding_replay::{write, Input, Prepared, Projected};
 use core::cell::Cell;
 
@@ -64,27 +63,6 @@ fn owned_preparation_survives_destination_relocation() {
     assert_eq!(&destination[17..21], &source);
     assert!(destination[..17].iter().all(|byte| *byte == 0xA5));
     assert!(destination[21..].iter().all(|byte| *byte == 0xA5));
-}
-
-#[test]
-fn publication_waits_for_encoding_acquisition_and_admission() {
-    for encoded in [Ok(23), Err(31)] {
-        for acquired in [Ok(()), Err(37)] {
-            for admitted in [Ok(7), Err(41)] {
-                let mut new = true;
-                let mut prefix = Some(5);
-                withdraw(&mut new, &mut prefix);
-                assert!(!new && prefix.is_none());
-                let result = settle(encoded, acquired).and_then(|receipt| {
-                    publish(&mut prefix, admitted)?;
-                    Ok(receipt)
-                });
-                let expected = encoded.and(acquired).and(admitted).map(|_| 23);
-                assert_eq!(result, expected);
-                assert_eq!(prefix.is_some(), result.is_ok());
-            }
-        }
-    }
 }
 
 struct RejectedWithCleanup<'a> {

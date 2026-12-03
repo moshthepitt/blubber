@@ -197,17 +197,17 @@
       "field": "whole_cu"
     },
     {
+      "id": "cmp.v0.n1000.list_sum.anchor_slab",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v0,lib=anchor_slab,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
       "id": "cmp.v0.n1000.list_sum.borsh",
       "unit": "CU",
       "source": "benchmarks/compare/results/all.csv",
       "selector": "arch=v0,lib=borsh,workload=1,n=1000,op=read_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_sum.bytemuck",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=bytemuck,workload=1,n=1000,op=read_all,status=ok",
       "field": "whole_cu"
     },
     {
@@ -403,8 +403,8 @@
     {
       "id": "fuzz.sdk.rust_version",
       "unit": "version",
-      "source": "scripts/reproduce.sh",
-      "selector": "^                export RUSTUP_TOOLCHAIN=(?P<value>[\\d.]+)$",
+      "source": "verification/toolchain/rust-host.version",
+      "selector": "^(?P<value>[\\d.]+)$",
       "field": "value"
     },
     {
@@ -488,7 +488,7 @@
       "id": "quickstart.queue.append_bytes",
       "unit": "bytes",
       "source": "programs/blubber-quickstart/src/lib.rs",
-      "selector": "headroom: Headroom::UpTo\\((?P<value>\\d+)\\), // One u64",
+      "selector": "\\.with_headroom\\(Headroom::UpTo\\((?P<value>\\d+)\\)\\), // One u64",
       "field": "value"
     },
     {
@@ -558,9 +558,19 @@
       "value": "0.1.1"
     },
     {
+      "id": "release.blubber.v0_1_2",
+      "unit": "version",
+      "value": "0.1.2"
+    },
+    {
+      "id": "release.blubber.v0_2_0",
+      "unit": "version",
+      "value": "0.2.0"
+    },
+    {
       "id": "release.blubber.version",
       "unit": "version",
-      "source": "crates/blubber/Cargo.toml",
+      "source": "Cargo.toml",
       "selector": "^version = \"(?P<value>[\\d.]+)\"$",
       "field": "value"
     },
@@ -748,6 +758,13 @@
       "field": "value"
     },
     {
+      "id": "runtime.agave.version",
+      "unit": "version",
+      "source": "Cargo.lock",
+      "selector": "^name = \"solana-svm\"\\nversion = \"(?P<value>[\\d.]+)\"",
+      "field": "value"
+    },
+    {
       "id": "runtime.default.heap_kib",
       "unit": "KiB",
       "value": "32"
@@ -764,6 +781,27 @@
       "unit": "bytes",
       "source": "SPEC.md",
       "selector": "^(?P<value>[\\d,]+) bytes\\. Local SDK acceptance",
+      "field": "value"
+    },
+    {
+      "id": "runtime.mainnet.context_slot",
+      "unit": "slot",
+      "source": "benchmarks/data/mainnet-features-2026-11-23.tsv",
+      "selector": "^# mainnet_context_slot=(?P<value>\\d+)$",
+      "field": "value"
+    },
+    {
+      "id": "runtime.mainnet.feature_count",
+      "unit": "features",
+      "source": "benchmarks/data/mainnet-features-2026-11-23.tsv",
+      "selector": "^# fields=(?P<value>\\d+) ",
+      "field": "value"
+    },
+    {
+      "id": "runtime.mollusk.version",
+      "unit": "version",
+      "source": "Cargo.lock",
+      "selector": "^name = \"mollusk-svm\"\\nversion = \"(?P<value>[\\d.]+)\"",
       "field": "value"
     },
     {
@@ -788,11 +826,35 @@
       "field": "profile"
     },
     {
+      "id": "runtime.rent.comparison_lamports_per_byte",
+      "unit": "lamports/byte",
+      "source": "verification/results/performance/cu-rent-5080.log",
+      "selector": "BLUBBER_RENT_LAMPORTS_PER_BYTE=(?P<value>\\d+) ",
+      "field": "value"
+    },
+    {
+      "id": "runtime.rent.default_lamports_per_byte",
+      "unit": "lamports/byte",
+      "source": "verification/results/performance/cu-rent-5080.log",
+      "selector": "\\(comparison vs (?P<value>\\d+)\\)",
+      "field": "value"
+    },
+    {
       "id": "runtime.sbf.stack_frame_bytes",
       "unit": "bytes",
       "source": "scripts/sbf-stack.sh",
       "selector": "SBF stack diagnostic rejected \\((?P<value>[\\d,]+)-byte frame limit\\)",
       "field": "value"
+    },
+    {
+      "id": "runtime.tx.default_cu",
+      "unit": "CU",
+      "value": "200000"
+    },
+    {
+      "id": "runtime.tx.max_cu",
+      "unit": "CU",
+      "value": "1400000"
     },
     {
       "id": "rustdoc.list_fixed.manual_set",
@@ -893,10 +955,24 @@
       "field": "value"
     },
     {
+      "id": "schema.fixed_enum.max_bytes",
+      "unit": "bytes",
+      "source": "crates/blubber-derive/src/fixed_enum.rs",
+      "selector": "Fixed enum encoded size must be at most (?P<value>\\d+) bytes",
+      "field": "value"
+    },
+    {
       "id": "schema.identity.default_epoch",
       "unit": "epoch",
       "source": "crates/blubber-derive/src/schema.rs",
       "selector": "let semantic_epoch = options.semantic_epoch.unwrap_or\\((?P<value>\\d+)\\);",
+      "field": "value"
+    },
+    {
+      "id": "toolchain.rust.host",
+      "unit": "version",
+      "source": "verification/toolchain/rust-host.version",
+      "selector": "^(?P<value>[\\d.]+)$",
       "field": "value"
     },
     {
@@ -1050,8 +1126,8 @@
     },
     {
       "name": "map-transform",
-      "source": "crates/blubber/tests/rewrite_kernel.rs",
-      "proof_source": "crates/blubber/tests/rewrite_kernel.rs",
+      "source": "crates/blubber/tests/it/rewrite_kernel.rs",
+      "proof_source": "crates/blubber/tests/it/rewrite_kernel.rs",
       "proof_test": "doc_map_transform_and_short_output",
       "parts": "1"
     },

@@ -6,9 +6,9 @@ If you are deciding whether Blubber fits your program, see the [README](../READM
 
 ## Create an account
 
-The crates require Rust 1.89.0<!-- num:release.rust.minimum --> or newer. Add `blubber` 0.1.2<!-- num:release.blubber.version --> with the `pinocchio` feature to your program crate:
+The crates require Rust 1.89.0<!-- num:release.rust.minimum --> or newer. Add `blubber` 0.2.0<!-- num:release.blubber.version --> with the `pinocchio` feature to your program crate:
 
-`cargo add blubber@0.1.2 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" -->
+`cargo add blubber@0.2.0 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" -->
 
 The crate is `no_std` by default and leaves heap allocation off. The default `derive` feature re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. Enabling `pinocchio` adds the Pinocchio `AccountView` guards, account creation helpers, sizing options and rent settlement. Enable `alloc` if you need `VecStore` or owned values.
 
@@ -86,14 +86,11 @@ fn push(
     Queue::with_edit_options(
         state,
         program_id,
-        EditOptions {
-            funding: Funding::TopUp {
-                payer,
-                system_program,
-            },
-            headroom: Headroom::UpTo(8), // One u64, with no spare bytes at opening.
-            refund: None,
-        },
+        EditOptions::new(Funding::TopUp {
+            payer,
+            system_program,
+        })
+        .with_headroom(Headroom::UpTo(8)), // One u64, with no spare bytes at opening.
         |queue| {
             if queue.try_authority()? != signer {
                 return Err(ErrorKind::Unauthorized.into());
@@ -123,13 +120,17 @@ In `tests/mollusk/tests/quickstart.rs`, `creates_and_pushes_with_exact_lengths_a
 
 ## Define a schema
 
-Mark an account root with `#[blubber::schema(account)]` and a nested schema with `#[blubber::schema]`. A persistent account root must be a concrete struct because its layout determines the account discriminator, while a nested schema can use type and const generics. For a struct whose fields are all fixed-size, derive `#[derive(blubber::Fixed)]` to pack its fields consecutively without Rust struct padding.
+Mark an account root with `#[blubber::schema(account)]` and a nested schema with `#[blubber::schema]`. A persistent account root must be a concrete struct because its layout determines the account discriminator, while a nested struct can use type and const generics. You can also put `#[blubber::schema]` on a non-generic `#[repr(u8)]` tagged enum as a nested schema. It supports unit, single-field tuple and struct variants with borrowed variant projections; enums cannot be account roots or generic yet. For fixed-size types, derive `#[derive(blubber::Fixed)]` on a struct to pack its fields consecutively without Rust struct padding, or on a fixed `#[repr(u8)]` enum up to 128<!-- num:schema.fixed_enum.max_bytes --> bytes.
 
-`Str`, `List<T>` and `Map<K, V>` are schema markers for UTF-8 strings, ordered lists and sorted maps. `Address` is the fixed-size 32<!-- num:wire.address.bytes -->-byte address type. Built-in schemas cover unsigned and signed integers, `bool`, `[u8; N]`, `Address`, `Fixed` structs, `Str`, `Option<T>`, `List<T>` and `Map<K, V>`.
+`Str`, `List<T>` and `Map<K, V>` are schema markers for UTF-8 strings, ordered lists and sorted maps. `Address` is the fixed-size 32<!-- num:wire.address.bytes -->-byte address type. Built-in schemas cover unsigned and signed integers, `bool`, `f32`, `f64`, `[u8; N]`, `Address`, `Fixed` structs and enums, `Str`, `Option<T>`, `List<T>` and `Map<K, V>`. Both `f32` and `f64` encode NaN as a canonical quiet NaN; checked loads, reads, and validation reject non-canonical NaN bit patterns.
 
-In a `Map<K, V>`, keys stay in sorted order so lookups can binary-search the key table without scanning every entry. Map keys must have an ordered encoding of fixed positive width (`MapKey`, implemented for integers, `bool`, `[u8; N]` and `Address`). Strings and variable-size types cannot be map keys in 0.1.2<!-- num:release.blubber.version -->.
+In a `Map<K, V>`, keys stay in sorted order so lookups can binary-search the key table without scanning every entry. Map keys must have an ordered encoding of fixed positive width (`MapKey`, implemented for integers, `bool`, `[u8; N]` and `Address`). Floats (`f32`, `f64`), strings and variable-size types cannot be map keys in 0.2.0<!-- num:release.blubber.version -->.
 
-Every type in a nested layout is a node. Schema depth counts the nodes from the account root to a leaf, inclusive. By default, schemas support a depth of 8<!-- num:schema.default.depth --> nodes. Enable `max-depth-16` to raise the limit to 16<!-- num:schema.depth16.depth --> nodes without changing the encoded bytes. When you change a schema on an existing deployment, see [Migrate an account](trust-model.md#migrate-an-account).
+Every type in a nested layout is a node, and an enum and its variant payload each count toward schema depth. Schema depth counts the nodes from the account root to a leaf, inclusive. By default, schemas support a depth of 8<!-- num:schema.default.depth --> nodes. Enable `max-depth-16` to raise the limit to 16<!-- num:schema.depth16.depth --> nodes without changing the encoded bytes. Enable `verify-on-load` or `max-depth-16` only in final program crates, never in published libraries, because Cargo unifies features across the dependency graph.
+
+Two account structs in different modules with the same Rust name and identical field layout share the same default `account:<Name>` namespace (and produce the same discriminator when their semantic epochs also match). Set an explicit `namespace` (for example `namespace = "my_program:module:Name"`) whenever names can collide. If two enum variants share an identical wire layout and you swap their meaning, bump `semantic_epoch` so old accounts fail identity checks instead of decoding under the new meaning. Identify on-chain accounts with an account discriminator plus PDA and owner checks; do not rely on an enum tag byte or a raw buffer alone. When you change a schema on an existing deployment, see [Migrate an account](trust-model.md#migrate-an-account).
+
+Large enum `match` arms can push a handler past the 4,096<!-- num:runtime.sbf.stack_frame_bytes -->-byte SBF stack frame limit, so split heavy variant handlers into `#[inline(never)]` helpers. Blubber's SBF frame and CU measurements come from `[profile.release]` with `lto = "fat"`, `codegen-units = 1` and `overflow-checks = true`.
 
 ## How the bytes are laid out
 
@@ -209,7 +210,7 @@ Once you have checked the address and owner, pass the byte slice to `Queue::load
 
 ## Fix a version mismatch
 
-Blubber 0.1.2<!-- num:release.blubber.version --> builds on Pinocchio 0.12. With the `pinocchio` feature, Blubber re-exports the SDK as `blubber::pinocchio_sdk`. Import the entrypoint macros, `AccountView`, `Address` and CPI types from there so your program uses the same Pinocchio as Blubber.
+Blubber 0.2.0<!-- num:release.blubber.version --> builds on Pinocchio 0.12. With the `pinocchio` feature, Blubber re-exports the SDK as `blubber::pinocchio_sdk`. Import the entrypoint macros, `AccountView`, `Address` and CPI types from there so your program uses the same Pinocchio as Blubber.
 
 Rust treats two copies of a crate at different major versions as different types, even when the type has the same name. Run `cargo tree -d` to list the duplicate crates.
 

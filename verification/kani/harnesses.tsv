@@ -6,6 +6,10 @@ arithmetic	arithmetic_mul	0	0	0
 arithmetic	arithmetic_span	0	0	0
 arithmetic	arithmetic_u32	0	0	0
 leaf	leaf_bool_and_option	3	4	1
+leaf	leaf_enum_partition_precedence	4	9	1
+leaf	leaf_enum_slot_certification	32	7	2
+leaf	leaf_f32	5	6	0
+leaf	leaf_f64	9	10	0
 leaf	leaf_chunk_admission	8	10	1
 leaf	leaf_chunk_bool	8	10	2
 leaf	leaf_chunk_custom_domain_n0	8	10	1
@@ -42,7 +46,6 @@ derive_encode	derive_encode_fixed_validation	3	3	1
 derive_encode	derive_encode_indexed_list	16	18	1
 derive_encode	derive_encode_indexed_map	18	18	2
 derive_encode	derive_encode_init_policy	0	2	5
-derive_encode	derive_encode_init_publication	0	32	3
 derive_encode	derive_encode_policy_identity	13	17	1
 derive_encode	derive_encode_policy_trusted	13	17	1
 derive_encode	derive_encode_prepared_replay	6	8	1
@@ -360,3 +363,6 @@ typed_plan	typed_plan_fixed_n2_k4_o1	32	9	1
 typed_plan	typed_plan_fixed_n2_k5_o1	32	9	1
 typed_plan	typed_plan_corrupted_count_32	32	65	1
 typed_plan	typed_plan_index_full_width	0	65	1
+tagged	tagged_variant_resolution	3	6	2
+tagged	tagged_tag_byte_encoder	5	5	2
+tagged	tagged_enum_variant_resolution	4	6	2

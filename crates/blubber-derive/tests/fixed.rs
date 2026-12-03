@@ -49,7 +49,7 @@ fn fixed_consumers_and_field_diagnostics() {
         (
             "enum",
             "pub enum Choice { A }",
-            Some("Fixed requires a struct with named fields"),
+            Some("enum requires #[repr(u8)]"),
         ),
         (
             "union",
@@ -85,11 +85,6 @@ fn fixed_consumers_and_field_diagnostics() {
             "option",
             "pub struct Optional { pub value: Option<u8> }",
             Some("Option<u8>: blubber::Fixed"),
-        ),
-        (
-            "float",
-            "pub struct Float { pub value: f64 }",
-            Some("f64: blubber::Fixed"),
         ),
         (
             "native_width",

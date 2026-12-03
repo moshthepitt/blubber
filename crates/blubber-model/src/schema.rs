@@ -17,6 +17,8 @@ pub enum Error {
     InvalidBoundary,
     /// A boolean byte is outside zero and one.
     InvalidBool,
+    /// A float has non-canonical NaN bits.
+    InvalidFloat,
     /// An option tag is outside zero and one.
     InvalidTag,
     /// A string is not UTF-8.
@@ -50,6 +52,7 @@ impl fmt::Display for Error {
             Self::InvalidLength => "incorrect exact encoding length",
             Self::InvalidBoundary => "invalid payload partition",
             Self::InvalidBool => "invalid boolean byte",
+            Self::InvalidFloat => "non-canonical NaN float bytes",
             Self::InvalidTag => "invalid option tag",
             Self::InvalidUtf8 => "invalid UTF-8",
             Self::KeyOrder => "map keys are not strictly increasing",
@@ -167,6 +170,10 @@ pub enum Schema {
     Signed(IntWidth),
     /// Exactly one zero or one byte.
     Bool,
+    /// Four-byte IEEE 754 binary32 with canonical NaN.
+    F32,
+    /// Eight-byte IEEE 754 binary64 with canonical NaN.
+    F64,
     /// Exactly thirty-two raw bytes.
     Pubkey,
     /// A positive, fixed-length raw array.
@@ -184,7 +191,7 @@ pub enum Schema {
 }
 
 /// An owned logical value; struct fields remain in declaration order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Value {
     /// Unsigned scalar, checked against its schema width.
     Unsigned(u128),
@@ -192,6 +199,10 @@ pub enum Value {
     Signed(i128),
     /// Boolean scalar.
     Bool(bool),
+    /// Single-precision IEEE 754 scalar.
+    F32(f32),
+    /// Double-precision IEEE 754 scalar.
+    F64(f64),
     /// Address scalar.
     Pubkey([u8; 32]),
     /// Raw fixed array, distinct from a counted byte list.
@@ -207,6 +218,28 @@ pub enum Value {
     /// Optional active child.
     Option(Option<Box<Value>>),
 }
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unsigned(a), Self::Unsigned(b)) => a == b,
+            (Self::Signed(a), Self::Signed(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::F32(a), Self::F32(b)) => a.to_bits() == b.to_bits(),
+            (Self::F64(a), Self::F64(b)) => a.to_bits() == b.to_bits(),
+            (Self::Pubkey(a), Self::Pubkey(b)) => a == b,
+            (Self::Array(a), Self::Array(b)) => a == b,
+            (Self::Str(a), Self::Str(b)) => a == b,
+            (Self::Struct(a), Self::Struct(b)) => a == b,
+            (Self::List(a), Self::List(b)) => a == b,
+            (Self::Map(a), Self::Map(b)) => a == b,
+            (Self::Option(a), Self::Option(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Value {}
 
 pub(crate) fn wire_size(size: usize) -> Result<usize, Error> {
     u32::try_from(size).map_err(|_| Error::Overflow)?;
@@ -257,6 +290,8 @@ impl Schema {
         let width = match self {
             Self::Unsigned(width) | Self::Signed(width) => width.bytes(),
             Self::Bool => 1,
+            Self::F32 => 4,
+            Self::F64 => 8,
             Self::Pubkey => 32,
             Self::Array(0) => return Err(Error::InvalidSchema),
             Self::Array(width) => *width as usize,
@@ -298,6 +333,8 @@ impl Schema {
         match self {
             Self::Unsigned(width) | Self::Signed(width) => Some(width.bytes()),
             Self::Bool => Some(1),
+            Self::F32 => Some(4),
+            Self::F64 => Some(8),
             Self::Pubkey => Some(32),
             Self::Array(width) => Some(*width as usize),
             Self::Struct(fields) => fields.iter().map(Self::fixed).sum(),

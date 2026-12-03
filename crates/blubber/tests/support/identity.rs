@@ -84,9 +84,11 @@ state!(bytes, value: List<u8>);
 state!(list, value: List<u8>);
 state!(pubkey, value: Address);
 state!(array, value: [u8;32]);
+state!(f32_scalar, value: f32);
+state!(f64_scalar, value: f64);
 
 /// Number of nonempty, pinned identity vectors.
-pub const COUNT: usize = 25;
+pub const COUNT: usize = 27;
 fn of<T: AccountSchema>(name: &'static str) -> Vector {
     (
         name,
@@ -124,6 +126,8 @@ pub fn vector(index: usize) -> Option<Vector> {
         22 => of::<list::State>("list"),
         23 => of::<pubkey::State>("pubkey"),
         24 => of::<array::State>("array"),
+        25 => of::<f32_scalar::State>("f32"),
+        26 => of::<f64_scalar::State>("f64"),
         _ => return None,
     })
 }

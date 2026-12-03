@@ -177,10 +177,7 @@ impl<'a, T: Schema> OptionMut<'a, T> {
 
     /// Replaces the complete tag and borrowed payload in one operation.
     pub fn set(&mut self, value: Option<T::Init<'_>>) -> Result<()> {
-        self.edit.replace_with(
-            |_| Ok((<Option<T>>::measure(&value)?, ())),
-            |(), destination| <Option<T>>::encode(&value, destination),
-        )
+        self.edit.set_tagged::<Option<T>>(&value)
     }
 
     /// Selects a present child, or returns absence without changing storage.
@@ -241,11 +238,13 @@ impl<'a, T: Schema> ListMut<'a, T> {
     }
 
     /// Returns the checked element count.
+    #[inline(always)]
     pub fn try_len(&self) -> Result<usize> {
-        self.read()?.try_len()
+        self.edit.read_view()?.list_count_for::<T>()
     }
 
     /// Returns the count, panicking on detected corruption.
+    #[inline(always)]
     pub fn len(&self) -> usize {
         self.try_len().expect("invalid Blubber list")
     }
@@ -368,7 +367,7 @@ impl<'a, T: Schema> ListMut<'a, T> {
         self.edit.rewrite_with::<List<T>, _>(
             #[inline(always)]
             |view, admitted| {
-                crate::rewrite::prepare_fill_policy::<T>(view, admitted, false, 0, &value)
+                crate::rewrite::prepare_fill_policy::<T, false>(view, admitted, false, 0, &value)
             },
             #[inline(always)]
             |(count, len), stream| {
@@ -538,6 +537,7 @@ impl<'a, T: Schema> ListMut<'a, T> {
     /// Discarded elements' leaf domains are left unvisited. Lazy indexed edits
     /// check header, selected endpoint and ancestor geometry; only retained ends
     /// used by movement are checked. Source faults follow [`ListMut`]'s contract.
+    #[cfg_attr(target_feature = "static-syscalls", inline(always))]
     pub fn truncate(&mut self, len: usize) -> Result<()> {
         if len == 0 && T::FIXED_SIZE.is_none() {
             if let Some(result) = self.edit.try_clear_list() {
@@ -553,6 +553,7 @@ impl<'a, T: Schema> ListMut<'a, T> {
     /// Lazy indexed edits check header and ancestor geometry, then discard old
     /// ends. A detected header error poisons that session. Checked edits retain
     /// complete source-partition checks. Discarded leaf domains are unvisited.
+    #[cfg_attr(target_feature = "static-syscalls", inline(always))]
     pub fn clear(&mut self) -> Result<()> {
         if T::FIXED_SIZE.is_none() {
             if let Some(result) = self.edit.try_clear_list() {
@@ -567,12 +568,12 @@ impl<'a, T: Schema> ListMut<'a, T> {
     ///
     /// For loops over many elements, use [`Self::cursor_mut`],
     /// [`Self::try_for_each_mut`] or [`Self::fill`] to avoid repeating selection.
-    /// At n=1000, a fixed-list `get_mut(i)` + `set` loop costs about 864<!-- num:rustdoc.list_fixed.manual_set --> CU/item
-    /// in the mixed-program benchmark; scoped setters cost about 8.1<!-- num:rustdoc.list_fixed.scoped_set --> CU/item.
+    /// At n=1000, a fixed-list `get_mut(i)` + `set` loop costs about 910<!-- num:rustdoc.list_fixed.manual_set --> CU/item
+    /// in the mixed-program benchmark; scoped setters cost about 8.0<!-- num:rustdoc.list_fixed.scoped_set --> CU/item.
     /// Selection cost per call stays constant as the fixed list grows.
     pub fn get_mut(mut self, index: usize) -> Result<Option<T::Mut<'a>>> {
         let Some((selected, fixed)) = self.edit.select_source(|edit| {
-            let view = edit.view()?;
+            let view = edit.read_view()?;
             let header = view.list_header()?;
             if index >= header.count as usize {
                 return Ok(None);
@@ -846,8 +847,8 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     ///
     /// For hot indexed-map reads, use [`Self::try_for_each_mut`] or
     /// [`Self::cursor_mut`]. At 1,000 entries, diagnostic read passes cost
-    /// 233,069<!-- num:rustdoc.map_indexed.callback_read --> CU for callbacks and 241,117<!-- num:rustdoc.map_indexed.cursor_read --> for cursors, versus this iterator's
-    /// 510,444<!-- num:rustdoc.map_indexed.iter_read_v0 -->/510,450<!-- num:rustdoc.map_indexed.iter_read_v3 --> CU on v0/v3; all three have overhead subtracted.
+    /// 233,063<!-- num:rustdoc.map_indexed.callback_read --> CU for callbacks and 240,083<!-- num:rustdoc.map_indexed.cursor_read --> for cursors, versus this iterator's
+    /// 510,435<!-- num:rustdoc.map_indexed.iter_read_v0 -->/510,440<!-- num:rustdoc.map_indexed.iter_read_v3 --> CU on v0/v3; all three have overhead subtracted.
     pub fn try_iter(&self) -> Result<TryMapIter<'_, K, V>> {
         Ok(self.read()?.try_iter())
     }
@@ -873,7 +874,13 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         self.edit.rewrite_with::<Map<K, V>, _>(
             #[inline(always)]
             |view, admitted| {
-                crate::rewrite::prepare_fill_policy::<V>(view, admitted, true, K::SIZE, &value)
+                crate::rewrite::prepare_fill_policy::<V, false>(
+                    view,
+                    admitted,
+                    true,
+                    K::SIZE,
+                    &value,
+                )
             },
             #[inline(always)]
             |(count, len), stream| {
@@ -1000,9 +1007,25 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     ///
     /// Missing keys return `None` without changing any bytes. This operation
     /// leaves physical storage capacity unchanged.
-    // Keep wide inputs and returned values out of the caller's SBF frame.
-    #[cfg_attr(target_os = "solana", inline(never))]
+    #[inline(always)]
     pub fn remove(&mut self, key: &K) -> Result<Option<V::Removed>> {
+        if V::FIXED_SIZE.is_some()
+            && core::mem::size_of::<V::Removed>() <= 32
+            && core::mem::size_of::<K::KeyBytes>() <= 32
+        {
+            return self.remove_key(key);
+        }
+        self.remove_outlined(key)
+    }
+
+    // Keep variable plans and wide returned values out of the caller's frame.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    fn remove_outlined(&mut self, key: &K) -> Result<Option<V::Removed>> {
+        self.remove_key(key)
+    }
+
+    #[inline(always)]
+    fn remove_key(&mut self, key: &K) -> Result<Option<V::Removed>> {
         let query = key.encode_key();
         self.edit
             .map_edit::<V, _>(blubber_core::raw::MapEdit::Remove, query.as_ref(), None, {
@@ -1097,7 +1120,7 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
                 query.as_ref(),
             ))
         })?;
-        self.edit.reborrow().index(found.index).check_path()?;
+        self.edit.check_index_path(found.index)?;
         if found.found {
             Ok(Entry::Occupied(OccupiedEntry::new(
                 self.edit,
@@ -1218,7 +1241,7 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     /// maps use the admission policy described by [`Self::cursor_mut`].
     ///
     /// Growing each value in place through callbacks has no fast path on
-    /// indexed maps: about 17,000<!-- num:rustdoc.map_indexed.growing_callback --> CU/item at n=1000. Use [`Self::fill_values`]
+    /// indexed maps: about 16,000<!-- num:rustdoc.map_indexed.growing_callback --> CU/item at n=1000. Use [`Self::fill_values`]
     /// or [`Self::rewrite_values`]. For old-value-dependent edits, stage
     /// independent replacement values in caller storage, end all
     /// reads, then rewrite in the existing sorted key order. Staging adds caller

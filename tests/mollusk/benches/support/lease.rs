@@ -1,7 +1,7 @@
 //! Lifecycle tables with physical lengths, balances, telemetry and register traces.
 
 use super::{account, measured_stages, OWNER, PAYER, STATE};
-use mollusk_svm::{result::Check, Mollusk};
+use mollusk_svm::result::Check;
 use mollusk_svm_bencher::MolluskComputeUnitBencher;
 use solana_account::Account;
 use solana_instruction::{AccountMeta, Instruction};
@@ -63,7 +63,7 @@ pub(super) fn run(metrics: bool, alloc: bool) {
                     let trace = std::env::var("BLUBBER_LEASE_TRACE_DIR")
                         .ok()
                         .filter(|_| metrics);
-                    let mut vm = Mollusk::new_debuggable(&OWNER, artifact, trace.is_some());
+                    let mut vm = super::new_vm(&OWNER, artifact, trace.is_some());
                     if let Some(base) = &trace {
                         vm.invocation_inspect_callback = Box::new(
                             mollusk_svm::register_tracing::DefaultRegisterTracingCallback {
@@ -79,11 +79,17 @@ pub(super) fn run(metrics: bool, alloc: bool) {
                         state.lamports = vm.sysvars.rent.minimum_balance(data_len);
                     }
                     let before_balance = state.lamports;
-                    let recipient =
-                        Account::new(vm.sysvars.rent.minimum_balance(0), 0, &Pubkey::default());
+                    let recipient = Account::new_with_data(
+                        vm.sysvars.rent.minimum_balance(0),
+                        vec![],
+                        &Pubkey::default(),
+                    );
                     let accounts = vec![
                         (STATE, state),
-                        (PAYER, Account::new(100_000_000_000, 0, &Pubkey::default())),
+                        (
+                            PAYER,
+                            Account::new_with_data(100_000_000_000, vec![], &Pubkey::default()),
+                        ),
                         mollusk_svm::program::keyed_account_for_system_program(),
                         (RECIPIENT, recipient.clone()),
                     ];
@@ -109,7 +115,7 @@ pub(super) fn run(metrics: bool, alloc: bool) {
                     let baseline = *baselines
                         .entry((n, mode, funding, refund, reserve))
                         .or_insert_with(|| {
-                            let mut baseline_vm = Mollusk::new(&OWNER, artifact);
+                            let mut baseline_vm = super::new_vm(&OWNER, artifact, false);
                             if metrics {
                                 baseline_vm.logger = Some(Default::default());
                             }
@@ -138,7 +144,12 @@ pub(super) fn run(metrics: bool, alloc: bool) {
                     let final_minimum = vm.sysvars.rent.minimum_balance(final_len);
                     let topped_up = final_minimum.saturating_sub(before_balance);
                     let refunded = if refund {
-                        before_balance.saturating_sub(final_minimum)
+                        before_balance.saturating_sub(final_minimum).min(
+                            vm.sysvars
+                                .rent
+                                .minimum_balance(opening)
+                                .saturating_sub(final_minimum),
+                        )
                     } else {
                         0
                     };
@@ -214,7 +225,7 @@ pub(super) fn run(metrics: bool, alloc: bool) {
         }
     }
     if !metrics {
-        let vm = Mollusk::new(&OWNER, artifact);
+        let vm = super::new_vm(&OWNER, artifact, false);
         let output = std::env::var("BLUBBER_BENCH_OUT")
             .unwrap_or_else(|_| format!("{}/../../.tmp/cu-bencher", env!("CARGO_MANIFEST_DIR")));
         let mut bencher = MolluskComputeUnitBencher::new(vm)

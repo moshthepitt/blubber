@@ -174,7 +174,7 @@ fn partition_map_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: R
         proof{reveal(crate::layout_head::head_spec);}
         if checked.header(0)!=8{return Err(ErrorKind::InvalidSchema.into());}
         proof{reveal(crate::layout_head::head_spec);}
-        (checked.header(6),fixed_width(&Layout::Flat{checked:checked.only_child()}))
+        (checked.header(6),crate::layout::flat_fixed_width(checked.only_child()))
     }else{match layout.head() {
         LayoutHead::Map { key, value } => (key.width, fixed_width(&value)),
         _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),

@@ -5,6 +5,9 @@ use compare_program::{grow, insert_key, middle_key, text_sum, Key, CAPACITY, EQU
 use pinocchio::{
     account_info::AccountInfo, program_error::ProgramError, pubkey::Pubkey, ProgramResult,
 };
+#[cfg(feature = "enums")]
+mod enum_rows;
+
 fn error<E>(_: E) -> ProgramError {
     ProgramError::InvalidAccountData
 }
@@ -30,7 +33,7 @@ pub type NumMap = Map<Key, PackedValue<u64>>;
 pub type TextList = UnsizedList<UnsizedString>;
 pub type TextMap = UnsizedMap<Key, UnsizedString>;
 
-fn run(id: &Pubkey, accounts: &[AccountInfo], ix: &[u8]) -> ProgramResult {
+pub fn run(id: &Pubkey, accounts: &[AccountInfo], ix: &[u8]) -> ProgramResult {
     let [2, w, op, lo, hi] = ix else {
         return Err(ProgramError::InvalidInstructionData);
     };
@@ -40,6 +43,15 @@ fn run(id: &Pubkey, accounts: &[AccountInfo], ix: &[u8]) -> ProgramResult {
     let n = u16::from_le_bytes([*lo, *hi]) as usize;
     if n > CAPACITY || state.owner() != id || !state.is_writable() {
         return Err(ProgramError::InvalidAccountData);
+    }
+    #[cfg(feature = "enums")]
+    if matches!(
+        *w,
+        compare_program::enum_rows::VARIABLE | compare_program::enum_rows::FIXED
+    ) {
+        let checksum = enum_rows::run(state, *w, *op)?;
+        pinocchio_new::cpi::set_return_data(&checksum.to_le_bytes());
+        return Ok(());
     }
     let checksum = operate(state, *w, *op, n)?;
     #[cfg(all(feature = "heap", target_os = "solana"))]

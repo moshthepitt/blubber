@@ -1,411 +1,411 @@
 case,layout,n,opcode,common_prefix,common_idle,whole,read_result,common_delta,whole_per_item,common_delta_per_item,slope_10_100,slope_100_1000,enforcement,heap_bytes
-list_fixed_n0_ref_common_idle_plain,list_fixed,0,0,0,631,631,0,0,,,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n0_ref_iter_plain,list_fixed,0,6,0,631,821,0,190,,,13.000000,13.000000,enforced,0
-list_fixed_n0_ref_try_iter_plain,list_fixed,0,7,0,631,841,0,210,,,26.000000,26.000000,enforced,0
-list_fixed_n0_mut_common_idle_plain,list_fixed,0,20,0,937,937,0,0,,,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n0_mut_iter_plain,list_fixed,0,26,0,937,1113,0,176,,,19.000000,19.000000,enforced,0
-list_fixed_n0_mut_try_iter_plain,list_fixed,0,27,0,937,1094,0,157,,,27.000000,27.000000,enforced,0
-list_fixed_n0_cursor_get_plain,list_fixed,0,30,0,937,991,0,54,,,20.000000,20.000000,enforced,0
-list_fixed_n0_cursor_set_plain,list_fixed,0,31,0,937,989,0,52,,,15.000000,15.000000,enforced,0
-list_fixed_n0_empty_callback_plain,list_fixed,0,32,0,937,1134,0,197,,,24.000000,24.000000,enforced,0
-list_fixed_n0_callback_get_plain,list_fixed,0,33,0,937,1141,0,204,,,15.000000,15.000000,enforced,0
-list_fixed_n0_callback_equal_set_plain,list_fixed,0,34,0,937,1133,0,196,,,7.000000,7.000000,enforced,0
-list_fixed_n0_manual_get_mut_set_plain,list_fixed,0,70,0,937,935,0,-2,,,863.000000,863.000000,oracle/idle checks enforced,0
-list_fixed_n1_ref_common_idle_plain,list_fixed,1,0,0,631,631,0,0,631.000000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n1_ref_iter_plain,list_fixed,1,6,0,631,834,17,203,834.000000,203.000000,13.000000,13.000000,enforced,0
-list_fixed_n1_ref_try_iter_plain,list_fixed,1,7,0,631,884,17,253,884.000000,253.000000,26.000000,26.000000,enforced,0
-list_fixed_n1_mut_common_idle_plain,list_fixed,1,20,0,937,937,0,0,937.000000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n1_mut_iter_plain,list_fixed,1,26,0,937,1132,17,195,1132.000000,195.000000,19.000000,19.000000,enforced,0
-list_fixed_n1_mut_try_iter_plain,list_fixed,1,27,0,937,1137,17,200,1137.000000,200.000000,27.000000,27.000000,enforced,0
-list_fixed_n1_cursor_get_plain,list_fixed,1,30,0,937,1011,17,74,1011.000000,74.000000,20.000000,20.000000,enforced,0
-list_fixed_n1_cursor_set_plain,list_fixed,1,31,0,937,1005,0,68,1005.000000,68.000000,15.000000,15.000000,enforced,0
-list_fixed_n1_empty_callback_plain,list_fixed,1,32,0,937,1162,0,225,1162.000000,225.000000,24.000000,24.000000,enforced,0
-list_fixed_n1_callback_get_plain,list_fixed,1,33,0,937,1157,17,220,1157.000000,220.000000,15.000000,15.000000,enforced,0
-list_fixed_n1_callback_equal_set_plain,list_fixed,1,34,0,937,1142,0,205,1142.000000,205.000000,7.000000,7.000000,enforced,0
-list_fixed_n1_manual_get_mut_set_plain,list_fixed,1,70,0,937,1797,0,860,1797.000000,860.000000,863.000000,863.000000,oracle/idle checks enforced,0
-list_fixed_n10_ref_common_idle_plain,list_fixed,10,0,0,631,631,0,0,63.100000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n10_ref_iter_plain,list_fixed,10,6,0,631,951,170,320,95.100000,32.000000,13.000000,13.000000,enforced,0
-list_fixed_n10_ref_try_iter_plain,list_fixed,10,7,0,631,1118,170,487,111.800000,48.700000,26.000000,26.000000,enforced,0
-list_fixed_n10_mut_common_idle_plain,list_fixed,10,20,0,937,937,0,0,93.700000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n10_mut_iter_plain,list_fixed,10,26,0,937,1303,170,366,130.300000,36.600000,19.000000,19.000000,enforced,0
-list_fixed_n10_mut_try_iter_plain,list_fixed,10,27,0,937,1380,170,443,138.000000,44.300000,27.000000,27.000000,enforced,0
-list_fixed_n10_cursor_get_plain,list_fixed,10,30,0,937,1191,170,254,119.100000,25.400000,20.000000,20.000000,enforced,0
-list_fixed_n10_cursor_set_plain,list_fixed,10,31,0,937,1140,0,203,114.000000,20.300000,15.000000,15.000000,enforced,0
-list_fixed_n10_empty_callback_plain,list_fixed,10,32,0,937,1378,0,441,137.800000,44.100000,24.000000,24.000000,enforced,0
-list_fixed_n10_callback_get_plain,list_fixed,10,33,0,937,1292,170,355,129.200000,35.500000,15.000000,15.000000,enforced,0
-list_fixed_n10_callback_equal_set_plain,list_fixed,10,34,0,937,1206,0,269,120.600000,26.900000,7.000000,7.000000,enforced,0
-list_fixed_n10_manual_get_mut_set_plain,list_fixed,10,70,0,937,9572,0,8635,957.200000,863.500000,863.000000,863.000000,oracle/idle checks enforced,0
-list_fixed_n100_ref_common_idle_plain,list_fixed,100,0,0,631,631,0,0,6.310000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n100_ref_iter_plain,list_fixed,100,6,0,631,2121,1700,1490,21.210000,14.900000,13.000000,13.000000,enforced,0
-list_fixed_n100_ref_try_iter_plain,list_fixed,100,7,0,631,3458,1700,2827,34.580000,28.270000,26.000000,26.000000,enforced,0
-list_fixed_n100_mut_common_idle_plain,list_fixed,100,20,0,937,937,0,0,9.370000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n100_mut_iter_plain,list_fixed,100,26,0,937,3013,1700,2076,30.130000,20.760000,19.000000,19.000000,enforced,0
-list_fixed_n100_mut_try_iter_plain,list_fixed,100,27,0,937,3810,1700,2873,38.100000,28.730000,27.000000,27.000000,enforced,0
-list_fixed_n100_cursor_get_plain,list_fixed,100,30,0,937,2991,1700,2054,29.910000,20.540000,20.000000,20.000000,enforced,0
-list_fixed_n100_cursor_set_plain,list_fixed,100,31,0,937,2490,0,1553,24.900000,15.530000,15.000000,15.000000,enforced,0
-list_fixed_n100_empty_callback_plain,list_fixed,100,32,0,937,3538,0,2601,35.380000,26.010000,24.000000,24.000000,enforced,0
-list_fixed_n100_callback_get_plain,list_fixed,100,33,0,937,2642,1700,1705,26.420000,17.050000,15.000000,15.000000,enforced,0
-list_fixed_n100_callback_equal_set_plain,list_fixed,100,34,0,937,1836,0,899,18.360000,8.990000,7.000000,7.000000,enforced,0
-list_fixed_n100_manual_get_mut_set_plain,list_fixed,100,70,0,937,87242,0,86305,872.420000,863.050000,863.000000,863.000000,oracle/idle checks enforced,0
-list_fixed_n1000_ref_common_idle_plain,list_fixed,1000,0,0,631,631,0,0,0.631000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n1000_ref_iter_plain,list_fixed,1000,6,0,631,13821,17000,13190,13.821000,13.190000,13.000000,13.000000,enforced,0
-list_fixed_n1000_ref_try_iter_plain,list_fixed,1000,7,0,631,26858,17000,26227,26.858000,26.227000,26.000000,26.000000,enforced,0
-list_fixed_n1000_mut_common_idle_plain,list_fixed,1000,20,0,937,937,0,0,0.937000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
-list_fixed_n1000_mut_iter_plain,list_fixed,1000,26,0,937,20113,17000,19176,20.113000,19.176000,19.000000,19.000000,enforced,0
-list_fixed_n1000_mut_try_iter_plain,list_fixed,1000,27,0,937,28110,17000,27173,28.110000,27.173000,27.000000,27.000000,enforced,0
-list_fixed_n1000_cursor_get_plain,list_fixed,1000,30,0,937,20991,17000,20054,20.991000,20.054000,20.000000,20.000000,enforced,0
-list_fixed_n1000_cursor_set_plain,list_fixed,1000,31,0,937,15990,0,15053,15.990000,15.053000,15.000000,15.000000,enforced,0
-list_fixed_n1000_empty_callback_plain,list_fixed,1000,32,0,937,25138,0,24201,25.138000,24.201000,24.000000,24.000000,enforced,0
-list_fixed_n1000_callback_get_plain,list_fixed,1000,33,0,937,16142,17000,15205,16.142000,15.205000,15.000000,15.000000,enforced,0
-list_fixed_n1000_callback_equal_set_plain,list_fixed,1000,34,0,937,8136,0,7199,8.136000,7.199000,7.000000,7.000000,enforced,0
-list_fixed_n1000_manual_get_mut_set_plain,list_fixed,1000,70,0,937,863942,0,863005,863.942000,863.005000,863.000000,863.000000,oracle/idle checks enforced,0
-list_indexed_n0_ref_common_idle_plain,list_indexed,0,0,0,860,860,0,0,,,12.677778,14.750000,E4 locked whole target,0
-list_indexed_n0_ref_iter_plain,list_indexed,0,6,0,860,1127,0,267,,,244.677778,246.750000,E4 locked whole target,0
-list_indexed_n0_ref_try_iter_plain,list_indexed,0,7,0,860,1116,0,256,,,256.677778,258.750000,E4 locked whole target,0
-list_indexed_n0_mut_common_idle_plain,list_indexed,0,20,0,1222,1222,0,0,,,12.677778,14.750000,oracle/idle checks enforced,0
-list_indexed_n0_mut_iter_plain,list_indexed,0,26,0,1222,1368,0,146,,,245.677778,247.750000,E4 locked whole target,0
-list_indexed_n0_mut_try_iter_plain,list_indexed,0,27,0,1222,1357,0,135,,,252.677778,254.750000,E4 locked whole target,0
-list_indexed_n0_cursor_get_plain,list_indexed,0,30,0,1222,1529,0,307,,,193.677778,195.750000,enforced,0
-list_indexed_n0_cursor_set_plain,list_indexed,0,31,0,1222,1599,0,377,,,111.677778,113.750000,enforced,0
-list_indexed_n0_callback_get_plain,list_indexed,0,33,0,1222,1512,0,290,,,189.677778,191.750000,enforced,0
-list_indexed_n0_callback_equal_set_plain,list_indexed,0,34,0,1222,1512,0,290,,,97.677778,99.750000,enforced,0
-list_indexed_n0_fill_plain,list_indexed,0,63,0,1222,1689,0,467,,,48.677778,50.778889,enforced,0
-list_indexed_n0_rewrite_plain,list_indexed,0,64,0,1222,1719,0,497,,,102.255556,104.723333,enforced,0
-list_indexed_n1_ref_common_idle_plain,list_indexed,1,0,0,1000,1000,0,0,1000.000000,0.000000,12.677778,14.750000,E4 locked whole target,0
-list_indexed_n1_ref_iter_plain,list_indexed,1,6,0,1000,1543,9465881151554944896,543,1543.000000,543.000000,244.677778,246.750000,E4 locked whole target,0
-list_indexed_n1_ref_try_iter_plain,list_indexed,1,7,0,1000,1563,9465881151554944896,563,1563.000000,563.000000,256.677778,258.750000,E4 locked whole target,0
-list_indexed_n1_mut_common_idle_plain,list_indexed,1,20,0,1362,1362,0,0,1362.000000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
-list_indexed_n1_mut_iter_plain,list_indexed,1,26,0,1362,1749,9465881151554944896,387,1749.000000,387.000000,245.677778,247.750000,E4 locked whole target,0
-list_indexed_n1_mut_try_iter_plain,list_indexed,1,27,0,1362,1752,9465881151554944896,390,1752.000000,390.000000,252.677778,254.750000,E4 locked whole target,0
-list_indexed_n1_cursor_get_plain,list_indexed,1,30,0,1362,1899,853,537,1899.000000,537.000000,193.677778,195.750000,enforced,0
-list_indexed_n1_cursor_set_plain,list_indexed,1,31,0,1362,1950,0,588,1950.000000,588.000000,111.677778,113.750000,enforced,0
-list_indexed_n1_callback_get_plain,list_indexed,1,33,0,1362,1892,853,530,1892.000000,530.000000,189.677778,191.750000,enforced,0
-list_indexed_n1_callback_equal_set_plain,list_indexed,1,34,0,1362,1890,0,528,1890.000000,528.000000,97.677778,99.750000,enforced,0
-list_indexed_n1_fill_plain,list_indexed,1,63,0,1362,2241,0,879,2241.000000,879.000000,48.677778,50.778889,enforced,0
-list_indexed_n1_rewrite_plain,list_indexed,1,64,0,1362,2302,0,940,2302.000000,940.000000,102.255556,104.723333,enforced,0
-list_indexed_n10_ref_common_idle_plain,list_indexed,10,0,0,1227,1227,0,0,122.700000,0.000000,12.677778,14.750000,E4 locked whole target,0
-list_indexed_n10_ref_iter_plain,list_indexed,10,6,0,1227,3882,4532868687759558259,2655,388.200000,265.500000,244.677778,246.750000,E4 locked whole target,0
-list_indexed_n10_ref_try_iter_plain,list_indexed,10,7,0,1227,4010,4532868687759558259,2783,401.000000,278.300000,256.677778,258.750000,E4 locked whole target,0
-list_indexed_n10_mut_common_idle_plain,list_indexed,10,20,0,1589,1589,0,0,158.900000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
-list_indexed_n10_mut_iter_plain,list_indexed,10,26,0,1589,4097,4532868687759558259,2508,409.700000,250.800000,245.677778,247.750000,E4 locked whole target,0
-list_indexed_n10_mut_try_iter_plain,list_indexed,10,27,0,1589,4163,4532868687759558259,2574,416.300000,257.400000,252.677778,254.750000,E4 locked whole target,0
-list_indexed_n10_cursor_get_plain,list_indexed,10,30,0,1589,3779,8530,2190,377.900000,219.000000,193.677778,195.750000,enforced,0
-list_indexed_n10_cursor_set_plain,list_indexed,10,31,0,1589,3068,0,1479,306.800000,147.900000,111.677778,113.750000,enforced,0
-list_indexed_n10_callback_get_plain,list_indexed,10,33,0,1589,3736,8530,2147,373.600000,214.700000,189.677778,191.750000,enforced,0
-list_indexed_n10_callback_equal_set_plain,list_indexed,10,34,0,1589,2882,0,1293,288.200000,129.300000,97.677778,99.750000,enforced,0
-list_indexed_n10_fill_plain,list_indexed,10,63,0,1589,2855,0,1266,285.500000,126.600000,48.677778,50.778889,enforced,0
-list_indexed_n10_rewrite_plain,list_indexed,10,64,0,1589,3376,0,1787,337.600000,178.700000,102.255556,104.723333,enforced,0
-list_indexed_n100_ref_common_idle_plain,list_indexed,100,0,0,2368,2368,0,0,23.680000,0.000000,12.677778,14.750000,E4 locked whole target,0
-list_indexed_n100_ref_iter_plain,list_indexed,100,6,0,2368,25903,10940025302301940512,23535,259.030000,235.350000,244.677778,246.750000,E4 locked whole target,0
-list_indexed_n100_ref_try_iter_plain,list_indexed,100,7,0,2368,27111,10940025302301940512,24743,271.110000,247.430000,256.677778,258.750000,E4 locked whole target,0
-list_indexed_n100_mut_common_idle_plain,list_indexed,100,20,0,2730,2730,0,0,27.300000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
-list_indexed_n100_mut_iter_plain,list_indexed,100,26,0,2730,26208,10940025302301940512,23478,262.080000,234.780000,245.677778,247.750000,E4 locked whole target,0
-list_indexed_n100_mut_try_iter_plain,list_indexed,100,27,0,2730,26904,10940025302301940512,24174,269.040000,241.740000,252.677778,254.750000,E4 locked whole target,0
-list_indexed_n100_cursor_get_plain,list_indexed,100,30,0,2730,21210,85300,18480,212.100000,184.800000,193.677778,195.750000,enforced,0
-list_indexed_n100_cursor_set_plain,list_indexed,100,31,0,2730,13119,0,10389,131.190000,103.890000,111.677778,113.750000,enforced,0
-list_indexed_n100_callback_get_plain,list_indexed,100,33,0,2730,20807,85300,18077,208.070000,180.770000,189.677778,191.750000,enforced,0
-list_indexed_n100_callback_equal_set_plain,list_indexed,100,34,0,2730,11673,0,8943,116.730000,89.430000,97.677778,99.750000,enforced,0
-list_indexed_n100_fill_plain,list_indexed,100,63,0,2730,7236,0,4506,72.360000,45.060000,48.677778,50.778889,enforced,0
-list_indexed_n100_rewrite_plain,list_indexed,100,64,0,2730,12579,0,9849,125.790000,98.490000,102.255556,104.723333,enforced,0
-list_indexed_n1000_ref_common_idle_plain,list_indexed,1000,0,0,15643,15643,0,0,15.643000,0.000000,12.677778,14.750000,E4 locked whole target,0
-list_indexed_n1000_ref_iter_plain,list_indexed,1000,6,0,15643,247978,9054122472809010804,232335,247.978000,232.335000,244.677778,246.750000,E4 locked whole target,0
-list_indexed_n1000_ref_try_iter_plain,list_indexed,1000,7,0,15643,259986,9054122472809010804,244343,259.986000,244.343000,256.677778,258.750000,E4 locked whole target,0
-list_indexed_n1000_mut_common_idle_plain,list_indexed,1000,20,0,16005,16005,0,0,16.005000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
-list_indexed_n1000_mut_iter_plain,list_indexed,1000,26,0,16005,249183,9054122472809010804,233178,249.183000,233.178000,245.677778,247.750000,E4 locked whole target,0
-list_indexed_n1000_mut_try_iter_plain,list_indexed,1000,27,0,16005,256179,9054122472809010804,240174,256.179000,240.174000,252.677778,254.750000,E4 locked whole target,0
-list_indexed_n1000_cursor_get_plain,list_indexed,1000,30,0,16005,197385,853000,181380,197.385000,181.380000,193.677778,195.750000,enforced,0
-list_indexed_n1000_cursor_set_plain,list_indexed,1000,31,0,16005,115494,0,99489,115.494000,99.489000,111.677778,113.750000,enforced,0
-list_indexed_n1000_callback_get_plain,list_indexed,1000,33,0,16005,193382,853000,177377,193.382000,177.377000,189.677778,191.750000,enforced,0
-list_indexed_n1000_callback_equal_set_plain,list_indexed,1000,34,0,16005,101448,0,85443,101.448000,85.443000,97.677778,99.750000,enforced,0
-list_indexed_n1000_fill_plain,list_indexed,1000,63,0,16005,52937,0,36932,52.937000,36.932000,48.677778,50.778889,enforced,0
-list_indexed_n1000_rewrite_plain,list_indexed,1000,64,0,16005,106830,0,90825,106.830000,90.825000,102.255556,104.723333,enforced,0
-map_fixed_n0_ref_common_idle_plain,map_fixed,0,0,0,740,740,0,0,,,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n0_ref_iter_plain,map_fixed,0,6,0,740,1069,0,329,,,90.000000,90.000000,enforced,0
-map_fixed_n0_ref_try_iter_plain,map_fixed,0,7,0,740,1039,0,299,,,91.000000,91.000000,enforced,0
-map_fixed_n0_mut_common_idle_plain,map_fixed,0,20,0,1051,1051,0,0,,,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n0_mut_iter_plain,map_fixed,0,26,0,1051,1515,0,464,,,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n0_mut_try_iter_plain,map_fixed,0,27,0,1051,1614,0,563,,,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n0_cursor_get_plain,map_fixed,0,30,0,1051,1532,0,481,,,95.000000,95.000000,enforced,0
-map_fixed_n0_cursor_set_plain,map_fixed,0,31,0,1051,1556,0,505,,,132.000000,132.000000,"tracked, not enforced (user decision 2026-10-30)",0
-map_fixed_n0_empty_callback_plain,map_fixed,0,32,0,1051,1613,0,562,,,81.000000,81.000000,enforced,0
-map_fixed_n0_callback_get_plain,map_fixed,0,33,0,1051,1598,0,547,,,72.000000,72.000000,enforced,0
-map_fixed_n0_callback_equal_set_plain,map_fixed,0,34,0,1051,1595,0,544,,,64.000000,64.000000,enforced,0
-map_fixed_n1_ref_common_idle_plain,map_fixed,1,0,0,781,781,0,0,781.000000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n1_ref_iter_plain,map_fixed,1,6,0,781,1234,1195,453,1234.000000,453.000000,90.000000,90.000000,enforced,0
-map_fixed_n1_ref_try_iter_plain,map_fixed,1,7,0,781,1208,1195,427,1208.000000,427.000000,91.000000,91.000000,enforced,0
-map_fixed_n1_mut_common_idle_plain,map_fixed,1,20,0,1092,1092,0,0,1092.000000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n1_mut_iter_plain,map_fixed,1,26,0,1092,1715,1195,623,1715.000000,623.000000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1_mut_try_iter_plain,map_fixed,1,27,0,1092,1799,1195,707,1799.000000,707.000000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1_cursor_get_plain,map_fixed,1,30,0,1092,1733,1195,641,1733.000000,641.000000,95.000000,95.000000,enforced,0
-map_fixed_n1_cursor_set_plain,map_fixed,1,31,0,1092,1787,0,695,1787.000000,695.000000,132.000000,132.000000,"tracked, not enforced (user decision 2026-10-30)",0
-map_fixed_n1_empty_callback_plain,map_fixed,1,32,0,1092,1798,0,706,1798.000000,706.000000,81.000000,81.000000,enforced,0
-map_fixed_n1_callback_get_plain,map_fixed,1,33,0,1092,1768,1195,676,1768.000000,676.000000,72.000000,72.000000,enforced,0
-map_fixed_n1_callback_equal_set_plain,map_fixed,1,34,0,1092,1759,0,667,1759.000000,667.000000,64.000000,64.000000,enforced,0
-map_fixed_n10_ref_common_idle_plain,map_fixed,10,0,0,986,986,0,0,98.600000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n10_ref_iter_plain,map_fixed,10,6,0,986,2060,12040,1074,206.000000,107.400000,90.000000,90.000000,enforced,0
-map_fixed_n10_ref_try_iter_plain,map_fixed,10,7,0,986,2043,12040,1057,204.300000,105.700000,91.000000,91.000000,enforced,0
-map_fixed_n10_mut_common_idle_plain,map_fixed,10,20,0,1297,1297,0,0,129.700000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n10_mut_iter_plain,map_fixed,10,26,0,1297,2901,12040,1604,290.100000,160.400000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n10_mut_try_iter_plain,map_fixed,10,27,0,1297,3030,12040,1733,303.000000,173.300000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n10_cursor_get_plain,map_fixed,10,30,0,1297,2854,12040,1557,285.400000,155.700000,95.000000,95.000000,enforced,0
-map_fixed_n10_cursor_set_plain,map_fixed,10,31,0,1297,3241,0,1944,324.100000,194.400000,132.000000,132.000000,"tracked, not enforced (user decision 2026-10-30)",0
-map_fixed_n10_empty_callback_plain,map_fixed,10,32,0,1297,2791,0,1494,279.100000,149.400000,81.000000,81.000000,enforced,0
-map_fixed_n10_callback_get_plain,map_fixed,10,33,0,1297,2681,12040,1384,268.100000,138.400000,72.000000,72.000000,enforced,0
-map_fixed_n10_callback_equal_set_plain,map_fixed,10,34,0,1297,2601,0,1304,260.100000,130.400000,64.000000,64.000000,enforced,0
-map_fixed_n100_ref_common_idle_plain,map_fixed,100,0,0,2876,2876,0,0,28.760000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n100_ref_iter_plain,map_fixed,100,6,0,2876,10160,129400,7284,101.600000,72.840000,90.000000,90.000000,enforced,0
-map_fixed_n100_ref_try_iter_plain,map_fixed,100,7,0,2876,10233,129400,7357,102.330000,73.570000,91.000000,91.000000,enforced,0
-map_fixed_n100_mut_common_idle_plain,map_fixed,100,20,0,3187,3187,0,0,31.870000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n100_mut_iter_plain,map_fixed,100,26,0,3187,14601,129400,11414,146.010000,114.140000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n100_mut_try_iter_plain,map_fixed,100,27,0,3187,15180,129400,11993,151.800000,119.930000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n100_cursor_get_plain,map_fixed,100,30,0,3187,11404,129400,8217,114.040000,82.170000,95.000000,95.000000,enforced,0
-map_fixed_n100_cursor_set_plain,map_fixed,100,31,0,3187,15121,0,11934,151.210000,119.340000,132.000000,132.000000,"tracked, not enforced (user decision 2026-10-30)",0
-map_fixed_n100_empty_callback_plain,map_fixed,100,32,0,3187,10081,0,6894,100.810000,68.940000,81.000000,81.000000,enforced,0
-map_fixed_n100_callback_get_plain,map_fixed,100,33,0,3187,9161,129400,5974,91.610000,59.740000,72.000000,72.000000,enforced,0
-map_fixed_n100_callback_equal_set_plain,map_fixed,100,34,0,3187,8361,0,5174,83.610000,51.740000,64.000000,64.000000,enforced,0
-map_fixed_n1000_ref_common_idle_plain,map_fixed,1000,0,0,21776,21776,0,0,21.776000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n1000_ref_iter_plain,map_fixed,1000,6,0,21776,91160,1321135,69384,91.160000,69.384000,90.000000,90.000000,enforced,0
-map_fixed_n1000_ref_try_iter_plain,map_fixed,1000,7,0,21776,92133,1321135,70357,92.133000,70.357000,91.000000,91.000000,enforced,0
-map_fixed_n1000_mut_common_idle_plain,map_fixed,1000,20,0,22087,22087,0,0,22.087000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
-map_fixed_n1000_mut_iter_plain,map_fixed,1000,26,0,22087,131601,1321135,109514,131.601000,109.514000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1000_mut_try_iter_plain,map_fixed,1000,27,0,22087,136680,1321135,114593,136.680000,114.593000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1000_cursor_get_plain,map_fixed,1000,30,0,22087,96904,1321135,74817,96.904000,74.817000,95.000000,95.000000,enforced,0
-map_fixed_n1000_cursor_set_plain,map_fixed,1000,31,0,22087,133921,0,111834,133.921000,111.834000,132.000000,132.000000,"tracked, not enforced (user decision 2026-10-30)",0
-map_fixed_n1000_empty_callback_plain,map_fixed,1000,32,0,22087,82981,0,60894,82.981000,60.894000,81.000000,81.000000,enforced,0
-map_fixed_n1000_callback_get_plain,map_fixed,1000,33,0,22087,73961,1321135,51874,73.961000,51.874000,72.000000,72.000000,enforced,0
-map_fixed_n1000_callback_equal_set_plain,map_fixed,1000,34,0,22087,65961,0,43874,65.961000,43.874000,64.000000,64.000000,enforced,0
-map_fixed_n0_ref_common_idle_common31_adjacent,map_fixed,0,0,1,740,740,0,0,,,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n0_ref_iter_common31_adjacent,map_fixed,0,6,1,740,1069,0,329,,,99.000000,99.000000,enforced,0
-map_fixed_n0_ref_try_iter_common31_adjacent,map_fixed,0,7,1,740,1039,0,299,,,100.000000,100.000000,enforced,0
-map_fixed_n0_mut_common_idle_common31_adjacent,map_fixed,0,20,1,1051,1051,0,0,,,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n0_mut_iter_common31_adjacent,map_fixed,0,26,1,1051,1515,0,464,,,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n0_mut_try_iter_common31_adjacent,map_fixed,0,27,1,1051,1614,0,563,,,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n0_cursor_get_common31_adjacent,map_fixed,0,30,1,1051,1532,0,481,,,104.000000,104.000000,enforced,0
-map_fixed_n0_cursor_set_common31_adjacent,map_fixed,0,31,1,1051,1556,0,505,,,141.000000,141.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n0_empty_callback_common31_adjacent,map_fixed,0,32,1,1051,1613,0,562,,,90.000000,90.000000,enforced,0
-map_fixed_n0_callback_get_common31_adjacent,map_fixed,0,33,1,1051,1598,0,547,,,81.000000,81.000000,enforced,0
-map_fixed_n0_callback_equal_set_common31_adjacent,map_fixed,0,34,1,1051,1595,0,544,,,73.000000,73.000000,enforced,0
-map_fixed_n1_ref_common_idle_common31_adjacent,map_fixed,1,0,1,781,781,0,0,781.000000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n1_ref_iter_common31_adjacent,map_fixed,1,6,1,781,1234,1195,453,1234.000000,453.000000,99.000000,99.000000,enforced,0
-map_fixed_n1_ref_try_iter_common31_adjacent,map_fixed,1,7,1,781,1208,1195,427,1208.000000,427.000000,100.000000,100.000000,enforced,0
-map_fixed_n1_mut_common_idle_common31_adjacent,map_fixed,1,20,1,1092,1092,0,0,1092.000000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n1_mut_iter_common31_adjacent,map_fixed,1,26,1,1092,1715,1195,623,1715.000000,623.000000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1_mut_try_iter_common31_adjacent,map_fixed,1,27,1,1092,1799,1195,707,1799.000000,707.000000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1_cursor_get_common31_adjacent,map_fixed,1,30,1,1092,1733,1195,641,1733.000000,641.000000,104.000000,104.000000,enforced,0
-map_fixed_n1_cursor_set_common31_adjacent,map_fixed,1,31,1,1092,1787,0,695,1787.000000,695.000000,141.000000,141.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1_empty_callback_common31_adjacent,map_fixed,1,32,1,1092,1798,0,706,1798.000000,706.000000,90.000000,90.000000,enforced,0
-map_fixed_n1_callback_get_common31_adjacent,map_fixed,1,33,1,1092,1768,1195,676,1768.000000,676.000000,81.000000,81.000000,enforced,0
-map_fixed_n1_callback_equal_set_common31_adjacent,map_fixed,1,34,1,1092,1759,0,667,1759.000000,667.000000,73.000000,73.000000,enforced,0
-map_fixed_n10_ref_common_idle_common31_adjacent,map_fixed,10,0,1,1067,1067,0,0,106.700000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n10_ref_iter_common31_adjacent,map_fixed,10,6,1,1067,2141,12040,1074,214.100000,107.400000,99.000000,99.000000,enforced,0
-map_fixed_n10_ref_try_iter_common31_adjacent,map_fixed,10,7,1,1067,2124,12040,1057,212.400000,105.700000,100.000000,100.000000,enforced,0
-map_fixed_n10_mut_common_idle_common31_adjacent,map_fixed,10,20,1,1378,1378,0,0,137.800000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n10_mut_iter_common31_adjacent,map_fixed,10,26,1,1378,2982,12040,1604,298.200000,160.400000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n10_mut_try_iter_common31_adjacent,map_fixed,10,27,1,1378,3111,12040,1733,311.100000,173.300000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n10_cursor_get_common31_adjacent,map_fixed,10,30,1,1378,2935,12040,1557,293.500000,155.700000,104.000000,104.000000,enforced,0
-map_fixed_n10_cursor_set_common31_adjacent,map_fixed,10,31,1,1378,3322,0,1944,332.200000,194.400000,141.000000,141.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n10_empty_callback_common31_adjacent,map_fixed,10,32,1,1378,2872,0,1494,287.200000,149.400000,90.000000,90.000000,enforced,0
-map_fixed_n10_callback_get_common31_adjacent,map_fixed,10,33,1,1378,2762,12040,1384,276.200000,138.400000,81.000000,81.000000,enforced,0
-map_fixed_n10_callback_equal_set_common31_adjacent,map_fixed,10,34,1,1378,2682,0,1304,268.200000,130.400000,73.000000,73.000000,enforced,0
-map_fixed_n100_ref_common_idle_common31_adjacent,map_fixed,100,0,1,3767,3767,0,0,37.670000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n100_ref_iter_common31_adjacent,map_fixed,100,6,1,3767,11051,129400,7284,110.510000,72.840000,99.000000,99.000000,enforced,0
-map_fixed_n100_ref_try_iter_common31_adjacent,map_fixed,100,7,1,3767,11124,129400,7357,111.240000,73.570000,100.000000,100.000000,enforced,0
-map_fixed_n100_mut_common_idle_common31_adjacent,map_fixed,100,20,1,4078,4078,0,0,40.780000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n100_mut_iter_common31_adjacent,map_fixed,100,26,1,4078,15492,129400,11414,154.920000,114.140000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n100_mut_try_iter_common31_adjacent,map_fixed,100,27,1,4078,16071,129400,11993,160.710000,119.930000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n100_cursor_get_common31_adjacent,map_fixed,100,30,1,4078,12295,129400,8217,122.950000,82.170000,104.000000,104.000000,enforced,0
-map_fixed_n100_cursor_set_common31_adjacent,map_fixed,100,31,1,4078,16012,0,11934,160.120000,119.340000,141.000000,141.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n100_empty_callback_common31_adjacent,map_fixed,100,32,1,4078,10972,0,6894,109.720000,68.940000,90.000000,90.000000,enforced,0
-map_fixed_n100_callback_get_common31_adjacent,map_fixed,100,33,1,4078,10052,129400,5974,100.520000,59.740000,81.000000,81.000000,enforced,0
-map_fixed_n100_callback_equal_set_common31_adjacent,map_fixed,100,34,1,4078,9252,0,5174,92.520000,51.740000,73.000000,73.000000,enforced,0
-map_fixed_n1000_ref_common_idle_common31_adjacent,map_fixed,1000,0,1,30767,30767,0,0,30.767000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n1000_ref_iter_common31_adjacent,map_fixed,1000,6,1,30767,100151,1321135,69384,100.151000,69.384000,99.000000,99.000000,enforced,0
-map_fixed_n1000_ref_try_iter_common31_adjacent,map_fixed,1000,7,1,30767,101124,1321135,70357,101.124000,70.357000,100.000000,100.000000,enforced,0
-map_fixed_n1000_mut_common_idle_common31_adjacent,map_fixed,1000,20,1,31078,31078,0,0,31.078000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
-map_fixed_n1000_mut_iter_common31_adjacent,map_fixed,1000,26,1,31078,140592,1321135,109514,140.592000,109.514000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1000_mut_try_iter_common31_adjacent,map_fixed,1000,27,1,31078,145671,1321135,114593,145.671000,114.593000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1000_cursor_get_common31_adjacent,map_fixed,1000,30,1,31078,105895,1321135,74817,105.895000,74.817000,104.000000,104.000000,enforced,0
-map_fixed_n1000_cursor_set_common31_adjacent,map_fixed,1000,31,1,31078,142912,0,111834,142.912000,111.834000,141.000000,141.000000,"tracked, not enforced (user decision 2026-10-29)",0
-map_fixed_n1000_empty_callback_common31_adjacent,map_fixed,1000,32,1,31078,91972,0,60894,91.972000,60.894000,90.000000,90.000000,enforced,0
-map_fixed_n1000_callback_get_common31_adjacent,map_fixed,1000,33,1,31078,82952,1321135,51874,82.952000,51.874000,81.000000,81.000000,enforced,0
-map_fixed_n1000_callback_equal_set_common31_adjacent,map_fixed,1000,34,1,31078,74952,0,43874,74.952000,43.874000,73.000000,73.000000,enforced,0
-map_indexed_n0_ref_common_idle_plain,map_indexed,0,0,0,845,845,0,0,,,35.677778,37.750000,E4 locked whole target,0
-map_indexed_n0_ref_iter_plain,map_indexed,0,6,0,845,1131,0,286,,,531.677778,533.750000,E4 locked whole target,0
-map_indexed_n0_ref_try_iter_plain,map_indexed,0,7,0,845,1138,0,293,,,541.677778,543.750000,E4 locked whole target,0
-map_indexed_n0_mut_common_idle_plain,map_indexed,0,20,0,1209,1209,0,0,,,35.677778,37.750000,oracle/idle checks enforced,0
-map_indexed_n0_mut_iter_plain,map_indexed,0,26,0,1209,1642,0,433,,,523.677778,525.750000,E4 locked whole target,0
-map_indexed_n0_mut_try_iter_plain,map_indexed,0,27,0,1209,1618,0,409,,,545.677778,547.750000,E4 locked whole target,0
-map_indexed_n0_cursor_get_plain,map_indexed,0,30,0,1209,1742,0,533,,,275.677778,277.750000,enforced,0
-map_indexed_n0_cursor_set_plain,map_indexed,0,31,0,1209,1746,0,537,,,232.677778,234.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n0_callback_get_plain,map_indexed,0,33,0,1209,1641,0,432,,,267.677778,269.750000,enforced,0
-map_indexed_n0_callback_equal_set_plain,map_indexed,0,34,0,1209,1643,0,434,,,177.677778,179.750000,enforced,0
-map_indexed_n0_fill_plain,map_indexed,0,63,0,1209,1692,0,483,,,69.677778,71.778889,enforced,0
-map_indexed_n0_rewrite_plain,map_indexed,0,64,0,1209,1840,0,631,,,138.200000,140.667778,enforced,0
-map_indexed_n0_rewrite_values_plain,map_indexed,0,66,0,1209,1772,0,563,,,120.255556,122.723333,enforced,0
-map_indexed_n0_map_grow_from_old_values_plain,map_indexed,0,71,0,1209,2432,0,1223,,,476.677778,478.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_keyed_plain,map_indexed,0,72,0,1209,2551,0,1342,,,536.677778,538.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_fixed_width_plain,map_indexed,0,73,0,1209,2433,0,1224,,,521.677778,523.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_batched_plain,map_indexed,0,74,0,1209,2611,0,1402,,,282.244444,284.874444,locked whole target,0
-map_indexed_n0_map_grow_from_old_values_with_plain,map_indexed,0,75,0,1209,2021,0,812,,,244.244444,246.937778,locked whole target,0
-map_indexed_n1_ref_common_idle_plain,map_indexed,1,0,0,1078,1078,0,0,1078.000000,0.000000,35.677778,37.750000,E4 locked whole target,0
-map_indexed_n1_ref_iter_plain,map_indexed,1,6,0,1078,1916,13213390725466179438,838,1916.000000,838.000000,531.677778,533.750000,E4 locked whole target,0
-map_indexed_n1_ref_try_iter_plain,map_indexed,1,7,0,1078,1927,13213390725466179438,849,1927.000000,849.000000,541.677778,543.750000,E4 locked whole target,0
-map_indexed_n1_mut_common_idle_plain,map_indexed,1,20,0,1442,1442,0,0,1442.000000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
-map_indexed_n1_mut_iter_plain,map_indexed,1,26,0,1442,2439,13213390725466179438,997,2439.000000,997.000000,523.677778,525.750000,E4 locked whole target,0
-map_indexed_n1_mut_try_iter_plain,map_indexed,1,27,0,1442,2426,13213390725466179438,984,2426.000000,984.000000,545.677778,547.750000,E4 locked whole target,0
-map_indexed_n1_cursor_get_plain,map_indexed,1,30,0,1442,2619,2031,1177,2619.000000,1177.000000,275.677778,277.750000,enforced,0
-map_indexed_n1_cursor_set_plain,map_indexed,1,31,0,1442,2508,0,1066,2508.000000,1066.000000,232.677778,234.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n1_callback_get_plain,map_indexed,1,33,0,1442,2563,2031,1121,2563.000000,1121.000000,267.677778,269.750000,enforced,0
-map_indexed_n1_callback_equal_set_plain,map_indexed,1,34,0,1442,2398,0,956,2398.000000,956.000000,177.677778,179.750000,enforced,0
-map_indexed_n1_fill_plain,map_indexed,1,63,0,1442,2400,0,958,2400.000000,958.000000,69.677778,71.778889,enforced,0
-map_indexed_n1_rewrite_plain,map_indexed,1,64,0,1442,2669,0,1227,2669.000000,1227.000000,138.200000,140.667778,enforced,0
-map_indexed_n1_rewrite_values_plain,map_indexed,1,66,0,1442,2504,0,1062,2504.000000,1062.000000,120.255556,122.723333,enforced,0
-map_indexed_n1_map_grow_from_old_values_plain,map_indexed,1,71,0,1442,4281,0,2839,4281.000000,2839.000000,476.677778,478.778889,report-only recipe,56
-map_indexed_n1_map_grow_from_old_values_keyed_plain,map_indexed,1,72,0,1442,4565,0,3123,4565.000000,3123.000000,536.677778,538.778889,report-only recipe,120
-map_indexed_n1_map_grow_from_old_values_fixed_width_plain,map_indexed,1,73,0,1442,4302,0,2860,4302.000000,2860.000000,521.677778,523.778889,report-only recipe,48
-map_indexed_n1_map_grow_from_old_values_batched_plain,map_indexed,1,74,0,1442,3693,0,2251,3693.000000,2251.000000,282.244444,284.874444,locked whole target,48
-map_indexed_n1_map_grow_from_old_values_with_plain,map_indexed,1,75,0,1442,3552,0,2110,3552.000000,2110.000000,244.244444,246.937778,locked whole target,25
-map_indexed_n10_ref_common_idle_plain,map_indexed,10,0,0,1527,1527,0,0,152.700000,0.000000,35.677778,37.750000,E4 locked whole target,0
-map_indexed_n10_ref_iter_plain,map_indexed,10,6,0,1527,6805,8465620471644161605,5278,680.500000,527.800000,531.677778,533.750000,E4 locked whole target,0
-map_indexed_n10_ref_try_iter_plain,map_indexed,10,7,0,1527,6906,8465620471644161605,5379,690.600000,537.900000,541.677778,543.750000,E4 locked whole target,0
-map_indexed_n10_mut_common_idle_plain,map_indexed,10,20,0,1891,1891,0,0,189.100000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
-map_indexed_n10_mut_iter_plain,map_indexed,10,26,0,1891,7256,8465620471644161605,5365,725.600000,536.500000,523.677778,525.750000,E4 locked whole target,0
-map_indexed_n10_mut_try_iter_plain,map_indexed,10,27,0,1891,7441,8465620471644161605,5550,744.100000,555.000000,545.677778,547.750000,E4 locked whole target,0
-map_indexed_n10_cursor_get_plain,map_indexed,10,30,0,1891,5408,20400,3517,540.800000,351.700000,275.677778,277.750000,enforced,0
-map_indexed_n10_cursor_set_plain,map_indexed,10,31,0,1891,4934,0,3043,493.400000,304.300000,232.677778,234.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n10_callback_get_plain,map_indexed,10,33,0,1891,5280,20400,3389,528.000000,338.900000,267.677778,269.750000,enforced,0
-map_indexed_n10_callback_equal_set_plain,map_indexed,10,34,0,1891,4329,0,2438,432.900000,243.800000,177.677778,179.750000,enforced,0
-map_indexed_n10_fill_plain,map_indexed,10,63,0,1891,3204,0,1313,320.400000,131.300000,69.677778,71.778889,enforced,0
-map_indexed_n10_rewrite_plain,map_indexed,10,64,0,1891,4082,0,2191,408.200000,219.100000,138.200000,140.667778,enforced,0
-map_indexed_n10_rewrite_values_plain,map_indexed,10,66,0,1891,3755,0,1864,375.500000,186.400000,120.255556,122.723333,enforced,0
-map_indexed_n10_map_grow_from_old_values_plain,map_indexed,10,71,0,1891,8915,0,7024,891.500000,702.400000,476.677778,478.778889,report-only recipe,424
-map_indexed_n10_map_grow_from_old_values_keyed_plain,map_indexed,10,72,0,1891,9739,0,7848,973.900000,784.800000,536.677778,538.778889,report-only recipe,1064
-map_indexed_n10_map_grow_from_old_values_fixed_width_plain,map_indexed,10,73,0,1891,9341,0,7450,934.100000,745.000000,521.677778,523.778889,report-only recipe,344
-map_indexed_n10_map_grow_from_old_values_batched_plain,map_indexed,10,74,0,1891,6357,0,4466,635.700000,446.600000,282.244444,284.874444,locked whole target,344
-map_indexed_n10_map_grow_from_old_values_with_plain,map_indexed,10,75,0,1891,5953,0,4062,595.300000,406.200000,244.244444,246.937778,locked whole target,178
-map_indexed_n100_ref_common_idle_plain,map_indexed,100,0,0,4738,4738,0,0,47.380000,0.000000,35.677778,37.750000,E4 locked whole target,0
-map_indexed_n100_ref_iter_plain,map_indexed,100,6,0,4738,54656,12888220173376529672,49918,546.560000,499.180000,531.677778,533.750000,E4 locked whole target,0
-map_indexed_n100_ref_try_iter_plain,map_indexed,100,7,0,4738,55657,12888220173376529672,50919,556.570000,509.190000,541.677778,543.750000,E4 locked whole target,0
-map_indexed_n100_mut_common_idle_plain,map_indexed,100,20,0,5102,5102,0,0,51.020000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
-map_indexed_n100_mut_iter_plain,map_indexed,100,26,0,5102,54387,12888220173376529672,49285,543.870000,492.850000,523.677778,525.750000,E4 locked whole target,0
-map_indexed_n100_mut_try_iter_plain,map_indexed,100,27,0,5102,56552,12888220173376529672,51450,565.520000,514.500000,545.677778,547.750000,E4 locked whole target,0
-map_indexed_n100_cursor_get_plain,map_indexed,100,30,0,5102,30219,213000,25117,302.190000,251.170000,275.677778,277.750000,enforced,0
-map_indexed_n100_cursor_set_plain,map_indexed,100,31,0,5102,25875,0,20773,258.750000,207.730000,232.677778,234.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n100_callback_get_plain,map_indexed,100,33,0,5102,29371,213000,24269,293.710000,242.690000,267.677778,269.750000,enforced,0
-map_indexed_n100_callback_equal_set_plain,map_indexed,100,34,0,5102,20320,0,15218,203.200000,152.180000,177.677778,179.750000,enforced,0
-map_indexed_n100_fill_plain,map_indexed,100,63,0,5102,9475,0,4373,94.750000,43.730000,69.677778,71.778889,enforced,0
-map_indexed_n100_rewrite_plain,map_indexed,100,64,0,5102,16520,0,11418,165.200000,114.180000,138.200000,140.667778,enforced,0
-map_indexed_n100_rewrite_values_plain,map_indexed,100,66,0,5102,14578,0,9476,145.780000,94.760000,120.255556,122.723333,enforced,0
-map_indexed_n100_map_grow_from_old_values_plain,map_indexed,100,71,0,5102,51816,0,46714,518.160000,467.140000,476.677778,478.778889,report-only recipe,4112
-map_indexed_n100_map_grow_from_old_values_keyed_plain,map_indexed,100,72,0,5102,58040,0,52938,580.400000,529.380000,536.677778,538.778889,report-only recipe,10512
-map_indexed_n100_map_grow_from_old_values_fixed_width_plain,map_indexed,100,73,0,5102,56292,0,51190,562.920000,511.900000,521.677778,523.778889,report-only recipe,3312
-map_indexed_n100_map_grow_from_old_values_batched_plain,map_indexed,100,74,0,5102,31759,0,26657,317.590000,266.570000,282.244444,284.874444,locked whole target,3312
-map_indexed_n100_map_grow_from_old_values_with_plain,map_indexed,100,75,0,5102,27935,0,22833,279.350000,228.330000,244.244444,246.937778,locked whole target,1708
-map_indexed_n1000_ref_common_idle_plain,map_indexed,1000,0,0,38713,38713,0,0,38.713000,0.000000,35.677778,37.750000,E4 locked whole target,0
-map_indexed_n1000_ref_iter_plain,map_indexed,1000,6,0,38713,535031,7265722670656669043,496318,535.031000,496.318000,531.677778,533.750000,E4 locked whole target,0
-map_indexed_n1000_ref_try_iter_plain,map_indexed,1000,7,0,38713,545032,7265722670656669043,506319,545.032000,506.319000,541.677778,543.750000,E4 locked whole target,0
-map_indexed_n1000_mut_common_idle_plain,map_indexed,1000,20,0,39077,39077,0,0,39.077000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
-map_indexed_n1000_mut_iter_plain,map_indexed,1000,26,0,39077,527562,7265722670656669043,488485,527.562000,488.485000,523.677778,525.750000,E4 locked whole target,0
-map_indexed_n1000_mut_try_iter_plain,map_indexed,1000,27,0,39077,549527,7265722670656669043,510450,549.527000,510.450000,545.677778,547.750000,E4 locked whole target,0
-map_indexed_n1000_cursor_get_plain,map_indexed,1000,30,0,39077,280194,2157135,241117,280.194000,241.117000,275.677778,277.750000,enforced,0
-map_indexed_n1000_cursor_set_plain,map_indexed,1000,31,0,39077,237150,0,198073,237.150000,198.073000,232.677778,234.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n1000_callback_get_plain,map_indexed,1000,33,0,39077,272146,2157135,233069,272.146000,233.069000,267.677778,269.750000,enforced,0
-map_indexed_n1000_callback_equal_set_plain,map_indexed,1000,34,0,39077,182095,0,143018,182.095000,143.018000,177.677778,179.750000,enforced,0
-map_indexed_n1000_fill_plain,map_indexed,1000,63,0,39077,74076,0,34999,74.076000,34.999000,69.677778,71.778889,enforced,0
-map_indexed_n1000_rewrite_plain,map_indexed,1000,64,0,39077,143121,0,104044,143.121000,104.044000,138.200000,140.667778,enforced,0
-map_indexed_n1000_rewrite_values_plain,map_indexed,1000,66,0,39077,125029,0,85952,125.029000,85.952000,120.255556,122.723333,enforced,0
-map_indexed_n1000_map_grow_from_old_values_plain,map_indexed,1000,71,0,39077,482717,0,443640,482.717000,443.640000,476.677778,478.778889,report-only recipe,41008
-map_indexed_n1000_map_grow_from_old_values_keyed_plain,map_indexed,1000,72,0,39077,542941,0,503864,542.941000,503.864000,536.677778,538.778889,report-only recipe,105008
-map_indexed_n1000_map_grow_from_old_values_fixed_width_plain,map_indexed,1000,73,0,39077,527693,0,488616,527.693000,488.616000,521.677778,523.778889,report-only recipe,33008
-map_indexed_n1000_map_grow_from_old_values_batched_plain,map_indexed,1000,74,0,39077,288146,0,249069,288.146000,249.069000,282.244444,284.874444,locked whole target,33008
-map_indexed_n1000_map_grow_from_old_values_with_plain,map_indexed,1000,75,0,39077,250179,0,211102,250.179000,211.102000,244.244444,246.937778,locked whole target,17008
-map_indexed_n0_ref_common_idle_common31_adjacent,map_indexed,0,0,1,843,843,0,0,,,44.677778,46.750000,E4 locked whole target,0
-map_indexed_n0_ref_iter_common31_adjacent,map_indexed,0,6,1,843,1129,0,286,,,540.677778,542.750000,E4 locked whole target,0
-map_indexed_n0_ref_try_iter_common31_adjacent,map_indexed,0,7,1,843,1136,0,293,,,550.677778,552.750000,E4 locked whole target,0
-map_indexed_n0_mut_common_idle_common31_adjacent,map_indexed,0,20,1,1207,1207,0,0,,,44.677778,46.750000,oracle/idle checks enforced,0
-map_indexed_n0_mut_iter_common31_adjacent,map_indexed,0,26,1,1207,1640,0,433,,,532.677778,534.750000,E4 locked whole target,0
-map_indexed_n0_mut_try_iter_common31_adjacent,map_indexed,0,27,1,1207,1616,0,409,,,554.677778,556.750000,E4 locked whole target,0
-map_indexed_n0_cursor_get_common31_adjacent,map_indexed,0,30,1,1207,1740,0,533,,,284.677778,286.750000,enforced,0
-map_indexed_n0_cursor_set_common31_adjacent,map_indexed,0,31,1,1207,1744,0,537,,,241.677778,243.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n0_callback_get_common31_adjacent,map_indexed,0,33,1,1207,1639,0,432,,,276.677778,278.750000,enforced,0
-map_indexed_n0_callback_equal_set_common31_adjacent,map_indexed,0,34,1,1207,1641,0,434,,,186.677778,188.750000,enforced,0
-map_indexed_n0_fill_common31_adjacent,map_indexed,0,63,1,1207,1692,0,485,,,78.677778,80.778889,enforced,0
-map_indexed_n0_rewrite_common31_adjacent,map_indexed,0,64,1,1207,1889,0,682,,,147.200000,149.667778,enforced,0
-map_indexed_n0_rewrite_values_common31_adjacent,map_indexed,0,66,1,1207,1770,0,563,,,129.255556,131.723333,enforced,0
-map_indexed_n0_map_grow_from_old_values_common31_adjacent,map_indexed,0,71,1,1207,2430,0,1223,,,494.677778,496.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,0,72,1,1207,2549,0,1342,,,554.677778,556.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,0,73,1,1207,2431,0,1224,,,539.677778,541.778889,report-only recipe,0
-map_indexed_n0_map_grow_from_old_values_batched_common31_adjacent,map_indexed,0,74,1,1207,2609,0,1402,,,291.244444,293.874444,locked whole target,0
-map_indexed_n0_map_grow_from_old_values_with_common31_adjacent,map_indexed,0,75,1,1207,2019,0,812,,,253.244444,255.937778,locked whole target,0
-map_indexed_n1_ref_common_idle_common31_adjacent,map_indexed,1,0,1,1076,1076,0,0,1076.000000,0.000000,44.677778,46.750000,E4 locked whole target,0
-map_indexed_n1_ref_iter_common31_adjacent,map_indexed,1,6,1,1076,1914,6730719044046951790,838,1914.000000,838.000000,540.677778,542.750000,E4 locked whole target,0
-map_indexed_n1_ref_try_iter_common31_adjacent,map_indexed,1,7,1,1076,1925,6730719044046951790,849,1925.000000,849.000000,550.677778,552.750000,E4 locked whole target,0
-map_indexed_n1_mut_common_idle_common31_adjacent,map_indexed,1,20,1,1440,1440,0,0,1440.000000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
-map_indexed_n1_mut_iter_common31_adjacent,map_indexed,1,26,1,1440,2437,6730719044046951790,997,2437.000000,997.000000,532.677778,534.750000,E4 locked whole target,0
-map_indexed_n1_mut_try_iter_common31_adjacent,map_indexed,1,27,1,1440,2424,6730719044046951790,984,2424.000000,984.000000,554.677778,556.750000,E4 locked whole target,0
-map_indexed_n1_cursor_get_common31_adjacent,map_indexed,1,30,1,1440,2617,2031,1177,2617.000000,1177.000000,284.677778,286.750000,enforced,0
-map_indexed_n1_cursor_set_common31_adjacent,map_indexed,1,31,1,1440,2506,0,1066,2506.000000,1066.000000,241.677778,243.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n1_callback_get_common31_adjacent,map_indexed,1,33,1,1440,2561,2031,1121,2561.000000,1121.000000,276.677778,278.750000,enforced,0
-map_indexed_n1_callback_equal_set_common31_adjacent,map_indexed,1,34,1,1440,2396,0,956,2396.000000,956.000000,186.677778,188.750000,enforced,0
-map_indexed_n1_fill_common31_adjacent,map_indexed,1,63,1,1440,2400,0,960,2400.000000,960.000000,78.677778,80.778889,enforced,0
-map_indexed_n1_rewrite_common31_adjacent,map_indexed,1,64,1,1440,2718,0,1278,2718.000000,1278.000000,147.200000,149.667778,enforced,0
-map_indexed_n1_rewrite_values_common31_adjacent,map_indexed,1,66,1,1440,2502,0,1062,2502.000000,1062.000000,129.255556,131.723333,enforced,0
-map_indexed_n1_map_grow_from_old_values_common31_adjacent,map_indexed,1,71,1,1440,4279,0,2839,4279.000000,2839.000000,494.677778,496.778889,report-only recipe,56
-map_indexed_n1_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,1,72,1,1440,4563,0,3123,4563.000000,3123.000000,554.677778,556.778889,report-only recipe,120
-map_indexed_n1_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,1,73,1,1440,4300,0,2860,4300.000000,2860.000000,539.677778,541.778889,report-only recipe,48
-map_indexed_n1_map_grow_from_old_values_batched_common31_adjacent,map_indexed,1,74,1,1440,3691,0,2251,3691.000000,2251.000000,291.244444,293.874444,locked whole target,48
-map_indexed_n1_map_grow_from_old_values_with_common31_adjacent,map_indexed,1,75,1,1440,3550,0,2110,3550.000000,2110.000000,253.244444,255.937778,locked whole target,25
-map_indexed_n10_ref_common_idle_common31_adjacent,map_indexed,10,0,1,1606,1606,0,0,160.600000,0.000000,44.677778,46.750000,E4 locked whole target,0
-map_indexed_n10_ref_iter_common31_adjacent,map_indexed,10,6,1,1606,6884,1656914037364094629,5278,688.400000,527.800000,540.677778,542.750000,E4 locked whole target,0
-map_indexed_n10_ref_try_iter_common31_adjacent,map_indexed,10,7,1,1606,6985,1656914037364094629,5379,698.500000,537.900000,550.677778,552.750000,E4 locked whole target,0
-map_indexed_n10_mut_common_idle_common31_adjacent,map_indexed,10,20,1,1970,1970,0,0,197.000000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
-map_indexed_n10_mut_iter_common31_adjacent,map_indexed,10,26,1,1970,7335,1656914037364094629,5365,733.500000,536.500000,532.677778,534.750000,E4 locked whole target,0
-map_indexed_n10_mut_try_iter_common31_adjacent,map_indexed,10,27,1,1970,7520,1656914037364094629,5550,752.000000,555.000000,554.677778,556.750000,E4 locked whole target,0
-map_indexed_n10_cursor_get_common31_adjacent,map_indexed,10,30,1,1970,5487,20400,3517,548.700000,351.700000,284.677778,286.750000,enforced,0
-map_indexed_n10_cursor_set_common31_adjacent,map_indexed,10,31,1,1970,5013,0,3043,501.300000,304.300000,241.677778,243.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n10_callback_get_common31_adjacent,map_indexed,10,33,1,1970,5359,20400,3389,535.900000,338.900000,276.677778,278.750000,enforced,0
-map_indexed_n10_callback_equal_set_common31_adjacent,map_indexed,10,34,1,1970,4408,0,2438,440.800000,243.800000,186.677778,188.750000,enforced,0
-map_indexed_n10_fill_common31_adjacent,map_indexed,10,63,1,1970,3285,0,1315,328.500000,131.500000,78.677778,80.778889,enforced,0
-map_indexed_n10_rewrite_common31_adjacent,map_indexed,10,64,1,1970,4212,0,2242,421.200000,224.200000,147.200000,149.667778,enforced,0
-map_indexed_n10_rewrite_values_common31_adjacent,map_indexed,10,66,1,1970,3834,0,1864,383.400000,186.400000,129.255556,131.723333,enforced,0
-map_indexed_n10_map_grow_from_old_values_common31_adjacent,map_indexed,10,71,1,1970,9075,0,7105,907.500000,710.500000,494.677778,496.778889,report-only recipe,424
-map_indexed_n10_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,10,72,1,1970,9899,0,7929,989.900000,792.900000,554.677778,556.778889,report-only recipe,1064
-map_indexed_n10_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,10,73,1,1970,9501,0,7531,950.100000,753.100000,539.677778,541.778889,report-only recipe,344
-map_indexed_n10_map_grow_from_old_values_batched_common31_adjacent,map_indexed,10,74,1,1970,6436,0,4466,643.600000,446.600000,291.244444,293.874444,locked whole target,344
-map_indexed_n10_map_grow_from_old_values_with_common31_adjacent,map_indexed,10,75,1,1970,6032,0,4062,603.200000,406.200000,253.244444,255.937778,locked whole target,178
-map_indexed_n100_ref_common_idle_common31_adjacent,map_indexed,100,0,1,5627,5627,0,0,56.270000,0.000000,44.677778,46.750000,E4 locked whole target,0
-map_indexed_n100_ref_iter_common31_adjacent,map_indexed,100,6,1,5627,55545,11442188041562297256,49918,555.450000,499.180000,540.677778,542.750000,E4 locked whole target,0
-map_indexed_n100_ref_try_iter_common31_adjacent,map_indexed,100,7,1,5627,56546,11442188041562297256,50919,565.460000,509.190000,550.677778,552.750000,E4 locked whole target,0
-map_indexed_n100_mut_common_idle_common31_adjacent,map_indexed,100,20,1,5991,5991,0,0,59.910000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
-map_indexed_n100_mut_iter_common31_adjacent,map_indexed,100,26,1,5991,55276,11442188041562297256,49285,552.760000,492.850000,532.677778,534.750000,E4 locked whole target,0
-map_indexed_n100_mut_try_iter_common31_adjacent,map_indexed,100,27,1,5991,57441,11442188041562297256,51450,574.410000,514.500000,554.677778,556.750000,E4 locked whole target,0
-map_indexed_n100_cursor_get_common31_adjacent,map_indexed,100,30,1,5991,31108,213000,25117,311.080000,251.170000,284.677778,286.750000,enforced,0
-map_indexed_n100_cursor_set_common31_adjacent,map_indexed,100,31,1,5991,26764,0,20773,267.640000,207.730000,241.677778,243.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n100_callback_get_common31_adjacent,map_indexed,100,33,1,5991,30260,213000,24269,302.600000,242.690000,276.677778,278.750000,enforced,0
-map_indexed_n100_callback_equal_set_common31_adjacent,map_indexed,100,34,1,5991,21209,0,15218,212.090000,152.180000,186.677778,188.750000,enforced,0
-map_indexed_n100_fill_common31_adjacent,map_indexed,100,63,1,5991,10366,0,4375,103.660000,43.750000,78.677778,80.778889,enforced,0
-map_indexed_n100_rewrite_common31_adjacent,map_indexed,100,64,1,5991,17460,0,11469,174.600000,114.690000,147.200000,149.667778,enforced,0
-map_indexed_n100_rewrite_values_common31_adjacent,map_indexed,100,66,1,5991,15467,0,9476,154.670000,94.760000,129.255556,131.723333,enforced,0
-map_indexed_n100_map_grow_from_old_values_common31_adjacent,map_indexed,100,71,1,5991,53596,0,47605,535.960000,476.050000,494.677778,496.778889,report-only recipe,4112
-map_indexed_n100_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,100,72,1,5991,59820,0,53829,598.200000,538.290000,554.677778,556.778889,report-only recipe,10512
-map_indexed_n100_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,100,73,1,5991,58072,0,52081,580.720000,520.810000,539.677778,541.778889,report-only recipe,3312
-map_indexed_n100_map_grow_from_old_values_batched_common31_adjacent,map_indexed,100,74,1,5991,32648,0,26657,326.480000,266.570000,291.244444,293.874444,locked whole target,3312
-map_indexed_n100_map_grow_from_old_values_with_common31_adjacent,map_indexed,100,75,1,5991,28824,0,22833,288.240000,228.330000,253.244444,255.937778,locked whole target,1708
-map_indexed_n1000_ref_common_idle_common31_adjacent,map_indexed,1000,0,1,47702,47702,0,0,47.702000,0.000000,44.677778,46.750000,E4 locked whole target,0
-map_indexed_n1000_ref_iter_common31_adjacent,map_indexed,1000,6,1,47702,544020,5100347940702137931,496318,544.020000,496.318000,540.677778,542.750000,E4 locked whole target,0
-map_indexed_n1000_ref_try_iter_common31_adjacent,map_indexed,1000,7,1,47702,554021,5100347940702137931,506319,554.021000,506.319000,550.677778,552.750000,E4 locked whole target,0
-map_indexed_n1000_mut_common_idle_common31_adjacent,map_indexed,1000,20,1,48066,48066,0,0,48.066000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
-map_indexed_n1000_mut_iter_common31_adjacent,map_indexed,1000,26,1,48066,536551,5100347940702137931,488485,536.551000,488.485000,532.677778,534.750000,E4 locked whole target,0
-map_indexed_n1000_mut_try_iter_common31_adjacent,map_indexed,1000,27,1,48066,558516,5100347940702137931,510450,558.516000,510.450000,554.677778,556.750000,E4 locked whole target,0
-map_indexed_n1000_cursor_get_common31_adjacent,map_indexed,1000,30,1,48066,289183,2157135,241117,289.183000,241.117000,284.677778,286.750000,enforced,0
-map_indexed_n1000_cursor_set_common31_adjacent,map_indexed,1000,31,1,48066,246139,0,198073,246.139000,198.073000,241.677778,243.750000,"tracked, not enforced (user decision 2026-10-29)",0
-map_indexed_n1000_callback_get_common31_adjacent,map_indexed,1000,33,1,48066,281135,2157135,233069,281.135000,233.069000,276.677778,278.750000,enforced,0
-map_indexed_n1000_callback_equal_set_common31_adjacent,map_indexed,1000,34,1,48066,191084,0,143018,191.084000,143.018000,186.677778,188.750000,enforced,0
-map_indexed_n1000_fill_common31_adjacent,map_indexed,1000,63,1,48066,83067,0,35001,83.067000,35.001000,78.677778,80.778889,enforced,0
-map_indexed_n1000_rewrite_common31_adjacent,map_indexed,1000,64,1,48066,152161,0,104095,152.161000,104.095000,147.200000,149.667778,enforced,0
-map_indexed_n1000_rewrite_values_common31_adjacent,map_indexed,1000,66,1,48066,134018,0,85952,134.018000,85.952000,129.255556,131.723333,enforced,0
-map_indexed_n1000_map_grow_from_old_values_common31_adjacent,map_indexed,1000,71,1,48066,500697,0,452631,500.697000,452.631000,494.677778,496.778889,report-only recipe,41008
-map_indexed_n1000_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,1000,72,1,48066,560921,0,512855,560.921000,512.855000,554.677778,556.778889,report-only recipe,105008
-map_indexed_n1000_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,1000,73,1,48066,545673,0,497607,545.673000,497.607000,539.677778,541.778889,report-only recipe,33008
-map_indexed_n1000_map_grow_from_old_values_batched_common31_adjacent,map_indexed,1000,74,1,48066,297135,0,249069,297.135000,249.069000,291.244444,293.874444,locked whole target,33008
-map_indexed_n1000_map_grow_from_old_values_with_common31_adjacent,map_indexed,1000,75,1,48066,259168,0,211102,259.168000,211.102000,253.244444,255.937778,locked whole target,17008
+list_fixed_n0_ref_common_idle_plain,list_fixed,0,0,0,619,619,0,0,,,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n0_ref_iter_plain,list_fixed,0,6,0,619,748,0,129,,,10.000000,10.000000,enforced,0
+list_fixed_n0_ref_try_iter_plain,list_fixed,0,7,0,619,811,0,192,,,25.000000,25.000000,enforced,0
+list_fixed_n0_mut_common_idle_plain,list_fixed,0,20,0,732,732,0,0,,,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n0_mut_iter_plain,list_fixed,0,26,0,732,910,0,178,,,19.000000,19.000000,enforced,0
+list_fixed_n0_mut_try_iter_plain,list_fixed,0,27,0,732,892,0,160,,,27.000000,27.000000,enforced,0
+list_fixed_n0_cursor_get_plain,list_fixed,0,30,0,732,796,0,64,,,13.000000,13.000000,enforced,0
+list_fixed_n0_cursor_set_plain,list_fixed,0,31,0,732,798,0,66,,,7.000000,7.000000,enforced,0
+list_fixed_n0_empty_callback_plain,list_fixed,0,32,0,732,949,0,217,,,24.000000,24.000000,enforced,0
+list_fixed_n0_callback_get_plain,list_fixed,0,33,0,732,956,0,224,,,15.000000,15.000000,enforced,0
+list_fixed_n0_callback_equal_set_plain,list_fixed,0,34,0,732,948,0,216,,,7.000000,7.000000,enforced,0
+list_fixed_n0_manual_get_mut_set_plain,list_fixed,0,70,0,732,738,0,6,,,909.000000,909.000000,oracle/idle checks enforced,0
+list_fixed_n1_ref_common_idle_plain,list_fixed,1,0,0,619,619,0,0,619.000000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n1_ref_iter_plain,list_fixed,1,6,0,619,761,17,142,761.000000,142.000000,10.000000,10.000000,enforced,0
+list_fixed_n1_ref_try_iter_plain,list_fixed,1,7,0,619,853,17,234,853.000000,234.000000,25.000000,25.000000,enforced,0
+list_fixed_n1_mut_common_idle_plain,list_fixed,1,20,0,732,732,0,0,732.000000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n1_mut_iter_plain,list_fixed,1,26,0,732,929,17,197,929.000000,197.000000,19.000000,19.000000,enforced,0
+list_fixed_n1_mut_try_iter_plain,list_fixed,1,27,0,732,934,17,202,934.000000,202.000000,27.000000,27.000000,enforced,0
+list_fixed_n1_cursor_get_plain,list_fixed,1,30,0,732,814,17,82,814.000000,82.000000,13.000000,13.000000,enforced,0
+list_fixed_n1_cursor_set_plain,list_fixed,1,31,0,732,806,0,74,806.000000,74.000000,7.000000,7.000000,enforced,0
+list_fixed_n1_empty_callback_plain,list_fixed,1,32,0,732,977,0,245,977.000000,245.000000,24.000000,24.000000,enforced,0
+list_fixed_n1_callback_get_plain,list_fixed,1,33,0,732,972,17,240,972.000000,240.000000,15.000000,15.000000,enforced,0
+list_fixed_n1_callback_equal_set_plain,list_fixed,1,34,0,732,957,0,225,957.000000,225.000000,7.000000,7.000000,enforced,0
+list_fixed_n1_manual_get_mut_set_plain,list_fixed,1,70,0,732,1656,0,924,1656.000000,924.000000,909.000000,909.000000,oracle/idle checks enforced,0
+list_fixed_n10_ref_common_idle_plain,list_fixed,10,0,0,619,619,0,0,61.900000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n10_ref_iter_plain,list_fixed,10,6,0,619,851,170,232,85.100000,23.200000,10.000000,10.000000,enforced,0
+list_fixed_n10_ref_try_iter_plain,list_fixed,10,7,0,619,1078,170,459,107.800000,45.900000,25.000000,25.000000,enforced,0
+list_fixed_n10_mut_common_idle_plain,list_fixed,10,20,0,732,732,0,0,73.200000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n10_mut_iter_plain,list_fixed,10,26,0,732,1100,170,368,110.000000,36.800000,19.000000,19.000000,enforced,0
+list_fixed_n10_mut_try_iter_plain,list_fixed,10,27,0,732,1177,170,445,117.700000,44.500000,27.000000,27.000000,enforced,0
+list_fixed_n10_cursor_get_plain,list_fixed,10,30,0,732,931,170,199,93.100000,19.900000,13.000000,13.000000,enforced,0
+list_fixed_n10_cursor_set_plain,list_fixed,10,31,0,732,869,0,137,86.900000,13.700000,7.000000,7.000000,enforced,0
+list_fixed_n10_empty_callback_plain,list_fixed,10,32,0,732,1193,0,461,119.300000,46.100000,24.000000,24.000000,enforced,0
+list_fixed_n10_callback_get_plain,list_fixed,10,33,0,732,1107,170,375,110.700000,37.500000,15.000000,15.000000,enforced,0
+list_fixed_n10_callback_equal_set_plain,list_fixed,10,34,0,732,1021,0,289,102.100000,28.900000,7.000000,7.000000,enforced,0
+list_fixed_n10_manual_get_mut_set_plain,list_fixed,10,70,0,732,9837,0,9105,983.700000,910.500000,909.000000,909.000000,oracle/idle checks enforced,0
+list_fixed_n100_ref_common_idle_plain,list_fixed,100,0,0,619,619,0,0,6.190000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n100_ref_iter_plain,list_fixed,100,6,0,619,1751,1700,1132,17.510000,11.320000,10.000000,10.000000,enforced,0
+list_fixed_n100_ref_try_iter_plain,list_fixed,100,7,0,619,3328,1700,2709,33.280000,27.090000,25.000000,25.000000,enforced,0
+list_fixed_n100_mut_common_idle_plain,list_fixed,100,20,0,732,732,0,0,7.320000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n100_mut_iter_plain,list_fixed,100,26,0,732,2810,1700,2078,28.100000,20.780000,19.000000,19.000000,enforced,0
+list_fixed_n100_mut_try_iter_plain,list_fixed,100,27,0,732,3607,1700,2875,36.070000,28.750000,27.000000,27.000000,enforced,0
+list_fixed_n100_cursor_get_plain,list_fixed,100,30,0,732,2101,1700,1369,21.010000,13.690000,13.000000,13.000000,enforced,0
+list_fixed_n100_cursor_set_plain,list_fixed,100,31,0,732,1499,0,767,14.990000,7.670000,7.000000,7.000000,enforced,0
+list_fixed_n100_empty_callback_plain,list_fixed,100,32,0,732,3353,0,2621,33.530000,26.210000,24.000000,24.000000,enforced,0
+list_fixed_n100_callback_get_plain,list_fixed,100,33,0,732,2457,1700,1725,24.570000,17.250000,15.000000,15.000000,enforced,0
+list_fixed_n100_callback_equal_set_plain,list_fixed,100,34,0,732,1651,0,919,16.510000,9.190000,7.000000,7.000000,enforced,0
+list_fixed_n100_manual_get_mut_set_plain,list_fixed,100,70,0,732,91647,0,90915,916.470000,909.150000,909.000000,909.000000,oracle/idle checks enforced,0
+list_fixed_n1000_ref_common_idle_plain,list_fixed,1000,0,0,619,619,0,0,0.619000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n1000_ref_iter_plain,list_fixed,1000,6,0,619,10751,17000,10132,10.751000,10.132000,10.000000,10.000000,enforced,0
+list_fixed_n1000_ref_try_iter_plain,list_fixed,1000,7,0,619,25828,17000,25209,25.828000,25.209000,25.000000,25.000000,enforced,0
+list_fixed_n1000_mut_common_idle_plain,list_fixed,1000,20,0,732,732,0,0,0.732000,0.000000,0.000000,0.000000,oracle/idle checks enforced,0
+list_fixed_n1000_mut_iter_plain,list_fixed,1000,26,0,732,19910,17000,19178,19.910000,19.178000,19.000000,19.000000,enforced,0
+list_fixed_n1000_mut_try_iter_plain,list_fixed,1000,27,0,732,27907,17000,27175,27.907000,27.175000,27.000000,27.000000,enforced,0
+list_fixed_n1000_cursor_get_plain,list_fixed,1000,30,0,732,13801,17000,13069,13.801000,13.069000,13.000000,13.000000,enforced,0
+list_fixed_n1000_cursor_set_plain,list_fixed,1000,31,0,732,7799,0,7067,7.799000,7.067000,7.000000,7.000000,enforced,0
+list_fixed_n1000_empty_callback_plain,list_fixed,1000,32,0,732,24953,0,24221,24.953000,24.221000,24.000000,24.000000,enforced,0
+list_fixed_n1000_callback_get_plain,list_fixed,1000,33,0,732,15957,17000,15225,15.957000,15.225000,15.000000,15.000000,enforced,0
+list_fixed_n1000_callback_equal_set_plain,list_fixed,1000,34,0,732,7951,0,7219,7.951000,7.219000,7.000000,7.000000,enforced,0
+list_fixed_n1000_manual_get_mut_set_plain,list_fixed,1000,70,0,732,909747,0,909015,909.747000,909.015000,909.000000,909.000000,oracle/idle checks enforced,0
+list_indexed_n0_ref_common_idle_plain,list_indexed,0,0,0,846,846,0,0,,,12.677778,14.750000,E4 locked whole target,0
+list_indexed_n0_ref_iter_plain,list_indexed,0,6,0,846,1102,0,256,,,243.677778,245.750000,E4 locked whole target,0
+list_indexed_n0_ref_try_iter_plain,list_indexed,0,7,0,846,1096,0,250,,,257.677778,259.750000,E4 locked whole target,0
+list_indexed_n0_mut_common_idle_plain,list_indexed,0,20,0,1028,1028,0,0,,,12.677778,14.750000,oracle/idle checks enforced,0
+list_indexed_n0_mut_iter_plain,list_indexed,0,26,0,1028,1153,0,125,,,246.677778,248.750000,E4 locked whole target,0
+list_indexed_n0_mut_try_iter_plain,list_indexed,0,27,0,1028,1143,0,115,,,252.677778,254.750000,E4 locked whole target,0
+list_indexed_n0_cursor_get_plain,list_indexed,0,30,0,1028,1343,0,315,,,193.677778,195.750000,enforced,0
+list_indexed_n0_cursor_set_plain,list_indexed,0,31,0,1028,1414,0,386,,,111.677778,113.750000,enforced,0
+list_indexed_n0_callback_get_plain,list_indexed,0,33,0,1028,1330,0,302,,,189.677778,191.750000,enforced,0
+list_indexed_n0_callback_equal_set_plain,list_indexed,0,34,0,1028,1330,0,302,,,97.677778,99.750000,enforced,0
+list_indexed_n0_fill_plain,list_indexed,0,63,0,1028,1460,0,432,,,48.677778,50.778889,enforced,0
+list_indexed_n0_rewrite_plain,list_indexed,0,64,0,1028,1488,0,460,,,101.477778,101.667778,enforced,0
+list_indexed_n1_ref_common_idle_plain,list_indexed,1,0,0,991,991,0,0,991.000000,0.000000,12.677778,14.750000,E4 locked whole target,0
+list_indexed_n1_ref_iter_plain,list_indexed,1,6,0,991,1528,9465881151554944896,537,1528.000000,537.000000,243.677778,245.750000,E4 locked whole target,0
+list_indexed_n1_ref_try_iter_plain,list_indexed,1,7,0,991,1540,9465881151554944896,549,1540.000000,549.000000,257.677778,259.750000,E4 locked whole target,0
+list_indexed_n1_mut_common_idle_plain,list_indexed,1,20,0,1173,1173,0,0,1173.000000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
+list_indexed_n1_mut_iter_plain,list_indexed,1,26,0,1173,1543,9465881151554944896,370,1543.000000,370.000000,246.677778,248.750000,E4 locked whole target,0
+list_indexed_n1_mut_try_iter_plain,list_indexed,1,27,0,1173,1549,9465881151554944896,376,1549.000000,376.000000,252.677778,254.750000,E4 locked whole target,0
+list_indexed_n1_cursor_get_plain,list_indexed,1,30,0,1173,1718,853,545,1718.000000,545.000000,193.677778,195.750000,enforced,0
+list_indexed_n1_cursor_set_plain,list_indexed,1,31,0,1173,1770,0,597,1770.000000,597.000000,111.677778,113.750000,enforced,0
+list_indexed_n1_callback_get_plain,list_indexed,1,33,0,1173,1715,853,542,1715.000000,542.000000,189.677778,191.750000,enforced,0
+list_indexed_n1_callback_equal_set_plain,list_indexed,1,34,0,1173,1713,0,540,1713.000000,540.000000,97.677778,99.750000,enforced,0
+list_indexed_n1_fill_plain,list_indexed,1,63,0,1173,2084,0,911,2084.000000,911.000000,48.677778,50.778889,enforced,0
+list_indexed_n1_rewrite_plain,list_indexed,1,64,0,1173,1947,0,774,1947.000000,774.000000,101.477778,101.667778,enforced,0
+list_indexed_n10_ref_common_idle_plain,list_indexed,10,0,0,1218,1218,0,0,121.800000,0.000000,12.677778,14.750000,E4 locked whole target,0
+list_indexed_n10_ref_iter_plain,list_indexed,10,6,0,1218,3858,4532868687759558259,2640,385.800000,264.000000,243.677778,245.750000,E4 locked whole target,0
+list_indexed_n10_ref_try_iter_plain,list_indexed,10,7,0,1218,3996,4532868687759558259,2778,399.600000,277.800000,257.677778,259.750000,E4 locked whole target,0
+list_indexed_n10_mut_common_idle_plain,list_indexed,10,20,0,1400,1400,0,0,140.000000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
+list_indexed_n10_mut_iter_plain,list_indexed,10,26,0,1400,3900,4532868687759558259,2500,390.000000,250.000000,246.677778,248.750000,E4 locked whole target,0
+list_indexed_n10_mut_try_iter_plain,list_indexed,10,27,0,1400,3960,4532868687759558259,2560,396.000000,256.000000,252.677778,254.750000,E4 locked whole target,0
+list_indexed_n10_cursor_get_plain,list_indexed,10,30,0,1400,3598,8530,2198,359.800000,219.800000,193.677778,195.750000,enforced,0
+list_indexed_n10_cursor_set_plain,list_indexed,10,31,0,1400,2888,0,1488,288.800000,148.800000,111.677778,113.750000,enforced,0
+list_indexed_n10_callback_get_plain,list_indexed,10,33,0,1400,3559,8530,2159,355.900000,215.900000,189.677778,191.750000,enforced,0
+list_indexed_n10_callback_equal_set_plain,list_indexed,10,34,0,1400,2705,0,1305,270.500000,130.500000,97.677778,99.750000,enforced,0
+list_indexed_n10_fill_plain,list_indexed,10,63,0,1400,2703,0,1303,270.300000,130.300000,48.677778,50.778889,enforced,0
+list_indexed_n10_rewrite_plain,list_indexed,10,64,0,1400,2995,0,1595,299.500000,159.500000,101.477778,101.667778,enforced,0
+list_indexed_n100_ref_common_idle_plain,list_indexed,100,0,0,2359,2359,0,0,23.590000,0.000000,12.677778,14.750000,E4 locked whole target,0
+list_indexed_n100_ref_iter_plain,list_indexed,100,6,0,2359,25789,10940025302301940512,23430,257.890000,234.300000,243.677778,245.750000,E4 locked whole target,0
+list_indexed_n100_ref_try_iter_plain,list_indexed,100,7,0,2359,27187,10940025302301940512,24828,271.870000,248.280000,257.677778,259.750000,E4 locked whole target,0
+list_indexed_n100_mut_common_idle_plain,list_indexed,100,20,0,2541,2541,0,0,25.410000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
+list_indexed_n100_mut_iter_plain,list_indexed,100,26,0,2541,26101,10940025302301940512,23560,261.010000,235.600000,246.677778,248.750000,E4 locked whole target,0
+list_indexed_n100_mut_try_iter_plain,list_indexed,100,27,0,2541,26701,10940025302301940512,24160,267.010000,241.600000,252.677778,254.750000,E4 locked whole target,0
+list_indexed_n100_cursor_get_plain,list_indexed,100,30,0,2541,21029,85300,18488,210.290000,184.880000,193.677778,195.750000,enforced,0
+list_indexed_n100_cursor_set_plain,list_indexed,100,31,0,2541,12939,0,10398,129.390000,103.980000,111.677778,113.750000,enforced,0
+list_indexed_n100_callback_get_plain,list_indexed,100,33,0,2541,20630,85300,18089,206.300000,180.890000,189.677778,191.750000,enforced,0
+list_indexed_n100_callback_equal_set_plain,list_indexed,100,34,0,2541,11496,0,8955,114.960000,89.550000,97.677778,99.750000,enforced,0
+list_indexed_n100_fill_plain,list_indexed,100,63,0,2541,7084,0,4543,70.840000,45.430000,48.677778,50.778889,enforced,0
+list_indexed_n100_rewrite_plain,list_indexed,100,64,0,2541,12128,0,9587,121.280000,95.870000,101.477778,101.667778,enforced,0
+list_indexed_n1000_ref_common_idle_plain,list_indexed,1000,0,0,15634,15634,0,0,15.634000,0.000000,12.677778,14.750000,E4 locked whole target,0
+list_indexed_n1000_ref_iter_plain,list_indexed,1000,6,0,15634,246964,9054122472809010804,231330,246.964000,231.330000,243.677778,245.750000,E4 locked whole target,0
+list_indexed_n1000_ref_try_iter_plain,list_indexed,1000,7,0,15634,260962,9054122472809010804,245328,260.962000,245.328000,257.677778,259.750000,E4 locked whole target,0
+list_indexed_n1000_mut_common_idle_plain,list_indexed,1000,20,0,15816,15816,0,0,15.816000,0.000000,12.677778,14.750000,oracle/idle checks enforced,0
+list_indexed_n1000_mut_iter_plain,list_indexed,1000,26,0,15816,249976,9054122472809010804,234160,249.976000,234.160000,246.677778,248.750000,E4 locked whole target,0
+list_indexed_n1000_mut_try_iter_plain,list_indexed,1000,27,0,15816,255976,9054122472809010804,240160,255.976000,240.160000,252.677778,254.750000,E4 locked whole target,0
+list_indexed_n1000_cursor_get_plain,list_indexed,1000,30,0,15816,197204,853000,181388,197.204000,181.388000,193.677778,195.750000,enforced,0
+list_indexed_n1000_cursor_set_plain,list_indexed,1000,31,0,15816,115314,0,99498,115.314000,99.498000,111.677778,113.750000,enforced,0
+list_indexed_n1000_callback_get_plain,list_indexed,1000,33,0,15816,193205,853000,177389,193.205000,177.389000,189.677778,191.750000,enforced,0
+list_indexed_n1000_callback_equal_set_plain,list_indexed,1000,34,0,15816,101271,0,85455,101.271000,85.455000,97.677778,99.750000,enforced,0
+list_indexed_n1000_fill_plain,list_indexed,1000,63,0,15816,52785,0,36969,52.785000,36.969000,48.677778,50.778889,enforced,0
+list_indexed_n1000_rewrite_plain,list_indexed,1000,64,0,15816,103629,0,87813,103.629000,87.813000,101.477778,101.667778,enforced,0
+map_fixed_n0_ref_common_idle_plain,map_fixed,0,0,0,723,723,0,0,,,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n0_ref_iter_plain,map_fixed,0,6,0,723,1043,0,320,,,90.000000,90.000000,enforced,0
+map_fixed_n0_ref_try_iter_plain,map_fixed,0,7,0,723,1015,0,292,,,91.000000,91.000000,enforced,0
+map_fixed_n0_mut_common_idle_plain,map_fixed,0,20,0,841,841,0,0,,,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n0_mut_iter_plain,map_fixed,0,26,0,841,1316,0,475,,,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n0_mut_try_iter_plain,map_fixed,0,27,0,841,1415,0,574,,,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n0_cursor_get_plain,map_fixed,0,30,0,841,1311,0,470,,,90.000000,90.000000,enforced,0
+map_fixed_n0_cursor_set_plain,map_fixed,0,31,0,841,1310,0,469,,,111.000000,111.000000,"tracked, not enforced (user decision 2026-10-30)",0
+map_fixed_n0_empty_callback_plain,map_fixed,0,32,0,841,1413,0,572,,,81.000000,81.000000,enforced,0
+map_fixed_n0_callback_get_plain,map_fixed,0,33,0,841,1377,0,536,,,71.000000,71.000000,enforced,0
+map_fixed_n0_callback_equal_set_plain,map_fixed,0,34,0,841,1376,0,535,,,64.000000,64.000000,enforced,0
+map_fixed_n1_ref_common_idle_plain,map_fixed,1,0,0,762,762,0,0,762.000000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n1_ref_iter_plain,map_fixed,1,6,0,762,1206,1195,444,1206.000000,444.000000,90.000000,90.000000,enforced,0
+map_fixed_n1_ref_try_iter_plain,map_fixed,1,7,0,762,1182,1195,420,1182.000000,420.000000,91.000000,91.000000,enforced,0
+map_fixed_n1_mut_common_idle_plain,map_fixed,1,20,0,880,880,0,0,880.000000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n1_mut_iter_plain,map_fixed,1,26,0,880,1514,1195,634,1514.000000,634.000000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1_mut_try_iter_plain,map_fixed,1,27,0,880,1598,1195,718,1598.000000,718.000000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1_cursor_get_plain,map_fixed,1,30,0,880,1499,1195,619,1499.000000,619.000000,90.000000,90.000000,enforced,0
+map_fixed_n1_cursor_set_plain,map_fixed,1,31,0,880,1524,0,644,1524.000000,644.000000,111.000000,111.000000,"tracked, not enforced (user decision 2026-10-30)",0
+map_fixed_n1_empty_callback_plain,map_fixed,1,32,0,880,1593,0,713,1593.000000,713.000000,81.000000,81.000000,enforced,0
+map_fixed_n1_callback_get_plain,map_fixed,1,33,0,880,1541,1195,661,1541.000000,661.000000,71.000000,71.000000,enforced,0
+map_fixed_n1_callback_equal_set_plain,map_fixed,1,34,0,880,1537,0,657,1537.000000,657.000000,64.000000,64.000000,enforced,0
+map_fixed_n10_ref_common_idle_plain,map_fixed,10,0,0,967,967,0,0,96.700000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n10_ref_iter_plain,map_fixed,10,6,0,967,2032,12040,1065,203.200000,106.500000,90.000000,90.000000,enforced,0
+map_fixed_n10_ref_try_iter_plain,map_fixed,10,7,0,967,2017,12040,1050,201.700000,105.000000,91.000000,91.000000,enforced,0
+map_fixed_n10_mut_common_idle_plain,map_fixed,10,20,0,1085,1085,0,0,108.500000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n10_mut_iter_plain,map_fixed,10,26,0,1085,2700,12040,1615,270.000000,161.500000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n10_mut_try_iter_plain,map_fixed,10,27,0,1085,2829,12040,1744,282.900000,174.400000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n10_cursor_get_plain,map_fixed,10,30,0,1085,2561,12040,1476,256.100000,147.600000,90.000000,90.000000,enforced,0
+map_fixed_n10_cursor_set_plain,map_fixed,10,31,0,1085,2775,0,1690,277.500000,169.000000,111.000000,111.000000,"tracked, not enforced (user decision 2026-10-30)",0
+map_fixed_n10_empty_callback_plain,map_fixed,10,32,0,1085,2573,0,1488,257.300000,148.800000,81.000000,81.000000,enforced,0
+map_fixed_n10_callback_get_plain,map_fixed,10,33,0,1085,2432,12040,1347,243.200000,134.700000,71.000000,71.000000,enforced,0
+map_fixed_n10_callback_equal_set_plain,map_fixed,10,34,0,1085,2366,0,1281,236.600000,128.100000,64.000000,64.000000,enforced,0
+map_fixed_n100_ref_common_idle_plain,map_fixed,100,0,0,2857,2857,0,0,28.570000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n100_ref_iter_plain,map_fixed,100,6,0,2857,10132,129400,7275,101.320000,72.750000,90.000000,90.000000,enforced,0
+map_fixed_n100_ref_try_iter_plain,map_fixed,100,7,0,2857,10207,129400,7350,102.070000,73.500000,91.000000,91.000000,enforced,0
+map_fixed_n100_mut_common_idle_plain,map_fixed,100,20,0,2975,2975,0,0,29.750000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n100_mut_iter_plain,map_fixed,100,26,0,2975,14400,129400,11425,144.000000,114.250000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n100_mut_try_iter_plain,map_fixed,100,27,0,2975,14979,129400,12004,149.790000,120.040000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n100_cursor_get_plain,map_fixed,100,30,0,2975,10661,129400,7686,106.610000,76.860000,90.000000,90.000000,enforced,0
+map_fixed_n100_cursor_set_plain,map_fixed,100,31,0,2975,12765,0,9790,127.650000,97.900000,111.000000,111.000000,"tracked, not enforced (user decision 2026-10-30)",0
+map_fixed_n100_empty_callback_plain,map_fixed,100,32,0,2975,9863,0,6888,98.630000,68.880000,81.000000,81.000000,enforced,0
+map_fixed_n100_callback_get_plain,map_fixed,100,33,0,2975,8822,129400,5847,88.220000,58.470000,71.000000,71.000000,enforced,0
+map_fixed_n100_callback_equal_set_plain,map_fixed,100,34,0,2975,8126,0,5151,81.260000,51.510000,64.000000,64.000000,enforced,0
+map_fixed_n1000_ref_common_idle_plain,map_fixed,1000,0,0,21757,21757,0,0,21.757000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n1000_ref_iter_plain,map_fixed,1000,6,0,21757,91132,1321135,69375,91.132000,69.375000,90.000000,90.000000,enforced,0
+map_fixed_n1000_ref_try_iter_plain,map_fixed,1000,7,0,21757,92107,1321135,70350,92.107000,70.350000,91.000000,91.000000,enforced,0
+map_fixed_n1000_mut_common_idle_plain,map_fixed,1000,20,0,21875,21875,0,0,21.875000,0.000000,21.000000,21.000000,oracle/idle checks enforced,0
+map_fixed_n1000_mut_iter_plain,map_fixed,1000,26,0,21875,131400,1321135,109525,131.400000,109.525000,130.000000,130.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1000_mut_try_iter_plain,map_fixed,1000,27,0,21875,136479,1321135,114604,136.479000,114.604000,135.000000,135.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1000_cursor_get_plain,map_fixed,1000,30,0,21875,91661,1321135,69786,91.661000,69.786000,90.000000,90.000000,enforced,0
+map_fixed_n1000_cursor_set_plain,map_fixed,1000,31,0,21875,112665,0,90790,112.665000,90.790000,111.000000,111.000000,"tracked, not enforced (user decision 2026-10-30)",0
+map_fixed_n1000_empty_callback_plain,map_fixed,1000,32,0,21875,82763,0,60888,82.763000,60.888000,81.000000,81.000000,enforced,0
+map_fixed_n1000_callback_get_plain,map_fixed,1000,33,0,21875,72722,1321135,50847,72.722000,50.847000,71.000000,71.000000,enforced,0
+map_fixed_n1000_callback_equal_set_plain,map_fixed,1000,34,0,21875,65726,0,43851,65.726000,43.851000,64.000000,64.000000,enforced,0
+map_fixed_n0_ref_common_idle_common31_adjacent,map_fixed,0,0,1,723,723,0,0,,,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n0_ref_iter_common31_adjacent,map_fixed,0,6,1,723,1043,0,320,,,99.000000,99.000000,enforced,0
+map_fixed_n0_ref_try_iter_common31_adjacent,map_fixed,0,7,1,723,1015,0,292,,,100.000000,100.000000,enforced,0
+map_fixed_n0_mut_common_idle_common31_adjacent,map_fixed,0,20,1,841,841,0,0,,,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n0_mut_iter_common31_adjacent,map_fixed,0,26,1,841,1316,0,475,,,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n0_mut_try_iter_common31_adjacent,map_fixed,0,27,1,841,1415,0,574,,,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n0_cursor_get_common31_adjacent,map_fixed,0,30,1,841,1311,0,470,,,99.000000,99.000000,enforced,0
+map_fixed_n0_cursor_set_common31_adjacent,map_fixed,0,31,1,841,1310,0,469,,,120.000000,120.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n0_empty_callback_common31_adjacent,map_fixed,0,32,1,841,1413,0,572,,,90.000000,90.000000,enforced,0
+map_fixed_n0_callback_get_common31_adjacent,map_fixed,0,33,1,841,1377,0,536,,,80.000000,80.000000,enforced,0
+map_fixed_n0_callback_equal_set_common31_adjacent,map_fixed,0,34,1,841,1376,0,535,,,73.000000,73.000000,enforced,0
+map_fixed_n1_ref_common_idle_common31_adjacent,map_fixed,1,0,1,762,762,0,0,762.000000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n1_ref_iter_common31_adjacent,map_fixed,1,6,1,762,1206,1195,444,1206.000000,444.000000,99.000000,99.000000,enforced,0
+map_fixed_n1_ref_try_iter_common31_adjacent,map_fixed,1,7,1,762,1182,1195,420,1182.000000,420.000000,100.000000,100.000000,enforced,0
+map_fixed_n1_mut_common_idle_common31_adjacent,map_fixed,1,20,1,880,880,0,0,880.000000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n1_mut_iter_common31_adjacent,map_fixed,1,26,1,880,1514,1195,634,1514.000000,634.000000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1_mut_try_iter_common31_adjacent,map_fixed,1,27,1,880,1598,1195,718,1598.000000,718.000000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1_cursor_get_common31_adjacent,map_fixed,1,30,1,880,1499,1195,619,1499.000000,619.000000,99.000000,99.000000,enforced,0
+map_fixed_n1_cursor_set_common31_adjacent,map_fixed,1,31,1,880,1524,0,644,1524.000000,644.000000,120.000000,120.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1_empty_callback_common31_adjacent,map_fixed,1,32,1,880,1593,0,713,1593.000000,713.000000,90.000000,90.000000,enforced,0
+map_fixed_n1_callback_get_common31_adjacent,map_fixed,1,33,1,880,1541,1195,661,1541.000000,661.000000,80.000000,80.000000,enforced,0
+map_fixed_n1_callback_equal_set_common31_adjacent,map_fixed,1,34,1,880,1537,0,657,1537.000000,657.000000,73.000000,73.000000,enforced,0
+map_fixed_n10_ref_common_idle_common31_adjacent,map_fixed,10,0,1,1048,1048,0,0,104.800000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n10_ref_iter_common31_adjacent,map_fixed,10,6,1,1048,2113,12040,1065,211.300000,106.500000,99.000000,99.000000,enforced,0
+map_fixed_n10_ref_try_iter_common31_adjacent,map_fixed,10,7,1,1048,2098,12040,1050,209.800000,105.000000,100.000000,100.000000,enforced,0
+map_fixed_n10_mut_common_idle_common31_adjacent,map_fixed,10,20,1,1166,1166,0,0,116.600000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n10_mut_iter_common31_adjacent,map_fixed,10,26,1,1166,2781,12040,1615,278.100000,161.500000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n10_mut_try_iter_common31_adjacent,map_fixed,10,27,1,1166,2910,12040,1744,291.000000,174.400000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n10_cursor_get_common31_adjacent,map_fixed,10,30,1,1166,2642,12040,1476,264.200000,147.600000,99.000000,99.000000,enforced,0
+map_fixed_n10_cursor_set_common31_adjacent,map_fixed,10,31,1,1166,2856,0,1690,285.600000,169.000000,120.000000,120.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n10_empty_callback_common31_adjacent,map_fixed,10,32,1,1166,2654,0,1488,265.400000,148.800000,90.000000,90.000000,enforced,0
+map_fixed_n10_callback_get_common31_adjacent,map_fixed,10,33,1,1166,2513,12040,1347,251.300000,134.700000,80.000000,80.000000,enforced,0
+map_fixed_n10_callback_equal_set_common31_adjacent,map_fixed,10,34,1,1166,2447,0,1281,244.700000,128.100000,73.000000,73.000000,enforced,0
+map_fixed_n100_ref_common_idle_common31_adjacent,map_fixed,100,0,1,3748,3748,0,0,37.480000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n100_ref_iter_common31_adjacent,map_fixed,100,6,1,3748,11023,129400,7275,110.230000,72.750000,99.000000,99.000000,enforced,0
+map_fixed_n100_ref_try_iter_common31_adjacent,map_fixed,100,7,1,3748,11098,129400,7350,110.980000,73.500000,100.000000,100.000000,enforced,0
+map_fixed_n100_mut_common_idle_common31_adjacent,map_fixed,100,20,1,3866,3866,0,0,38.660000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n100_mut_iter_common31_adjacent,map_fixed,100,26,1,3866,15291,129400,11425,152.910000,114.250000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n100_mut_try_iter_common31_adjacent,map_fixed,100,27,1,3866,15870,129400,12004,158.700000,120.040000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n100_cursor_get_common31_adjacent,map_fixed,100,30,1,3866,11552,129400,7686,115.520000,76.860000,99.000000,99.000000,enforced,0
+map_fixed_n100_cursor_set_common31_adjacent,map_fixed,100,31,1,3866,13656,0,9790,136.560000,97.900000,120.000000,120.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n100_empty_callback_common31_adjacent,map_fixed,100,32,1,3866,10754,0,6888,107.540000,68.880000,90.000000,90.000000,enforced,0
+map_fixed_n100_callback_get_common31_adjacent,map_fixed,100,33,1,3866,9713,129400,5847,97.130000,58.470000,80.000000,80.000000,enforced,0
+map_fixed_n100_callback_equal_set_common31_adjacent,map_fixed,100,34,1,3866,9017,0,5151,90.170000,51.510000,73.000000,73.000000,enforced,0
+map_fixed_n1000_ref_common_idle_common31_adjacent,map_fixed,1000,0,1,30748,30748,0,0,30.748000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n1000_ref_iter_common31_adjacent,map_fixed,1000,6,1,30748,100123,1321135,69375,100.123000,69.375000,99.000000,99.000000,enforced,0
+map_fixed_n1000_ref_try_iter_common31_adjacent,map_fixed,1000,7,1,30748,101098,1321135,70350,101.098000,70.350000,100.000000,100.000000,enforced,0
+map_fixed_n1000_mut_common_idle_common31_adjacent,map_fixed,1000,20,1,30866,30866,0,0,30.866000,0.000000,30.000000,30.000000,oracle/idle checks enforced,0
+map_fixed_n1000_mut_iter_common31_adjacent,map_fixed,1000,26,1,30866,140391,1321135,109525,140.391000,109.525000,139.000000,139.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1000_mut_try_iter_common31_adjacent,map_fixed,1000,27,1,30866,145470,1321135,114604,145.470000,114.604000,144.000000,144.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1000_cursor_get_common31_adjacent,map_fixed,1000,30,1,30866,100652,1321135,69786,100.652000,69.786000,99.000000,99.000000,enforced,0
+map_fixed_n1000_cursor_set_common31_adjacent,map_fixed,1000,31,1,30866,121656,0,90790,121.656000,90.790000,120.000000,120.000000,"tracked, not enforced (user decision 2026-10-29)",0
+map_fixed_n1000_empty_callback_common31_adjacent,map_fixed,1000,32,1,30866,91754,0,60888,91.754000,60.888000,90.000000,90.000000,enforced,0
+map_fixed_n1000_callback_get_common31_adjacent,map_fixed,1000,33,1,30866,81713,1321135,50847,81.713000,50.847000,80.000000,80.000000,enforced,0
+map_fixed_n1000_callback_equal_set_common31_adjacent,map_fixed,1000,34,1,30866,74717,0,43851,74.717000,43.851000,73.000000,73.000000,enforced,0
+map_indexed_n0_ref_common_idle_plain,map_indexed,0,0,0,836,836,0,0,,,35.677778,37.750000,E4 locked whole target,0
+map_indexed_n0_ref_iter_plain,map_indexed,0,6,0,836,1121,0,285,,,531.677778,533.750000,E4 locked whole target,0
+map_indexed_n0_ref_try_iter_plain,map_indexed,0,7,0,836,1119,0,283,,,541.677778,543.750000,E4 locked whole target,0
+map_indexed_n0_mut_common_idle_plain,map_indexed,0,20,0,1020,1020,0,0,,,35.677778,37.750000,oracle/idle checks enforced,0
+map_indexed_n0_mut_iter_plain,map_indexed,0,26,0,1020,1443,0,423,,,523.677778,525.750000,E4 locked whole target,0
+map_indexed_n0_mut_try_iter_plain,map_indexed,0,27,0,1020,1419,0,399,,,545.677778,547.750000,E4 locked whole target,0
+map_indexed_n0_cursor_get_plain,map_indexed,0,30,0,1020,1533,0,513,,,274.677778,276.750000,enforced,0
+map_indexed_n0_cursor_set_plain,map_indexed,0,31,0,1020,1538,0,518,,,233.677778,235.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n0_callback_get_plain,map_indexed,0,33,0,1020,1466,0,446,,,267.677778,269.750000,enforced,0
+map_indexed_n0_callback_equal_set_plain,map_indexed,0,34,0,1020,1464,0,444,,,177.677778,179.750000,enforced,0
+map_indexed_n0_fill_plain,map_indexed,0,63,0,1020,1464,0,444,,,69.677778,71.778889,enforced,0
+map_indexed_n0_rewrite_plain,map_indexed,0,64,0,1020,1597,0,577,,,139.466667,139.667778,enforced,0
+map_indexed_n0_rewrite_values_plain,map_indexed,0,66,0,1020,1567,0,547,,,125.466667,125.667778,enforced,0
+map_indexed_n0_map_grow_from_old_values_plain,map_indexed,0,71,0,1020,2198,0,1178,,,479.677778,481.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_keyed_plain,map_indexed,0,72,0,1020,2307,0,1287,,,535.677778,537.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_fixed_width_plain,map_indexed,0,73,0,1020,2200,0,1180,,,524.677778,526.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_batched_plain,map_indexed,0,74,0,1020,2300,0,1280,,,267.244444,269.874444,locked whole target,0
+map_indexed_n0_map_grow_from_old_values_with_plain,map_indexed,0,75,0,1020,1622,0,602,,,180.244444,183.002222,locked whole target,0
+map_indexed_n1_ref_common_idle_plain,map_indexed,1,0,0,1070,1070,0,0,1070.000000,0.000000,35.677778,37.750000,E4 locked whole target,0
+map_indexed_n1_ref_iter_plain,map_indexed,1,6,0,1070,1900,13213390725466179438,830,1900.000000,830.000000,531.677778,533.750000,E4 locked whole target,0
+map_indexed_n1_ref_try_iter_plain,map_indexed,1,7,0,1070,1907,13213390725466179438,837,1907.000000,837.000000,541.677778,543.750000,E4 locked whole target,0
+map_indexed_n1_mut_common_idle_plain,map_indexed,1,20,0,1254,1254,0,0,1254.000000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
+map_indexed_n1_mut_iter_plain,map_indexed,1,26,0,1254,2241,13213390725466179438,987,2241.000000,987.000000,523.677778,525.750000,E4 locked whole target,0
+map_indexed_n1_mut_try_iter_plain,map_indexed,1,27,0,1254,2228,13213390725466179438,974,2228.000000,974.000000,545.677778,547.750000,E4 locked whole target,0
+map_indexed_n1_cursor_get_plain,map_indexed,1,30,0,1254,2411,2031,1157,2411.000000,1157.000000,274.677778,276.750000,enforced,0
+map_indexed_n1_cursor_set_plain,map_indexed,1,31,0,1254,2303,0,1049,2303.000000,1049.000000,233.677778,235.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n1_callback_get_plain,map_indexed,1,33,0,1254,2384,2031,1130,2384.000000,1130.000000,267.677778,269.750000,enforced,0
+map_indexed_n1_callback_equal_set_plain,map_indexed,1,34,0,1254,2218,0,964,2218.000000,964.000000,177.677778,179.750000,enforced,0
+map_indexed_n1_fill_plain,map_indexed,1,63,0,1254,2245,0,991,2245.000000,991.000000,69.677778,71.778889,enforced,0
+map_indexed_n1_rewrite_plain,map_indexed,1,64,0,1254,2291,0,1037,2291.000000,1037.000000,139.466667,139.667778,enforced,0
+map_indexed_n1_rewrite_values_plain,map_indexed,1,66,0,1254,2163,0,909,2163.000000,909.000000,125.466667,125.667778,enforced,0
+map_indexed_n1_map_grow_from_old_values_plain,map_indexed,1,71,0,1254,4097,0,2843,4097.000000,2843.000000,479.677778,481.778889,report-only recipe,56
+map_indexed_n1_map_grow_from_old_values_keyed_plain,map_indexed,1,72,0,1254,4369,0,3115,4369.000000,3115.000000,535.677778,537.778889,report-only recipe,120
+map_indexed_n1_map_grow_from_old_values_fixed_width_plain,map_indexed,1,73,0,1254,4118,0,2864,4118.000000,2864.000000,524.677778,526.778889,report-only recipe,48
+map_indexed_n1_map_grow_from_old_values_batched_plain,map_indexed,1,74,0,1254,3442,0,2188,3442.000000,2188.000000,267.244444,269.874444,locked whole target,48
+map_indexed_n1_map_grow_from_old_values_with_plain,map_indexed,1,75,0,1254,3166,0,1912,3166.000000,1912.000000,180.244444,183.002222,locked whole target,25
+map_indexed_n10_ref_common_idle_plain,map_indexed,10,0,0,1519,1519,0,0,151.900000,0.000000,35.677778,37.750000,E4 locked whole target,0
+map_indexed_n10_ref_iter_plain,map_indexed,10,6,0,1519,6789,8465620471644161605,5270,678.900000,527.000000,531.677778,533.750000,E4 locked whole target,0
+map_indexed_n10_ref_try_iter_plain,map_indexed,10,7,0,1519,6886,8465620471644161605,5367,688.600000,536.700000,541.677778,543.750000,E4 locked whole target,0
+map_indexed_n10_mut_common_idle_plain,map_indexed,10,20,0,1703,1703,0,0,170.300000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
+map_indexed_n10_mut_iter_plain,map_indexed,10,26,0,1703,7058,8465620471644161605,5355,705.800000,535.500000,523.677778,525.750000,E4 locked whole target,0
+map_indexed_n10_mut_try_iter_plain,map_indexed,10,27,0,1703,7243,8465620471644161605,5540,724.300000,554.000000,545.677778,547.750000,E4 locked whole target,0
+map_indexed_n10_cursor_get_plain,map_indexed,10,30,0,1703,5176,20400,3473,517.600000,347.300000,274.677778,276.750000,enforced,0
+map_indexed_n10_cursor_set_plain,map_indexed,10,31,0,1703,4723,0,3020,472.300000,302.000000,233.677778,235.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n10_callback_get_plain,map_indexed,10,33,0,1703,5086,20400,3383,508.600000,338.300000,267.677778,269.750000,enforced,0
+map_indexed_n10_callback_equal_set_plain,map_indexed,10,34,0,1703,4135,0,2432,413.500000,243.200000,177.677778,179.750000,enforced,0
+map_indexed_n10_fill_plain,map_indexed,10,63,0,1703,3049,0,1346,304.900000,134.600000,69.677778,71.778889,enforced,0
+map_indexed_n10_rewrite_plain,map_indexed,10,64,0,1703,3696,0,1993,369.600000,199.300000,139.466667,139.667778,enforced,0
+map_indexed_n10_rewrite_values_plain,map_indexed,10,66,0,1703,3442,0,1739,344.200000,173.900000,125.466667,125.667778,enforced,0
+map_indexed_n10_map_grow_from_old_values_plain,map_indexed,10,71,0,1703,8743,0,7040,874.300000,704.000000,479.677778,481.778889,report-only recipe,424
+map_indexed_n10_map_grow_from_old_values_keyed_plain,map_indexed,10,72,0,1703,9519,0,7816,951.900000,781.600000,535.677778,537.778889,report-only recipe,1064
+map_indexed_n10_map_grow_from_old_values_fixed_width_plain,map_indexed,10,73,0,1703,9169,0,7466,916.900000,746.600000,524.677778,526.778889,report-only recipe,344
+map_indexed_n10_map_grow_from_old_values_batched_plain,map_indexed,10,74,0,1703,5973,0,4270,597.300000,427.000000,267.244444,269.874444,locked whole target,344
+map_indexed_n10_map_grow_from_old_values_with_plain,map_indexed,10,75,0,1703,4915,0,3212,491.500000,321.200000,180.244444,183.002222,locked whole target,178
+map_indexed_n100_ref_common_idle_plain,map_indexed,100,0,0,4730,4730,0,0,47.300000,0.000000,35.677778,37.750000,E4 locked whole target,0
+map_indexed_n100_ref_iter_plain,map_indexed,100,6,0,4730,54640,12888220173376529672,49910,546.400000,499.100000,531.677778,533.750000,E4 locked whole target,0
+map_indexed_n100_ref_try_iter_plain,map_indexed,100,7,0,4730,55637,12888220173376529672,50907,556.370000,509.070000,541.677778,543.750000,E4 locked whole target,0
+map_indexed_n100_mut_common_idle_plain,map_indexed,100,20,0,4914,4914,0,0,49.140000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
+map_indexed_n100_mut_iter_plain,map_indexed,100,26,0,4914,54189,12888220173376529672,49275,541.890000,492.750000,523.677778,525.750000,E4 locked whole target,0
+map_indexed_n100_mut_try_iter_plain,map_indexed,100,27,0,4914,56354,12888220173376529672,51440,563.540000,514.400000,545.677778,547.750000,E4 locked whole target,0
+map_indexed_n100_cursor_get_plain,map_indexed,100,30,0,4914,29897,213000,24983,298.970000,249.830000,274.677778,276.750000,enforced,0
+map_indexed_n100_cursor_set_plain,map_indexed,100,31,0,4914,25754,0,20840,257.540000,208.400000,233.677778,235.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n100_callback_get_plain,map_indexed,100,33,0,4914,29177,213000,24263,291.770000,242.630000,267.677778,269.750000,enforced,0
+map_indexed_n100_callback_equal_set_plain,map_indexed,100,34,0,4914,20126,0,15212,201.260000,152.120000,177.677778,179.750000,enforced,0
+map_indexed_n100_fill_plain,map_indexed,100,63,0,4914,9320,0,4406,93.200000,44.060000,69.677778,71.778889,enforced,0
+map_indexed_n100_rewrite_plain,map_indexed,100,64,0,4914,16248,0,11334,162.480000,113.340000,139.466667,139.667778,enforced,0
+map_indexed_n100_rewrite_values_plain,map_indexed,100,66,0,4914,14734,0,9820,147.340000,98.200000,125.466667,125.667778,enforced,0
+map_indexed_n100_map_grow_from_old_values_plain,map_indexed,100,71,0,4914,51914,0,47000,519.140000,470.000000,479.677778,481.778889,report-only recipe,4112
+map_indexed_n100_map_grow_from_old_values_keyed_plain,map_indexed,100,72,0,4914,57730,0,52816,577.300000,528.160000,535.677778,537.778889,report-only recipe,10512
+map_indexed_n100_map_grow_from_old_values_fixed_width_plain,map_indexed,100,73,0,4914,56390,0,51476,563.900000,514.760000,524.677778,526.778889,report-only recipe,3312
+map_indexed_n100_map_grow_from_old_values_batched_plain,map_indexed,100,74,0,4914,30025,0,25111,300.250000,251.110000,267.244444,269.874444,locked whole target,3312
+map_indexed_n100_map_grow_from_old_values_with_plain,map_indexed,100,75,0,4914,21137,0,16223,211.370000,162.230000,180.244444,183.002222,locked whole target,1708
+map_indexed_n1000_ref_common_idle_plain,map_indexed,1000,0,0,38705,38705,0,0,38.705000,0.000000,35.677778,37.750000,E4 locked whole target,0
+map_indexed_n1000_ref_iter_plain,map_indexed,1000,6,0,38705,535015,7265722670656669043,496310,535.015000,496.310000,531.677778,533.750000,E4 locked whole target,0
+map_indexed_n1000_ref_try_iter_plain,map_indexed,1000,7,0,38705,545012,7265722670656669043,506307,545.012000,506.307000,541.677778,543.750000,E4 locked whole target,0
+map_indexed_n1000_mut_common_idle_plain,map_indexed,1000,20,0,38889,38889,0,0,38.889000,0.000000,35.677778,37.750000,oracle/idle checks enforced,0
+map_indexed_n1000_mut_iter_plain,map_indexed,1000,26,0,38889,527364,7265722670656669043,488475,527.364000,488.475000,523.677778,525.750000,E4 locked whole target,0
+map_indexed_n1000_mut_try_iter_plain,map_indexed,1000,27,0,38889,549329,7265722670656669043,510440,549.329000,510.440000,545.677778,547.750000,E4 locked whole target,0
+map_indexed_n1000_cursor_get_plain,map_indexed,1000,30,0,38889,278972,2157135,240083,278.972000,240.083000,274.677778,276.750000,enforced,0
+map_indexed_n1000_cursor_set_plain,map_indexed,1000,31,0,38889,237929,0,199040,237.929000,199.040000,233.677778,235.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n1000_callback_get_plain,map_indexed,1000,33,0,38889,271952,2157135,233063,271.952000,233.063000,267.677778,269.750000,enforced,0
+map_indexed_n1000_callback_equal_set_plain,map_indexed,1000,34,0,38889,181901,0,143012,181.901000,143.012000,177.677778,179.750000,enforced,0
+map_indexed_n1000_fill_plain,map_indexed,1000,63,0,38889,73921,0,35032,73.921000,35.032000,69.677778,71.778889,enforced,0
+map_indexed_n1000_rewrite_plain,map_indexed,1000,64,0,38889,141949,0,103060,141.949000,103.060000,139.466667,139.667778,enforced,0
+map_indexed_n1000_rewrite_values_plain,map_indexed,1000,66,0,38889,127835,0,88946,127.835000,88.946000,125.466667,125.667778,enforced,0
+map_indexed_n1000_map_grow_from_old_values_plain,map_indexed,1000,71,0,38889,485515,0,446626,485.515000,446.626000,479.677778,481.778889,report-only recipe,41008
+map_indexed_n1000_map_grow_from_old_values_keyed_plain,map_indexed,1000,72,0,38889,541731,0,502842,541.731000,502.842000,535.677778,537.778889,report-only recipe,105008
+map_indexed_n1000_map_grow_from_old_values_fixed_width_plain,map_indexed,1000,73,0,38889,530491,0,491602,530.491000,491.602000,524.677778,526.778889,report-only recipe,33008
+map_indexed_n1000_map_grow_from_old_values_batched_plain,map_indexed,1000,74,0,38889,272912,0,234023,272.912000,234.023000,267.244444,269.874444,locked whole target,33008
+map_indexed_n1000_map_grow_from_old_values_with_plain,map_indexed,1000,75,0,38889,185839,0,146950,185.839000,146.950000,180.244444,183.002222,locked whole target,17008
+map_indexed_n0_ref_common_idle_common31_adjacent,map_indexed,0,0,1,834,834,0,0,,,44.677778,46.750000,E4 locked whole target,0
+map_indexed_n0_ref_iter_common31_adjacent,map_indexed,0,6,1,834,1119,0,285,,,540.677778,542.750000,E4 locked whole target,0
+map_indexed_n0_ref_try_iter_common31_adjacent,map_indexed,0,7,1,834,1117,0,283,,,550.677778,552.750000,E4 locked whole target,0
+map_indexed_n0_mut_common_idle_common31_adjacent,map_indexed,0,20,1,1018,1018,0,0,,,44.677778,46.750000,oracle/idle checks enforced,0
+map_indexed_n0_mut_iter_common31_adjacent,map_indexed,0,26,1,1018,1441,0,423,,,532.677778,534.750000,E4 locked whole target,0
+map_indexed_n0_mut_try_iter_common31_adjacent,map_indexed,0,27,1,1018,1417,0,399,,,554.677778,556.750000,E4 locked whole target,0
+map_indexed_n0_cursor_get_common31_adjacent,map_indexed,0,30,1,1018,1531,0,513,,,283.677778,285.750000,enforced,0
+map_indexed_n0_cursor_set_common31_adjacent,map_indexed,0,31,1,1018,1536,0,518,,,242.677778,244.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n0_callback_get_common31_adjacent,map_indexed,0,33,1,1018,1464,0,446,,,276.677778,278.750000,enforced,0
+map_indexed_n0_callback_equal_set_common31_adjacent,map_indexed,0,34,1,1018,1462,0,444,,,186.677778,188.750000,enforced,0
+map_indexed_n0_fill_common31_adjacent,map_indexed,0,63,1,1018,1464,0,446,,,78.677778,80.778889,enforced,0
+map_indexed_n0_rewrite_common31_adjacent,map_indexed,0,64,1,1018,1658,0,640,,,148.466667,148.667778,enforced,0
+map_indexed_n0_rewrite_values_common31_adjacent,map_indexed,0,66,1,1018,1565,0,547,,,134.466667,134.667778,enforced,0
+map_indexed_n0_map_grow_from_old_values_common31_adjacent,map_indexed,0,71,1,1018,2196,0,1178,,,497.677778,499.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,0,72,1,1018,2305,0,1287,,,553.677778,555.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,0,73,1,1018,2198,0,1180,,,542.677778,544.778889,report-only recipe,0
+map_indexed_n0_map_grow_from_old_values_batched_common31_adjacent,map_indexed,0,74,1,1018,2298,0,1280,,,276.244444,278.874444,locked whole target,0
+map_indexed_n0_map_grow_from_old_values_with_common31_adjacent,map_indexed,0,75,1,1018,1620,0,602,,,189.244444,192.002222,locked whole target,0
+map_indexed_n1_ref_common_idle_common31_adjacent,map_indexed,1,0,1,1068,1068,0,0,1068.000000,0.000000,44.677778,46.750000,E4 locked whole target,0
+map_indexed_n1_ref_iter_common31_adjacent,map_indexed,1,6,1,1068,1898,6730719044046951790,830,1898.000000,830.000000,540.677778,542.750000,E4 locked whole target,0
+map_indexed_n1_ref_try_iter_common31_adjacent,map_indexed,1,7,1,1068,1905,6730719044046951790,837,1905.000000,837.000000,550.677778,552.750000,E4 locked whole target,0
+map_indexed_n1_mut_common_idle_common31_adjacent,map_indexed,1,20,1,1252,1252,0,0,1252.000000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
+map_indexed_n1_mut_iter_common31_adjacent,map_indexed,1,26,1,1252,2239,6730719044046951790,987,2239.000000,987.000000,532.677778,534.750000,E4 locked whole target,0
+map_indexed_n1_mut_try_iter_common31_adjacent,map_indexed,1,27,1,1252,2226,6730719044046951790,974,2226.000000,974.000000,554.677778,556.750000,E4 locked whole target,0
+map_indexed_n1_cursor_get_common31_adjacent,map_indexed,1,30,1,1252,2409,2031,1157,2409.000000,1157.000000,283.677778,285.750000,enforced,0
+map_indexed_n1_cursor_set_common31_adjacent,map_indexed,1,31,1,1252,2301,0,1049,2301.000000,1049.000000,242.677778,244.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n1_callback_get_common31_adjacent,map_indexed,1,33,1,1252,2382,2031,1130,2382.000000,1130.000000,276.677778,278.750000,enforced,0
+map_indexed_n1_callback_equal_set_common31_adjacent,map_indexed,1,34,1,1252,2216,0,964,2216.000000,964.000000,186.677778,188.750000,enforced,0
+map_indexed_n1_fill_common31_adjacent,map_indexed,1,63,1,1252,2245,0,993,2245.000000,993.000000,78.677778,80.778889,enforced,0
+map_indexed_n1_rewrite_common31_adjacent,map_indexed,1,64,1,1252,2350,0,1098,2350.000000,1098.000000,148.466667,148.667778,enforced,0
+map_indexed_n1_rewrite_values_common31_adjacent,map_indexed,1,66,1,1252,2161,0,909,2161.000000,909.000000,134.466667,134.667778,enforced,0
+map_indexed_n1_map_grow_from_old_values_common31_adjacent,map_indexed,1,71,1,1252,4095,0,2843,4095.000000,2843.000000,497.677778,499.778889,report-only recipe,56
+map_indexed_n1_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,1,72,1,1252,4367,0,3115,4367.000000,3115.000000,553.677778,555.778889,report-only recipe,120
+map_indexed_n1_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,1,73,1,1252,4116,0,2864,4116.000000,2864.000000,542.677778,544.778889,report-only recipe,48
+map_indexed_n1_map_grow_from_old_values_batched_common31_adjacent,map_indexed,1,74,1,1252,3440,0,2188,3440.000000,2188.000000,276.244444,278.874444,locked whole target,48
+map_indexed_n1_map_grow_from_old_values_with_common31_adjacent,map_indexed,1,75,1,1252,3164,0,1912,3164.000000,1912.000000,189.244444,192.002222,locked whole target,25
+map_indexed_n10_ref_common_idle_common31_adjacent,map_indexed,10,0,1,1598,1598,0,0,159.800000,0.000000,44.677778,46.750000,E4 locked whole target,0
+map_indexed_n10_ref_iter_common31_adjacent,map_indexed,10,6,1,1598,6868,1656914037364094629,5270,686.800000,527.000000,540.677778,542.750000,E4 locked whole target,0
+map_indexed_n10_ref_try_iter_common31_adjacent,map_indexed,10,7,1,1598,6965,1656914037364094629,5367,696.500000,536.700000,550.677778,552.750000,E4 locked whole target,0
+map_indexed_n10_mut_common_idle_common31_adjacent,map_indexed,10,20,1,1782,1782,0,0,178.200000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
+map_indexed_n10_mut_iter_common31_adjacent,map_indexed,10,26,1,1782,7137,1656914037364094629,5355,713.700000,535.500000,532.677778,534.750000,E4 locked whole target,0
+map_indexed_n10_mut_try_iter_common31_adjacent,map_indexed,10,27,1,1782,7322,1656914037364094629,5540,732.200000,554.000000,554.677778,556.750000,E4 locked whole target,0
+map_indexed_n10_cursor_get_common31_adjacent,map_indexed,10,30,1,1782,5255,20400,3473,525.500000,347.300000,283.677778,285.750000,enforced,0
+map_indexed_n10_cursor_set_common31_adjacent,map_indexed,10,31,1,1782,4802,0,3020,480.200000,302.000000,242.677778,244.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n10_callback_get_common31_adjacent,map_indexed,10,33,1,1782,5165,20400,3383,516.500000,338.300000,276.677778,278.750000,enforced,0
+map_indexed_n10_callback_equal_set_common31_adjacent,map_indexed,10,34,1,1782,4214,0,2432,421.400000,243.200000,186.677778,188.750000,enforced,0
+map_indexed_n10_fill_common31_adjacent,map_indexed,10,63,1,1782,3130,0,1348,313.000000,134.800000,78.677778,80.778889,enforced,0
+map_indexed_n10_rewrite_common31_adjacent,map_indexed,10,64,1,1782,3836,0,2054,383.600000,205.400000,148.466667,148.667778,enforced,0
+map_indexed_n10_rewrite_values_common31_adjacent,map_indexed,10,66,1,1782,3521,0,1739,352.100000,173.900000,134.466667,134.667778,enforced,0
+map_indexed_n10_map_grow_from_old_values_common31_adjacent,map_indexed,10,71,1,1782,8903,0,7121,890.300000,712.100000,497.677778,499.778889,report-only recipe,424
+map_indexed_n10_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,10,72,1,1782,9679,0,7897,967.900000,789.700000,553.677778,555.778889,report-only recipe,1064
+map_indexed_n10_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,10,73,1,1782,9329,0,7547,932.900000,754.700000,542.677778,544.778889,report-only recipe,344
+map_indexed_n10_map_grow_from_old_values_batched_common31_adjacent,map_indexed,10,74,1,1782,6052,0,4270,605.200000,427.000000,276.244444,278.874444,locked whole target,344
+map_indexed_n10_map_grow_from_old_values_with_common31_adjacent,map_indexed,10,75,1,1782,4994,0,3212,499.400000,321.200000,189.244444,192.002222,locked whole target,178
+map_indexed_n100_ref_common_idle_common31_adjacent,map_indexed,100,0,1,5619,5619,0,0,56.190000,0.000000,44.677778,46.750000,E4 locked whole target,0
+map_indexed_n100_ref_iter_common31_adjacent,map_indexed,100,6,1,5619,55529,11442188041562297256,49910,555.290000,499.100000,540.677778,542.750000,E4 locked whole target,0
+map_indexed_n100_ref_try_iter_common31_adjacent,map_indexed,100,7,1,5619,56526,11442188041562297256,50907,565.260000,509.070000,550.677778,552.750000,E4 locked whole target,0
+map_indexed_n100_mut_common_idle_common31_adjacent,map_indexed,100,20,1,5803,5803,0,0,58.030000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
+map_indexed_n100_mut_iter_common31_adjacent,map_indexed,100,26,1,5803,55078,11442188041562297256,49275,550.780000,492.750000,532.677778,534.750000,E4 locked whole target,0
+map_indexed_n100_mut_try_iter_common31_adjacent,map_indexed,100,27,1,5803,57243,11442188041562297256,51440,572.430000,514.400000,554.677778,556.750000,E4 locked whole target,0
+map_indexed_n100_cursor_get_common31_adjacent,map_indexed,100,30,1,5803,30786,213000,24983,307.860000,249.830000,283.677778,285.750000,enforced,0
+map_indexed_n100_cursor_set_common31_adjacent,map_indexed,100,31,1,5803,26643,0,20840,266.430000,208.400000,242.677778,244.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n100_callback_get_common31_adjacent,map_indexed,100,33,1,5803,30066,213000,24263,300.660000,242.630000,276.677778,278.750000,enforced,0
+map_indexed_n100_callback_equal_set_common31_adjacent,map_indexed,100,34,1,5803,21015,0,15212,210.150000,152.120000,186.677778,188.750000,enforced,0
+map_indexed_n100_fill_common31_adjacent,map_indexed,100,63,1,5803,10211,0,4408,102.110000,44.080000,78.677778,80.778889,enforced,0
+map_indexed_n100_rewrite_common31_adjacent,map_indexed,100,64,1,5803,17198,0,11395,171.980000,113.950000,148.466667,148.667778,enforced,0
+map_indexed_n100_rewrite_values_common31_adjacent,map_indexed,100,66,1,5803,15623,0,9820,156.230000,98.200000,134.466667,134.667778,enforced,0
+map_indexed_n100_map_grow_from_old_values_common31_adjacent,map_indexed,100,71,1,5803,53694,0,47891,536.940000,478.910000,497.677778,499.778889,report-only recipe,4112
+map_indexed_n100_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,100,72,1,5803,59510,0,53707,595.100000,537.070000,553.677778,555.778889,report-only recipe,10512
+map_indexed_n100_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,100,73,1,5803,58170,0,52367,581.700000,523.670000,542.677778,544.778889,report-only recipe,3312
+map_indexed_n100_map_grow_from_old_values_batched_common31_adjacent,map_indexed,100,74,1,5803,30914,0,25111,309.140000,251.110000,276.244444,278.874444,locked whole target,3312
+map_indexed_n100_map_grow_from_old_values_with_common31_adjacent,map_indexed,100,75,1,5803,22026,0,16223,220.260000,162.230000,189.244444,192.002222,locked whole target,1708
+map_indexed_n1000_ref_common_idle_common31_adjacent,map_indexed,1000,0,1,47694,47694,0,0,47.694000,0.000000,44.677778,46.750000,E4 locked whole target,0
+map_indexed_n1000_ref_iter_common31_adjacent,map_indexed,1000,6,1,47694,544004,5100347940702137931,496310,544.004000,496.310000,540.677778,542.750000,E4 locked whole target,0
+map_indexed_n1000_ref_try_iter_common31_adjacent,map_indexed,1000,7,1,47694,554001,5100347940702137931,506307,554.001000,506.307000,550.677778,552.750000,E4 locked whole target,0
+map_indexed_n1000_mut_common_idle_common31_adjacent,map_indexed,1000,20,1,47878,47878,0,0,47.878000,0.000000,44.677778,46.750000,oracle/idle checks enforced,0
+map_indexed_n1000_mut_iter_common31_adjacent,map_indexed,1000,26,1,47878,536353,5100347940702137931,488475,536.353000,488.475000,532.677778,534.750000,E4 locked whole target,0
+map_indexed_n1000_mut_try_iter_common31_adjacent,map_indexed,1000,27,1,47878,558318,5100347940702137931,510440,558.318000,510.440000,554.677778,556.750000,E4 locked whole target,0
+map_indexed_n1000_cursor_get_common31_adjacent,map_indexed,1000,30,1,47878,287961,2157135,240083,287.961000,240.083000,283.677778,285.750000,enforced,0
+map_indexed_n1000_cursor_set_common31_adjacent,map_indexed,1000,31,1,47878,246918,0,199040,246.918000,199.040000,242.677778,244.750000,"tracked, not enforced (user decision 2026-10-29)",0
+map_indexed_n1000_callback_get_common31_adjacent,map_indexed,1000,33,1,47878,280941,2157135,233063,280.941000,233.063000,276.677778,278.750000,enforced,0
+map_indexed_n1000_callback_equal_set_common31_adjacent,map_indexed,1000,34,1,47878,190890,0,143012,190.890000,143.012000,186.677778,188.750000,enforced,0
+map_indexed_n1000_fill_common31_adjacent,map_indexed,1000,63,1,47878,82912,0,35034,82.912000,35.034000,78.677778,80.778889,enforced,0
+map_indexed_n1000_rewrite_common31_adjacent,map_indexed,1000,64,1,47878,150999,0,103121,150.999000,103.121000,148.466667,148.667778,enforced,0
+map_indexed_n1000_rewrite_values_common31_adjacent,map_indexed,1000,66,1,47878,136824,0,88946,136.824000,88.946000,134.466667,134.667778,enforced,0
+map_indexed_n1000_map_grow_from_old_values_common31_adjacent,map_indexed,1000,71,1,47878,503495,0,455617,503.495000,455.617000,497.677778,499.778889,report-only recipe,41008
+map_indexed_n1000_map_grow_from_old_values_keyed_common31_adjacent,map_indexed,1000,72,1,47878,559711,0,511833,559.711000,511.833000,553.677778,555.778889,report-only recipe,105008
+map_indexed_n1000_map_grow_from_old_values_fixed_width_common31_adjacent,map_indexed,1000,73,1,47878,548471,0,500593,548.471000,500.593000,542.677778,544.778889,report-only recipe,33008
+map_indexed_n1000_map_grow_from_old_values_batched_common31_adjacent,map_indexed,1000,74,1,47878,281901,0,234023,281.901000,234.023000,276.244444,278.874444,locked whole target,33008
+map_indexed_n1000_map_grow_from_old_values_with_common31_adjacent,map_indexed,1000,75,1,47878,194828,0,146950,194.828000,146.950000,189.244444,192.002222,locked whole target,17008

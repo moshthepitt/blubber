@@ -236,7 +236,7 @@ pub ghost struct Observation {
     pub unwound: bool,
     /// Store poison after the continuation.
     pub poisoned: bool,
-    /// Whether a typed prefix was published.
+    /// Whether the continuation published the result.
     pub published: bool,
     /// Codec/comparator and caller effects, in their original order.
     pub effects: Seq<int>,

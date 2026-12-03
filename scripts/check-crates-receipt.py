@@ -6,11 +6,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+HOST_CARGO = runpy.run_path(str(Path(__file__).with_name("host_toolchain.py")))["host_cargo"]
 RECEIPT = Path("verification/results/release/crates.json")
 CRATES = ("blubber-core", "blubber-derive", "blubber")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
@@ -18,7 +20,7 @@ RUN_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}"
 
 
 def cargo(root, *args):
-    return subprocess.check_output(["cargo", "+1.97.1", *args], cwd=root, text=True)
+    return subprocess.check_output([*HOST_CARGO(), *args], cwd=root, text=True)
 
 
 def package_sources(root, crate):

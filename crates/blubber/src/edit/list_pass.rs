@@ -40,18 +40,29 @@ impl AccountEdit<'_> {
 
     #[inline(always)]
     pub(super) fn checked_list_enabled(&self) -> bool {
-        if self.lazy && self.selected.header(0) == 7 {
-            let child = self.selected.child(0, true);
-            let tag = child.header(0);
-            !(matches!(tag, 1..=4) || (tag == 9 && child.header(4) == 0))
-        } else {
-            false
-        }
+        self.lazy && self.selected.header(0) == 7 && !self.selected.child(0, true).is_fixed()
     }
 
-    #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
     #[cfg_attr(
-        not(all(target_os = "solana", feature = "max-depth-16")),
+        all(
+            target_os = "solana",
+            any(
+                not(target_feature = "static-syscalls"),
+                not(feature = "alloc"),
+                feature = "max-depth-16"
+            )
+        ),
+        inline(never)
+    )]
+    #[cfg_attr(
+        not(all(
+            target_os = "solana",
+            any(
+                not(target_feature = "static-syscalls"),
+                not(feature = "alloc"),
+                feature = "max-depth-16"
+            )
+        )),
         inline(always)
     )]
     pub(super) fn execute_checked_list<R>(
@@ -141,8 +152,11 @@ impl AccountEdit<'_> {
                 },
                 encode,
             )
-        } else {
+        } else if cfg!(feature = "max-depth-16") {
+            // Deep plans already enter a separate frame in map_encoded.
             self.map_encoded(operation, key, measure, read_removed, encode)
+        } else {
+            self.strict_indexed_map_encoded(operation, key, None, measure, read_removed, encode)
         }
     }
 
@@ -170,37 +184,53 @@ impl AccountEdit<'_> {
                 encode,
             )
         } else {
-            self.strict_map_entry_encoded(operation, key, hint, measure, read_removed, encode)
+            self.strict_indexed_map_encoded(
+                operation,
+                key,
+                Some(hint),
+                measure,
+                read_removed,
+                encode,
+            )
         }
     }
 
     #[cfg_attr(target_os = "solana", inline(never))]
-    fn strict_map_entry_encoded<R>(
+    fn strict_indexed_map_encoded<R>(
         &mut self,
         operation: blubber_core::raw::MapEdit,
         key: &[u8],
-        hint: blubber_core::Search,
+        hint: Option<blubber_core::Search>,
         measure: impl FnOnce() -> Result<u32>,
         read_removed: impl FnOnce(Option<View<'_>>) -> Result<R>,
         encode: impl FnOnce(&mut [u8]),
     ) -> Result<R> {
-        self.map_encoded_at(operation, key, Some(hint), measure, read_removed, encode)
+        self.map_encoded_at(operation, key, hint, measure, read_removed, encode)
     }
 
     #[inline(always)]
     pub(super) fn checked_map_enabled(&self) -> bool {
-        if self.lazy && self.selected.header(0) == 8 {
-            let child = self.selected.child(0, true);
-            let tag = child.header(0);
-            !(matches!(tag, 1..=4) || (tag == 9 && child.header(4) == 0))
-        } else {
-            false
-        }
+        self.lazy && self.selected.header(0) == 8 && !self.selected.child(0, true).is_fixed()
     }
 
-    #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
     #[cfg_attr(
-        not(all(target_os = "solana", feature = "max-depth-16")),
+        all(
+            target_os = "solana",
+            any(
+                feature = "max-depth-16",
+                all(target_feature = "static-syscalls", not(feature = "alloc"))
+            )
+        ),
+        inline(never)
+    )]
+    #[cfg_attr(
+        not(all(
+            target_os = "solana",
+            any(
+                feature = "max-depth-16",
+                all(target_feature = "static-syscalls", not(feature = "alloc"))
+            )
+        )),
         inline(always)
     )]
     pub(super) fn execute_checked_map<const ENTRY: bool, R>(
@@ -384,24 +414,9 @@ struct ListStage<R, E> {
 
 #[inline(always)]
 pub(crate) fn source<T>(result: Result<T>, poisoned: &mut bool) -> Result<T> {
-    if matches!(
-        result,
-        Err(Error::Fault {
-            kind: ErrorKind::Truncated
-                | ErrorKind::Discriminator
-                | ErrorKind::UsedLength
-                | ErrorKind::ArithmeticOverflow
-                | ErrorKind::InvalidBoundary
-                | ErrorKind::InvalidBool
-                | ErrorKind::InvalidUtf8
-                | ErrorKind::InvalidTag
-                | ErrorKind::UnsortedKeys
-                | ErrorKind::DuplicateKey,
-            ..
-        })
-    ) {
+    if let Err(error) = &result {
         // control: list-source-poison
-        *poisoned = true;
+        blubber_core::raw::mark_source_error(*error, poisoned);
     }
     result
 }

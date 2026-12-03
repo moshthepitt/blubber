@@ -48,11 +48,7 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
         } else {
             original - 37
         };
-        // The preceding session must grow to test the next lease's remaining window.
-        let mut first = Store::new_with_headroom(state, id, funding, Headroom::Max)?;
-        first.resize(next)?;
-        first.bytes_mut()[8..12].copy_from_slice(&(next as u32).to_le_bytes());
-        first.commit(next as u32)?;
+        complete_first(state, id, funding, next)?;
     }
     let opening = state.data_len();
     mark(10);
@@ -105,7 +101,11 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
         }
         7 => {
             used = 64;
-            resize(&mut store, used)?;
+            if used < opening {
+                store.shrink_to_fit(used as u32)?;
+            } else {
+                resize(&mut store, used)?;
+            }
         }
         8 => {
             used = initial + 10_240;
@@ -150,6 +150,25 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
         peak,
         (growths << 32) | zeroed as u64,
     );
+    Ok(())
+}
+
+#[inline(never)]
+fn complete_first(
+    state: &mut AccountView,
+    id: &Address,
+    funding: Funding<'_>,
+    next: usize,
+) -> ProgramResult {
+    let shrinking = next < state.data_len();
+    let mut store = Store::new_with_headroom(state, id, funding, Headroom::Max)?;
+    if shrinking {
+        store.shrink_to_fit(next as u32)?;
+    } else {
+        store.resize(next)?;
+    }
+    store.bytes_mut()[8..12].copy_from_slice(&(next as u32).to_le_bytes());
+    store.commit(next as u32)?;
     Ok(())
 }
 

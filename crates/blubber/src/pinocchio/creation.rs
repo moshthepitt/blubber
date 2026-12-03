@@ -24,7 +24,7 @@ pub fn create(
     prefunded: bool,
     seeds_with_bump: Option<&[&[u8]]>,
 ) -> Result<()> {
-    preflight(state, payer, system_program, space, prefunded)?;
+    preflight(state, payer, system_program, space)?;
     let seeds;
     let signer;
     let signers = if let Some(group) = seeds_with_bump {
@@ -38,7 +38,7 @@ pub fn create(
         &[]
     };
     let lamports = funding_amount(state, payer, space)?;
-    if prefunded {
+    if prefunded || state.lamports() != 0 {
         CreateAccountAllowPrefund {
             to: state,
             owner,
@@ -67,7 +67,6 @@ fn preflight(
     payer: &AccountView,
     system_program: &AccountView,
     space: u32,
-    allow_funded: bool,
 ) -> Result<()> {
     check_funding(
         state,
@@ -76,10 +75,10 @@ fn preflight(
             system_program,
         },
     )?;
-    preflight_accounts(state, space, allow_funded)
+    preflight_accounts(state, space)
 }
 
-fn preflight_accounts(state: &AccountView, space: u32, allow_funded: bool) -> Result<()> {
+fn preflight_accounts(state: &AccountView, space: u32) -> Result<()> {
     if address_eq(state.address(), &pinocchio_system::ID) {
         return Err(ErrorKind::DuplicateAccount.into());
     }
@@ -92,10 +91,7 @@ fn preflight_accounts(state: &AccountView, space: u32, allow_funded: bool) -> Re
     state
         .check_borrow_mut()
         .map_err(|_| ErrorKind::BorrowConflict)?;
-    if !state.owned_by(&pinocchio_system::ID)
-        || !state.is_data_empty()
-        || (!allow_funded && state.lamports() != 0)
-    {
+    if !state.owned_by(&pinocchio_system::ID) || !state.is_data_empty() {
         return Err(ErrorKind::AlreadyInitialized.into());
     }
     creation_space(space)?;

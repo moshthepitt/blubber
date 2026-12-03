@@ -534,8 +534,7 @@ fn keyless_count_rejects_before_measurement() {
     assert!(!store.is_poisoned());
 }
 
-#[path = "keyless_differential.rs"]
-mod keyless_differential;
+use crate::keyless_differential;
 
 #[test]
 fn keyless_and_keyed_histories_have_identical_bytes_and_errors() {

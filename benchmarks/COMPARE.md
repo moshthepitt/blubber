@@ -6,19 +6,19 @@ Raw measurements are in [`compare/results/all.csv`](compare/results/all.csv). Th
 
 <!-- compare-summary:start -->
 
-Blubber lazy list sum costs 10,565 CU versus 10,295 for Bytemuck; map lookup costs 973 versus 426 for Zeropod. Blubber lazy string-list growth costs 45,110 CU versus 202,917 for Star Frame, which the maintainer helped build. Old-dependent string-map growth costs 283,164 versus 878,116 for Zeropod. These are v0 whole-instruction totals for the measured methods and load policies.
+Blubber lazy list sum costs 10,547 CU versus 10,295 for Bytemuck; map lookup costs 961 versus 426 for Zeropod. Blubber lazy string-list growth costs 44,749 CU versus 202,917 for Star Frame, which the maintainer helped build. Old-dependent string-map growth costs 180,067 versus 878,116 for Zeropod. These are v0 whole-instruction totals for the measured methods and load policies.
 
 <!-- compare-summary:end -->
 
 ## Method
 
-The harness runs on Mollusk 0.16.2<!-- num:cmp.environment.mollusk -->, Agave 4.3.0<!-- num:cmp.environment.agave --> and platform-tools 1.53<!-- num:cmp.environment.platform_tools -->. It configures an instruction meter of 40,000,000<!-- num:cmp.environment.cu_meter --> CU and a 256<!-- num:cmp.environment.heap_kib --> KiB heap so large rewrites finish instead of hitting the default 32<!-- num:runtime.default.heap_kib --> KiB production limit. Each run starts with one fresh, writable program-owned account with enough prepaid rent for growth, so no rent-transfer CPI runs.
+The harness runs on Mollusk 0.17.1<!-- num:cmp.environment.mollusk -->, Agave 4.4.1<!-- num:cmp.environment.agave --> and platform-tools 1.53<!-- num:cmp.environment.platform_tools -->. It configures an instruction meter of 40,000,000<!-- num:cmp.environment.cu_meter --> CU and a 256<!-- num:cmp.environment.heap_kib --> KiB heap so large rewrites finish instead of hitting the default 32<!-- num:runtime.default.heap_kib --> KiB production limit. Each run starts with one fresh, writable program-owned account with enough prepaid rent for growth, so no rent-transfer CPI runs. Mollusk enables all runtime features (`all_enabled()`) and uses the default rent rate of 6,960<!-- num:runtime.rent.default_lamports_per_byte --> lamports per byte; see [`benchmarks/CU.md#reproduce`](CU.md#reproduce) for the one-time mainnet feature check.
 
 A CU is the Solana runtime measure of compute work. The primary metric is whole CU, the total for the entire instruction. Each operation has a matched idle control for load and close. Successful operation rows also report the signed delta. A separate diagnostic build measures dynamic heap memory as forward bump consumption, including alignment and abandoned allocations before a sentinel. OOM means a run exhausted that heap and left no final watermark. See [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row) for the primary harness.
 
 Calibration replays the primary traversal fixtures, whereas the comparison fixtures include their own dispatch and checksum work. Indexed list strings start as hexadecimal ordinals of 8<!-- num:cmp.fixture.initial_string --> bytes, and the constant fill replaces every list item with one 17<!-- num:cmp.fixture.longer_string -->-byte string. Rewriting from the old value computes a distinct replacement per item.
 
-In the map rewrite, both [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) and [`blubber_checked_adapter.rs`](compare/program/src/blubber_checked_adapter.rs) call `MapMut<K, Str>::rewrite_values_with`. On SBF v0 at 1,000 items, lazy Blubber uses fewer whole CU than Zeropod (283,164<!-- num:cmp.v0.n1000.map_grow_from_old.lazy --> CU versus 878,116<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod --> CU), a lower operation delta after subtracting the matched idle (282,361<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.delta --> CU versus 452,564<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.delta --> CU), and less heap (17,000<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.heap_bytes --> bytes versus 195,912<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.heap_bytes --> bytes). Borsh hits OOM on that row. For the separate checked caller, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
+In the map rewrite, both [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) and [`blubber_checked_adapter.rs`](compare/program/src/blubber_checked_adapter.rs) call `MapMut<K, Str>::rewrite_values_with`. On SBF v0 at 1,000 items, lazy Blubber uses fewer whole CU than Zeropod (180,067<!-- num:cmp.v0.n1000.map_grow_from_old.lazy --> CU versus 878,116<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod --> CU), a lower operation delta after subtracting the matched idle (179,436<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.delta --> CU versus 452,564<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.delta --> CU), and less heap (17,000<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.heap_bytes --> bytes versus 195,912<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.heap_bytes --> bytes). Borsh hits OOM on that row. For the separate checked caller, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
 
 A sorted map stores keys in a single valid ordered encoding. Middle-key fixtures derive ordered keys from even ordinals and use an absent odd key for insertion. A middle-key lookup in a nonempty fixture hits Blubber's first binary-search probe. Critbit uses key projection to map those fixture keys to a smaller integer representation. For other lookup positions and shared prefixes, see [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row).
 
@@ -28,7 +28,7 @@ An independent host oracle checks logical results, read checksums and full expec
 
 A lazy load checks the account header up front and checks fields as you read them. A checked load scans the complete used encoding before returning a view or calling your edit closure. In the tables below, Star Frame is a comparator I helped build. The Bytemuck fixture reserves all 1,000 slots up front (8,008<!-- num:cmp.v0.n100.list_sum.bytemuck.account_bytes --> bytes at 100 items, versus 816<!-- num:cmp.v0.n100.list_sum.lazy.account_bytes --> bytes for lazy Blubber) and fails when pushed past capacity.
 
-The [`#source-inventory`](#source-inventory) table counts pre-expansion `unsafe` tokens in pinned `src/` files, excluding dependencies and expanded derives, and records the MIT licence for both Blubber rows. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
+The [`#source-inventory`](#source-inventory) table counts pre-expansion `unsafe` tokens in pinned `src/` files, excluding dependencies and expanded derives, and records the Apache-2.0 licence for both Blubber rows. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
 
 ## Find losses and failed runs
 
@@ -43,8 +43,8 @@ The source review and measurements refer to the pinned commits. This comparison 
 | Library | Version | Pinned commit | Pinned date | License | Unsafe syntax |
 |---|---|---|---|---|---|
 | Borsh | 1.8.1 | [fe778bec428d](https://github.com/near/borsh-rs/tree/fe778bec428d5b44cd4922c896af0a7c39a863dd) | 2026-08-26 | MIT OR Apache-2.0 | 6 |
-| Blubber lazy | 0.1.1 | [4a1b9af7e77a](../README.md) | 2026-11-24 | MIT | 0 |
-| Blubber checked | 0.1.1 | [4a1b9af7e77a](../README.md) | 2026-11-24 | MIT | 0 |
+| Blubber lazy | 0.2.0 | [c45577bad7e6](../README.md) | 2026-12-02 | Apache-2.0 | 0 |
+| Blubber checked | 0.2.0 | [c45577bad7e6](../README.md) | 2026-12-02 | Apache-2.0 | 0 |
 | Star Frame | 0.30.0 | [6936d582a942](https://github.com/staratlasmeta/star_frame/tree/6936d582a942760b67728059be651473645ee099) | 2026-02-26 | Apache-2.0 | 164 |
 | Bytemuck | 1.25.2 | [f363643e951a](https://github.com/Lokathor/bytemuck/tree/f363643e951a7ac9e4b9921de982f2b0918902e3) | 2026-07-19 | Zlib OR Apache-2.0 OR MIT | 332 |
 | Sokoban | 0.3.3 | [f8ecce2c50c1](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094) | 2024-08-23 | MIT OR Apache-2.0 | 29 |
@@ -78,13 +78,13 @@ The source review and measurements refer to the pinned commits. This comparison 
 
 ## Verification, growth and integration
 
-The upstream entries describe source review at each pinned commit. The comparison ran the measured operations. Blubber verification is covered in the assurance document. "Raw bytes" means the caller supplies account ownership, discriminators, rent and borrow lifetimes. It is not a tested native Anchor v2 integration.
+The upstream entries describe source review at each pinned commit. The comparison ran the measured operations. Blubber verification is covered in the assurance document. "Raw bytes" means the caller supplies account ownership, discriminators, rent and borrow lifetimes.
 
-| Library | Formal verification evidence | Reallocation handling | Pinocchio / Anchor v2 |
+| Library | Formal verification evidence | Reallocation handling | Account integration |
 |---|---|---|---|
 | Borsh | No proof inventory found in inspected crate | exact resize, encode on mutation | raw bytes / raw bytes |
-| Blubber lazy | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio / Anchor v2 lazy and checked managed lifecycle (pinned SDK) |
-| Blubber checked | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio / Anchor v2 lazy and checked managed lifecycle (pinned SDK) |
+| Blubber lazy | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio lazy and checked managed lifecycle |
+| Blubber checked | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio lazy and checked managed lifecycle |
 | Star Frame | Miri tests present; no formal proof inventory found | native SDK resizes during edits; no reserve | native older SDK / custom integration |
 | Bytemuck | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes / raw bytes |
 | Sokoban | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes / raw bytes |
@@ -105,96 +105,96 @@ Blubber checked scans the whole root on reads and edits. Blubber lazy checks tou
 
 | Workload | Operation | n | Checked | Lazy |
 |---|---|---|---|---|
-| W1 | read_all | 0 | 849 (+18) | 560 (+18) |
-| W1 | read_all | 1 | 864 (+33) | 575 (+33) |
-| W1 | read_all | 10 | 954 (+123) | 665 (+123) |
-| W1 | read_all | 100 | 1,854 (+1,023) | 1,565 (+1,023) |
-| W1 | read_all | 1000 | 10,854 (+10,023) | 10,565 (+10,023) |
-| W1 | get_middle | 0 | 865 (+34) | 576 (+34) |
-| W1 | get_middle | 1 | 873 (+42) | 585 (+43) |
-| W1 | get_middle | 10 | 873 (+42) | 585 (+43) |
-| W1 | get_middle | 100 | 873 (+42) | 585 (+43) |
-| W1 | get_middle | 1000 | 873 (+42) | 585 (+43) |
-| W1 | set_all | 0 | 1,261 (+203) | 925 (+202) |
-| W1 | set_all | 1 | 1,270 (+212) | 934 (+211) |
-| W1 | set_all | 10 | 1,334 (+276) | 998 (+275) |
-| W1 | set_all | 100 | 1,964 (+906) | 1,628 (+905) |
-| W1 | set_all | 1000 | 8,264 (+7,206) | 7,928 (+7,205) |
-| W1 | push | 0 | 1,739 (+681) | 1,403 (+680) |
-| W1 | push | 1 | 1,739 (+681) | 1,403 (+680) |
-| W1 | push | 10 | 1,739 (+681) | 1,403 (+680) |
-| W1 | push | 100 | 1,739 (+681) | 1,403 (+680) |
-| W1 | push | 1000 | 1,739 (+681) | 1,403 (+680) |
-| W1 | remove_front | 0 | 1,056 (-2) | 721 (-2) |
-| W1 | remove_front | 1 | 1,463 (+405) | 1,126 (+403) |
-| W1 | remove_front | 10 | 1,634 (+576) | 1,297 (+574) |
-| W1 | remove_front | 100 | 1,634 (+576) | 1,297 (+574) |
-| W1 | remove_front | 1000 | 2,467 (+1,409) | 2,130 (+1,407) |
-| W2 | lookup | 0 | 1,033 (+23) | 636 (+22) |
-| W2 | lookup | 1 | 1,406 (+319) | 973 (+319) |
-| W2 | lookup | 10 | 1,611 (+319) | 973 (+319) |
-| W2 | lookup | 100 | 3,501 (+319) | 973 (+319) |
-| W2 | lookup | 1000 | 22,401 (+319) | 973 (+319) |
-| W2 | insert_middle | 0 | 2,127 (+959) | 1,682 (+959) |
-| W2 | insert_middle | 1 | 2,465 (+1,256) | 1,979 (+1,256) |
-| W2 | insert_middle | 10 | 3,132 (+1,718) | 2,441 (+1,718) |
-| W2 | insert_middle | 100 | 5,397 (+2,093) | 2,816 (+2,093) |
-| W2 | insert_middle | 1000 | 26,916 (+4,712) | 5,435 (+4,712) |
-| W2 | remove | 0 | 1,773 (+605) | 1,328 (+605) |
-| W2 | remove | 1 | 2,299 (+1,090) | 1,813 (+1,090) |
-| W2 | remove | 10 | 2,819 (+1,405) | 2,128 (+1,405) |
-| W2 | remove | 100 | 4,709 (+1,405) | 2,128 (+1,405) |
-| W2 | remove | 1000 | 24,215 (+2,011) | 2,734 (+2,011) |
-| W2 | set_all | 0 | 1,679 (+511) | 1,234 (+511) |
-| W2 | set_all | 1 | 1,839 (+630) | 1,353 (+630) |
-| W2 | set_all | 10 | 2,080 (+666) | 1,389 (+666) |
-| W2 | set_all | 100 | 4,330 (+1,026) | 1,749 (+1,026) |
-| W2 | set_all | 1000 | 26,830 (+4,626) | 5,349 (+4,626) |
-| W2 | iterate_sum | 0 | 1,033 (+23) | 637 (+23) |
-| W2 | iterate_sum | 1 | 1,146 (+59) | 709 (+55) |
-| W2 | iterate_sum | 10 | 1,513 (+221) | 853 (+199) |
-| W2 | iterate_sum | 100 | 5,023 (+1,841) | 2,293 (+1,639) |
-| W2 | iterate_sum | 1000 | 40,123 (+18,041) | 16,693 (+16,039) |
-| W3 | read_all | 0 | 1,117 (+259) | 598 (+269) |
-| W3 | read_all | 1 | 1,606 (+606) | 940 (+611) |
-| W3 | read_all | 10 | 4,431 (+3,204) | 3,556 (+3,227) |
-| W3 | read_all | 100 | 31,312 (+28,944) | 29,476 (+29,147) |
-| W3 | read_all | 1000 | 301,987 (+286,344) | 288,676 (+288,347) |
-| W3 | set_equal | 0 | 1,372 (+1) | 807 (+1) |
-| W3 | set_equal | 1 | 3,058 (+1,545) | 2,372 (+1,566) |
-| W3 | set_equal | 10 | 3,424 (+1,684) | 2,512 (+1,706) |
-| W3 | set_equal | 100 | 4,565 (+1,684) | 2,512 (+1,706) |
-| W3 | set_equal | 1000 | 17,840 (+1,684) | 2,512 (+1,706) |
-| W3 | grow_one | 0 | 1,372 (+1) | 807 (+1) |
-| W3 | grow_one | 1 | 3,357 (+1,844) | 2,647 (+1,841) |
-| W3 | grow_one | 10 | 4,009 (+2,269) | 3,141 (+2,335) |
-| W3 | grow_one | 100 | 6,005 (+3,124) | 3,591 (+2,785) |
-| W3 | grow_one | 1000 | 28,226 (+12,070) | 8,487 (+7,681) |
-| W3 | grow_all | 0 | 1,955 (+584) | 1,629 (+823) |
-| W3 | grow_all | 1 | 2,447 (+934) | 2,084 (+1,278) |
-| W3 | grow_all | 10 | 3,031 (+1,291) | 2,540 (+1,734) |
-| W3 | grow_all | 100 | 7,052 (+4,171) | 6,410 (+5,604) |
-| W3 | grow_all | 1000 | 49,127 (+32,971) | 45,110 (+44,304) |
-| W3 | grow_all_old | 0 | 2,633 (+1,262) | 2,426 (+1,620) |
-| W3 | grow_all_old | 1 | 3,537 (+2,024) | 3,174 (+2,368) |
-| W3 | grow_all_old | 10 | 8,117 (+6,377) | 7,626 (+6,820) |
-| W3 | grow_all_old | 100 | 52,125 (+49,244) | 51,483 (+50,677) |
-| W3 | grow_all_old | 1000 | 493,214 (+477,058) | 489,197 (+488,391) |
-| W4 | lookup | 0 | 1,120 (+279) | 610 (+280) |
-| W4 | lookup | 1 | 1,988 (+912) | 1,243 (+913) |
-| W4 | lookup | 10 | 2,452 (+927) | 1,258 (+928) |
-| W4 | lookup | 100 | 5,663 (+927) | 1,258 (+928) |
-| W4 | lookup | 1000 | 39,638 (+927) | 1,258 (+928) |
-| W4 | insert_middle | 0 | 4,195 (+2,844) | 3,413 (+2,610) |
-| W4 | insert_middle | 1 | 5,194 (+3,608) | 4,158 (+3,355) |
-| W4 | insert_middle | 10 | 6,521 (+4,486) | 5,018 (+4,215) |
-| W4 | insert_middle | 100 | 11,637 (+6,391) | 6,878 (+6,075) |
-| W4 | insert_middle | 1000 | 64,059 (+24,838) | 24,875 (+24,072) |
-| W4 | grow_all_old | 0 | 2,130 (+779) | 1,674 (+871) |
-| W4 | grow_all_old | 1 | 3,599 (+2,013) | 3,247 (+2,444) |
-| W4 | grow_all_old | 10 | 6,340 (+4,305) | 5,860 (+5,057) |
-| W4 | grow_all_old | 100 | 31,652 (+26,406) | 31,021 (+30,218) |
-| W4 | grow_all_old | 1000 | 287,170 (+247,949) | 283,164 (+282,361) |
+| W1 | read_all | 0 | 828 (+18) | 542 (+18) |
+| W1 | read_all | 1 | 843 (+33) | 557 (+33) |
+| W1 | read_all | 10 | 933 (+123) | 647 (+123) |
+| W1 | read_all | 100 | 1,833 (+1,023) | 1,547 (+1,023) |
+| W1 | read_all | 1000 | 10,833 (+10,023) | 10,547 (+10,023) |
+| W1 | get_middle | 0 | 838 (+28) | 553 (+29) |
+| W1 | get_middle | 1 | 851 (+41) | 567 (+43) |
+| W1 | get_middle | 10 | 851 (+41) | 567 (+43) |
+| W1 | get_middle | 100 | 851 (+41) | 567 (+43) |
+| W1 | get_middle | 1000 | 851 (+41) | 567 (+43) |
+| W1 | set_all | 0 | 1,180 (+214) | 848 (+213) |
+| W1 | set_all | 1 | 1,189 (+223) | 857 (+222) |
+| W1 | set_all | 10 | 1,253 (+287) | 921 (+286) |
+| W1 | set_all | 100 | 1,883 (+917) | 1,551 (+916) |
+| W1 | set_all | 1000 | 8,183 (+7,217) | 7,851 (+7,216) |
+| W1 | push | 0 | 1,694 (+728) | 1,362 (+727) |
+| W1 | push | 1 | 1,694 (+728) | 1,362 (+727) |
+| W1 | push | 10 | 1,694 (+728) | 1,362 (+727) |
+| W1 | push | 100 | 1,694 (+728) | 1,362 (+727) |
+| W1 | push | 1000 | 1,694 (+728) | 1,362 (+727) |
+| W1 | remove_front | 0 | 966 (+0) | 635 (+0) |
+| W1 | remove_front | 1 | 1,195 (+229) | 850 (+215) |
+| W1 | remove_front | 10 | 1,276 (+310) | 931 (+296) |
+| W1 | remove_front | 100 | 1,276 (+310) | 931 (+296) |
+| W1 | remove_front | 1000 | 1,615 (+649) | 1,270 (+635) |
+| W2 | lookup | 0 | 1,015 (+23) | 626 (+22) |
+| W2 | lookup | 1 | 1,386 (+320) | 961 (+319) |
+| W2 | lookup | 10 | 1,591 (+320) | 961 (+319) |
+| W2 | lookup | 100 | 3,481 (+320) | 961 (+319) |
+| W2 | lookup | 1000 | 22,381 (+320) | 961 (+319) |
+| W2 | insert_middle | 0 | 2,068 (+996) | 1,633 (+998) |
+| W2 | insert_middle | 1 | 2,305 (+1,194) | 1,831 (+1,196) |
+| W2 | insert_middle | 10 | 2,969 (+1,653) | 2,290 (+1,655) |
+| W2 | insert_middle | 100 | 5,205 (+1,999) | 2,636 (+2,001) |
+| W2 | insert_middle | 1000 | 25,338 (+3,232) | 3,869 (+3,234) |
+| W2 | remove | 0 | 1,324 (+252) | 871 (+236) |
+| W2 | remove | 1 | 1,972 (+861) | 1,484 (+849) |
+| W2 | remove | 10 | 2,435 (+1,119) | 1,743 (+1,108) |
+| W2 | remove | 100 | 4,318 (+1,112) | 1,736 (+1,101) |
+| W2 | remove | 1000 | 23,482 (+1,376) | 2,000 (+1,365) |
+| W2 | set_all | 0 | 1,586 (+514) | 1,149 (+514) |
+| W2 | set_all | 1 | 1,737 (+626) | 1,261 (+626) |
+| W2 | set_all | 10 | 1,978 (+662) | 1,297 (+662) |
+| W2 | set_all | 100 | 4,228 (+1,022) | 1,657 (+1,022) |
+| W2 | set_all | 1000 | 26,728 (+4,622) | 5,257 (+4,622) |
+| W2 | iterate_sum | 0 | 1,017 (+25) | 627 (+23) |
+| W2 | iterate_sum | 1 | 1,127 (+61) | 697 (+55) |
+| W2 | iterate_sum | 10 | 1,494 (+223) | 841 (+199) |
+| W2 | iterate_sum | 100 | 5,004 (+1,843) | 2,281 (+1,639) |
+| W2 | iterate_sum | 1000 | 40,104 (+18,043) | 16,681 (+16,039) |
+| W3 | read_all | 0 | 1,083 (+254) | 590 (+262) |
+| W3 | read_all | 1 | 1,571 (+597) | 932 (+604) |
+| W3 | read_all | 10 | 4,396 (+3,195) | 3,548 (+3,220) |
+| W3 | read_all | 100 | 31,277 (+28,935) | 29,468 (+29,140) |
+| W3 | read_all | 1000 | 301,952 (+286,335) | 288,668 (+288,340) |
+| W3 | set_equal | 0 | 1,184 (+3) | 633 (+3) |
+| W3 | set_equal | 1 | 2,763 (+1,437) | 2,091 (+1,461) |
+| W3 | set_equal | 10 | 3,124 (+1,571) | 2,235 (+1,605) |
+| W3 | set_equal | 100 | 4,265 (+1,571) | 2,235 (+1,605) |
+| W3 | set_equal | 1000 | 17,540 (+1,571) | 2,235 (+1,605) |
+| W3 | grow_one | 0 | 1,184 (+3) | 633 (+3) |
+| W3 | grow_one | 1 | 3,107 (+1,781) | 2,414 (+1,784) |
+| W3 | grow_one | 10 | 3,650 (+2,097) | 2,807 (+2,177) |
+| W3 | grow_one | 100 | 5,646 (+2,952) | 3,257 (+2,627) |
+| W3 | grow_one | 1000 | 27,684 (+11,715) | 7,970 (+7,340) |
+| W3 | grow_all | 0 | 1,680 (+499) | 1,355 (+725) |
+| W3 | grow_all | 1 | 2,208 (+882) | 1,719 (+1,089) |
+| W3 | grow_all | 10 | 2,796 (+1,243) | 2,179 (+1,549) |
+| W3 | grow_all | 100 | 6,817 (+4,123) | 6,049 (+5,419) |
+| W3 | grow_all | 1000 | 48,892 (+32,923) | 44,749 (+44,119) |
+| W3 | grow_all_old | 0 | 2,458 (+1,277) | 2,134 (+1,504) |
+| W3 | grow_all_old | 1 | 3,408 (+2,082) | 2,930 (+2,300) |
+| W3 | grow_all_old | 10 | 7,925 (+6,372) | 7,355 (+6,725) |
+| W3 | grow_all_old | 100 | 51,303 (+48,609) | 50,942 (+50,312) |
+| W3 | grow_all_old | 1000 | 486,092 (+470,123) | 485,956 (+485,326) |
+| W4 | lookup | 0 | 1,096 (+278) | 600 (+271) |
+| W4 | lookup | 1 | 1,965 (+912) | 1,232 (+903) |
+| W4 | lookup | 10 | 2,429 (+927) | 1,247 (+918) |
+| W4 | lookup | 100 | 5,640 (+927) | 1,247 (+918) |
+| W4 | lookup | 1000 | 39,615 (+927) | 1,247 (+918) |
+| W4 | insert_middle | 0 | 4,095 (+2,926) | 3,235 (+2,604) |
+| W4 | insert_middle | 1 | 4,885 (+3,481) | 3,771 (+3,140) |
+| W4 | insert_middle | 10 | 6,103 (+4,250) | 4,524 (+3,893) |
+| W4 | insert_middle | 100 | 11,191 (+6,127) | 6,356 (+5,725) |
+| W4 | insert_middle | 1000 | 62,015 (+22,976) | 22,755 (+22,124) |
+| W4 | grow_all_old | 0 | 1,978 (+809) | 1,528 (+897) |
+| W4 | grow_all_old | 1 | 3,433 (+2,029) | 3,072 (+2,441) |
+| W4 | grow_all_old | 10 | 5,164 (+3,311) | 4,675 (+4,044) |
+| W4 | grow_all_old | 100 | 21,206 (+16,142) | 20,566 (+19,935) |
+| W4 | grow_all_old | 1000 | 184,082 (+145,043) | 180,067 (+179,436) |
 
 ## SBF v0, n=0
 
@@ -205,8 +205,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 325 (+5) | 326 (+6) | 398 (+89) | 566 (+257) | 400 (+91) |
-| Blubber lazy | 560 (+18) | 576 (+34) | 925 (+202) | 1,403 (+680) | 721 (-2) |
-| Blubber checked | 849 (+18) | 865 (+34) | 1,261 (+203) | 1,739 (+681) | 1,056 (-2) |
+| Blubber lazy | 542 (+18) | 553 (+29) | 848 (+213) | 1,362 (+727) | 635 (+0) |
+| Blubber checked | 828 (+18) | 838 (+28) | 1,180 (+214) | 1,694 (+728) | 966 (+0) |
 | Star Frame | 335 (+2) | 336 (+3) | 439 (+7) | 539 (+107) | 433 (+1) |
 | Bytemuck | 291 (+13) | 281 (+3) | 280 (+0) | 289 (+9) | 280 (+0) |
 | Zeropod | 302 (+4) | 302 (+4) | 477 (+147) | 668 (+338) | 479 (+149) |
@@ -220,8 +220,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 351 (+11) | 662 (+338) | 424 (+100) | 421 (+97) | 348 (+8) |
-| Blubber lazy | 636 (+22) | 1,682 (+959) | 1,328 (+605) | 1,234 (+511) | 637 (+23) |
-| Blubber checked | 1,033 (+23) | 2,127 (+959) | 1,773 (+605) | 1,679 (+511) | 1,033 (+23) |
+| Blubber lazy | 626 (+22) | 1,633 (+998) | 871 (+236) | 1,149 (+514) | 627 (+23) |
+| Blubber checked | 1,015 (+23) | 2,068 (+996) | 1,324 (+252) | 1,586 (+514) | 1,017 (+25) |
 | Star Frame | 364 (+26) | 652 (+217) | 486 (+51) | 440 (+5) | 339 (+1) |
 | Sokoban | 279 (+10) | 360 (+89) | 279 (+8) | 338 (+67) | 337 (+68) |
 | Zeropod | 314 (+15) | 760 (+435) | 484 (+159) | 481 (+156) | 306 (+7) |
@@ -235,8 +235,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 325 (+3) | 390 (+86) | 388 (+84) | 389 (+85) | 390 (+86) |
-| Blubber lazy | 598 (+269) | 807 (+1) | 807 (+1) | 1,629 (+823) | 2,426 (+1,620) |
-| Blubber checked | 1,117 (+259) | 1,372 (+1) | 1,372 (+1) | 1,955 (+584) | 2,633 (+1,262) |
+| Blubber lazy | 590 (+262) | 633 (+3) | 633 (+3) | 1,355 (+725) | 2,134 (+1,504) |
+| Blubber checked | 1,083 (+254) | 1,184 (+3) | 1,184 (+3) | 1,680 (+499) | 2,458 (+1,277) |
 | Star Frame | 363 (+4) | 482 (+3) | 482 (+3) | 665 (+186) | 751 (+272) |
 | Zeropod | 303 (+4) | 499 (+193) | 497 (+191) | 498 (+192) | 499 (+193) |
 | Wincode | 394 (+10) | 584 (+138) | 582 (+136) | 583 (+137) | 584 (+138) |
@@ -247,8 +247,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 345 (+11) | 744 (+421) | 413 (+90) |
-| Blubber lazy | 610 (+280) | 3,413 (+2,610) | 1,674 (+871) |
-| Blubber checked | 1,120 (+279) | 4,195 (+2,844) | 2,130 (+779) |
+| Blubber lazy | 600 (+271) | 3,235 (+2,604) | 1,528 (+897) |
+| Blubber checked | 1,096 (+278) | 4,095 (+2,926) | 1,978 (+809) |
 | Star Frame | 361 (+4) | 1,273 (+792) | 823 (+342) |
 | Zeropod | 307 (+6) | 907 (+571) | 532 (+196) |
 | Wincode | 384 (+10) | 892 (+505) | 525 (+138) |
@@ -262,8 +262,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 400 (+17) | 393 (+10) | 505 (+133) | 686 (+314) | 502 (+130) |
-| Blubber lazy | 575 (+33) | 585 (+43) | 934 (+211) | 1,403 (+680) | 1,126 (+403) |
-| Blubber checked | 864 (+33) | 873 (+42) | 1,270 (+212) | 1,739 (+681) | 1,463 (+405) |
+| Blubber lazy | 557 (+33) | 567 (+43) | 857 (+222) | 1,362 (+727) | 850 (+215) |
+| Blubber checked | 843 (+33) | 851 (+41) | 1,189 (+223) | 1,694 (+728) | 1,195 (+229) |
 | Star Frame | 358 (+25) | 343 (+10) | 446 (+14) | 539 (+107) | 546 (+114) |
 | Bytemuck | 305 (+27) | 286 (+8) | 286 (+6) | 289 (+9) | 305 (+25) |
 | Zeropod | 317 (+19) | 306 (+8) | 512 (+153) | 721 (+362) | 589 (+230) |
@@ -277,8 +277,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 698 (+58) | 1,140 (+516) | 891 (+267) | 853 (+229) | 682 (+42) |
-| Blubber lazy | 973 (+319) | 1,979 (+1,256) | 1,813 (+1,090) | 1,353 (+630) | 709 (+55) |
-| Blubber checked | 1,406 (+319) | 2,465 (+1,256) | 2,299 (+1,090) | 1,839 (+630) | 1,146 (+59) |
+| Blubber lazy | 961 (+319) | 1,831 (+1,196) | 1,484 (+849) | 1,261 (+626) | 697 (+55) |
+| Blubber checked | 1,386 (+320) | 2,305 (+1,194) | 1,972 (+861) | 1,737 (+626) | 1,127 (+61) |
 | Star Frame | 537 (+199) | 784 (+349) | 740 (+305) | 448 (+13) | 362 (+24) |
 | Sokoban | 325 (+56) | 445 (+174) | 369 (+98) | 504 (+233) | 511 (+242) |
 | Zeropod | 426 (+127) | 1,301 (+586) | 1,085 (+370) | 983 (+268) | 321 (+22) |
@@ -292,8 +292,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 766 (+112) | 853 (+217) | 895 (+259) | 894 (+258) | 993 (+357) |
-| Blubber lazy | 940 (+611) | 2,372 (+1,566) | 2,647 (+1,841) | 2,084 (+1,278) | 3,174 (+2,368) |
-| Blubber checked | 1,606 (+606) | 3,058 (+1,545) | 3,357 (+1,844) | 2,447 (+934) | 3,537 (+2,024) |
+| Blubber lazy | 932 (+604) | 2,091 (+1,461) | 2,414 (+1,784) | 1,719 (+1,089) | 2,930 (+2,300) |
+| Blubber checked | 1,571 (+597) | 2,763 (+1,437) | 3,107 (+1,781) | 2,208 (+882) | 3,408 (+2,082) |
 | Star Frame | 664 (+305) | 847 (+368) | 1,114 (+635) | 1,039 (+560) | 1,490 (+1,011) |
 | Zeropod | 559 (+122) | 1,042 (+476) | 1,142 (+576) | 1,141 (+575) | 1,240 (+674) |
 | Wincode | 676 (+121) | 1,062 (+321) | 1,104 (+363) | 1,103 (+362) | 1,202 (+461) |
@@ -304,8 +304,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 1,180 (+150) | 1,662 (+643) | 1,460 (+441) |
-| Blubber lazy | 1,243 (+913) | 4,158 (+3,355) | 3,247 (+2,444) |
-| Blubber checked | 1,988 (+912) | 5,194 (+3,608) | 3,599 (+2,013) |
+| Blubber lazy | 1,232 (+903) | 3,771 (+3,140) | 3,072 (+2,441) |
+| Blubber checked | 1,965 (+912) | 4,885 (+3,481) | 3,433 (+2,029) |
 | Star Frame | 678 (+321) | 1,451 (+970) | 1,689 (+1,208) |
 | Zeropod | 639 (+197) | 1,913 (+941) | 1,736 (+764) |
 | Wincode | 750 (+158) | 1,587 (+755) | 1,358 (+526) |
@@ -319,8 +319,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 643 (+107) | 546 (+10) | 991 (+466) | 1,135 (+610) | 957 (+432) |
-| Blubber lazy | 665 (+123) | 585 (+43) | 998 (+275) | 1,403 (+680) | 1,297 (+574) |
-| Blubber checked | 954 (+123) | 873 (+42) | 1,334 (+276) | 1,739 (+681) | 1,634 (+576) |
+| Blubber lazy | 647 (+123) | 567 (+43) | 921 (+286) | 1,362 (+727) | 931 (+296) |
+| Blubber checked | 933 (+123) | 851 (+41) | 1,253 (+287) | 1,694 (+728) | 1,276 (+310) |
 | Star Frame | 511 (+178) | 343 (+10) | 482 (+50) | 539 (+107) | 564 (+132) |
 | Bytemuck | 395 (+117) | 286 (+8) | 322 (+42) | 289 (+9) | 305 (+25) |
 | Zeropod | 416 (+118) | 306 (+8) | 548 (+189) | 720 (+361) | 589 (+230) |
@@ -334,8 +334,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 2,473 (+158) | 3,825 (+1,526) | 3,571 (+1,272) | 3,617 (+1,318) | 2,618 (+303) |
-| Blubber lazy | 973 (+319) | 2,441 (+1,718) | 2,128 (+1,405) | 1,389 (+666) | 853 (+199) |
-| Blubber checked | 1,611 (+319) | 3,132 (+1,718) | 2,819 (+1,405) | 2,080 (+666) | 1,513 (+221) |
+| Blubber lazy | 961 (+319) | 2,290 (+1,655) | 1,743 (+1,108) | 1,297 (+662) | 841 (+199) |
+| Blubber checked | 1,591 (+320) | 2,969 (+1,653) | 2,435 (+1,119) | 1,978 (+662) | 1,494 (+223) |
 | Star Frame | 537 (+199) | 955 (+520) | 758 (+323) | 502 (+67) | 515 (+177) |
 | Sokoban | 354 (+85) | 549 (+278) | 731 (+460) | 1,281 (+1,010) | 1,351 (+1,082) |
 | Zeropod | 426 (+127) | 4,236 (+1,344) | 4,021 (+1,129) | 3,997 (+1,105) | 420 (+121) |
@@ -349,8 +349,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 4,276 (+1,075) | 4,147 (+964) | 4,189 (+1,006) | 4,458 (+1,275) | 5,457 (+2,274) |
-| Blubber lazy | 3,556 (+3,227) | 2,512 (+1,706) | 3,141 (+2,335) | 2,540 (+1,734) | 7,626 (+6,820) |
-| Blubber checked | 4,431 (+3,204) | 3,424 (+1,684) | 4,009 (+2,269) | 3,031 (+1,291) | 8,117 (+6,377) |
+| Blubber lazy | 3,548 (+3,220) | 2,235 (+1,605) | 2,807 (+2,177) | 2,179 (+1,549) | 7,355 (+6,725) |
+| Blubber checked | 4,396 (+3,195) | 3,124 (+1,571) | 3,650 (+2,097) | 2,796 (+1,243) | 7,925 (+6,372) |
 | Star Frame | 3,154 (+2,795) | 847 (+368) | 1,212 (+733) | 2,857 (+2,378) | 6,329 (+5,850) |
 | Zeropod | 2,938 (+1,157) | 5,447 (+2,621) | 5,547 (+2,721) | 5,816 (+2,990) | 6,815 (+3,989) |
 | Wincode | 2,773 (+1,084) | 4,608 (+1,491) | 4,650 (+1,533) | 4,919 (+1,802) | 5,918 (+2,801) |
@@ -361,8 +361,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 5,896 (+250) | 7,738 (+2,103) | 8,731 (+3,096) |
-| Blubber lazy | 1,258 (+928) | 5,018 (+4,215) | 5,860 (+5,057) |
-| Blubber checked | 2,452 (+927) | 6,521 (+4,486) | 6,340 (+4,305) |
+| Blubber lazy | 1,247 (+918) | 4,524 (+3,893) | 4,675 (+4,044) |
+| Blubber checked | 2,429 (+927) | 6,103 (+4,250) | 5,164 (+3,311) |
 | Star Frame | 759 (+402) | 1,679 (+1,198) | 9,057 (+8,576) |
 | Zeropod | 2,120 (+307) | 8,571 (+3,781) | 9,589 (+4,799) |
 | Wincode | 3,795 (+278) | 8,078 (+2,458) | 9,044 (+3,424) |
@@ -376,8 +376,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 3,073 (+1,007) | 2,076 (+10) | 5,851 (+3,796) | 5,635 (+3,580) | 5,457 (+3,402) |
-| Blubber lazy | 1,565 (+1,023) | 585 (+43) | 1,628 (+905) | 1,403 (+680) | 1,297 (+574) |
-| Blubber checked | 1,854 (+1,023) | 873 (+42) | 1,964 (+906) | 1,739 (+681) | 1,634 (+576) |
+| Blubber lazy | 1,547 (+1,023) | 567 (+43) | 1,551 (+916) | 1,362 (+727) | 931 (+296) |
+| Blubber checked | 1,833 (+1,023) | 851 (+41) | 1,883 (+917) | 1,694 (+728) | 1,276 (+310) |
 | Star Frame | 2,041 (+1,708) | 343 (+10) | 842 (+410) | 539 (+107) | 564 (+132) |
 | Bytemuck | 1,295 (+1,017) | 286 (+8) | 682 (+402) | 289 (+9) | 305 (+25) |
 | Zeropod | 1,406 (+1,108) | 306 (+8) | 908 (+549) | 720 (+361) | 589 (+230) |
@@ -391,8 +391,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 19,818 (+218) | 30,758 (+11,174) | 30,136 (+10,552) | 32,145 (+12,561) | 22,636 (+3,036) |
-| Blubber lazy | 973 (+319) | 2,816 (+2,093) | 2,128 (+1,405) | 1,749 (+1,026) | 2,293 (+1,639) |
-| Blubber checked | 3,501 (+319) | 5,397 (+2,093) | 4,709 (+1,405) | 4,330 (+1,026) | 5,023 (+1,841) |
+| Blubber lazy | 961 (+319) | 2,636 (+2,001) | 1,736 (+1,101) | 1,657 (+1,022) | 2,281 (+1,639) |
+| Blubber checked | 3,481 (+320) | 5,205 (+1,999) | 4,318 (+1,112) | 4,228 (+1,022) | 5,004 (+1,843) |
 | Star Frame | 537 (+199) | 1,210 (+775) | 758 (+323) | 1,042 (+607) | 2,045 (+1,707) |
 | Sokoban | 496 (+227) | 671 (+400) | 1,198 (+927) | 9,050 (+8,779) | 9,750 (+9,481) |
 | Zeropod | 426 (+127) | 33,710 (+8,583) | 33,115 (+7,988) | 35,054 (+9,927) | 1,410 (+1,111) |
@@ -406,8 +406,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 39,376 (+10,705) | 37,087 (+8,434) | 37,129 (+8,476) | 40,098 (+11,445) | 50,097 (+21,444) |
-| Blubber lazy | 29,476 (+29,147) | 2,512 (+1,706) | 3,591 (+2,785) | 6,410 (+5,604) | 51,483 (+50,677) |
-| Blubber checked | 31,312 (+28,944) | 4,565 (+1,684) | 6,005 (+3,124) | 7,052 (+4,171) | 52,125 (+49,244) |
+| Blubber lazy | 29,468 (+29,140) | 2,235 (+1,605) | 3,257 (+2,627) | 6,049 (+5,419) | 50,942 (+50,312) |
+| Blubber checked | 31,277 (+28,935) | 4,265 (+1,571) | 5,646 (+2,952) | 6,817 (+4,123) | 51,303 (+48,609) |
 | Star Frame | 28,174 (+27,815) | 847 (+368) | 1,518 (+1,039) | 21,037 (+20,558) | 54,839 (+54,360) |
 | Zeropod | 26,608 (+11,507) | 49,187 (+23,951) | 49,287 (+24,051) | 52,256 (+27,020) | 62,255 (+37,019) |
 | Wincode | 23,743 (+10,714) | 40,068 (+13,191) | 40,110 (+13,233) | 43,079 (+16,202) | 53,078 (+26,201) |
@@ -418,8 +418,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 52,915 (+310) | 68,917 (+16,323) | 82,617 (+30,023) |
-| Blubber lazy | 1,258 (+928) | 6,878 (+6,075) | 31,021 (+30,218) |
-| Blubber checked | 5,663 (+927) | 11,637 (+6,391) | 31,652 (+26,406) |
+| Blubber lazy | 1,247 (+918) | 6,356 (+5,725) | 20,566 (+19,935) |
+| Blubber checked | 5,640 (+927) | 11,191 (+6,127) | 21,206 (+16,142) |
 | Star Frame | 789 (+432) | 2,354 (+1,873) | 106,465 (+105,984) |
 | Zeropod | 16,700 (+1,297) | 75,279 (+31,801) | 88,991 (+45,513) |
 | Wincode | 55,881 (+276) | 95,771 (+18,807) | 110,020 (+33,056) |
@@ -433,8 +433,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 27,481 (+10,007) | 17,484 (+10) | 54,559 (+37,096) | 50,642 (+33,179) | 50,586 (+33,123) |
-| Blubber lazy | 10,565 (+10,023) | 585 (+43) | 7,928 (+7,205) | 1,403 (+680) | 2,130 (+1,407) |
-| Blubber checked | 10,854 (+10,023) | 873 (+42) | 8,264 (+7,206) | 1,739 (+681) | 2,467 (+1,409) |
+| Blubber lazy | 10,547 (+10,023) | 567 (+43) | 7,851 (+7,216) | 1,362 (+727) | 1,270 (+635) |
+| Blubber checked | 10,833 (+10,023) | 851 (+41) | 8,183 (+7,217) | 1,694 (+728) | 1,615 (+649) |
 | Star Frame | 17,341 (+17,008) | 343 (+10) | 4,442 (+4,010) | 539 (+107) | 585 (+153) |
 | Bytemuck | 10,295 (+10,017) | 286 (+8) | 4,282 (+4,002) | full | 326 (+46) |
 | Zeropod | 11,306 (+11,008) | 306 (+8) | 4,552 (+4,171) | 786 (+405) | 653 (+272) |
@@ -448,8 +448,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 188,944 (+458) | 292,449 (+103,979) | 291,444 (+102,974) | 313,381 (+124,911) | 218,822 (+30,336) |
-| Blubber lazy | 973 (+319) | 5,435 (+4,712) | 2,734 (+2,011) | 5,349 (+4,626) | 16,693 (+16,039) |
-| Blubber checked | 22,401 (+319) | 26,916 (+4,712) | 24,215 (+2,011) | 26,830 (+4,626) | 40,123 (+18,041) |
+| Blubber lazy | 961 (+319) | 3,869 (+3,234) | 2,000 (+1,365) | 5,257 (+4,622) | 16,681 (+16,039) |
+| Blubber checked | 22,381 (+320) | 25,338 (+3,232) | 23,482 (+1,376) | 26,728 (+4,622) | 40,104 (+18,043) |
 | Star Frame | 537 (+199) | 1,535 (+1,100) | 827 (+392) | 6,442 (+6,007) | 17,345 (+17,007) |
 | Sokoban | 583 (+314) | full | 1,525 (+1,254) | 85,669 (+85,398) | 92,669 (+92,400) |
 | Zeropod | 426 (+127) | 319,832 (+77,175) | 318,842 (+76,185) | 340,709 (+98,052) | 11,310 (+11,011) |
@@ -463,8 +463,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 390,946 (+107,005) | 367,057 (+83,134) | 367,099 (+83,176) | 397,094 (+113,171) | 497,093 (+213,170) |
-| Blubber lazy | 288,676 (+288,347) | 2,512 (+1,706) | 8,487 (+7,681) | 45,110 (+44,304) | 489,197 (+488,391) |
-| Blubber checked | 301,987 (+286,344) | 17,840 (+1,684) | 28,226 (+12,070) | 49,127 (+32,971) | 493,214 (+477,058) |
+| Blubber lazy | 288,668 (+288,340) | 2,235 (+1,605) | 7,970 (+7,340) | 44,749 (+44,119) | 485,956 (+485,326) |
+| Blubber checked | 301,952 (+286,335) | 17,540 (+1,571) | 27,684 (+11,715) | 48,892 (+32,923) | 486,092 (+470,123) |
 | Star Frame | 278,374 (+278,015) | 847 (+368) | 4,268 (+3,789) | 202,917 (+202,438) | 540,019 (+539,540) |
 | Zeropod | 263,308 (+115,007) | 486,587 (+237,251) | 486,687 (+237,351) | 516,682 (+267,346) | 616,681 (+367,345) |
 | Wincode | 233,443 (+107,014) | 394,668 (+130,191) | 394,710 (+130,233) | 424,705 (+160,228) | 524,704 (+260,227) |
@@ -475,8 +475,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 516,918 (+550) | 670,748 (+154,391) | heap exhausted |
-| Blubber lazy | 1,258 (+928) | 24,875 (+24,072) | 283,164 (+282,361) |
-| Blubber checked | 39,638 (+927) | 64,059 (+24,838) | 287,170 (+247,949) |
+| Blubber lazy | 1,247 (+918) | 22,755 (+22,124) | 180,067 (+179,436) |
+| Blubber checked | 39,615 (+927) | 62,015 (+22,976) | 184,082 (+145,043) |
 | Star Frame | 843 (+486) | 8,003 (+7,522) | 1,287,238 (+1,286,757) |
 | Zeropod | 161,351 (+10,048) | 733,283 (+307,731) | 878,116 (+452,564) |
 | Wincode | 783,389 (+491) | 1,181,955 (+182,659) | 1,328,841 (+329,545) |
@@ -485,96 +485,96 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 
 | Workload | Operation | n | Checked | Lazy |
 |---|---|---|---|---|
-| W1 | read_all | 0 | 846 (+18) | 557 (+18) |
-| W1 | read_all | 1 | 861 (+33) | 572 (+33) |
-| W1 | read_all | 10 | 951 (+123) | 662 (+123) |
-| W1 | read_all | 100 | 1,851 (+1,023) | 1,562 (+1,023) |
-| W1 | read_all | 1000 | 10,851 (+10,023) | 10,562 (+10,023) |
-| W1 | get_middle | 0 | 862 (+34) | 573 (+34) |
-| W1 | get_middle | 1 | 870 (+42) | 582 (+43) |
-| W1 | get_middle | 10 | 870 (+42) | 582 (+43) |
-| W1 | get_middle | 100 | 870 (+42) | 582 (+43) |
-| W1 | get_middle | 1000 | 870 (+42) | 582 (+43) |
-| W1 | set_all | 0 | 1,258 (+203) | 922 (+202) |
-| W1 | set_all | 1 | 1,267 (+212) | 931 (+211) |
-| W1 | set_all | 10 | 1,331 (+276) | 995 (+275) |
-| W1 | set_all | 100 | 1,961 (+906) | 1,625 (+905) |
-| W1 | set_all | 1000 | 8,261 (+7,206) | 7,925 (+7,205) |
-| W1 | push | 0 | 1,736 (+681) | 1,400 (+680) |
-| W1 | push | 1 | 1,736 (+681) | 1,400 (+680) |
-| W1 | push | 10 | 1,736 (+681) | 1,400 (+680) |
-| W1 | push | 100 | 1,736 (+681) | 1,400 (+680) |
-| W1 | push | 1000 | 1,736 (+681) | 1,400 (+680) |
-| W1 | remove_front | 0 | 1,053 (-2) | 718 (-2) |
-| W1 | remove_front | 1 | 1,460 (+405) | 1,123 (+403) |
-| W1 | remove_front | 10 | 1,630 (+575) | 1,293 (+573) |
-| W1 | remove_front | 100 | 1,630 (+575) | 1,293 (+573) |
-| W1 | remove_front | 1000 | 2,463 (+1,408) | 2,126 (+1,406) |
-| W2 | lookup | 0 | 1,030 (+23) | 633 (+22) |
-| W2 | lookup | 1 | 1,403 (+319) | 970 (+319) |
-| W2 | lookup | 10 | 1,608 (+319) | 970 (+319) |
-| W2 | lookup | 100 | 3,498 (+319) | 970 (+319) |
-| W2 | lookup | 1000 | 22,398 (+319) | 970 (+319) |
-| W2 | insert_middle | 0 | 2,120 (+955) | 1,675 (+955) |
-| W2 | insert_middle | 1 | 2,467 (+1,261) | 1,981 (+1,261) |
-| W2 | insert_middle | 10 | 3,131 (+1,720) | 2,440 (+1,720) |
-| W2 | insert_middle | 100 | 5,398 (+2,097) | 2,817 (+2,097) |
-| W2 | insert_middle | 1000 | 26,953 (+4,752) | 5,472 (+4,752) |
-| W2 | remove | 0 | 1,773 (+608) | 1,328 (+608) |
-| W2 | remove | 1 | 2,302 (+1,096) | 1,816 (+1,096) |
-| W2 | remove | 10 | 2,821 (+1,410) | 2,130 (+1,410) |
-| W2 | remove | 100 | 4,711 (+1,410) | 2,130 (+1,410) |
-| W2 | remove | 1000 | 24,217 (+2,016) | 2,736 (+2,016) |
-| W2 | set_all | 0 | 1,676 (+511) | 1,231 (+511) |
-| W2 | set_all | 1 | 1,836 (+630) | 1,350 (+630) |
-| W2 | set_all | 10 | 2,077 (+666) | 1,386 (+666) |
-| W2 | set_all | 100 | 4,327 (+1,026) | 1,746 (+1,026) |
-| W2 | set_all | 1000 | 26,827 (+4,626) | 5,346 (+4,626) |
-| W2 | iterate_sum | 0 | 1,030 (+23) | 634 (+23) |
-| W2 | iterate_sum | 1 | 1,143 (+59) | 706 (+55) |
-| W2 | iterate_sum | 10 | 1,510 (+221) | 850 (+199) |
-| W2 | iterate_sum | 100 | 5,020 (+1,841) | 2,290 (+1,639) |
-| W2 | iterate_sum | 1000 | 40,120 (+18,041) | 16,690 (+16,039) |
-| W3 | read_all | 0 | 1,108 (+259) | 595 (+269) |
-| W3 | read_all | 1 | 1,595 (+606) | 937 (+611) |
-| W3 | read_all | 10 | 4,420 (+3,204) | 3,553 (+3,227) |
-| W3 | read_all | 100 | 31,301 (+28,944) | 29,473 (+29,147) |
-| W3 | read_all | 1000 | 301,976 (+286,344) | 288,673 (+288,347) |
-| W3 | set_equal | 0 | 1,363 (+1) | 804 (+1) |
-| W3 | set_equal | 1 | 3,042 (+1,540) | 2,358 (+1,555) |
-| W3 | set_equal | 10 | 3,410 (+1,681) | 2,500 (+1,697) |
-| W3 | set_equal | 100 | 4,551 (+1,681) | 2,500 (+1,697) |
-| W3 | set_equal | 1000 | 17,826 (+1,681) | 2,500 (+1,697) |
-| W3 | grow_one | 0 | 1,363 (+1) | 804 (+1) |
-| W3 | grow_one | 1 | 3,341 (+1,839) | 2,632 (+1,829) |
-| W3 | grow_one | 10 | 3,995 (+2,266) | 3,126 (+2,323) |
-| W3 | grow_one | 100 | 5,991 (+3,121) | 3,576 (+2,773) |
-| W3 | grow_one | 1000 | 28,218 (+12,073) | 8,478 (+7,675) |
-| W3 | grow_all | 0 | 1,946 (+584) | 1,624 (+821) |
-| W3 | grow_all | 1 | 2,437 (+935) | 2,080 (+1,277) |
-| W3 | grow_all | 10 | 3,051 (+1,322) | 2,566 (+1,763) |
-| W3 | grow_all | 100 | 7,432 (+4,562) | 6,796 (+5,993) |
-| W3 | grow_all | 1000 | 53,107 (+36,962) | 49,096 (+48,293) |
-| W3 | grow_all_old | 0 | 2,624 (+1,262) | 2,421 (+1,618) |
-| W3 | grow_all_old | 1 | 3,526 (+2,024) | 3,169 (+2,366) |
-| W3 | grow_all_old | 10 | 8,106 (+6,377) | 7,621 (+6,818) |
-| W3 | grow_all_old | 100 | 52,114 (+49,244) | 51,478 (+50,675) |
-| W3 | grow_all_old | 1000 | 493,203 (+477,058) | 489,192 (+488,389) |
-| W4 | lookup | 0 | 1,110 (+279) | 607 (+280) |
-| W4 | lookup | 1 | 1,973 (+909) | 1,237 (+910) |
-| W4 | lookup | 10 | 2,439 (+926) | 1,254 (+927) |
-| W4 | lookup | 100 | 5,650 (+926) | 1,254 (+927) |
-| W4 | lookup | 1000 | 39,625 (+926) | 1,254 (+927) |
-| W4 | insert_middle | 0 | 4,152 (+2,811) | 3,396 (+2,596) |
-| W4 | insert_middle | 1 | 5,154 (+3,580) | 4,144 (+3,344) |
-| W4 | insert_middle | 10 | 6,476 (+4,453) | 5,001 (+4,201) |
-| W4 | insert_middle | 100 | 11,594 (+6,360) | 6,863 (+6,063) |
-| W4 | insert_middle | 1000 | 64,060 (+24,851) | 24,904 (+24,104) |
-| W4 | grow_all_old | 0 | 2,120 (+779) | 1,671 (+871) |
-| W4 | grow_all_old | 1 | 3,587 (+2,013) | 3,240 (+2,440) |
-| W4 | grow_all_old | 10 | 6,304 (+4,281) | 5,829 (+5,029) |
-| W4 | grow_all_old | 100 | 31,436 (+26,202) | 30,810 (+30,010) |
-| W4 | grow_all_old | 1000 | 285,154 (+245,945) | 281,153 (+280,353) |
+| W1 | read_all | 0 | 825 (+18) | 539 (+18) |
+| W1 | read_all | 1 | 840 (+33) | 554 (+33) |
+| W1 | read_all | 10 | 930 (+123) | 644 (+123) |
+| W1 | read_all | 100 | 1,830 (+1,023) | 1,544 (+1,023) |
+| W1 | read_all | 1000 | 10,830 (+10,023) | 10,544 (+10,023) |
+| W1 | get_middle | 0 | 835 (+28) | 550 (+29) |
+| W1 | get_middle | 1 | 848 (+41) | 564 (+43) |
+| W1 | get_middle | 10 | 848 (+41) | 564 (+43) |
+| W1 | get_middle | 100 | 848 (+41) | 564 (+43) |
+| W1 | get_middle | 1000 | 848 (+41) | 564 (+43) |
+| W1 | set_all | 0 | 1,177 (+214) | 845 (+213) |
+| W1 | set_all | 1 | 1,186 (+223) | 854 (+222) |
+| W1 | set_all | 10 | 1,250 (+287) | 918 (+286) |
+| W1 | set_all | 100 | 1,880 (+917) | 1,548 (+916) |
+| W1 | set_all | 1000 | 8,180 (+7,217) | 7,848 (+7,216) |
+| W1 | push | 0 | 1,691 (+728) | 1,359 (+727) |
+| W1 | push | 1 | 1,691 (+728) | 1,359 (+727) |
+| W1 | push | 10 | 1,691 (+728) | 1,359 (+727) |
+| W1 | push | 100 | 1,691 (+728) | 1,359 (+727) |
+| W1 | push | 1000 | 1,691 (+728) | 1,359 (+727) |
+| W1 | remove_front | 0 | 963 (+0) | 632 (+0) |
+| W1 | remove_front | 1 | 1,189 (+226) | 844 (+212) |
+| W1 | remove_front | 10 | 1,268 (+305) | 924 (+292) |
+| W1 | remove_front | 100 | 1,268 (+305) | 924 (+292) |
+| W1 | remove_front | 1000 | 1,616 (+653) | 1,272 (+640) |
+| W2 | lookup | 0 | 1,012 (+23) | 623 (+22) |
+| W2 | lookup | 1 | 1,383 (+320) | 958 (+319) |
+| W2 | lookup | 10 | 1,588 (+320) | 958 (+319) |
+| W2 | lookup | 100 | 3,478 (+320) | 958 (+319) |
+| W2 | lookup | 1000 | 22,378 (+320) | 958 (+319) |
+| W2 | insert_middle | 0 | 2,052 (+983) | 1,617 (+985) |
+| W2 | insert_middle | 1 | 2,285 (+1,177) | 1,811 (+1,179) |
+| W2 | insert_middle | 10 | 2,952 (+1,639) | 2,273 (+1,641) |
+| W2 | insert_middle | 100 | 5,191 (+1,988) | 2,622 (+1,990) |
+| W2 | insert_middle | 1000 | 25,327 (+3,224) | 3,858 (+3,226) |
+| W2 | remove | 0 | 1,321 (+252) | 868 (+236) |
+| W2 | remove | 1 | 1,964 (+856) | 1,476 (+844) |
+| W2 | remove | 10 | 2,422 (+1,109) | 1,730 (+1,098) |
+| W2 | remove | 100 | 4,307 (+1,104) | 1,725 (+1,093) |
+| W2 | remove | 1000 | 23,471 (+1,368) | 1,989 (+1,357) |
+| W2 | set_all | 0 | 1,583 (+514) | 1,146 (+514) |
+| W2 | set_all | 1 | 1,734 (+626) | 1,258 (+626) |
+| W2 | set_all | 10 | 1,975 (+662) | 1,294 (+662) |
+| W2 | set_all | 100 | 4,225 (+1,022) | 1,654 (+1,022) |
+| W2 | set_all | 1000 | 26,725 (+4,622) | 5,254 (+4,622) |
+| W2 | iterate_sum | 0 | 1,014 (+25) | 624 (+23) |
+| W2 | iterate_sum | 1 | 1,124 (+61) | 694 (+55) |
+| W2 | iterate_sum | 10 | 1,491 (+223) | 838 (+199) |
+| W2 | iterate_sum | 100 | 5,001 (+1,843) | 2,278 (+1,639) |
+| W2 | iterate_sum | 1000 | 40,101 (+18,043) | 16,678 (+16,039) |
+| W3 | read_all | 0 | 1,084 (+254) | 587 (+262) |
+| W3 | read_all | 1 | 1,572 (+597) | 929 (+604) |
+| W3 | read_all | 10 | 4,397 (+3,195) | 3,545 (+3,220) |
+| W3 | read_all | 100 | 31,278 (+28,935) | 29,465 (+29,140) |
+| W3 | read_all | 1000 | 301,953 (+286,335) | 288,665 (+288,340) |
+| W3 | set_equal | 0 | 1,185 (+3) | 630 (+3) |
+| W3 | set_equal | 1 | 2,759 (+1,432) | 2,083 (+1,456) |
+| W3 | set_equal | 10 | 3,122 (+1,568) | 2,229 (+1,602) |
+| W3 | set_equal | 100 | 4,263 (+1,568) | 2,229 (+1,602) |
+| W3 | set_equal | 1000 | 17,538 (+1,568) | 2,229 (+1,602) |
+| W3 | grow_one | 0 | 1,185 (+3) | 630 (+3) |
+| W3 | grow_one | 1 | 3,103 (+1,776) | 2,405 (+1,778) |
+| W3 | grow_one | 10 | 3,646 (+2,092) | 2,796 (+2,169) |
+| W3 | grow_one | 100 | 5,642 (+2,947) | 3,246 (+2,619) |
+| W3 | grow_one | 1000 | 27,680 (+11,710) | 7,959 (+7,332) |
+| W3 | grow_all | 0 | 1,680 (+498) | 1,357 (+730) |
+| W3 | grow_all | 1 | 2,215 (+888) | 1,728 (+1,101) |
+| W3 | grow_all | 10 | 2,834 (+1,280) | 2,219 (+1,592) |
+| W3 | grow_all | 100 | 7,215 (+4,520) | 6,449 (+5,822) |
+| W3 | grow_all | 1000 | 52,890 (+36,920) | 48,749 (+48,122) |
+| W3 | grow_all_old | 0 | 2,459 (+1,277) | 2,131 (+1,504) |
+| W3 | grow_all_old | 1 | 3,409 (+2,082) | 2,927 (+2,300) |
+| W3 | grow_all_old | 10 | 7,926 (+6,372) | 7,352 (+6,725) |
+| W3 | grow_all_old | 100 | 51,304 (+48,609) | 50,939 (+50,312) |
+| W3 | grow_all_old | 1000 | 486,093 (+470,123) | 485,953 (+485,326) |
+| W4 | lookup | 0 | 1,097 (+278) | 597 (+271) |
+| W4 | lookup | 1 | 1,962 (+909) | 1,226 (+900) |
+| W4 | lookup | 10 | 2,428 (+926) | 1,243 (+917) |
+| W4 | lookup | 100 | 5,639 (+926) | 1,243 (+917) |
+| W4 | lookup | 1000 | 39,614 (+926) | 1,243 (+917) |
+| W4 | insert_middle | 0 | 4,070 (+2,900) | 3,219 (+2,591) |
+| W4 | insert_middle | 1 | 4,848 (+3,444) | 3,747 (+3,119) |
+| W4 | insert_middle | 10 | 6,068 (+4,215) | 4,501 (+3,873) |
+| W4 | insert_middle | 100 | 11,161 (+6,097) | 6,338 (+5,710) |
+| W4 | insert_middle | 1000 | 61,988 (+22,949) | 22,740 (+22,112) |
+| W4 | grow_all_old | 0 | 1,981 (+811) | 1,525 (+897) |
+| W4 | grow_all_old | 1 | 3,435 (+2,031) | 3,065 (+2,437) |
+| W4 | grow_all_old | 10 | 5,184 (+3,331) | 4,686 (+4,058) |
+| W4 | grow_all_old | 100 | 21,406 (+16,342) | 20,757 (+20,129) |
+| W4 | grow_all_old | 1000 | 186,082 (+147,043) | 182,058 (+181,430) |
 
 ## SBF v3, n=0
 
@@ -585,8 +585,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 324 (+5) | 325 (+6) | 397 (+89) | 565 (+257) | 399 (+91) |
-| Blubber lazy | 557 (+18) | 573 (+34) | 922 (+202) | 1,400 (+680) | 718 (-2) |
-| Blubber checked | 846 (+18) | 862 (+34) | 1,258 (+203) | 1,736 (+681) | 1,053 (-2) |
+| Blubber lazy | 539 (+18) | 550 (+29) | 845 (+213) | 1,359 (+727) | 632 (+0) |
+| Blubber checked | 825 (+18) | 835 (+28) | 1,177 (+214) | 1,691 (+728) | 963 (+0) |
 | Star Frame | 335 (+2) | 336 (+3) | 439 (+7) | 539 (+107) | 433 (+1) |
 | Bytemuck | 290 (+13) | 280 (+3) | 279 (+0) | 288 (+9) | 279 (+0) |
 | Zeropod | 301 (+4) | 301 (+4) | 476 (+147) | 667 (+338) | 478 (+149) |
@@ -600,8 +600,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 350 (+11) | 661 (+338) | 423 (+100) | 420 (+97) | 347 (+8) |
-| Blubber lazy | 633 (+22) | 1,675 (+955) | 1,328 (+608) | 1,231 (+511) | 634 (+23) |
-| Blubber checked | 1,030 (+23) | 2,120 (+955) | 1,773 (+608) | 1,676 (+511) | 1,030 (+23) |
+| Blubber lazy | 623 (+22) | 1,617 (+985) | 868 (+236) | 1,146 (+514) | 624 (+23) |
+| Blubber checked | 1,012 (+23) | 2,052 (+983) | 1,321 (+252) | 1,583 (+514) | 1,014 (+25) |
 | Star Frame | 364 (+26) | 652 (+217) | 486 (+51) | 440 (+5) | 339 (+1) |
 | Sokoban | 278 (+10) | 359 (+89) | 278 (+8) | 337 (+67) | 336 (+68) |
 | Zeropod | 313 (+15) | 759 (+435) | 483 (+159) | 480 (+156) | 305 (+7) |
@@ -615,8 +615,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 324 (+3) | 389 (+86) | 387 (+84) | 388 (+85) | 389 (+86) |
-| Blubber lazy | 595 (+269) | 804 (+1) | 804 (+1) | 1,624 (+821) | 2,421 (+1,618) |
-| Blubber checked | 1,108 (+259) | 1,363 (+1) | 1,363 (+1) | 1,946 (+584) | 2,624 (+1,262) |
+| Blubber lazy | 587 (+262) | 630 (+3) | 630 (+3) | 1,357 (+730) | 2,131 (+1,504) |
+| Blubber checked | 1,084 (+254) | 1,185 (+3) | 1,185 (+3) | 1,680 (+498) | 2,459 (+1,277) |
 | Star Frame | 363 (+4) | 482 (+3) | 482 (+3) | 665 (+186) | 751 (+272) |
 | Zeropod | 302 (+4) | 498 (+193) | 496 (+191) | 497 (+192) | 498 (+193) |
 | Wincode | 393 (+10) | 583 (+138) | 581 (+136) | 582 (+137) | 583 (+138) |
@@ -627,8 +627,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 344 (+11) | 743 (+421) | 412 (+90) |
-| Blubber lazy | 607 (+280) | 3,396 (+2,596) | 1,671 (+871) |
-| Blubber checked | 1,110 (+279) | 4,152 (+2,811) | 2,120 (+779) |
+| Blubber lazy | 597 (+271) | 3,219 (+2,591) | 1,525 (+897) |
+| Blubber checked | 1,097 (+278) | 4,070 (+2,900) | 1,981 (+811) |
 | Star Frame | 361 (+4) | 1,273 (+792) | 823 (+342) |
 | Zeropod | 306 (+6) | 906 (+571) | 531 (+196) |
 | Wincode | 383 (+10) | 891 (+505) | 524 (+138) |
@@ -642,8 +642,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 399 (+17) | 392 (+10) | 504 (+133) | 685 (+314) | 501 (+130) |
-| Blubber lazy | 572 (+33) | 582 (+43) | 931 (+211) | 1,400 (+680) | 1,123 (+403) |
-| Blubber checked | 861 (+33) | 870 (+42) | 1,267 (+212) | 1,736 (+681) | 1,460 (+405) |
+| Blubber lazy | 554 (+33) | 564 (+43) | 854 (+222) | 1,359 (+727) | 844 (+212) |
+| Blubber checked | 840 (+33) | 848 (+41) | 1,186 (+223) | 1,691 (+728) | 1,189 (+226) |
 | Star Frame | 358 (+25) | 343 (+10) | 446 (+14) | 539 (+107) | 546 (+114) |
 | Bytemuck | 304 (+27) | 285 (+8) | 285 (+6) | 288 (+9) | 304 (+25) |
 | Zeropod | 316 (+19) | 305 (+8) | 511 (+153) | 720 (+362) | 588 (+230) |
@@ -657,8 +657,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 697 (+58) | 1,139 (+516) | 890 (+267) | 852 (+229) | 681 (+42) |
-| Blubber lazy | 970 (+319) | 1,981 (+1,261) | 1,816 (+1,096) | 1,350 (+630) | 706 (+55) |
-| Blubber checked | 1,403 (+319) | 2,467 (+1,261) | 2,302 (+1,096) | 1,836 (+630) | 1,143 (+59) |
+| Blubber lazy | 958 (+319) | 1,811 (+1,179) | 1,476 (+844) | 1,258 (+626) | 694 (+55) |
+| Blubber checked | 1,383 (+320) | 2,285 (+1,177) | 1,964 (+856) | 1,734 (+626) | 1,124 (+61) |
 | Star Frame | 537 (+199) | 784 (+349) | 740 (+305) | 448 (+13) | 362 (+24) |
 | Sokoban | 324 (+56) | 444 (+174) | 368 (+98) | 503 (+233) | 510 (+242) |
 | Zeropod | 425 (+127) | 1,300 (+586) | 1,084 (+370) | 982 (+268) | 320 (+22) |
@@ -672,8 +672,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 765 (+112) | 852 (+217) | 894 (+259) | 893 (+258) | 992 (+357) |
-| Blubber lazy | 937 (+611) | 2,358 (+1,555) | 2,632 (+1,829) | 2,080 (+1,277) | 3,169 (+2,366) |
-| Blubber checked | 1,595 (+606) | 3,042 (+1,540) | 3,341 (+1,839) | 2,437 (+935) | 3,526 (+2,024) |
+| Blubber lazy | 929 (+604) | 2,083 (+1,456) | 2,405 (+1,778) | 1,728 (+1,101) | 2,927 (+2,300) |
+| Blubber checked | 1,572 (+597) | 2,759 (+1,432) | 3,103 (+1,776) | 2,215 (+888) | 3,409 (+2,082) |
 | Star Frame | 664 (+305) | 847 (+368) | 1,114 (+635) | 1,039 (+560) | 1,490 (+1,011) |
 | Zeropod | 558 (+122) | 1,041 (+476) | 1,141 (+576) | 1,140 (+575) | 1,239 (+674) |
 | Wincode | 675 (+121) | 1,061 (+321) | 1,103 (+363) | 1,102 (+362) | 1,201 (+461) |
@@ -684,8 +684,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 1,179 (+150) | 1,661 (+643) | 1,459 (+441) |
-| Blubber lazy | 1,237 (+910) | 4,144 (+3,344) | 3,240 (+2,440) |
-| Blubber checked | 1,973 (+909) | 5,154 (+3,580) | 3,587 (+2,013) |
+| Blubber lazy | 1,226 (+900) | 3,747 (+3,119) | 3,065 (+2,437) |
+| Blubber checked | 1,962 (+909) | 4,848 (+3,444) | 3,435 (+2,031) |
 | Star Frame | 678 (+321) | 1,451 (+970) | 1,689 (+1,208) |
 | Zeropod | 638 (+197) | 1,912 (+941) | 1,735 (+764) |
 | Wincode | 749 (+158) | 1,586 (+755) | 1,357 (+526) |
@@ -699,8 +699,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 642 (+107) | 545 (+10) | 990 (+466) | 1,134 (+610) | 956 (+432) |
-| Blubber lazy | 662 (+123) | 582 (+43) | 995 (+275) | 1,400 (+680) | 1,293 (+573) |
-| Blubber checked | 951 (+123) | 870 (+42) | 1,331 (+276) | 1,736 (+681) | 1,630 (+575) |
+| Blubber lazy | 644 (+123) | 564 (+43) | 918 (+286) | 1,359 (+727) | 924 (+292) |
+| Blubber checked | 930 (+123) | 848 (+41) | 1,250 (+287) | 1,691 (+728) | 1,268 (+305) |
 | Star Frame | 511 (+178) | 343 (+10) | 482 (+50) | 539 (+107) | 564 (+132) |
 | Bytemuck | 394 (+117) | 285 (+8) | 321 (+42) | 288 (+9) | 304 (+25) |
 | Zeropod | 415 (+118) | 305 (+8) | 547 (+189) | 719 (+361) | 588 (+230) |
@@ -714,8 +714,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 2,472 (+158) | 3,824 (+1,526) | 3,570 (+1,272) | 3,616 (+1,318) | 2,617 (+303) |
-| Blubber lazy | 970 (+319) | 2,440 (+1,720) | 2,130 (+1,410) | 1,386 (+666) | 850 (+199) |
-| Blubber checked | 1,608 (+319) | 3,131 (+1,720) | 2,821 (+1,410) | 2,077 (+666) | 1,510 (+221) |
+| Blubber lazy | 958 (+319) | 2,273 (+1,641) | 1,730 (+1,098) | 1,294 (+662) | 838 (+199) |
+| Blubber checked | 1,588 (+320) | 2,952 (+1,639) | 2,422 (+1,109) | 1,975 (+662) | 1,491 (+223) |
 | Star Frame | 537 (+199) | 955 (+520) | 758 (+323) | 502 (+67) | 515 (+177) |
 | Sokoban | 353 (+85) | 548 (+278) | 730 (+460) | 1,280 (+1,010) | 1,350 (+1,082) |
 | Zeropod | 425 (+127) | 4,235 (+1,344) | 4,020 (+1,129) | 3,996 (+1,105) | 419 (+121) |
@@ -729,8 +729,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 4,275 (+1,075) | 4,146 (+964) | 4,188 (+1,006) | 4,457 (+1,275) | 5,456 (+2,274) |
-| Blubber lazy | 3,553 (+3,227) | 2,500 (+1,697) | 3,126 (+2,323) | 2,566 (+1,763) | 7,621 (+6,818) |
-| Blubber checked | 4,420 (+3,204) | 3,410 (+1,681) | 3,995 (+2,266) | 3,051 (+1,322) | 8,106 (+6,377) |
+| Blubber lazy | 3,545 (+3,220) | 2,229 (+1,602) | 2,796 (+2,169) | 2,219 (+1,592) | 7,352 (+6,725) |
+| Blubber checked | 4,397 (+3,195) | 3,122 (+1,568) | 3,646 (+2,092) | 2,834 (+1,280) | 7,926 (+6,372) |
 | Star Frame | 3,154 (+2,795) | 847 (+368) | 1,212 (+733) | 2,857 (+2,378) | 6,329 (+5,850) |
 | Zeropod | 2,937 (+1,157) | 5,446 (+2,621) | 5,546 (+2,721) | 5,815 (+2,990) | 6,814 (+3,989) |
 | Wincode | 2,772 (+1,084) | 4,607 (+1,491) | 4,649 (+1,533) | 4,918 (+1,802) | 5,917 (+2,801) |
@@ -741,8 +741,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 5,895 (+250) | 7,737 (+2,103) | 8,730 (+3,096) |
-| Blubber lazy | 1,254 (+927) | 5,001 (+4,201) | 5,829 (+5,029) |
-| Blubber checked | 2,439 (+926) | 6,476 (+4,453) | 6,304 (+4,281) |
+| Blubber lazy | 1,243 (+917) | 4,501 (+3,873) | 4,686 (+4,058) |
+| Blubber checked | 2,428 (+926) | 6,068 (+4,215) | 5,184 (+3,331) |
 | Star Frame | 759 (+402) | 1,679 (+1,198) | 9,057 (+8,576) |
 | Zeropod | 2,119 (+307) | 8,570 (+3,781) | 9,588 (+4,799) |
 | Wincode | 3,794 (+278) | 8,077 (+2,458) | 9,043 (+3,424) |
@@ -756,8 +756,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 3,072 (+1,007) | 2,075 (+10) | 5,850 (+3,796) | 5,634 (+3,580) | 5,456 (+3,402) |
-| Blubber lazy | 1,562 (+1,023) | 582 (+43) | 1,625 (+905) | 1,400 (+680) | 1,293 (+573) |
-| Blubber checked | 1,851 (+1,023) | 870 (+42) | 1,961 (+906) | 1,736 (+681) | 1,630 (+575) |
+| Blubber lazy | 1,544 (+1,023) | 564 (+43) | 1,548 (+916) | 1,359 (+727) | 924 (+292) |
+| Blubber checked | 1,830 (+1,023) | 848 (+41) | 1,880 (+917) | 1,691 (+728) | 1,268 (+305) |
 | Star Frame | 2,041 (+1,708) | 343 (+10) | 842 (+410) | 539 (+107) | 564 (+132) |
 | Bytemuck | 1,294 (+1,017) | 285 (+8) | 681 (+402) | 288 (+9) | 304 (+25) |
 | Zeropod | 1,405 (+1,108) | 305 (+8) | 907 (+549) | 719 (+361) | 588 (+230) |
@@ -771,8 +771,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 19,814 (+218) | 30,754 (+11,174) | 30,132 (+10,552) | 32,141 (+12,561) | 22,632 (+3,036) |
-| Blubber lazy | 970 (+319) | 2,817 (+2,097) | 2,130 (+1,410) | 1,746 (+1,026) | 2,290 (+1,639) |
-| Blubber checked | 3,498 (+319) | 5,398 (+2,097) | 4,711 (+1,410) | 4,327 (+1,026) | 5,020 (+1,841) |
+| Blubber lazy | 958 (+319) | 2,622 (+1,990) | 1,725 (+1,093) | 1,654 (+1,022) | 2,278 (+1,639) |
+| Blubber checked | 3,478 (+320) | 5,191 (+1,988) | 4,307 (+1,104) | 4,225 (+1,022) | 5,001 (+1,843) |
 | Star Frame | 537 (+199) | 1,210 (+775) | 758 (+323) | 1,042 (+607) | 2,045 (+1,707) |
 | Sokoban | 495 (+227) | 670 (+400) | 1,197 (+927) | 9,049 (+8,779) | 9,749 (+9,481) |
 | Zeropod | 425 (+127) | 33,706 (+8,583) | 33,111 (+7,988) | 35,050 (+9,927) | 1,409 (+1,111) |
@@ -786,8 +786,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 39,375 (+10,705) | 37,086 (+8,434) | 37,128 (+8,476) | 40,097 (+11,445) | 50,096 (+21,444) |
-| Blubber lazy | 29,473 (+29,147) | 2,500 (+1,697) | 3,576 (+2,773) | 6,796 (+5,993) | 51,478 (+50,675) |
-| Blubber checked | 31,301 (+28,944) | 4,551 (+1,681) | 5,991 (+3,121) | 7,432 (+4,562) | 52,114 (+49,244) |
+| Blubber lazy | 29,465 (+29,140) | 2,229 (+1,602) | 3,246 (+2,619) | 6,449 (+5,822) | 50,939 (+50,312) |
+| Blubber checked | 31,278 (+28,935) | 4,263 (+1,568) | 5,642 (+2,947) | 7,215 (+4,520) | 51,304 (+48,609) |
 | Star Frame | 28,174 (+27,815) | 847 (+368) | 1,518 (+1,039) | 21,037 (+20,558) | 54,839 (+54,360) |
 | Zeropod | 26,607 (+11,507) | 49,186 (+23,951) | 49,286 (+24,051) | 52,255 (+27,020) | 62,254 (+37,019) |
 | Wincode | 23,742 (+10,714) | 40,067 (+13,191) | 40,109 (+13,233) | 43,078 (+16,202) | 53,077 (+26,201) |
@@ -798,8 +798,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 52,911 (+310) | 68,913 (+16,323) | 82,613 (+30,023) |
-| Blubber lazy | 1,254 (+927) | 6,863 (+6,063) | 30,810 (+30,010) |
-| Blubber checked | 5,650 (+926) | 11,594 (+6,360) | 31,436 (+26,202) |
+| Blubber lazy | 1,243 (+917) | 6,338 (+5,710) | 20,757 (+20,129) |
+| Blubber checked | 5,639 (+926) | 11,161 (+6,097) | 21,406 (+16,342) |
 | Star Frame | 789 (+432) | 2,354 (+1,873) | 106,465 (+105,984) |
 | Zeropod | 16,699 (+1,297) | 75,275 (+31,801) | 88,987 (+45,513) |
 | Wincode | 55,880 (+276) | 95,770 (+18,807) | 110,019 (+33,056) |
@@ -813,8 +813,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 27,480 (+10,007) | 17,483 (+10) | 54,558 (+37,096) | 50,641 (+33,179) | 50,585 (+33,123) |
-| Blubber lazy | 10,562 (+10,023) | 582 (+43) | 7,925 (+7,205) | 1,400 (+680) | 2,126 (+1,406) |
-| Blubber checked | 10,851 (+10,023) | 870 (+42) | 8,261 (+7,206) | 1,736 (+681) | 2,463 (+1,408) |
+| Blubber lazy | 10,544 (+10,023) | 564 (+43) | 7,848 (+7,216) | 1,359 (+727) | 1,272 (+640) |
+| Blubber checked | 10,830 (+10,023) | 848 (+41) | 8,180 (+7,217) | 1,691 (+728) | 1,616 (+653) |
 | Star Frame | 17,341 (+17,008) | 343 (+10) | 4,442 (+4,010) | 539 (+107) | 585 (+153) |
 | Bytemuck | 10,294 (+10,017) | 285 (+8) | 4,281 (+4,002) | full | 325 (+46) |
 | Zeropod | 11,305 (+11,008) | 305 (+8) | 4,551 (+4,171) | 785 (+405) | 652 (+272) |
@@ -828,8 +828,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 188,940 (+458) | 292,445 (+103,979) | 291,440 (+102,974) | 313,377 (+124,911) | 218,818 (+30,336) |
-| Blubber lazy | 970 (+319) | 5,472 (+4,752) | 2,736 (+2,016) | 5,346 (+4,626) | 16,690 (+16,039) |
-| Blubber checked | 22,398 (+319) | 26,953 (+4,752) | 24,217 (+2,016) | 26,827 (+4,626) | 40,120 (+18,041) |
+| Blubber lazy | 958 (+319) | 3,858 (+3,226) | 1,989 (+1,357) | 5,254 (+4,622) | 16,678 (+16,039) |
+| Blubber checked | 22,378 (+320) | 25,327 (+3,224) | 23,471 (+1,368) | 26,725 (+4,622) | 40,101 (+18,043) |
 | Star Frame | 537 (+199) | 1,535 (+1,100) | 827 (+392) | 6,442 (+6,007) | 17,345 (+17,007) |
 | Sokoban | 582 (+314) | full | 1,524 (+1,254) | 85,668 (+85,398) | 92,668 (+92,400) |
 | Zeropod | 425 (+127) | 319,828 (+77,175) | 318,838 (+76,185) | 340,705 (+98,052) | 11,309 (+11,011) |
@@ -843,8 +843,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 390,945 (+107,005) | 367,056 (+83,134) | 367,098 (+83,176) | 397,093 (+113,171) | 497,092 (+213,170) |
-| Blubber lazy | 288,673 (+288,347) | 2,500 (+1,697) | 8,478 (+7,675) | 49,096 (+48,293) | 489,192 (+488,389) |
-| Blubber checked | 301,976 (+286,344) | 17,826 (+1,681) | 28,218 (+12,073) | 53,107 (+36,962) | 493,203 (+477,058) |
+| Blubber lazy | 288,665 (+288,340) | 2,229 (+1,602) | 7,959 (+7,332) | 48,749 (+48,122) | 485,953 (+485,326) |
+| Blubber checked | 301,953 (+286,335) | 17,538 (+1,568) | 27,680 (+11,710) | 52,890 (+36,920) | 486,093 (+470,123) |
 | Star Frame | 278,374 (+278,015) | 847 (+368) | 4,268 (+3,789) | 202,917 (+202,438) | 540,019 (+539,540) |
 | Zeropod | 263,307 (+115,007) | 486,586 (+237,251) | 486,686 (+237,351) | 516,681 (+267,346) | 616,680 (+367,345) |
 | Wincode | 233,442 (+107,014) | 394,667 (+130,191) | 394,709 (+130,233) | 424,704 (+160,228) | 524,703 (+260,227) |
@@ -855,8 +855,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 516,914 (+550) | 670,744 (+154,391) | heap exhausted |
-| Blubber lazy | 1,254 (+927) | 24,904 (+24,104) | 281,153 (+280,353) |
-| Blubber checked | 39,625 (+926) | 64,060 (+24,851) | 285,154 (+245,945) |
+| Blubber lazy | 1,243 (+917) | 22,740 (+22,112) | 182,058 (+181,430) |
+| Blubber checked | 39,614 (+926) | 61,988 (+22,949) | 186,082 (+147,043) |
 | Star Frame | 843 (+486) | 8,003 (+7,522) | 1,287,238 (+1,286,757) |
 | Zeropod | 161,350 (+10,048) | 733,279 (+307,731) | 878,112 (+452,564) |
 | Wincode | 783,388 (+491) | 1,181,954 (+182,659) | 1,328,840 (+329,545) |
@@ -867,10 +867,10 @@ The main W1 set-all row uses the callback setter. Fill remains a separate measur
 
 | Arch | n | Callback whole CU | Fill whole CU | Fill / callback |
 |---|---|---|---|---|
-| v0 | 100 | 1,628 | 1,247 | 0.77x |
-| v0 | 1000 | 7,928 | 4,847 | 0.61x |
-| v3 | 100 | 1,625 | 1,244 | 0.77x |
-| v3 | 1000 | 7,925 | 4,844 | 0.61x |
+| v0 | 100 | 1,551 | 1,106 | 0.71x |
+| v0 | 1000 | 7,851 | 4,706 | 0.60x |
+| v3 | 100 | 1,548 | 1,103 | 0.71x |
+| v3 | 1000 | 7,848 | 4,703 | 0.60x |
 
 ## Account bytes and format limits
 
@@ -953,20 +953,20 @@ These replay the original published mixed fixture, including its original inputs
 
 | Arch | Published case | Published CU | Observed CU | Difference |
 |---|---|---|---|---|
-| v0 | list_fixed_n1000_ref_iter_plain | 10,798 | 10,798 | 0.000% |
-| v0 | list_fixed_n1000_callback_equal_set_plain | 8,132 | 8,132 | 0.000% |
-| v0 | map_fixed_n1000_ref_iter_plain | 91,135 | 91,135 | 0.000% |
-| v0 | map_fixed_n1000_callback_equal_set_plain | 65,959 | 65,959 | 0.000% |
-| v0 | list_indexed_n1000_fill_plain | 48,972 | 48,972 | 0.000% |
-| v0 | map_indexed_n1000_fill_plain | 74,113 | 74,113 | 0.000% |
-| v0 | map_indexed_n1000_map_grow_from_old_values_plain | 482,708 | 482,708 | 0.000% |
-| v3 | list_fixed_n1000_ref_iter_plain | 10,794 | 10,794 | 0.000% |
-| v3 | list_fixed_n1000_callback_equal_set_plain | 8,127 | 8,127 | 0.000% |
-| v3 | map_fixed_n1000_ref_iter_plain | 91,131 | 91,131 | 0.000% |
-| v3 | map_fixed_n1000_callback_equal_set_plain | 65,954 | 65,954 | 0.000% |
-| v3 | list_indexed_n1000_fill_plain | 52,947 | 52,947 | 0.000% |
-| v3 | map_indexed_n1000_fill_plain | 74,096 | 74,096 | 0.000% |
-| v3 | map_indexed_n1000_map_grow_from_old_values_plain | 482,689 | 482,689 | 0.000% |
+| v0 | list_fixed_n1000_ref_iter_plain | 10,768 | 10,768 | 0.000% |
+| v0 | list_fixed_n1000_callback_equal_set_plain | 7,959 | 7,959 | 0.000% |
+| v0 | map_fixed_n1000_ref_iter_plain | 91,107 | 91,107 | 0.000% |
+| v0 | map_fixed_n1000_callback_equal_set_plain | 65,735 | 65,735 | 0.000% |
+| v0 | list_indexed_n1000_fill_plain | 48,819 | 48,819 | 0.000% |
+| v0 | map_indexed_n1000_fill_plain | 73,961 | 73,961 | 0.000% |
+| v0 | map_indexed_n1000_map_grow_from_old_values_plain | 485,500 | 485,500 | 0.000% |
+| v3 | list_fixed_n1000_ref_iter_plain | 10,764 | 10,764 | 0.000% |
+| v3 | list_fixed_n1000_callback_equal_set_plain | 7,955 | 7,955 | 0.000% |
+| v3 | map_fixed_n1000_ref_iter_plain | 91,103 | 91,103 | 0.000% |
+| v3 | map_fixed_n1000_callback_equal_set_plain | 65,731 | 65,731 | 0.000% |
+| v3 | list_indexed_n1000_fill_plain | 52,814 | 52,814 | 0.000% |
+| v3 | map_indexed_n1000_fill_plain | 73,957 | 73,957 | 0.000% |
+| v3 | map_indexed_n1000_map_grow_from_old_values_plain | 485,487 | 485,487 | 0.000% |
 
 ## Failed observations
 

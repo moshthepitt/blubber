@@ -117,6 +117,10 @@ pub proof fn admission_witness()
     assert(left.take(4) =~= right.take(4));
     assert(left.subrange(5,6) =~= right.subrange(5,6));
     assert(left.subrange(7,8) =~= right.subrange(7,8));
+    assert(crate::words::le_word(left,0) == 2);
+    assert(crate::words::le_word(right,0) == 2);
+    assert(crate::map_layout::map_shape(left, layout));
+    assert(crate::map_layout::map_shape(right, layout));
     values_admission_frame(left,right,layout,1,1,0);
     values_admission_frame(left,right,layout,1,1,1);
 }

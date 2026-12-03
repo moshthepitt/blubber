@@ -1,6 +1,6 @@
 # Compute-unit datasets
 
-Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv). It probes a plain key near the front of a fixed-value map on SBF v0 and takes 2,000<!-- num:scaling.v0.n1000.map_lookup.front_hit --> CU for the whole instruction. SBF is Solana's on-chain build target, and v0 and v3 are two SBF binary architectures.
+Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv). It probes a plain key near the front of a fixed-value map on SBF v0 and takes 2,021<!-- num:scaling.v0.n1000.map_lookup.front_hit --> CU for the whole instruction. SBF is Solana's on-chain build target, and v0 and v3 are two SBF binary architectures.
 
 I think a measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
 
@@ -36,16 +36,16 @@ Runtime CSVs record scope, expected results, and before-and-after bytes and lamp
 
 | SBF | Scenario | Whole CU | Baseline CU | Difference CU |
 |---|---|---|---|---|
-| v0 | `list_fixed_n10_validate_all_plain` | 494 | 221 | 273 |
-| v3 | `list_fixed_n10_validate_all_plain` | 490 | 217 | 273 |
-| v0 | `map_fixed_n1000_lookup_hit_front_plain` | 2,000 | 225 | 1,775 |
-| v3 | `map_fixed_n1000_lookup_hit_front_plain` | 1,996 | 221 | 1,775 |
-| v0 | `lease_n1000_UpTo32_grow8_prepaid` | 794 | 548 | 246 |
-| v3 | `lease_n1000_UpTo32_grow8_prepaid` | 794 | 549 | 245 |
-| v0 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,817 | 485 | 1,332 |
-| v3 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,813 | 481 | 1,332 |
-| v0 | `fresh_windows_profile2` | 1,166 | n/a | n/a |
-| v3 | `fresh_windows_profile2` | 1,162 | n/a | n/a |
+| v0 | `list_fixed_n10_validate_all_plain` | 479 | 218 | 261 |
+| v3 | `list_fixed_n10_validate_all_plain` | 475 | 214 | 261 |
+| v0 | `map_fixed_n1000_lookup_hit_front_plain` | 2,021 | 222 | 1,799 |
+| v3 | `map_fixed_n1000_lookup_hit_front_plain` | 2,017 | 218 | 1,799 |
+| v0 | `lease_n1000_UpTo32_grow8_prepaid` | 842 | 554 | 288 |
+| v3 | `lease_n1000_UpTo32_grow8_prepaid` | 837 | 549 | 288 |
+| v0 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,742 | 298 | 1,444 |
+| v3 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,738 | 294 | 1,444 |
+| v0 | `fresh_windows_profile2` | 1,220 | n/a | n/a |
+| v3 | `fresh_windows_profile2` | 1,216 | n/a | n/a |
 
 <!-- cu-samples:end -->
 
@@ -57,3 +57,5 @@ Run [`scripts/reproduce.sh`](../scripts/reproduce.sh) from the repository root. 
 - `bash scripts/reproduce.sh sbf` runs the SBF invocation cases through the Mollusk runtime suite with the default transaction-scale meter.
 
 A receipt records the inputs, tools, hashes and evidence for a run. The committed CU run logs are [`verification/results/performance/cu-v0.log`](../verification/results/performance/cu-v0.log) and [`verification/results/performance/cu-v3.log`](../verification/results/performance/cu-v3.log).
+
+Primary measurements run on Mollusk 0.17.1<!-- num:runtime.mollusk.version --> (Agave 4.4.1<!-- num:runtime.agave.version -->) with `all_enabled()` runtime features and the default rent rate of 6,960<!-- num:runtime.rent.default_lamports_per_byte --> lamports per byte. A one-time check on 2026-11-23 at mainnet slot 473,099,816<!-- num:runtime.mainnet.context_slot --> ([`mainnet-features-2026-11-23.tsv`](data/mainnet-features-2026-11-23.tsv), all 51<!-- num:runtime.mainnet.feature_count --> Agave 4.4.1 runtime features, `pending` inactive) produced identical CU to `all_enabled()` on both v0 and v3 ([`cu-mainnet-v0.log`](../verification/results/performance/cu-mainnet-v0.log), [`cu-mainnet-v3.log`](../verification/results/performance/cu-mainnet-v3.log)). A comparison run at 5,080<!-- num:runtime.rent.comparison_lamports_per_byte --> lamports per byte ([`cu-rent-5080.log`](../verification/results/performance/cu-rent-5080.log)) changed funding and refund lamports proportionally with zero CU difference.

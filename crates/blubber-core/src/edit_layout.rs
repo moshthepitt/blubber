@@ -27,6 +27,7 @@ pub(crate) open spec fn header_valid(bytes: Seq<u8>, layout: Layout) -> bool {
         LayoutHead::List { .. } => crate::list_layout::header_shape(bytes, layout),
         LayoutHead::Map { .. } => crate::map_layout::header_shape(bytes, layout),
         LayoutHead::Option { .. } => leaves::option_shape(bytes, layout),
+        LayoutHead::Enum { .. } => leaves::enum_partition(bytes, layout).is_ok(),
     }
 }
 
@@ -66,18 +67,14 @@ pub(crate) fn enter_local(bytes: &[u8], layout: &Layout, _semantic: bool) -> (re
 {
     proof { reveal(crate::layout_head::head_spec); }
     check_layout(layout, MAX_DEPTH)?;
-    let parts = match layout.tag() {
-        1..=4 => {
-            fixed_region(bytes, layout)?;
-            Parts::Done
-        },
+    let tag = layout.tag();
+    let parts = match tag {
         5 => {
             if bytes.len() > u32::MAX as usize {
                 return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
             }
             Parts::Done
         },
-        9 => Parts::Struct(partition_struct_header(bytes, layout)?),
         6 => Parts::Option(partition_option(bytes, layout)?),
         7 => {
             let partition = match partition_list_header(bytes, layout) {
@@ -87,13 +84,18 @@ pub(crate) fn enter_local(bytes: &[u8], layout: &Layout, _semantic: bool) -> (re
             Parts::List(partition)
         },
         8 => {
-            let p = match partition_map_header(bytes, layout) {
+            let partition = match partition_map_header(bytes, layout) {
                 Ok(partition) => partition,
                 Err(error) => return Err(count_error(error)),
             };
-            Parts::Map(p)
+            Parts::Map(partition)
         },
-        _=>{assert(false);return Err(ErrorKind::InvalidSchema.into());},
+        9 => Parts::Struct(partition_struct_header(bytes, layout)?),
+        _ => {
+            if tag == 11 { return Err(ErrorKind::InvalidSchema.into()); }
+            fixed_region(bytes, layout)?;
+            Parts::Done
+        },
     };
     Ok(parts)
 }

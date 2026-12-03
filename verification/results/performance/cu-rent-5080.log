@@ -1,0 +1,23 @@
+Mollusk 0.17.1; Agave 4.4.1; SBF v1.53; BLUBBER_RENT_LAMPORTS_PER_BYTE=5080 (comparison vs 6960)
+stage=cu-rent-5080; all cases passed on v0 and v3; ELFs identical to cu-v0.log and cu-v3.log
+cu_parity=0 CU changes across 21 summary rows and 3270 bencher rows per arch (6582 total) vs rent=6960
+reason_cu_unchanged=program compute path branches only on whether top_up > 0; System Transfer CPI CU does not vary with lamport amount
+reason_lamports_changed=Rent::minimum_balance(n) scales linearly with lamports_per_byte ((128+n)*5080 vs (128+n)*6960; -1880 lamports/byte)
+non_lease_fixtures=16 typed fixtures + 144x2x3 matrix rows pre-funded to 100000000000 lamports (or UpTo(0) prepaid): 0 lamport delta, 0 CPI, 0 CU delta
+case,arch,rate,whole_cu,state_before,state_after,payer_before,payer_after,top_up,refund,delta_vs_6960
+lease_prepaid_same,v0,6960,793,1781760,1781760,100000000000,100000000000,0,0,baseline
+lease_prepaid_same,v0,5080,793,1300480,1300480,100000000000,100000000000,0,0,state=-481280; cu=0
+lease_prepaid_same,v3,5080,787,1300480,1300480,100000000000,100000000000,0,0,state=-481280; cu=0
+lease_topup_grow200,v0,6960,2258,1781760,3173760,100000000000,99998608000,1392000,0,baseline
+lease_topup_grow200,v0,5080,2258,1300480,2316480,100000000000,99998984000,1016000,0,top_up=-376000; cu=0
+lease_topup_grow200,v3,5080,2253,1300480,2316480,100000000000,99998984000,1016000,0,top_up=-376000; cu=0
+lease_refund_shrink64,v0,6960,1049,1781760,1336320,100000000000,100000000000,0,445440,baseline
+lease_refund_shrink64,v0,5080,1049,1300480,975360,100000000000,100000000000,0,325120,refund=-120320; cu=0
+lease_refund_shrink64,v3,5080,1044,1300480,975360,100000000000,100000000000,0,325120,refund=-120320; cu=0
+lease_retained32,v0,6960,2313,1781760,2004480,100000000000,99999777280,222720,0,baseline
+lease_retained32,v0,5080,2313,1300480,1463040,100000000000,99999837440,162560,0,top_up=-60160; cu=0
+lease_retained32,v3,5080,2308,1300480,1463040,100000000000,99999837440,162560,0,top_up=-60160; cu=0
+tour,v0,6960,138852,100000000000,100000000000,100000000000,100000000000,0,0,baseline
+tour,v0,5080,138852,100000000000,100000000000,100000000000,100000000000,0,0,lamports=0; cu=0
+tour,v3,5080,138170,100000000000,100000000000,100000000000,100000000000,0,0,lamports=0; cu=0
+lease_matrix=180x2 cases checked: identical 0 CU delta; funded top-ups and direct refunds scale proportionally (-1880 lamports/delta_byte)

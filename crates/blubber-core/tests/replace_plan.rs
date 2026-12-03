@@ -286,7 +286,7 @@ fn fixed_targets_cannot_change_width_or_include_map_keys() {
 
 #[test]
 fn option_none_some_and_sticky_projection_overflow() {
-    let p = path(&[Step::Some]);
+    let p = path(&[Step::Variant(1)]);
     let none = account(&[0], 0);
     assert_eq!(
         resolve(&none, &SOME, &p),
@@ -309,10 +309,10 @@ fn option_none_some_and_sticky_projection_overflow() {
     }
     let mut too_deep = InlinePath::new();
     for _ in 1..MAX_DEPTH {
-        too_deep.push(Step::Some).unwrap();
+        too_deep.push(Step::Variant(1)).unwrap();
     }
     assert_eq!(
-        too_deep.push(Step::Some),
+        too_deep.push(Step::Variant(1)),
         Err(fault(ErrorKind::DepthExceeded))
     );
     assert_eq!(
@@ -519,7 +519,7 @@ fn invalid_selectors_metadata_and_corrupted_directories_preserve_all_bytes() {
     let bytes = account(&strings(&[b"a", b"b", b"c"]), 7);
     for p in [
         path(&[Step::Field(0)]),
-        path(&[Step::Some]),
+        path(&[Step::Variant(1)]),
         path(&[Step::Index(u32::MAX)]),
     ] {
         let before = bytes.clone();
@@ -564,7 +564,7 @@ fn mixed_ancestors_at_depth_limit_include_unaligned_map_end_words() {
                 let mut parent = vec![1];
                 parent.extend_from_slice(&root);
                 layout = Box::leak(Box::new(Layout::Option { value: layout }));
-                (parent, 1, Step::Some)
+                (parent, 1, Step::Variant(1))
             }
             1 => {
                 let mut parent = 1u32.to_le_bytes().to_vec();
@@ -637,5 +637,25 @@ fn mixed_ancestors_at_depth_limit_include_unaligned_map_end_words() {
         assert_eq!(plan.new_used_len(), used(&bytes) + len - 3);
         plan.check_ready(&bytes).unwrap();
         assert_eq!(bytes, before);
+    }
+}
+
+#[test]
+fn tag_and_utf8_source_faults_set_sticky_poison() {
+    for kind in [ErrorKind::InvalidTag, ErrorKind::InvalidUtf8] {
+        let mut poisoned = false;
+        blubber_core::raw::mark_source_error(Error::new(kind, 12), &mut poisoned);
+        assert!(poisoned);
+        blubber_core::raw::mark_source_error(ErrorKind::WrongVariant.into(), &mut poisoned);
+        assert!(poisoned);
+    }
+    for kind in [
+        ErrorKind::WrongVariant,
+        ErrorKind::MissingValue,
+        ErrorKind::Capacity,
+    ] {
+        let mut poisoned = false;
+        blubber_core::raw::mark_source_error(kind.into(), &mut poisoned);
+        assert!(!poisoned);
     }
 }

@@ -160,6 +160,16 @@ impl Case {
             result.get_account(&RECIPIENT).unwrap().lamports,
             self.accounts[3].1.lamports + refund
         );
+        let balance_sum = |accounts: &[(Pubkey, Account)]| {
+            accounts
+                .iter()
+                .map(|(_, account)| u128::from(account.lamports))
+                .sum::<u128>()
+        };
+        assert_eq!(
+            balance_sum(&result.resulting_accounts),
+            balance_sum(&self.accounts)
+        );
         if cpis == 1 {
             assert_eq!(
                 &result.inner_instructions[0].instruction.data[4..],
@@ -362,14 +372,14 @@ fn propagated_error_after_successful_top_up_rolls_back_cpi_and_edits() {
 }
 
 #[test]
-fn drop_trims_without_funding_or_refunding() {
+fn dropping_a_raw_lease_releases_headroom_without_settlement() {
     for mode in modes() {
         let mut case = Case::new(mode, 1);
         case.ix.data[2] = 1;
         case.ix.data[3] = 1;
         case.ix.data[4] = 3;
         case.used(64);
-        case.successful(0, 64, 0, 0);
+        case.successful(0, INITIAL, 0, 0);
     }
 }
 
@@ -427,9 +437,7 @@ fn funding_signer_writable_owner_data_and_system_checks_precede_opening_growth()
 #[test]
 fn payer_state_and_refund_aliases_are_rejected_by_runtime_address() {
     for mode in modes() {
-        for (payer, recipient, action) in
-            [(STATE, RECIPIENT, 6), (PAYER, STATE, 7), (PAYER, PAYER, 7)]
-        {
+        for (payer, recipient, action) in [(STATE, RECIPIENT, 6), (PAYER, STATE, 7)] {
             let mut case = Case::new(mode, 1);
             case.ix.data[2] = 1;
             case.ix.data[3] = 1;
@@ -650,56 +658,77 @@ fn raised_rent_shrink_settles_and_passes_transaction_checks() {
 
     for mode in modes() {
         for profile in 0..3 {
-            for final_len in [64, INITIAL] {
+            for final_len in [64, INITIAL, INITIAL + 8] {
                 let mut case = Case::new(mode, profile);
                 case.mollusk.sysvars.rent.lamports_per_byte = 6960;
                 let old_minimum = case.mollusk.sysvars.rent.minimum_balance(INITIAL);
                 case.accounts[0].1.lamports = old_minimum;
                 case.mollusk.sysvars.rent.lamports_per_byte *= 2;
                 case.used(final_len);
-                let top_up = if final_len < INITIAL {
-                    case.ix.data[2] = 1;
-                    case.mollusk.sysvars.rent.minimum_balance(final_len) - old_minimum
-                } else {
-                    0
-                };
-                if final_len < INITIAL {
-                    case.ix.data[2] = 0;
-                    case.run(Some(ErrorKind::RentShortfall.into()), 0);
-                    case.ix.data[2] = 1;
-                }
-                let result = case.run(None, usize::from(top_up > 0));
-                let state = result.get_account(&STATE).unwrap();
-                assert_eq!(state.data.len(), final_len);
-                assert_eq!(state.lamports, old_minimum + top_up);
-                assert_eq!(
-                    result.get_account(&PAYER).unwrap().lamports,
-                    case.accounts[1].1.lamports - top_up
-                );
-                if final_len < INITIAL {
-                    assert_eq!(top_up, 890_880);
-                }
-
-                // Mollusk checks its activated rent profile after execution.
-                // Also exercise both pinned runtime predicate modes:
-                // A settled shrink becomes exempt under legacy and SIMD-0392 rules.
-                for relaxed in [false, true] {
-                    let rent = &case.mollusk.sysvars.rent;
+                let rent = &case.mollusk.sysvars.rent;
+                if final_len <= INITIAL {
+                    // Under SIMD-0392, a non-growing account requires only
+                    // min(current_min, opening_lamports) in both Prepaid and TopUp.
+                    for top_up_mode in [0u8, 1u8] {
+                        case.ix.data[2] = top_up_mode;
+                        let result = case.run(None, 0);
+                        let state = result.get_account(&STATE).unwrap();
+                        assert_eq!(state.data.len(), final_len);
+                        assert_eq!(state.lamports, old_minimum);
+                        assert_eq!(
+                            result.get_account(&PAYER).unwrap().lamports,
+                            case.accounts[1].1.lamports
+                        );
+                    }
                     let pre = get_pre_exec_account_rent_state(
                         old_minimum,
                         INITIAL,
                         rent.minimum_balance(INITIAL),
-                        relaxed,
+                        true,
                     );
-                    let post = get_post_exec_account_rent_state(
-                        state.lamports,
-                        final_len,
-                        rent.minimum_balance(final_len),
-                        &pre,
-                        old_minimum,
-                        relaxed,
+                    assert_eq!(old_minimum, 1_781_760);
+                    for (balance, accepted) in [(old_minimum, true), (old_minimum - 1, false)] {
+                        let post = get_post_exec_account_rent_state(
+                            balance,
+                            final_len,
+                            rent.minimum_balance(final_len),
+                            &pre,
+                            old_minimum,
+                            true,
+                        );
+                        assert_eq!(transition_allowed(&pre, &post), accepted);
+                    }
+                } else {
+                    // Growing after a rent increase requires the full new rent minimum.
+                    case.ix.data[2] = 0;
+                    case.run(Some(ErrorKind::RentShortfall.into()), 0);
+                    case.ix.data[2] = 1;
+                    let top_up = rent.minimum_balance(final_len) - old_minimum;
+                    let result = case.run(None, 1);
+                    let state = result.get_account(&STATE).unwrap();
+                    assert_eq!(state.data.len(), final_len);
+                    assert_eq!(state.lamports, old_minimum + top_up);
+                    assert_eq!(
+                        result.get_account(&PAYER).unwrap().lamports,
+                        case.accounts[1].1.lamports - top_up
                     );
-                    assert!(transition_allowed(&pre, &post));
+                    for relaxed in [false, true] {
+                        let pre = get_pre_exec_account_rent_state(
+                            old_minimum,
+                            INITIAL,
+                            rent.minimum_balance(INITIAL),
+                            relaxed,
+                        );
+                        let post = get_post_exec_account_rent_state(
+                            state.lamports,
+                            final_len,
+                            rent.minimum_balance(final_len),
+                            &pre,
+                            old_minimum,
+                            relaxed,
+                        );
+                        assert!(transition_allowed(&pre, &post));
+                    }
                 }
             }
         }

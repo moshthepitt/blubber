@@ -19,14 +19,68 @@ pub struct CheckedLayout<'a> {
     budget: usize,
 }
 
+/// Valid flat node tags, including shared scalar, aggregate, and float tags.
+pub open spec fn is_node_tag(tag: u32) -> bool {
+    1 <= tag && tag <= 14 && tag != 10 && tag != 12
+}
+
+/// Returns whether `tag` identifies a valid flat node record.
+#[inline(always)]
+pub const fn node_tag(tag: u32) -> (result: bool)
+    ensures result == is_node_tag(tag),
+    no_unwind
+{
+    let res = tag <= 14 && ((0x6BFEu32 >> tag) & 1u32) != 0;
+    proof {
+        assert((tag <= 14u32 && ((0x6BFEu32 >> tag) & 1u32) != 0u32)
+            == (1u32 <= tag && tag <= 14u32 && tag != 10u32 && tag != 12u32)) by(bit_vector);
+    }
+    res
+}
+
+/// Valid flat leaf tags (scalars, floats, and UTF-8 strings).
+pub open spec fn is_leaf_tag(tag: u32) -> bool {
+    1 <= tag && tag <= 14 && (tag <= 5 || tag >= 13)
+}
+
+/// Returns whether `tag` identifies a valid flat leaf node.
+#[inline(always)]
+pub const fn leaf_tag(tag: u32) -> (result: bool)
+    ensures result == is_leaf_tag(tag),
+    no_unwind
+{
+    let res = tag <= 14 && ((0x603Eu32 >> tag) & 1u32) != 0;
+    proof {
+        assert((tag <= 14u32 && ((0x603Eu32 >> tag) & 1u32) != 0u32)
+            == (1u32 <= tag && tag <= 14u32 && (tag <= 5u32 || tag >= 13u32))) by(bit_vector);
+    }
+    res
+}
+
+/// Fixed-width leaf node tags.
+#[verifier::inline]
+pub open spec fn is_fixed_leaf_tag(tag: u32) -> bool {
+    1 <= tag && tag <= 14 && (tag <= 4 || tag >= 13)
+}
+
+/// Returns whether `tag` identifies a fixed-width leaf node.
+#[inline(always)]
+pub const fn fixed_leaf_tag(tag: u32) -> (result: bool)
+    ensures result == is_fixed_leaf_tag(tag),
+    no_unwind
+{
+    matches!(tag, 1..=4 | 13..=14)
+}
+
 /// A supported integer width.
 pub open spec fn number_width(width: int) -> bool {
     width == 1 || width == 2 || width == 4 || width == 8 || width == 16
 }
 
-/// Fixed kind is determined by the explicit node tag and struct field counts.
+/// Fixed kind is determined by the node tag, struct field counts and enum width.
 pub open spec fn is_fixed(words: Seq<u32>, at: int) -> bool {
-    1 <= words[at] <= 4 || (words[at] == 9 && words[at + 4] == 0)
+    is_fixed_leaf_tag(words[at]) || (words[at] == 9 && words[at + 4] == 0)
+        || (words[at] == 11 && words[at + 1] > 0)
 }
 
 /// Certified sufficient condition for a fixed type with no invalid bit patterns.
@@ -50,9 +104,64 @@ pub open spec fn field_valid(words: Seq<u32>, at: int) -> bool {
     &&& words[at + 1] < 65535
     &&& words[at + 3] < at
     &&& words[at + 3] % 8 == 0
-    &&& 1 <= words[words[at + 3] as int] <= 9
+    &&& is_node_tag(words[words[at + 3] as int])
     &&& words[at + 4] < 65535 && words[at + 5] == 0
     &&& words[at + 6] == 0 && words[at + 7] == 0
+}
+
+/// Local validity of a variant slot, including unreferenced slots.
+pub open spec fn variant_valid(words: Seq<u32>, at: int) -> bool {
+    &&& 0 <= at && at % 8 == 0 && at + 8 <= words.len()
+    &&& words[at] == 12 && words[at + 1] <= 255
+    &&& words[at + 4] == 0 && words[at + 5] == 0
+    &&& words[at + 6] == 0 && words[at + 7] == 0
+    &&& if words[at + 2] == 0 { words[at + 3] == 0 }
+        else {
+            let child = words[at + 3] as int;
+            words[at + 2] == 1 && child < at && child % 8 == 0 && is_node_tag(words[child])
+        }
+}
+
+/// A unit record consumes no child depth.
+pub open spec fn variant_depth(words: Seq<u32>, at: int) -> int {
+    if words[at + 2] == 0 { 0 }
+    else { words[words[at + 3] as int + 2] as int }
+}
+
+/// Per-variant constraints imposed by its owning enum.
+pub open spec fn enum_variant_valid(words: Seq<u32>, root: int, i: int) -> bool {
+    let start = words[root + 5] as int;
+    let at = start + 8*i;
+    let child = words[at + 3] as int;
+    let width = words[root + 1] as int;
+    &&& variant_valid(words, at)
+    &&& (i > 0 ==> words[at - 7] < words[at + 1])
+    &&& (words[at + 2] == 1 ==> child < start)
+    &&& (width > 0 ==> if words[at + 2] == 0 { width == 1 } else {
+        is_fixed(words, child) && words[child + 1] > 0 && width == 1 + words[child + 1]
+    })
+    &&& variant_depth(words, at) < words[root + 2]
+}
+
+/// Exact enum block geometry and maximum child depth.
+#[verifier::opaque]
+pub open spec fn enum_node_valid(words: Seq<u32>, root: int) -> bool {
+    let count = words[root + 3] as int;
+    let start = words[root + 5] as int;
+    &&& 1 <= count <= 256
+    &&& start + 8*count == root && start % 8 == 0
+    &&& words[root + 4] == 0 && words[root + 6] == 0 && words[root + 7] == 0
+    &&& forall|i:int| 0 <= i < count ==> #[trigger] enum_variant_valid(words, root, i)
+    &&& exists|i:int| 0 <= i < count
+        && #[trigger] variant_depth(words, start + 8*i) + 1 == words[root + 2]
+}
+
+/// First matching variant index, or the count if the tag is undeclared.
+pub open spec fn variant_index(words: Seq<u32>, root: int, tag: u8, i: int) -> int
+    decreases words[root+3] - i,
+{
+    if i >= words[root+3] || words[words[root+5] + 8*i + 1] == tag { i }
+    else { variant_index(words, root, tag, i+1) }
 }
 
 /// A struct's two declaration-ordered field spans merge to dense ordinals.
@@ -140,7 +249,7 @@ pub open spec fn node_valid(words: Seq<u32>, at: int, budget: int) -> bool {
     &&& 0 <= at && at % 8 == 0 && at + 8 <= words.len()
     &&& 1 <= words[at + 2] <= budget
     &&& match words[at] {
-        1 | 2 | 3 | 4 | 5 => {
+        1 | 2 | 3 | 4 | 5 | 13 | 14 => {
             &&& words[at + 2] == 1
             &&& words[at + 3] == 0 && words[at + 4] == 0 && words[at + 5] == 0
             &&& words[at + 6] == 0 && words[at + 7] == 0
@@ -148,6 +257,8 @@ pub open spec fn node_valid(words: Seq<u32>, at: int, budget: int) -> bool {
                 1 | 2 => number_width(words[at + 1] as int),
                 3 => words[at + 1] == 1,
                 4 => words[at + 1] > 0,
+                13 => words[at + 1] == 4,
+                14 => words[at + 1] == 8,
                 _ => words[at + 1] == 0,
             }
         },
@@ -181,6 +292,7 @@ pub open spec fn node_valid(words: Seq<u32>, at: int, budget: int) -> bool {
             &&& exists|i:int| 0 <= i < nf+nv
                 && #[trigger] field_depth(words, start, i) + 1 == words[at + 2]
         },
+        11 => enum_node_valid(words, at),
         _ => false,
     }
 }
@@ -190,9 +302,10 @@ pub open spec fn layout_valid(words: Seq<u32>, root: int, budget: int) -> bool {
     &&& 0 < budget <= crate::MAX_DEPTH
     &&& words.len() > 0 && words.len() % 8 == 0 && words.len() <= u32::MAX
     &&& 0 <= root < words.len() && root % 8 == 0
-    &&& 1 <= words[root] <= 9
+    &&& is_node_tag(words[root])
     &&& forall|i:int| 0 <= i < words.len()/8 ==>
-        (#[trigger] node_valid(words, 8*i, budget) || field_valid(words, 8*i))
+        (#[trigger] node_valid(words, 8*i, budget) || field_valid(words, 8*i)
+            || variant_valid(words, 8*i))
 }
 
 impl<'a> CheckedLayout<'a> {
@@ -206,14 +319,14 @@ impl<'a> CheckedLayout<'a> {
     { proof {
         use_type_invariant(&self);
         assert(node_valid(self.words@, 8*(self.root/8), self.budget as int)
-            || field_valid(self.words@, 8*(self.root/8)));
+            || field_valid(self.words@, 8*(self.root/8)) || variant_valid(self.words@, 8*(self.root/8)));
     } }
 
     /// Selects an aligned node from this already certified table.
     /// Only the requested root's bounds and tag are inspected.
     pub const fn subroot(self, root: usize) -> (result: Option<Self>)
         ensures result.is_some() == (root < self.view().len() && root % 8 == 0
-            && 1 <= self.view()[root as int] <= 9),
+            && is_node_tag(self.view()[root as int])),
             result.is_some() ==> result.unwrap().valid()
                 && result.unwrap().view() == self.view()
                 && result.unwrap().root_index() == root
@@ -221,7 +334,7 @@ impl<'a> CheckedLayout<'a> {
     {
         proof { use_type_invariant(&self); }
         if root >= self.words.len() || !root.is_multiple_of(8)
-            || self.words[root] < 1 || self.words[root] > 9 { return None; }
+            || !node_tag(self.words[root]) { return None; }
         Some(Self { words: self.words, root: root as u32, budget: self.budget })
     }
 
@@ -242,20 +355,102 @@ impl<'a> CheckedLayout<'a> {
         ensures node_valid(self.view(), self.root_index(), self.depth_budget()),
     {
         assert(node_valid(self.words@, 8*(self.root/8), self.budget as int)
-            || field_valid(self.words@, 8*(self.root/8)));
+            || field_valid(self.words@, 8*(self.root/8)) || variant_valid(self.words@, 8*(self.root/8)));
     }
 
     /// Reuses complete table validity at another aligned node.
     pub proof fn retarget_valid(self, root: int)
         requires self.valid(), 0 <= root < self.view().len(), root % 8 == 0,
-            1 <= self.view()[root] <= 9,
+            is_node_tag(self.view()[root]),
         ensures self.retarget(root).valid(), self.retarget(root).view() == self.view(),
             self.retarget(root).root_index() == root,
             self.retarget(root).depth_budget() == self.depth_budget(),
             node_valid(self.view(), root, self.depth_budget()),
     {
         assert(node_valid(self.words@, 8*(root/8), self.budget as int)
-            || field_valid(self.words@, 8*(root/8)));
+            || field_valid(self.words@, 8*(root/8)) || variant_valid(self.words@, 8*(root/8)));
+    }
+
+    /// Every enum payload inherits an earlier certified node and a smaller depth.
+    pub(crate) proof fn variant_metadata(self, index: int)
+        requires self.valid(), self.view()[self.root_index()] == 11,
+            0 <= index < self.view()[self.root_index()+3],
+        ensures
+            enum_variant_valid(self.view(), self.root_index(), index),
+            ({
+                let w = self.view();
+                let r = self.root_index();
+                let at = w[r+5] + 8*index;
+                let child = w[at+3] as int;
+                &&& 0 <= at && at+8 <= r
+                &&& w[at+2] == 1 ==> self.retarget(child).valid()
+                    && self.retarget(child).root_index() == child
+                    && self.retarget(child).view() == w
+                    && node_valid(w, child, self.depth_budget())
+            }),
+    {
+        self.metadata();
+        reveal(enum_node_valid);
+        let w = self.view();
+        let at = w[self.root_index()+5] + 8*index;
+        assert(enum_variant_valid(w, self.root_index(), index));
+        if w[at+2] == 1 { self.retarget_valid(w[at+3] as int); }
+    }
+
+    /// Finds a declared byte tag and returns the absolute record index.
+    pub(crate) fn find_variant(self, tag: u8) -> (result: Option<usize>)
+        requires self.view()[self.root_index()] == 11,
+        ensures
+            self.valid(),
+            ({
+                let w = self.view();
+                let r = self.root_index();
+                let i = variant_index(w, r, tag, 0);
+                &&& 0 <= i <= w[r+3]
+                &&& result.is_some() == (i < w[r+3])
+                &&& result.is_some() ==> result.unwrap() == w[r+5] + 8*i
+            }),
+    {
+        self.witness();
+        let start = self.header(5) as usize;
+        let count = self.header(3) as usize;
+        let ghost w = self.view();
+        let ghost r = self.root_index();
+        proof { reveal(enum_node_valid); }
+        let mut i = 0usize;
+        while i < count
+            invariant self.valid(), w == self.view(), r == self.root_index(),
+                start == w[r+5], count == w[r+3], start + 8*count == r, i <= count,
+                variant_index(w, r, tag, 0) == variant_index(w, r, tag, i as int),
+            decreases count-i,
+        {
+            let at = start + 8*i;
+            proof { reveal_with_fuel(variant_index, 2); }
+            if self.words[at+1] == tag as u32 { return Some(at); }
+            i += 1;
+        }
+        proof { reveal_with_fuel(variant_index, 1); }
+        None
+    }
+
+    /// Inherits the child of a selected enum record, if it has a payload.
+    pub(crate) fn variant_child(self, at: usize, Ghost(i): Ghost<int>)
+        -> (result: Option<Self>)
+        requires self.view()[self.root_index()] == 11,
+            0 <= i < self.view()[self.root_index()+3],
+            at == self.view()[self.root_index()+5] + 8*i,
+        ensures ({
+            let w = self.view();
+            &&& self.valid()
+            &&& result.is_some() == (w[at as int+2] == 1)
+            &&& result.is_some() ==> result.unwrap() == self.retarget(w[at as int+3] as int)
+                && result.unwrap().valid()
+        }),
+    {
+        proof { use_type_invariant(&self); self.variant_metadata(i); }
+        if self.words[at+2] == 0 { return None; }
+        let root = self.words[at+3];
+        Some(Self { root, ..self })
     }
 
     /// The same table and budget with another mathematical root.
@@ -294,7 +489,8 @@ impl<'a> CheckedLayout<'a> {
 
     /// Local field selection facts inherited from complete table certification.
     pub proof fn field_metadata(self, index: int, variable: bool)
-        requires self.valid(), 0 <= index < self.view()[self.root_index() + if variable { 4int } else { 3int }],
+        requires self.valid(), self.view()[self.root_index()] != 11,
+            0 <= index < self.view()[self.root_index() + if variable { 4int } else { 3int }],
         ensures node_valid(self.view(), self.root_index(), self.depth_budget()), {
             let f = self.view()[self.root_index()+5] + 8*(index + if variable { self.view()[self.root_index()+3] as int } else { 0int });
             0 <= f && f+8 <= self.view().len() && field_valid(self.view(),f)
@@ -311,12 +507,14 @@ impl<'a> CheckedLayout<'a> {
     /// Invalid ordinals panic before any child witness can be constructed.
     #[inline(always)]
     pub fn field_word(self, index: usize, variable: bool, slot: usize) -> (result: u32)
-        requires slot < 8, index < self.view()[self.root_index() + if variable {4int} else {3int}],
+        requires slot < 8, self.view()[self.root_index()] != 11,
+            index < self.view()[self.root_index() + if variable {4int} else {3int}],
         ensures result == self.view()[self.view()[self.root_index()+5]
             + 8*(index + if variable {self.view()[self.root_index()+3] as int} else {0int}) + slot],
     {
         proof { use_type_invariant(&self); self.field_metadata(index as int,variable); }
-        assert!(index < self.header(if variable {4} else {3}) as usize, "schema field out of bounds");
+        assert!(index < self.header(if variable {4} else {3}) as usize
+            && (variable || self.header(0) != 11), "schema field out of bounds");
         let start=self.header(5) as usize;
         let ordinal=index.wrapping_add(if variable {self.header(3) as usize} else {0});
         proof {
@@ -330,6 +528,15 @@ impl<'a> CheckedLayout<'a> {
         let at=start.wrapping_add(offset).wrapping_add(slot);
         proof { assert(at as int == start + 8*(ordinal as int) + slot); }
         self.words[at]
+    }
+
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_fixed(self) -> (result: bool)
+        ensures result == is_fixed(self.view(), self.root_index()),
+    {
+        self.witness();
+        fixed(self.words, self.root as usize)
     }
 
     /// Inherits the sole schema child of a certified collection or option.
@@ -348,7 +555,8 @@ impl<'a> CheckedLayout<'a> {
     /// Inherits one checked child after checking its field ordinal.
     #[inline(always)]
     pub fn child(self, index: usize, variable: bool) -> (result: Self)
-        requires index < self.view()[self.root_index() + if variable {4int} else {3int}],
+        requires self.view()[self.root_index()] != 11,
+            index < self.view()[self.root_index() + if variable {4int} else {3int}],
         ensures result == self.retarget(self.view()[self.view()[self.root_index()+5]
             + 8*(index + if variable {self.view()[self.root_index()+3] as int} else {0int}) + 3] as int),
             result.valid(),
@@ -368,7 +576,8 @@ impl<'a> CheckedLayout<'a> {
     /// Selects a field and inherits its checked child root without certification.
     #[inline(always)]
     pub fn field(self, index: usize, variable: bool) -> (result: (u16, u32, Self))
-        requires index < self.view()[self.root_index() + if variable { 4int } else { 3int }],
+        requires self.view()[self.root_index()] != 11,
+            index < self.view()[self.root_index() + if variable { 4int } else { 3int }],
         ensures
             result.0 == self.view()[self.view()[self.root_index()+5]
                 + 8*(index + if variable { self.view()[self.root_index()+3] as int } else { 0int }) + 1] as u16,
@@ -379,9 +588,10 @@ impl<'a> CheckedLayout<'a> {
             result.2.valid(),
     {
         proof { use_type_invariant(&self); self.field_metadata(index as int, variable); }
-        assert!(index < self.header(if variable {4} else {3}) as usize, "schema field out of bounds");
-        let start=self.header(5) as usize;
-        let ordinal=index.wrapping_add(if variable {self.header(3) as usize} else {0});
+        assert!(index < self.header(if variable {4} else {3}) as usize
+            && (variable || self.header(0) != 11), "schema field out of bounds");
+        let start = self.header(5) as usize;
+        let ordinal = index.wrapping_add(if variable {self.header(3) as usize} else {0});
         proof {
             assert(index + if variable {self.view()[self.root_index()+3] as int} else {0int} <= 65535);
             assert(ordinal as int == index + if variable {self.view()[self.root_index()+3] as int} else {0int});
@@ -470,13 +680,119 @@ const fn check_field(words: &[u32], at: usize) -> (result: bool)
         || !words[at+3].is_multiple_of(8) || words[at+4] >= 65535 || words[at+5] != 0
         || words[at+6] != 0 || words[at+7] != 0 { return false; }
     let child = words[at+3] as usize;
-    words[child] >= 1 && words[child] <= 9
+    node_tag(words[child])
 }
 
+const fn check_variant(words: &[u32], at: usize) -> (result: bool)
+    requires at % 8 == 0, at <= words.len(), words.len() - at >= 8,
+    ensures result == variant_valid(words@, at as int),
+{
+    if words[at] != 12 || words[at+1] > 255 || words[at+4] != 0
+        || words[at+5] != 0 || words[at+6] != 0 || words[at+7] != 0 {
+        return false;
+    }
+    let child = words[at+3] as usize;
+    if words[at+2] == 0 { return child == 0; }
+    words[at+2] == 1 && child < at && child.is_multiple_of(8) && node_tag(words[child])
+}
+
+#[inline(always)]
 const fn fixed(words: &[u32], at: usize) -> (result: bool)
     requires at <= words.len(), words.len() - at >= 8,
+        is_node_tag(words@[at as int]),
     ensures result == is_fixed(words@, at as int),
-{ (words[at] >= 1 && words[at] <= 4) || (words[at] == 9 && words[at+4] == 0) }
+{
+    let tag = words[at];
+    tag <= 4 || (tag > 8 && if tag == 9 { words[at+4] == 0 }
+        else { tag != 11 || words[at+1] != 0 })
+}
+
+const fn check_enum(words: &[u32], root: usize) -> (result: bool)
+    requires root % 8 == 0, root <= words.len(), words.len() - root >= 8,
+        words.len() <= u32::MAX, words@[root as int + 2] > 0,
+    ensures result == enum_node_valid(words@, root as int),
+{
+    reveal(enum_node_valid);
+    let start = words[root+5] as usize;
+    let count = words[root+3] as usize;
+    let width = words[root+1];
+    let depth = words[root+2];
+    if count == 0 || count > 256 || !start.is_multiple_of(8)
+        || start as u64 + 8 * count as u64 != root as u64
+        || words[root+4] != 0 || words[root+6] != 0 || words[root+7] != 0 {
+        return false;
+    }
+    let mut i = 0usize;
+    let mut maximum = 0u32;
+    let ghost mut deepest = 0int;
+    while i < count
+        invariant
+            root <= words.len(), words.len() - root >= 8,
+            words.len() <= u32::MAX,
+            start == words@[root as int+5], count == words@[root as int+3],
+            width == words@[root as int+1], depth == words@[root as int+2], depth > 0,
+            words@[root as int+4] == 0, words@[root as int+6] == 0, words@[root as int+7] == 0,
+            0 < count <= 256, i <= count, start % 8 == 0, start + 8*count == root,
+            maximum < depth,
+            forall|j:int| 0 <= j < i ==> #[trigger] enum_variant_valid(words@, root as int, j),
+            forall|j:int| 0 <= j < i ==> #[trigger] variant_depth(words@, start + 8*j) <= maximum,
+            i > 0 ==> 0 <= deepest < i && variant_depth(words@, start + 8*deepest) == maximum,
+        decreases count-i,
+    {
+        let at = start + 8*i;
+        assert(at % 8 == 0) by(nonlinear_arith) requires start % 8 == 0, at == start+8*i;
+        if !check_variant(words, at) || (i > 0 && words[at-7] >= words[at+1]) {
+            proof { bad_variant(words@, root as int, i as int); }
+            return false;
+        }
+        let child = words[at+3] as usize;
+        let child_depth = if words[at+2] == 0 {
+            if width > 1 {
+                proof { bad_variant(words@, root as int, i as int); }
+                return false;
+            }
+            0
+        } else {
+            if child >= start || (width != 0 && (!fixed(words, child)
+                || words[child+1] == 0 || words[child+1] as u64 + 1 != width as u64)) {
+                proof { bad_variant(words@, root as int, i as int); }
+                return false;
+            }
+            words[child+2]
+        };
+        if child_depth >= depth {
+            proof { bad_variant(words@, root as int, i as int); }
+            return false;
+        }
+        assert(enum_variant_valid(words@, root as int, i as int));
+        if i == 0 || child_depth > maximum {
+            maximum = child_depth;
+            proof { deepest = i as int; }
+        }
+        i += 1;
+    }
+    proof {
+        if maximum + 1 == depth {
+            assert(variant_depth(words@, start + 8*deepest) + 1 == depth);
+            assert(exists|i:int| 0 <= i < count
+                && #[trigger] variant_depth(words@, start + 8*i) + 1 == depth);
+        } else if exists|i:int| 0 <= i < count
+            && #[trigger] variant_depth(words@, start + 8*i) + 1 == depth {
+            let i = choose|i:int| 0 <= i < count
+                && #[trigger] variant_depth(words@, start + 8*i) + 1 == depth;
+            assert(variant_depth(words@, start + 8*i) <= maximum);
+            assert(false);
+        }
+    }
+    maximum as u64 + 1 == depth as u64
+}
+
+proof fn bad_variant(words: Seq<u32>, root: int, index: int)
+    requires 0 <= index < words[root+3], !enum_variant_valid(words, root, index),
+    ensures !enum_node_valid(words, root),
+{
+    reveal(enum_node_valid);
+}
 
 const fn check_node(words: &[u32], at: usize, budget: usize) -> (result: bool)
     requires at % 8 == 0, at <= words.len(), words.len() - at >= 8,
@@ -488,13 +804,15 @@ const fn check_node(words: &[u32], at: usize, budget: usize) -> (result: bool)
     let width = words[at+1];
     let depth = words[at+2];
     if depth == 0 || depth as usize > budget { return false; }
-    if tag >= 1 && tag <= 5 {
+    if leaf_tag(tag) {
         if depth != 1 || words[at+3] != 0 || words[at+4] != 0 || words[at+5] != 0
             || words[at+6] != 0 || words[at+7] != 0 { return false; }
         return match tag {
             1 | 2 => width == 1 || width == 2 || width == 4 || width == 8 || width == 16,
             3 => width == 1,
             4 => width > 0,
+            13 => width == 4,
+            14 => width == 8,
             _ => width == 0,
         };
     }
@@ -518,7 +836,7 @@ const fn check_node(words: &[u32], at: usize, budget: usize) -> (result: bool)
             }
         } else { words[at+6] == 0 && words[at+7] == 0 };
     }
-    if tag != 9 { return false; }
+    if tag != 9 { return tag == 11 && check_enum(words, at); }
     let nf = words[at+3] as usize;
     let nv = words[at+4] as usize;
     let start = words[at+5] as usize;
@@ -621,22 +939,118 @@ pub const fn certify(words: &[u32], root: usize, budget: usize)
     if budget == 0 || budget > crate::MAX_DEPTH || words.is_empty()
         || !words.len().is_multiple_of(8) || words.len() > u32::MAX as usize
         || root >= words.len() || !root.is_multiple_of(8) { return None; }
-    if words[root] < 1 || words[root] > 9 { return None; }
+    if !node_tag(words[root]) { return None; }
     let mut i = 0usize;
     while i < words.len()/8
         invariant
             words.len() > 0, words.len() % 8 == 0, words.len() <= u32::MAX,
             0 < budget <= crate::MAX_DEPTH, root < words.len(), root % 8 == 0,
-            1 <= words[root as int] <= 9, i <= words.len()/8,
+            is_node_tag(words[root as int]), i <= words.len()/8,
             forall|k:int| 0 <= k < i ==>
-                (#[trigger] node_valid(words@, 8*k, budget as int) || field_valid(words@, 8*k)),
+                (#[trigger] node_valid(words@, 8*k, budget as int) || field_valid(words@, 8*k)
+                    || variant_valid(words@, 8*k)),
         decreases words.len()/8-i,
     {
         let at = 8*i;
-        if !check_node(words, at, budget) && !check_field(words, at) { return None; }
+        if !check_node(words, at, budget) && !check_field(words, at) && !check_variant(words, at) {
+            return None;
+        }
         i += 1;
     }
     Some(CheckedLayout { words, root: root as u32, budget })
+}
+
+/// Flat descriptor certification for tags 13 (`f32`) and 14 (`f64`) rejects unrestricted optimization.
+pub proof fn float_descriptor_certified(checked: CheckedLayout<'static>)
+    requires
+        checked.valid(),
+        checked.view()[checked.root_index()] == 13 || checked.view()[checked.root_index()] == 14,
+        checked.view()[checked.root_index() + 2] <= checked.depth_budget(),
+    ensures
+        !unrestricted(checked.view(), checked.root_index()),
+        is_node_tag(checked.view()[checked.root_index()]),
+        is_leaf_tag(checked.view()[checked.root_index()]),
+        is_fixed_leaf_tag(checked.view()[checked.root_index()]),
+        is_fixed(checked.view(), checked.root_index()),
+        checked.view()[checked.root_index()] == 13 ==> checked.view()[checked.root_index() + 1] == 4,
+        checked.view()[checked.root_index()] == 14 ==> checked.view()[checked.root_index() + 1] == 8,
+        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+{
+    let words = checked.view();
+    let root = checked.root_index();
+    let budget = checked.depth_budget();
+    assert(node_valid(words, 8 * (root / 8), budget) || field_valid(words, 8 * (root / 8)));
+    crate::layout::certified_descriptor(checked, budget as nat);
+}
+
+#[cfg(verus_only)]
+const F32_WITNESS_WORDS: [u32; 8] = [13u32, 4, 1, 0, 0, 0, 0, 0];
+#[cfg(verus_only)]
+const F64_WITNESS_WORDS: [u32; 8] = [14u32, 8, 1, 0, 0, 0, 0, 0];
+
+#[verifier::spinoff_prover]
+proof fn float_descriptor_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    let checked32 = CheckedLayout { words: &F32_WITNESS_WORDS, root: 0, budget: 1 };
+    let checked64 = CheckedLayout { words: &F64_WITNESS_WORDS, root: 0, budget: 1 };
+    assert(checked32.view() =~= seq![13u32, 4, 1, 0, 0, 0, 0, 0]);
+    assert(checked64.view() =~= seq![14u32, 8, 1, 0, 0, 0, 0, 0]);
+    assert(node_valid(checked32.view(), 0, 1));
+    assert(layout_valid(checked32.view(), 0, 1));
+    assert(node_valid(checked64.view(), 0, 1));
+    assert(layout_valid(checked64.view(), 0, 1));
+    float_descriptor_certified(checked32);
+    float_descriptor_certified(checked64);
+}
+
+/// Certified enum slots have exact block geometry and validated child nodes.
+pub proof fn enum_descriptor_certified(checked: CheckedLayout<'static>, index: int)
+    requires checked.valid(), checked.view()[checked.root_index()] == 11,
+        0 <= index < checked.view()[checked.root_index()+3],
+    ensures enum_node_valid(checked.view(), checked.root_index()),
+        enum_variant_valid(checked.view(), checked.root_index(), index),
+        !unrestricted(checked.view(), checked.root_index()),
+        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+{
+    checked.metadata();
+    checked.variant_metadata(index);
+    crate::layout::certified_descriptor(checked, checked.depth_budget() as nat);
+}
+
+#[cfg(verus_only)]
+const ENUM_WITNESS_WORDS: [u32; 24] = [
+    3u32, 1, 1, 0, 0, 0, 0, 0,
+    12, 7, 1, 0, 0, 0, 0, 0,
+    11, 2, 2, 1, 0, 8, 0, 0,
+];
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn enum_checked_fixture() -> (checked: CheckedLayout<'static>)
+    ensures checked.valid(), checked.root_index() == 16, checked.depth_budget() == 2,
+        checked.view() == seq![3u32,1,1,0,0,0,0,0,12,7,1,0,0,0,0,0,11,2,2,1,0,8,0,0],
+{
+    broadcast use vstd::array::group_array_axioms;
+    let checked = CheckedLayout { words: &ENUM_WITNESS_WORDS, root: 16, budget: 2 };
+    let w = checked.view();
+    assert(w =~= seq![3u32,1,1,0,0,0,0,0,12,7,1,0,0,0,0,0,11,2,2,1,0,8,0,0]);
+    reveal(enum_node_valid);
+    assert(enum_variant_valid(w, 16, 0));
+    assert(variant_depth(w, 8) == 1);
+    assert(node_valid(w, 16, 2));
+    assert forall|i:int| 0 <= i < 3 implies
+        (#[trigger] node_valid(w, 8*i, 2) || field_valid(w, 8*i) || variant_valid(w, 8*i)) by {
+        if i == 0 { assert(node_valid(w, 0, 2)); }
+        else if i == 1 { assert(variant_valid(w, 8)); }
+    }
+    assert(layout_valid(w, 16, 2));
+    checked
+}
+
+proof fn enum_descriptor_witness()
+{
+    let checked = enum_checked_fixture();
+    enum_descriptor_certified(checked, 0);
 }
 
 }

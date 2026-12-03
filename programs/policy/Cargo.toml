@@ -1,5 +1,5 @@
 [package]
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-policy"
 description = "Authenticated Pinocchio point-access acceptance fixtures"
 version.workspace = true

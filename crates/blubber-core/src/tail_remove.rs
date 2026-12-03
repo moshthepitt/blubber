@@ -84,30 +84,6 @@ pub closed spec fn removal_admitted(loan: TailRemove, before: Seq<u8>, root: Lay
     }
 }
 
-/// Clears exactly the vacated entry through one bounded slice loan.
-#[inline(always)]
-fn clear_fixed_tail(bytes: &mut [u8], start: u32, end: u32)
-    requires start <= end <= old(bytes).len(),
-    ensures final(bytes).len() == old(bytes).len(),
-        forall|p: int| 0 <= p < old(bytes).len() ==> final(bytes)@[p]
-            == if start <= p < end { 0u8 } else { old(bytes)@[p] },
-    no_unwind
-{
-    let (_, rest) = bytes.split_at_mut(start as usize);
-    let (tail, _) = rest.split_at_mut((end - start) as usize);
-    let ghost original = tail@;
-    let mut at = 0usize;
-    while at < tail.len()
-        invariant at <= tail.len(), tail.len() == original.len(),
-            forall|p: int| 0 <= p < tail.len() ==> tail@[p]
-                == if p < at { 0u8 } else { original[p] },
-        decreases tail.len() - at,
-    {
-        tail[at] = 0;
-        at += 1;
-    }
-}
-
 impl<'a> TailRemove<'a> {
     #[verifier::type_invariant]
     closed spec fn valid(self) -> bool {
@@ -160,60 +136,15 @@ impl<'a> TailRemove<'a> {
         let used = self.used;
         let count_at = self.count_at;
         let count = self.count;
-        let new_used = used - (end - start);
+        let width = end - start;
+        let new_used = used - width;
         if end < used {
-            match crate::move_bytes(bytes, Span { start: end, end: used }, start) {
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: end, end: used }, start) {
                 Ok(()) => (), Err(_) => panic!("checked removal move"),
             }
         }
         let ghost moved = bytes@;
-        clear_tail(bytes, new_used, used);
-        let ghost cleared = bytes@;
-        crate::words::write_contained_word(bytes, count_at as usize, count - 1);
-        let ghost counted = bytes@;
-        proof {
-            assert(words::le_word(bytes@, 8) == used);
-            assert forall|p: int| new_used <= p < used implies bytes@[p] == 0 by {};
-        }
-        crate::words::write_contained_word(bytes, 8, new_used);
-        proof {
-            assert forall|p: int| 0 <= p < bytes.len() implies {
-                &&& start <= p < new_used ==> bytes@[p] == self.original@[p + end - start]
-                &&& new_used <= p < used ==> bytes@[p] == 0
-                &&& !(8 <= p < 12) && !(count_at <= p < count_at + 4)
-                    && !(start <= p < used) ==> bytes@[p] == self.original@[p]
-            } by {
-                if start <= p < new_used { assert(moved[p] == self.original@[p + end - start]); }
-            }
-        }
-    }
-    /// Removes a fixed-map entry with a reusable 3,072-byte movement buffer.
-    ///
-    /// Produces exactly the same bytes as [`Self::finish`], including the cleared
-    /// tail and final count/used words. Decode the removed value before calling
-    /// this method under the caller's poison guard.
-    #[inline(always)]
-    #[doc(hidden)]
-    pub fn finish_fixed_map(self)
-        ensures removal_finished(self, final(removal_storage(self))@),
-        no_unwind
-    {
-        proof { use_type_invariant(&self); }
-        if !self.found { return; }
-        let bytes = self.bytes;
-        let start = self.start;
-        let end = self.end;
-        let used = self.used;
-        let count_at = self.count_at;
-        let count = self.count;
-        let new_used = used - (end - start);
-        if end < used {
-            match crate::moves::move_fixed_removal(bytes, Span { start: end, end: used }, start) {
-                Ok(()) => (), Err(_) => panic!("checked removal move"),
-            }
-        }
-        let ghost moved = bytes@;
-        clear_fixed_tail(bytes, new_used, used);
+        clear_tail_slice(bytes, new_used as usize, width as usize);
         let ghost cleared = bytes@;
         crate::words::write_contained_word(bytes, count_at as usize, count - 1);
         let ghost counted = bytes@;
@@ -235,7 +166,7 @@ impl<'a> TailRemove<'a> {
     }
 }
 
-/// Both removal implementations produce identical bytes on arbitrary admitted storage.
+/// The post-removal specification uniquely determines every byte on arbitrary storage.
 proof fn fixed_removal_refinement(loan: TailRemove, generic: Seq<u8>, specialized: Seq<u8>)
     requires 12 <= loan.count_at, loan.count_at + 4 <= loan.start <= loan.end <= loan.used <= loan.original@.len(),
         removal_finished(loan, generic), removal_finished(loan, specialized),
@@ -255,32 +186,6 @@ proof fn fixed_removal_refinement(loan: TailRemove, generic: Seq<u8>, specialize
             }
         }
         assert(specialized =~= generic);
-    }
-}
-
-/// Executes both removal bodies before comparing their complete physical results.
-#[cfg(verus_only)]
-fn fixed_removal_witness()
-    ensures true,
-    no_unwind
-{
-    let mut generic = [1u8,0,0,0,0,0,0,0,20,0,0,0,2,0,0,0,1,7,3,9,165];
-    let mut specialized = [1u8,0,0,0,0,0,0,0,20,0,0,0,2,0,0,0,1,7,3,9,165];
-    let ghost before = specialized@;
-    let ghost selection = Selection { payload_len:8,span:Span {start:0,end:8},
-        layout:witnesses::FIXED_MAP,ordinal:0,run:empty_run() };
-    let left = TailRemove { bytes:&mut generic,count_at:12,count:2,used:20,start:16,end:18,
-        value_at:17,found:true,original:Ghost(before),selection:Ghost(selection),
-        ordinal:Ghost(0),stride:Ghost(2) };
-    let right = TailRemove { bytes:&mut specialized,count_at:12,count:2,used:20,start:16,end:18,
-        value_at:17,found:true,original:Ghost(before),selection:Ghost(selection),
-        ordinal:Ghost(0),stride:Ghost(2) };
-    let ghost initial = right;
-    left.finish();
-    right.finish_fixed_map();
-    proof {
-        fixed_removal_refinement(initial, generic@, specialized@);
-        assert(specialized@ == seq![1u8,0,0,0,0,0,0,0,18,0,0,0,1,0,0,0,3,9,0,0,165]);
     }
 }
 
@@ -560,6 +465,7 @@ fn removal_map_witness()
         let _ = removal_matches_generic(initial,bytes@,root,path,Some(&key));
         removal_root_preserves(initial,bytes@,root,path,Some(&key));
         removal_spare_frame(before,bytes@,12,2,20,16,18,true);
+        fixed_removal_refinement(initial, bytes@, bytes@);
         assert(bytes@ == seq![1u8,0,0,0,0,0,0,0,18,0,0,0,1,0,0,0,3,9,0,0,165]);
     }
 }

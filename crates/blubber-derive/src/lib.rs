@@ -20,7 +20,10 @@
 #![forbid(unsafe_code)]
 
 mod account;
+mod enum_schema;
+mod enums;
 mod fixed;
+mod fixed_enum;
 mod generic_schema;
 mod hygiene;
 mod product;
@@ -65,13 +68,15 @@ fn library_path() -> syn::Result<proc_macro2::TokenStream> {
     }
 }
 
-/// Derives packed fixed-width codecs and schema metadata for a native struct.
+/// Derives packed fixed-width codecs and schema metadata for a native struct or enum.
 ///
 /// Accepts nonempty, named, nongeneric structs that implement `Copy`. Every
 /// field must implement Blubber's `Fixed` and fixed-kind `Schema` contracts.
 /// Fields encode in declaration order; native padding is not encoded.
+/// Enums require `#[repr(u8)]`, explicit byte tags and equal fixed payload widths.
+/// The total enum width, including its tag, is limited to 128 bytes.
 /// Inside field macros, spell the owner type explicitly instead of `Self`.
-#[proc_macro_derive(Fixed)]
+#[proc_macro_derive(Fixed, attributes(blubber))]
 pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let mut input = syn::parse_macro_input!(input as syn::DeriveInput);
     (|| {
@@ -85,12 +90,14 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     .into()
 }
 
-/// Generates the schema implementation, initializer, borrowed reader and exclusive editor for a struct.
+/// Generates the schema implementation, initializer, borrowed reader and exclusive editor for a struct or enum.
 ///
 /// A schema describes the fields and how to encode them. Use `#[blubber::schema]` on a nested schema, which implements `Schema` and may take type and const generics. Concrete schemas also implement `RootSchema`. Use `#[blubber::schema(account)]` on a concrete account root to also implement `AccountSchema`, compute its canonical identity by default and generate `space`, `encoded_len_of`, `initialize` and `load`.
 ///
-/// For an account root `Queue`, the macro generates `QueueInit`, `QueueRef`, `QueueMut` and `QueuePrefix`, plus `QueueOwned` when `alloc` is enabled on `blubber`. Enabling `pinocchio` on `blubber` adds the on-chain `create`, `create_pda`, `allocate_account`, `allocate_pda`, `with_read` and `with_edit` methods in the tables below. On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/latest/blubber/example_generated/index.html) shows the full expansion for `Queue`; that module is built only for documentation. See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
+/// For an account root `Queue`, the macro generates `QueueInit`, `QueueRef` and `QueueMut`, plus `QueueOwned` when `alloc` is enabled on `blubber`. Enabling `pinocchio` on `blubber` adds the on-chain `create`, `create_pda`, `allocate_account`, `allocate_pda`, `with_read` and `with_edit` methods in the tables below. On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/latest/blubber/example_generated/index.html) shows the full expansion for `Queue`; that module is built only for documentation. See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
 ///
+/// Concrete `#[repr(u8)]` enums with explicit byte tags are nested schemas.
+/// They also generate a borrowed variant editor enum.
 /// Accepts nonempty, named structs. Type and const generics are supported for
 /// nested fields. A generic named after a generated marker or companion is
 /// rejected with a rename diagnostic; consumer generic tokens stay unchanged.
@@ -106,10 +113,8 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// and `semantic_epoch = N` for a stable application contract; omission uses
 /// the literal `account:<Name>` and epoch zero. Explicit `discriminator = [..]`
 /// overrides retain exact bytes and require deliberate version changes.
-/// Account schemas implement SDK-independent `AccountSchema` metadata. Their
-/// copied constraint prefix includes fixed fields by default, up to 1,024 native
-/// bytes. Use `#[blubber::schema(account, constraint_fields = false)]` to disable
-/// it. `space(reserve)` checks minimum-envelope sizing without an initializer.
+/// Account schemas implement SDK-independent `AccountSchema` metadata.
+/// `space(reserve)` checks minimum-envelope sizing without an initializer.
 ///
 /// # Generated account API
 ///
@@ -125,13 +130,12 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | --- | --- |
 /// | [`Schema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-Schema-for-Queue) | Defines the wire layout, projections and codecs. |
 /// | [`RootSchema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-RootSchema-for-Queue) | Provides the layout for a concrete root. |
-/// | [`AccountSchema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-AccountSchema-for-Queue) | Provides account identity and fixed-prefix reading. |
+/// | [`AccountSchema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-AccountSchema-for-Queue) | Provides account identity and checked sizing. |
 /// | [`Queue`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html) | Schema marker and account entry points. |
 /// | [`QueueInit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html) | Borrowed initializer with one field per schema field. |
 /// | [`QueueRef`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html) | Copyable reader over borrowed bytes. |
 /// | [`QueueMut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html) | Exclusive editor over account storage. |
 /// | [`QueueOwned`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueOwned.html) | Independent owned fields with `alloc`. |
-/// | [`QueuePrefix`](https://docs.rs/blubber/latest/blubber/example_generated/type.QueuePrefix.html) | Copied fixed fields available to account constraints. |
 /// | [`QueueInit.authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html#structfield.authority) | Public key copied into the new queue. |
 /// | [`QueueInit.values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html#structfield.values) | Borrowed slice of initial values. |
 /// | [`QueueOwned.authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueOwned.html#structfield.authority) | Independent copy of the public key. |

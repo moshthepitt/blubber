@@ -1,0 +1,37 @@
+Mollusk 0.17.1; Agave 4.4.1; SBF v1.53; overflow checks enabled; profile=mainnet; v0
+mainnet-features=benchmarks/data/mainnet-features-2026-11-23.tsv; sha256=63c7a6d9003dd68d3f8ec1c5f7314cb9149b66a298fc443ad8472b664743f567; pending=off; rent=6960; default max stack height
+query_utc=2026-11-23T21:51:41Z
+method=getMultipleAccounts commitment=finalized
+mainnet_context_slot=473099816
+devnet_context_slot=525571319
+source=anza-xyz/agave v4.4.1 feature-set/src/lib.rs (runtime_features) + solana-svm-feature-set 4.4.1
+fields=51 rows=51 problems=0
+agave_lib_rs_sha256=0685720d883438dea365638dc7bdb297633c92a11aa0e561b4db44dbd36f3554
+parity=0 changed across 21 summary rows and 3270 bencher rows vs all_enabled (cu-v0.log); max_abs_delta=0; max_pct_delta=0.0%
+blubber_borrow_resize.so sha256=d67b896d231b73224546a505bb5220ec6015151f8562757c0d1415cd4c7070fe
+blubber_cu_fixture.so sha256=97f8c6dfdad4d0de4342777f7dd6e53920d08c19d6ba9be70f2f85c74581eb03
+blubber_cu_matrix.so sha256=518bdc71685c2b69f8d5f3cf84b1cde51ce7f0db6f2c9e81f158a7029d463903
+blubber_cu_matrix_alloc.so sha256=f7c33a066d4ad35fe75d58a670ec808f07e04905fac30871cf3bafd63f60f83b
+blubber_demo.so sha256=95f80fa39346e128aabf3e226b4eda0d85486ea91f6edbbcea1967dee7039aa0
+case,whole_instruction_cu,before_len,after_len
+scalar,637,20,20
+string_same8,543,20,20
+string_grow32,811,20,44
+string_shrink1,782,20,13
+list100_push,1139,816,824
+pubkey100_append,1545,4016,4056
+pubkey100_middle,2558,4016,4056
+pubkey100_front,2117,4016,4056
+pubkey100_common_prefix,1556,4016,4056
+address100_append,1546,4016,4056
+address100_middle,2559,4016,4056
+address100_front,2118,4016,4056
+address100_common_prefix,1557,4016,4056
+patch100,1845,400,400
+validated_scalar,987,20,20
+validated_string_same8,736,20,20
+lease_prepaid_same,793,128,128
+lease_topup_grow200,2258,128,328
+lease_refund_shrink64,1049,128,64
+lease_retained32,2313,128,160
+tour,138852,146,118

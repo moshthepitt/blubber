@@ -579,18 +579,23 @@ pub fn __strict_map_partition(bytes:&[u8],layout:&Layout,partition:&MapPartition
 // Keep the generic and 32-byte validation loops in separate compiler contexts.
 #[inline(never)]
 #[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 fn validate_generic_partition_keys(bytes:&[u8],layout:&Layout,partition:&MapPartition)->(result:Result<()>)
     requires partition_iff(Ok(*partition),bytes@,*layout), partition.key_width != 32,
     ensures keys_valid_iff(result,bytes@,*layout),keys_fault(result,bytes@,*layout),
         result.is_err() ==> crate::error::fault_within(result.unwrap_err(),bytes@.len()),
 {
     hide(lex_less);
+    hide(crate::map_layout::map_shape);
     let is_bool = if let Layout::Flat { checked } = layout {
         proof { reveal(crate::layout_head::head_spec); }
         checked.header(7) == 3
     } else { match layout.head() {
         LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+        _ => {
+            proof { reveal(crate::map_layout::map_shape); }
+            return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+        }
     }};
     if partition.count == 0 { return Ok(()); }
     let first = key_at(bytes, layout, partition, 0)?;
@@ -925,6 +930,9 @@ pub proof fn strict32_bounds_witness()
     strict32_coordinates(one,layout,p1,1);
     let two=Seq::new(70,|i:int|if i==0 {2u8}else{0u8});
     let p2=MapPartition{count:2,key_width:32,value_width:Some(1),directory:Span{start:4,end:4},payload:Span{start:4,end:70}};
+    assert(le_word(two,0)==2);
+    assert(crate::map_layout::map_shape(two,layout));
+    assert(partition_iff(Ok(p2),two,layout));
     strict32_coordinates(two,layout,p2,0);
     strict32_coordinates(two,layout,p2,1);
     strict32_coordinates(two,layout,p2,2);

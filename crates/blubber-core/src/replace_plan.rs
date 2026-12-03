@@ -32,6 +32,7 @@ mod prepared;
 pub use prepared::{resolve_account_edit, resolve_edit, Prepared, Resolved};
 #[path = "list_patch.rs"]
 mod list_patch;
+pub use list_patch::source_error as mark_source_error;
 pub use list_patch::{
     CheckedListApply, CheckedListMoved, CheckedListPlan, CheckedListPrepared, CheckedListReady,
 };
@@ -84,7 +85,7 @@ pub use subtree_checked::{
 mod string_edit;
 #[cfg(verus_only)]
 use string_edit::string_result;
-pub use string_edit::{prepare_string_write, StringWrite};
+pub use string_edit::{prepare_direct_write, prepare_string_write, StringWrite};
 #[cfg(verus_only)]
 use tail_edit::tail_result;
 #[path = "bulk_list.rs"]
@@ -110,17 +111,20 @@ mod witnesses;
 pub use subtree_checked::__ancestor_pass_model;
 use vstd::prelude::*;
 
+const _: () = assert!(core::mem::size_of::<Step>() == 8);
+
 verus! {
 
 /// One projection from a parent encoding to an exact child encoding.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// A struct field's declaration ordinal, before fixed-field packing.
     Field(u16),
     /// A list element or map value in physical order; never a map key.
     Index(u32),
-    /// An option's present payload; selecting None returns `MissingValue`.
-    Some,
+    /// The payload of the expected tag in an Option or variable enum.
+    Variant(u8),
 }
 
 /// Bounded projection path. The root consumes one of the depth units.
@@ -177,7 +181,7 @@ impl InlinePath {
     pub fn new() -> (result: Self)
         ensures path_empty(result),
     {
-        Self { steps: [Step::Some; MAX_DEPTH], len: 0, overflow: false }
+        Self { steps: [Step::Variant(1); MAX_DEPTH], len: 0, overflow: false }
     }
 
     /// Builds a constant path to one root field, without runtime array setup.
@@ -283,7 +287,9 @@ spec fn selects(layout: Layout, step: Step, index: int) -> bool {
             else { fixed.len() <= index < fixed.len() + variable.len()
                 && variable.view()[index - fixed.len()].declaration == id },
         (LayoutHead::List { .. } | LayoutHead::Map { .. }, Step::Index(i)) => index == i,
-        (LayoutHead::Option { .. }, Step::Some) => index == 0,
+        (LayoutHead::Option { .. }, Step::Variant(1)) => index == 0,
+        (LayoutHead::Enum { layout: checked }, Step::Variant(tag)) =>
+            width_spec(layout).is_none() && index == crate::leaves::enum_ordinal(*checked, tag),
         _ => false,
     }
 }
@@ -348,12 +354,27 @@ fn part_payload(parts: &Parts, Ghost(bytes): Ghost<Seq<u8>>, _layout: &Layout) -
     }
 }
 
+// A trail keeps the sorted table ordinal. Validation walks only the active payload.
+spec fn active_ordinal(layout: Layout, ordinal: int) -> int {
+    if matches!(layout.head(), LayoutHead::Enum { .. }) { 0 } else { ordinal }
+}
+
+spec fn tagged_step_matches(bytes: Seq<u8>, layout: Layout, step: Step) -> bool {
+    match (layout.head(), step) {
+        (LayoutHead::Enum { .. }, Step::Variant(tag)) =>
+            crate::leaves::enum_partition(bytes, layout).is_ok()
+                && crate::leaves::enum_partition(bytes, layout).unwrap().tag == tag,
+        _ => true,
+    }
+}
+
 spec fn selection_exact(s: Selection, bytes: Seq<u8>, layout: Layout, step: Step) -> bool {
     &&& crate::edit_layout::header_valid(bytes, layout)
-    &&& 0 <= s.ordinal < validation::child_count(bytes, layout)
+    &&& 0 <= active_ordinal(layout, s.ordinal as int) < validation::child_count(bytes, layout)
     &&& selects(layout, step, s.ordinal as int)
-    &&& s.span == validation::child_span(bytes, layout, s.ordinal as int)
-    &&& s.layout == validation::child_layout(layout, s.ordinal as int)
+    &&& tagged_step_matches(bytes, layout, step)
+    &&& s.span == validation::child_span(bytes, layout, active_ordinal(layout, s.ordinal as int))
+    &&& s.layout == validation::active_child_layout(bytes, layout, active_ordinal(layout, s.ordinal as int))
     &&& s.span.start <= s.span.end <= bytes.len()
     &&& s.run == expected_run(bytes, layout, s.ordinal as int)
     &&& s.payload_len == payload_extent(bytes, layout)
@@ -442,7 +463,10 @@ fn ancestor_run(Ghost(bytes): Ghost<Seq<u8>>, layout: &Layout, parts: &Parts, in
 #[cfg_attr(target_os = "solana", inline(never))]
 fn select_child(bytes: &[u8], layout: &Layout, step: Step) -> (result: Result<Selection>)
     ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, *layout, step),
+        match step { Step::Variant(tag) => variant_selector_fault(bytes@, *layout, tag) == result.err(),
+            _ => true },
 {
+    if let Step::Variant(tag) = step { return select_variant(bytes, layout, tag); }
     let parts = enter(bytes, layout, false)?;
     if matches!(parts, Parts::Map(_)) { validate_map_keys(bytes, layout)?; }
     let n = count(&parts, layout, Ghost(bytes@), false);
@@ -457,9 +481,6 @@ fn select_child(bytes: &[u8], layout: &Layout, step: Step) -> (result: Result<Se
         },
         (Parts::List(_)|Parts::Map(_),Step::Index(i))=>{
             if i>=n{return Err(ErrorKind::IndexOutOfBounds.into());} i
-        },
-        (Parts::Option(_),Step::Some)=>{
-            if n==0{return Err(ErrorKind::MissingValue.into());}0
         },
         _=>return Err(ErrorKind::InvalidSchema.into()),
     };
@@ -580,34 +601,183 @@ fn select_flat_index(bytes: &[u8], checked: crate::CheckedLayout<'static>, index
 
 #[verifier::spinoff_prover]
 #[inline(always)]
-fn select_flat_some(bytes: &[u8], checked: crate::CheckedLayout<'static>) -> (result: Result<Selection>)
+fn select_flat_some(bytes: &[u8], checked: crate::CheckedLayout<'static>, tag: u8) -> (result: Result<Selection>)
     requires checked.valid(), checked.view()[checked.root_index()] == 6,
-    ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, Layout::Flat { checked }, Step::Some)
+    ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, Layout::Flat { checked }, Step::Variant(tag))
         && matches!(result.unwrap().layout, Layout::Flat { .. }),
-        validation::local_valid(bytes@, Layout::Flat { checked }, false)
-            && bytes.len() > 0 && bytes@[0] == 1 ==> result.is_ok(),
+        variant_selector_fault(bytes@, Layout::Flat { checked }, tag) == result.err(),
 {
     checked.witness();
     let layout = Layout::Flat { checked };
     proof { reveal(crate::layout_head::head_spec); }
-    let span = match crate::partition_option(bytes, &layout)? {
-        Some(span) => span, None => return Err(ErrorKind::MissingValue.into()),
-    };
+    let payload = crate::partition_option(bytes, &layout)?;
+    if tag != 1 { return Err(ErrorKind::InvalidSchema.into()); }
+    let Some(span) = payload else { return Err(ErrorKind::MissingValue.into()); };
     proof { reveal(crate::layout_head::head_spec); }
     let child = checked.only_child();
     Ok(Selection { payload_len: 0, span, layout: Layout::Flat { checked: child }, ordinal: 0,
         run: PatchRun { offset: 0, stride: 4, count: 0 } })
 }
 
+/// Fault order for a variant edge, before any child checks.
+pub closed spec fn variant_selector_fault(bytes: Seq<u8>, layout: Layout, tag: u8) -> Option<Error> {
+    let schema = Error::Fault { kind: ErrorKind::InvalidSchema, offset: Error::NO_OFFSET };
+    let missing = Error::Fault { kind: ErrorKind::MissingValue, offset: Error::NO_OFFSET };
+    match layout.head() {
+        LayoutHead::Option { .. } => match crate::leaves::option_partition(bytes, layout) {
+            Err(error) => Some(error),
+            Ok(span) => if tag != 1 { Some(schema) }
+                else if span.is_none() { Some(missing) } else { None },
+        },
+        LayoutHead::Enum { layout: checked } if width_spec(layout).is_none() =>
+            match crate::leaves::enum_partition(bytes, layout) {
+                Err(error) => Some(error),
+                Ok(p) => if crate::leaves::enum_ordinal(*checked, tag) >= checked.view()[checked.root_index()+3]
+                    { Some(schema) }
+                    else if p.tag != tag || p.payload.is_none() { Some(missing) } else { None },
+            },
+        _ => Some(schema),
+    }
+}
+
+/// An admitted node kind reports its source fault before using the requested tag.
+proof fn variant_fault_order(bytes: Seq<u8>, layout: Layout, tag: u8, error: Error)
+    requires match layout.head() {
+        LayoutHead::Option { .. } => crate::leaves::option_partition(bytes, layout) == Err(error),
+        LayoutHead::Enum { .. } => width_spec(layout).is_none()
+            && crate::leaves::enum_partition(bytes, layout) == Err(error),
+        _ => false,
+    },
+    ensures variant_selector_fault(bytes, layout, tag) == Some(error),
+{ }
+
+proof fn variant_fault_witness()
+{
+    let layout = Layout::Option { value: &Layout::Str };
+    let error = Error::Fault { kind: ErrorKind::InvalidTag, offset: 0 };
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 3);
+    variant_fault_order(seq![99u8], layout, 9, error);
+}
+
+#[verifier::spinoff_prover]
+#[inline(never)]
+fn select_enum_variant(bytes: &[u8], layout: &Layout, checked: crate::CheckedLayout<'static>, tag: u8)
+    -> (result: Result<Selection>)
+    requires *layout == (Layout::Flat { checked }), checked.valid(),
+        checked.view()[checked.root_index()] == 11,
+    ensures variant_selector_fault(bytes@, *layout, tag) == result.err(),
+        result.is_ok() ==> selection_exact(result.unwrap(), bytes@, *layout, Step::Variant(tag))
+            && matches!(result.unwrap().layout, Layout::Flat { .. }),
+{
+    checked.witness();
+    proof {
+        reveal(crate::layout_head::head_spec);
+        crate::layout::certified_width(checked);
+    }
+    if checked.is_fixed() { return Err(ErrorKind::InvalidSchema.into()); }
+    let (partition, ordinal) = crate::leaves::partition_enum_indexed(bytes, layout)?;
+    if partition.tag != tag {
+        if checked.find_variant(tag).is_none() { return Err(ErrorKind::InvalidSchema.into()); }
+        return Err(ErrorKind::MissingValue.into());
+    }
+    let Some((span, child)) = partition.payload else { return Err(ErrorKind::MissingValue.into()); };
+    proof {
+        crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
+        crate::leaves::enum_partition_metadata(bytes@, *layout, MAX_DEPTH as nat);
+    }
+    Ok(Selection { payload_len: 0, span, layout: child, ordinal,
+        run: PatchRun { offset: 0, stride: 4, count: 0 } })
+}
+
+#[verifier::spinoff_prover]
+#[inline(never)]
+fn select_variant(bytes: &[u8], layout: &Layout, tag: u8) -> (result: Result<Selection>)
+    ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, *layout, Step::Variant(tag))
+        && (matches!(layout, Layout::Flat { .. }) ==> matches!(result.unwrap().layout, Layout::Flat { .. })),
+        variant_selector_fault(bytes@, *layout, tag) == result.err(),
+{
+    reveal(crate::layout_head::head_spec);
+    match layout {
+        Layout::Flat { checked } if checked.header(0) == 11 =>
+            select_enum_variant(bytes, layout, *checked, tag),
+        Layout::Flat { checked } if checked.header(0) == 6 =>
+            select_flat_some(bytes, *checked, tag),
+        Layout::Option { value } => {
+            let payload = crate::partition_option(bytes, layout)?;
+            if tag != 1 { return Err(ErrorKind::InvalidSchema.into()); }
+            let Some(span) = payload else { return Err(ErrorKind::MissingValue.into()); };
+            Ok(Selection { payload_len: 0, span, layout: **value, ordinal: 0,
+                run: PatchRun { offset: 0, stride: 4, count: 0 } })
+        },
+        _ => Err(ErrorKind::InvalidSchema.into()),
+    }
+}
+
+/// Resolves a variant edge inside an exact parent region.
+#[doc(hidden)]
+pub fn resolve_variant(bytes: &[u8], layout: &Layout, tag: u8) -> (result: Result<(Span, Layout)>)
+    ensures variant_selector_fault(bytes@, *layout, tag) == result.err(),
+        result.is_ok() ==> result.unwrap().0 == (Span { start: 1, end: bytes@.len() as u32 })
+            && bytes@.len() <= u32::MAX,
+{
+    let selected = select_variant(bytes, layout, tag)?;
+    proof {
+        if layout.head() is Enum {
+            crate::leaves::enum_partition_metadata(bytes@, *layout, MAX_DEPTH as nat);
+        }
+    }
+    Ok((selected.span, selected.layout))
+}
+
+spec fn target_valid(bytes: Seq<u8>, layout: Layout) -> bool {
+    if matches!(layout.head(), LayoutHead::Enum { .. }) && width_spec(layout).is_some() {
+        crate::layout::descriptor_valid(layout, MAX_DEPTH as nat)
+            && bytes.len() == width_spec(layout).unwrap()
+    } else { crate::edit_layout::header_valid(bytes, layout) }
+}
+
+#[inline(never)]
+fn admit_enum_target(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
+    requires layout.head() is Enum,
+    ensures result.is_ok() ==> target_valid(bytes@, *layout),
+{
+    if fixed_width(layout).is_some() {
+        crate::fixed_region(bytes, layout)?;
+    } else {
+        crate::partition_enum(bytes, layout)?;
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn admit_local_target(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
+    ensures result.is_ok() ==> target_valid(bytes@, *layout),
+{
+    if layout.tag() == 11 { admit_enum_target(bytes, layout)?; }
+    else { crate::edit_layout::enter_local(bytes, layout, false)?; }
+    Ok(())
+}
+
+// Keep header parsing separate from the selector's live child and run state on SBF.
+#[cfg_attr(target_os = "solana", inline(never))]
+fn enter_selection_layout(bytes: &[u8], layout: &Layout) -> (result: Result<Parts>)
+    ensures result.is_ok() ==> crate::edit_layout::parts_local(result.unwrap(), bytes@, *layout, false),
+{
+    crate::edit_layout::enter_local(bytes, layout, false)
+}
+
 #[verifier::spinoff_prover]
 #[cfg_attr(target_os = "solana", inline(never))]
 fn select_child_local(bytes: &[u8], layout: &Layout, step: Step) -> (result: Result<Selection>)
     ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, *layout, step),
+        match step { Step::Variant(tag) => variant_selector_fault(bytes@, *layout, tag) == result.err(),
+            _ => true },
 {
     if let Layout::Flat { checked } = layout {
         match step {
             Step::Index(index) if checked.header(0) == 7 || checked.header(0) == 8 => return select_flat_index(bytes, *checked, index),
-            Step::Some if checked.header(0) == 6 => return select_flat_some(bytes, *checked),
+            Step::Variant(tag) if checked.header(0) == 6 => return select_flat_some(bytes, *checked, tag),
             _ => (),
         }
     }
@@ -616,7 +786,8 @@ fn select_child_local(bytes: &[u8], layout: &Layout, step: Step) -> (result: Res
         if checked.header(0) == 9 { return select_flat_field(bytes, *checked, id); }
     }
 
-    let parts = crate::edit_layout::enter_local(bytes, layout, false)?;
+    if let Step::Variant(tag) = step { return select_variant(bytes, layout, tag); }
+    let parts = enter_selection_layout(bytes, layout)?;
     let n = crate::edit_layout::count_local(&parts, layout, Ghost(bytes@), false);
     let index=match (&parts,step) {
         (Parts::Struct(_),Step::Field(id))=>match layout {
@@ -629,9 +800,6 @@ fn select_child_local(bytes: &[u8], layout: &Layout, step: Step) -> (result: Res
         },
         (Parts::List(_)|Parts::Map(_),Step::Index(i))=>{
             if i>=n{return Err(ErrorKind::IndexOutOfBounds.into());} i
-        },
-        (Parts::Option(_),Step::Some)=>{
-            if n==0{return Err(ErrorKind::MissingValue.into());}0
         },
         _=>return Err(ErrorKind::InvalidSchema.into()),
     };
@@ -646,11 +814,14 @@ fn select_child_local(bytes: &[u8], layout: &Layout, step: Step) -> (result: Res
 }
 
 spec fn edge_valid(bytes: Seq<u8>, node: Node, step: Step, next: Node) -> bool {
-    let s = validation::child_span(node_bytes(bytes, node), node.layout, node.ordinal as int);
-    &&& crate::edit_layout::header_valid(node_bytes(bytes, node), node.layout)
-    &&& 0 <= node.ordinal < validation::child_count(node_bytes(bytes, node), node.layout)
+    let local = node_bytes(bytes, node);
+    let index = active_ordinal(node.layout, node.ordinal as int);
+    let s = validation::child_span(local, node.layout, index);
+    &&& crate::edit_layout::header_valid(local, node.layout)
+    &&& 0 <= index < validation::child_count(local, node.layout)
     &&& selects(node.layout, step, node.ordinal as int)
-    &&& next.layout == validation::child_layout(node.layout, node.ordinal as int)
+    &&& tagged_step_matches(local, node.layout, step)
+    &&& next.layout == validation::active_child_layout(local, node.layout, index)
     &&& next.region.start == node.region.start + s.start
     &&& next.region.end == node.region.start + s.end
     &&& node.region.start <= next.region.start <= next.region.end <= node.region.end
@@ -674,7 +845,7 @@ spec fn trail_valid(bytes: Seq<u8>, root: Layout, path: InlinePath, trail: Trail
     }
     &&& forall|i: int| 0 <= i < trail.depth
         ==> edge_valid(bytes, trail.nodes[i], path.steps[i], trail.nodes[i + 1])
-    &&& crate::edit_layout::header_valid(node_bytes(bytes, trail.nodes[trail.depth as int]),
+    &&& target_valid(node_bytes(bytes, trail.nodes[trail.depth as int]),
         trail.nodes[trail.depth as int].layout)
 }
 
@@ -761,9 +932,13 @@ fn trace(bytes: &[u8], used: u32, layout: &Layout, path: &InlinePath) -> (result
     }
     let target = nodes[depth];
     let local = &bytes[target.region.start as usize..target.region.end as usize];
-    let parts=enter(local, &active, false).map_err(|e: Error| e.rebase(target.region.start))?;
-    if matches!(parts, Parts::Map(_)) {
-        validate_map_keys(local, &active).map_err(|e: Error| e.rebase(target.region.start))?;
+    if active.tag() == 11 {
+        admit_enum_target(local, &active).map_err(|e: Error| e.rebase(target.region.start))?;
+    } else {
+        let parts=enter(local, &active, false).map_err(|e: Error| e.rebase(target.region.start))?;
+        if matches!(parts, Parts::Map(_)) {
+            validate_map_keys(local, &active).map_err(|e: Error| e.rebase(target.region.start))?;
+        }
     }
     Ok(Trail { root: *layout, selected: active, local: false, nodes, depth })
 }
@@ -842,7 +1017,7 @@ fn trace_local(bytes: &[u8], used: u32, layout: &Layout, path: &InlinePath) -> (
     }
     let target = nodes[depth];
     let local = &bytes[target.region.start as usize..target.region.end as usize];
-    let _parts=crate::edit_layout::enter_local(local, &active, false).map_err(|e: Error| e.rebase(target.region.start))?;
+    admit_local_target(local, &active).map_err(|e: Error| e.rebase(target.region.start))?;
 
     Ok(Trail { root: *layout, selected: active, local: true, nodes, depth })
 }
@@ -853,11 +1028,14 @@ fn select_checked_child(bytes: &[u8], checked: crate::CheckedLayout<'static>, st
     requires checked.valid(),
     ensures result.is_ok() ==> selection_exact(result.unwrap(), bytes@, Layout::Flat { checked }, step)
         && matches!(result.unwrap().layout, Layout::Flat { .. }),
+        match step { Step::Variant(tag) => variant_selector_fault(bytes@, Layout::Flat { checked }, tag) == result.err(),
+            _ => true },
 {
     match step {
         Step::Field(id) if checked.header(0) == 9 => select_flat_field(bytes, checked, id),
         Step::Index(index) if checked.header(0) == 7 || checked.header(0) == 8 => select_flat_index(bytes, checked, index),
-        Step::Some if checked.header(0) == 6 => select_flat_some(bytes, checked),
+        Step::Variant(tag) if checked.header(0) == 6 => select_flat_some(bytes, checked, tag),
+        Step::Variant(tag) => select_variant(bytes, &(Layout::Flat { checked }), tag),
         _ => Err(ErrorKind::InvalidSchema.into()),
     }
 }
@@ -936,7 +1114,12 @@ fn trace_flat(bytes: &[u8], used: u32, checked: crate::CheckedLayout<'static>, p
     }
     let target = nodes[depth];
     let local = &bytes[target.region.start as usize..target.region.end as usize];
-    let _parts=crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(target.region.start))?;
+    proof { reveal(crate::layout_head::head_spec); }
+    if active.header(0) == 11 {
+        admit_enum_target(local, &(Layout::Flat { checked: active })).map_err(|e: Error| e.rebase(target.region.start))?;
+    } else {
+        let _parts = crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(target.region.start))?;
+    }
 
     Ok(Trail { root: (Layout::Flat { checked }), selected: Layout::Flat { checked: active }, local: true, nodes, depth })
 }
@@ -1045,7 +1228,7 @@ pub fn resolve_local(bytes: &[u8], layout: &Layout, path: &InlinePath) -> (resul
     }
     let ghost target = nodes[depth as int];
     let local = &bytes[region.start as usize..region.end as usize];
-    let _parts=crate::edit_layout::enter_local(local, &active, false).map_err(|e: Error| e.rebase(region.start))?;
+    admit_local_target(local, &active).map_err(|e: Error| e.rebase(region.start))?;
 
     proof {
         let trail = Trail { root: *layout, selected: active, local: true, nodes, depth };
@@ -1524,7 +1707,12 @@ fn resolve_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, path: &Inl
     }
     let ghost target = nodes[depth as int];
     let local = &bytes[region.start as usize..region.end as usize];
-    let _parts=crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(region.start))?;
+    proof { reveal(crate::layout_head::head_spec); }
+    if active.header(0) == 11 {
+        admit_enum_target(local, &(Layout::Flat { checked: active })).map_err(|e: Error| e.rebase(region.start))?;
+    } else {
+        let _parts = crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(region.start))?;
+    }
 
     proof {
         let trail = Trail { root: (Layout::Flat { checked }), selected: Layout::Flat { checked: active }, local: true, nodes, depth };
@@ -2038,8 +2226,8 @@ impl<'key> Plan<'key> {
     ///
     /// Returns `InvalidPlan` before any write when these facts are incompatible.
     /// Relocation, zero extension, spare changes, and content changes preserving
-    /// compatible geometry are allowed. This is structural readiness, not a
-    /// snapshot comparison of unrelated payload bytes.
+    /// compatible geometry are allowed. Every variant selector must still match
+    /// its expected tag, including when another variant has the same geometry.
     pub fn check_ready(&self, bytes: &[u8]) -> (result: Result<()>)
         ensures readiness(result, bytes@, *self),
     {
@@ -2796,6 +2984,37 @@ fn zero_128(bytes: &mut [u8])
 }
 
 #[inline(always)]
+pub(crate) fn clear_tail_slice(bytes: &mut [u8], start: usize, len: usize)
+    requires start as int + len <= old(bytes).len(),
+    ensures final(bytes).len() == old(bytes).len(),
+        forall|p: int| 0 <= p < old(bytes).len() ==> final(bytes)@[p]
+            == if start <= p < start as int + len { 0u8 } else { old(bytes)@[p] },
+    no_unwind
+{
+    let (_, rest) = bytes.split_at_mut(start);
+    let (tail, _) = rest.split_at_mut(len);
+    let ghost original = tail@;
+    let mut at = 0usize;
+    while at < tail.len()
+        invariant at <= tail.len(), tail.len() == original.len(),
+            forall|p: int| 0 <= p < tail.len() ==> tail@[p]
+                == if p < at { 0u8 } else { original[p] },
+        decreases tail.len() - at,
+    {
+        tail[at] = 0;
+        at += 1;
+    }
+    proof {
+        assert forall|p: int| 0 <= p < bytes.len() implies bytes@[p]
+            == if start <= p < start as int + len { 0u8 } else { old(bytes)@[p] } by {
+            if start <= p < start as int + len {
+                assert(tail@[p - start] == 0);
+            }
+        }
+    }
+}
+
+#[inline(always)]
 fn clear_tail(bytes: &mut [u8], start: u32, end: u32)
     requires start <= old(bytes).len(), end <= old(bytes).len(),
     ensures final(bytes).len() == old(bytes).len(),
@@ -2883,7 +3102,7 @@ fn finish_replacement(bytes: &mut [u8], plan: &Plan, Ghost(original): Ghost<Seq<
     if let Some(change) = plan.list {
         if change.new_count != change.old_count {
             let at = plan.trail.nodes[plan.trail.depth].region.start;
-            match crate::write_u32(bytes, at, change.new_count) { Ok(()) => (), Err(_) => panic!("checked list count") };
+            crate::words::write_contained_word(bytes, at as usize, change.new_count);
         }
     }
     let ghost counted = bytes@;
@@ -2891,7 +3110,7 @@ fn finish_replacement(bytes: &mut [u8], plan: &Plan, Ghost(original): Ghost<Seq<
         clear_tail(bytes, plan.new_used, plan.old_used);
     }
     if plan.delta != 0 {
-        match crate::write_u32(bytes, 8, plan.new_used) { Ok(()) => (), Err(_) => panic!("checked used length") };
+        crate::words::write_contained_word(bytes, 8, plan.new_used);
     }
     proof {
         assert forall|p: int| ancestor_changed(*plan, plan.trail.depth as int, p)
@@ -4510,7 +4729,7 @@ proof fn string_admission_matches_generic(write: StringWrite, before: Seq<u8>, e
     admission::subtree_checked(before, path, trail, input_len as u32, before.len() as u32);
     let plan = admission::subtree_plan_for(before, path, trail, input_len as u32, before.len() as u32);
     string_matches_generic(before, encoded, after, plan, start, end, used, new_used);
-    string_set_preserves(before, encoded, after, plan);
+    subtree_replace_preserves(before, encoded, after, plan);
     plan
 }
 

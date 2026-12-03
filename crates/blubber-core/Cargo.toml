@@ -1,9 +1,9 @@
 [package]
 repository.workspace = true
-license = "MIT"
+license = "Apache-2.0"
 name = "blubber-core"
 description = "Low-level byte encoding and validation under blubber (most programs use blubber)."
-version = "0.1.2"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
