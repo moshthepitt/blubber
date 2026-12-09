@@ -32,25 +32,34 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
           toolchain: 1.100.0
-      - name: Check root workspace with cargo-deny
+      - name: Check published crates (advisories, bans, licenses, sources)
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          manifest-path: Cargo.toml
+          arguments: '--locked --all-features --exclude-dev --exclude-unpublished --config deny.toml'
+      - name: Check root workspace normal deps (bans, licenses, sources)
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          manifest-path: Cargo.toml
+          arguments: '--locked --all-features --exclude-dev --config deny.toml'
+          command-arguments: 'bans licenses sources'
+      - name: Check root workspace including dev-dependencies (licenses, sources)
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
           manifest-path: Cargo.toml
           arguments: '--locked --all-features --config deny.toml'
-      - name: Check crates/blubber (--all-features) with cargo-deny
-        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
-        with:
-          command: check
-          manifest-path: crates/blubber/Cargo.toml
-          arguments: '--locked --all-features --config deny.toml'
-      - name: Check fuzz workspace with cargo-deny
+          command-arguments: 'licenses sources'
+      - name: Check fuzz workspace (bans, licenses, sources)
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
           manifest-path: fuzz/Cargo.toml
           arguments: '--locked --config deny.toml'
-      - name: Check Kani workspace with cargo-deny
+          command-arguments: 'bans licenses sources'
+      - name: Check Kani workspace (advisories, bans, licenses, sources)
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
