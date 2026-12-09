@@ -89,6 +89,16 @@ assertType<Equal<JsonForm['blob'], string>>();
 assertType<Equal<JsonForm['ratio'], number | NonFiniteFloatJson>>();
 assertType<Equal<JsonForm['jsBalances'], readonly (readonly [string, string])[]>>();
 assertType<Equal<JsonForm['note'], string>>();
+const FloatEnum = b.enum([b.unit('Empty'), b.tuple('Score', b.f64()), b.variant('Range', { lo: b.f32(), hi: b.u64() })]);
+type FloatEnumJson = InferJson<typeof FloatEnum>;
+assertType<
+  Equal<
+    FloatEnumJson,
+    | { readonly __kind: 'Empty' }
+    | { readonly __kind: 'Score'; readonly value: number | NonFiniteFloatJson }
+    | { readonly __kind: 'Range'; readonly lo: number | NonFiniteFloatJson; readonly hi: string }
+  >
+>();
 
 // 3. Structural assignability to @solana/kit Address, Decoder, Encoder, Codec, MemcmpFilter, DataSlice
 const _addrCheck = (a: Decoded['authority']): KitAddress => a;

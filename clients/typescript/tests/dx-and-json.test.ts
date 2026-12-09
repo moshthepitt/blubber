@@ -281,6 +281,19 @@ describe('Phase A DX: paths, maps, enums, options, custom, fixedPrefix, memcmpFi
     assert.equal(desc[4], 10); // format_version (4 B) + WireDescriptor::Custom tag (10)
     const encCustom = encodeValue(customU64, 1234567890123n);
     assert.equal(decodeValue(customU64, encCustom), 1234567890123n);
+    // Reject null payload and reversed (payload, tag) 3rd-arg misuse cleanly with BlubberError
+    assert.throws(
+      () => b.tuple('Bad', null as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => b.variant('Bad', null as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => (b.tuple as (...args: unknown[]) => unknown)('Bad', b.u64(), 10),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
   });
 
   it('supports decodeFixedPrefix, tryDecodeEnvelope, and contiguous memcmpFilters coalescing', () => {
@@ -365,6 +378,15 @@ describe('Phase A DX: paths, maps, enums, options, custom, fixedPrefix, memcmpFi
     const b58Filters = Acct.memcmpFilters({ status: 3 }, { encoding: 'base58' });
     assert.equal(b58Filters[0]!.memcmp.encoding, 'base58');
     assert.equal(b58Filters[1]!.memcmp.encoding, 'base58');
+
+    // Single fixed field > 128 B is chunked into <= 128 B RPC-safe memcmp filters
+    const Wide = b.account('dx:wide', { big: b.bytes(200) });
+    const wideFilters = Wide.memcmpFilters({ big: new Uint8Array(200).fill(0xab) });
+    assert.equal(wideFilters.length, 3); // disc + 128 B + 72 B
+    assert.equal(wideFilters[1]!.memcmp.offset, 12n);
+    assert.equal(Buffer.from(wideFilters[1]!.memcmp.bytes, 'base64').length, 128);
+    assert.equal(wideFilters[2]!.memcmp.offset, 140n);
+    assert.equal(Buffer.from(wideFilters[2]!.memcmp.bytes, 'base64').length, 72);
   });
 
   it('round-trips lossless JSON via blubber-client/json without corrupting numeric/hex strings', () => {
@@ -439,6 +461,16 @@ describe('Phase A DX: paths, maps, enums, options, custom, fixedPrefix, memcmpFi
         assert.deepEqual(e.path, ['bigU']);
         return true;
       },
+    );
+
+    // Malformed map pair carries [i] path segment, and duplicate keys in { as: 'map' } throw DuplicateKey
+    assert.throws(
+      () => fromJsonValue(Complex, { ...wireJson, entries: [[7, '999'], 'not-a-pair'] }),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema') && e.path.join('.') === 'entries.1',
+    );
+    assert.throws(
+      () => fromJsonValue(Complex, { ...wireJson, jsMap: [[ADDR_A, '1'], [ADDR_A, '2']] }),
+      (e: unknown) => isBlubberError(e, 'DuplicateKey') && e.path.join('.') === 'jsMap.1.0',
     );
   });
 });

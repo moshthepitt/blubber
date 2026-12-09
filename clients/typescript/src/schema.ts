@@ -182,8 +182,8 @@ export interface StructSchema<F extends FieldMap = FieldMap, Fixed extends boole
   readonly fields: F;
 }
 
-export interface VariantDef<N extends string, TOut, TIn> {
-  readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn };
+export interface VariantDef<N extends string, TOut, TIn, TSchema = unknown> {
+  readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn; readonly variant: TSchema };
   readonly name: N;
   readonly tag?: number;
   readonly payload?: AnySchema;
@@ -195,25 +195,29 @@ export interface ResolvedVariantDef<N extends string = string, TOut = unknown, T
   readonly tag: number;
 }
 
-export type UnitVariant<N extends string> = VariantDef<N, { readonly __kind: N }, { readonly __kind: N }>;
+export type UnitVariant<N extends string> = VariantDef<N, { readonly __kind: N }, { readonly __kind: N }, null>;
 export type TupleVariant<N extends string, P extends AnySchema> = VariantDef<
   N,
   { readonly __kind: N; readonly value: Infer<P> },
-  { readonly __kind: N; readonly value: InferInput<P> }
+  { readonly __kind: N; readonly value: InferInput<P> },
+  readonly ['value', P]
 >;
 export type NamedVariant<N extends string, F extends FieldMap> = VariantDef<
   N,
   Simplify<{ readonly __kind: N } & StructOut<F>>,
-  Simplify<{ readonly __kind: N } & StructIn<F>>
+  Simplify<{ readonly __kind: N } & StructIn<F>>,
+  F
 >;
-export type AnyVariant = VariantDef<string, unknown, unknown>;
+export type AnyVariant = VariantDef<string, unknown, unknown, unknown>;
 export type VariantOut<V> = V extends { readonly [TYPE_BRAND]?: { readonly out: infer O } } ? O : never;
 export type VariantIn<V> = V extends { readonly [TYPE_BRAND]?: { readonly in: infer I } } ? I : never;
 
-export interface EnumSchema<V extends readonly AnyVariant[] = readonly AnyVariant[], Fixed extends boolean = boolean>
-  extends SchemaBase<VariantOut<V[number]>, VariantIn<V[number]>> {
+export interface EnumSchema<V extends readonly AnyVariant[] = readonly AnyVariant[], Fixed extends boolean = boolean> {
+  readonly [TYPE_BRAND]?: { readonly out: VariantOut<V[number]>; readonly in: VariantIn<V[number]>; readonly variants: V };
   readonly kind: 'enum';
   readonly fixedWidth: Fixed extends true ? number : null;
+  readonly minSize: number;
+  readonly depth: number;
   readonly rule: 1 | 2 | 3;
   readonly variants: readonly ResolvedVariantDef[];
 }
@@ -386,12 +390,10 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
   return makeNode('enum', total, total, maxDepth + 1, { rule: padded ? 3 : 2, variants: sorted });
 }
 
-const byteListSingleton = /* @__PURE__ */ makeNode<ByteListSchema>('byteList', null, 4, 2);
-
 const splitTag = <T>(tagOrPayload: number | T, maybePayload?: T): readonly [number | undefined, T] => {
   const hasTag = typeof tagOrPayload === 'number';
   const payload = (hasTag ? maybePayload : tagOrPayload) as T;
-  req(payload !== undefined && typeof payload === 'object');
+  req((hasTag || maybePayload === undefined) && payload !== null && typeof payload === 'object');
   return [hasTag ? tagOrPayload : undefined, payload];
 };
 
@@ -438,7 +440,7 @@ export const schemaBuilders = {
   /** Variable-length UTF-8 string (`Str`). */
   str: /* @__PURE__ */ makeLeaf<StrSchema>('str', null),
   /** Variable-length byte list (`List<u8>`) decoded as an isolated `Uint8Array` copy. */
-  byteList: (): ByteListSchema => byteListSingleton,
+  byteList: /* @__PURE__ */ makeLeaf<ByteListSchema>('byteList', null, { minSize: 4, depth: 2 }),
   /** Fixed-length `[u8; width]` byte array decoded as an isolated `Uint8Array` copy. */
   bytes: (width: number): BytesSchema => (
     req(width > 0 && checkU32(width)),

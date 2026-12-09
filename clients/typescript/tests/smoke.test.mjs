@@ -73,6 +73,26 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     assert.equal(typeof cjsJson.fromJsonValue, 'function');
   });
 
+  it('bundles cleanly for browser platform via esbuild with zero Node polyfills', async () => {
+    const { build } = await import('esbuild');
+    const result = await build({
+      stdin: {
+        contents: `export * from './dist/index.js'; export { toJsonValue, fromJsonValue } from './dist/json.js';`,
+        resolveDir: new URL('..', import.meta.url).pathname,
+      },
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: 'es2024',
+      minify: true,
+      write: false,
+    });
+    assert.equal(result.outputFiles.length, 1);
+    const out = result.outputFiles[0].contents;
+    const browserGz = gzipSync(out, { level: 9 }).length;
+    assert.ok(browserGz < 16384, `full browser bundle (with deps + json) ${browserGz} B exceeds 16 KB`);
+  });
+
   it('decodes sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {
     const { b } = await import('blubber-client');
     const Acct = b.account('smoke:offset', {

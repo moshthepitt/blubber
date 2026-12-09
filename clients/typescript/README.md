@@ -48,7 +48,7 @@ const json = JSON.stringify(data, blubberJsonReplacer);
 | Fetch one or many accounts (Kit) | `fetchBlubberAccount`, `fetchMaybeBlubberAccount`, `fetchAllMaybeBlubberAccounts` | `fetchAllBlubberAccounts` still returns `MaybeBlubberAccount[]` in `0.3.x` and will throw on missing accounts in `0.4.0`. |
 | Decode a Kit account synchronously | `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount` | Pass `programAddress`; rejects wrong owner and executable accounts. |
 | Filter program accounts by fixed fields | `fetchProgramBlubberAccounts(..., { where })` or `account.memcmpFilters(where)` | Never use `dataSize`; spare bytes make valid accounts differ in size. |
-| Fetch fixed headers without payloads | `fetchProgramBlubberFixedPrefixes` or `account.fixedPrefixDataSlice` | Only fixed fields before the first variable field are included. |
+| Fetch fixed headers without payloads | `fetchProgramBlubberFixedPrefixes` or `account.fixedPrefixDataSlice` | Includes all fixed-width fields (packed at the front regardless of declaration order). |
 | Decode multiple account types | `b.registry([...])` and `fetchProgramBlubberRegistryAccounts` | Set `onUnknown: 'skip'` if the program also owns non-Blubber accounts. |
 | Look up a key in a `Map<K, V>` | `mapSchema.get(entries, key)` or `{ as: 'map' }` on primitive keys | `b.bytes(N)` keys cannot use `{ as: 'map' }` because JS `Map` checks reference equality. |
 | Encode nested `Option<Option<T>>` | `b.taggedOption(T)` with `some(v)` and `none()` | Nullable `b.option(T)` rejects `undefined` and cannot separate `None` from `Some(None)`. |
@@ -82,11 +82,11 @@ Call `assertContract({ discriminatorHex, minAccountLen })` right after `b.accoun
 | `#[derive(Fixed)]` enum | `b.fixedEnum([...], { padded?: true })` | `{ __kind, ... }` (set `padded: true` for `#[blubber(padded)]`) |
 | Custom `Codec` | `b.custom({ namespace, epoch }, wire)` | same as `wire` |
 
-`b.map(K, V)` decodes to sorted `[K, V]` pairs by default. Look up keys in `O(log n)` time with `schema.get(entries, key)` and `schema.has(entries, key)` (or `mapGet` and `mapHas`). For `O(1)` lookup on primitive keys (`b.address()`, `b.str()`, `b.bool()`, integers), pass `{ as: 'map' }` to decode a `ReadonlyMap<K, V>`, or call `mapToJsMap(entries)`. Raw `Uint8Array` keys (`b.bytes(N)`) are blocked from `{ as: 'map' }` at compile time because JavaScript `Map` checks reference equality. On encode, `b.map` accepts either `[K, V][]` or a `Map`.
+`b.map(K, V)` decodes to sorted `[K, V]` pairs by default. Look up keys in `O(log n)` time with `schema.get(entries, key)` and `schema.has(entries, key)` (or `mapGet` and `mapHas`). For `O(1)` lookup on primitive keys (`b.address()`, `b.bool()`, integers), pass `{ as: 'map' }` to decode a `ReadonlyMap<K, V>`, or call `mapToJsMap(entries)`. Raw `Uint8Array` keys (`b.bytes(N)`) are blocked from `{ as: 'map' }` at compile time because JavaScript `Map` checks reference equality. On encode, `b.map` accepts either `[K, V][]` or a `Map`.
 
-Enum tags count up from `0` when omitted, or you can pass explicit tags (`b.unit('Idle')`, `b.tuple('Id', b.u64(), 10)`, `b.variant('Pay', { to: b.address() })`).
+Enum tags count up from `0` when omitted, or you can pass explicit tags (`b.unit('Idle')`, `b.tuple('Id', 10, b.u64())`, `b.variant('Pay', { to: b.address() })`).
 
-Build and narrow tagged options with `some(v)`, `none()`, `isSome(opt)`, `isNone(opt)` and `unwrapOption(opt, fallback?)`. Nullable options reject `undefined` on encode so a missing property fails instead of silently writing `None`.
+Build and narrow tagged options with `some(v)`, `none()`, `isSome(opt)`, `isNone(opt)` and `unwrapOption(opt)`. Nullable options reject `undefined` on encode so a missing property fails instead of silently writing `None`.
 
 ## Fetch accounts with `@solana/kit`
 

@@ -101,6 +101,11 @@ const encodeTagged = (tag: number, payload: Uint8Array, fixedWidth: number | nul
   return out;
 };
 
+const checkKeyOrder = (a: Uint8Array, ao: number, b: Uint8Array, bo: number, width: number, absOffset?: number): void => {
+  const cmp = compareBytes(a, ao, b, bo, width);
+  req(cmp < 0, cmp ? 'UnsortedKeys' : 'DuplicateKey', absOffset);
+};
+
 /** Encode a single `MapKey` into its canonical wire-order bytes. */
 export function encodeKey<K extends AnyKeySchema>(keySchema: K, value: InferInput<K>): Uint8Array {
   if (isIntSchema(keySchema)) {
@@ -193,14 +198,14 @@ export function decodeFixedFields(
 
 function encodeElided(
   count: number,
-  encodeAt: (index: number) => readonly [PathSegment, AnySchema, unknown],
+  getAt: (index: number) => readonly [PathSegment, AnySchema, unknown],
   sub: number,
   strictKeyOrder: boolean,
 ): Uint8Array[] {
   const parts = new Array<Uint8Array>(count);
   const dir = allocBytes(count > 1 ? mulU32(count - 1, 4) : 0);
   for (let i = 0, end = 0; i < count; i++) {
-    const [seg, fieldSchema, val] = encodeAt(i);
+    const [seg, fieldSchema, val] = getAt(i);
     const part = withErrorPath(() => encodeNode(fieldSchema, val, sub, strictKeyOrder), seg);
     parts[i] = part;
     if (i + 1 < count) writeU32LE(dir, i * 4, (end = addU32(end, part.length)));
@@ -217,12 +222,14 @@ export function decodeNode(schema: AnySchema, bytes: Uint8Array, absOffset: numb
   const sub = depth - 1;
   const fixedWidth = schema.fixedWidth;
   if (kind === 'str') return decodeUtf8(bytes, absOffset);
-  if (fixedWidth !== null && kind !== 'struct' && kind !== 'enum' && kind !== 'fixedOption') {
-    checkLength(bytes.length, fixedWidth, absOffset, absOffset + fixedWidth);
+  if (isScalarSchema(schema) || kind === 'address' || kind === 'raw') {
+    checkLength(bytes.length, fixedWidth!, absOffset, absOffset + fixedWidth!);
+    return kind === 'address'
+      ? (encodeBase58(bytes) as unknown as Address)
+      : kind === 'raw'
+        ? bytes.slice()
+        : readScalar(schema, bytes, 0, absOffset);
   }
-  if (isScalarSchema(schema)) return readScalar(schema, bytes, 0, absOffset);
-  if (kind === 'address') return encodeBase58(bytes) as unknown as Address;
-  if (kind === 'raw') return bytes.slice();
 
   if (kind === 'byteList' || kind === 'list') {
     const count = readCount(bytes, absOffset);
@@ -278,10 +285,7 @@ export function decodeNode(schema: AnySchema, bytes: Uint8Array, absOffset: numb
           const k = isIntSchema(keySchema)
             ? readInt(bytes, at, keySchema.width, keySchema.kind === 'signed', true)
             : decodeNode(keySchema, bytes.subarray(at, at + keyWidth), absOffset + at, 1);
-          if (i > 0) {
-            const cmp = compareBytes(bytes, at - stride, bytes, at, keyWidth);
-            req(cmp < 0, cmp ? 'UnsortedKeys' : 'DuplicateKey', absOffset + at);
-          }
+          if (i > 0) checkKeyOrder(bytes, at - stride, bytes, at, keyWidth, absOffset + at);
           return k;
         }, i, 0),
         0,
@@ -411,10 +415,7 @@ export function encodeNode(schema: AnySchema, value: unknown, depth: number, str
     const tail: Uint8Array[] = [];
     for (let i = 0, end = 0; i < count; i++) {
       const [kb, rv] = rows[i]!;
-      if (i > 0) {
-        const cmp = compareBytes(rows[i - 1]![0], 0, kb, 0, keyWidth);
-        if (cmp >= 0) withErrorPath(() => req(false, cmp ? 'UnsortedKeys' : 'DuplicateKey'), i, 0);
-      }
+      if (i > 0) withErrorPath(() => checkKeyOrder(rows[i - 1]![0], 0, kb, 0, keyWidth), i, 0);
       const vb = withErrorPath(() => encodeNode(valSchema, rv, sub, strictKeyOrder), i, 1);
       head.push(kb, valWidth !== null ? vb : encodeU32s((end = addU32(end, vb.length))));
       if (valWidth === null) tail.push(vb);

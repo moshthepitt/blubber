@@ -23,7 +23,7 @@ describe('Tier 3: Live @codama/renderers-js hooked account recipe (Kit v8 plugin
     const workDir = mkdtempSync(join(tmpdir(), 'blubber-codama-'));
     try {
       // Standard Codama accountNode rewritten to definedTypeLinkNode + linkOverrides
-      // (avoids @codama/renderers-js@3.0.0 program-plugin omission when using customAccountData).
+      // (avoids @codama/renderers-js@2.9.1 program-plugin omission when using customAccountData).
       const rootNode = {
         kind: 'rootNode' as const,
         standard: 'codama' as const,

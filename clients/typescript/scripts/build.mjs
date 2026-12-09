@@ -14,7 +14,7 @@ const shared = {
   outdir: 'dist',
   format: 'esm',
   platform: 'neutral',
-  target: 'es2022',
+  target: 'es2024',
   minify: true,
   sourcemap: 'external',
   sourcesContent: true,

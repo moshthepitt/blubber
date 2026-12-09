@@ -15,24 +15,23 @@ import {
   type StructSchema,
   type TaggedOption,
 } from './index.js';
-import type { SignedSchema, UnsignedSchema, VariantOut } from './schema.js';
+import type { SignedSchema, TYPE_BRAND, UnsignedSchema } from './schema.js';
 
 /** Special string encodings emitted for non-finite IEEE-754 floats in lossless JSON. */
 export type NonFiniteFloatJson = 'NaN' | 'Infinity' | '-Infinity';
 
-type JsonValueOf<T> = T extends bigint
-  ? string
-  : T extends Uint8Array
-    ? string
-    : T extends ReadonlyMap<infer K, infer V>
-      ? readonly (readonly [JsonValueOf<K>, JsonValueOf<V>])[]
-      : T extends readonly [infer A, infer B]
-        ? readonly [JsonValueOf<A>, JsonValueOf<B>]
-        : T extends readonly (infer U)[]
-          ? readonly JsonValueOf<U>[]
-          : T extends object
-            ? Simplify<{ readonly [K in keyof T]: JsonValueOf<T[K]> }>
-            : T;
+type VariantJson<V> = V extends {
+  readonly name: infer N extends string;
+  readonly [TYPE_BRAND]?: { readonly variant: infer VS };
+}
+  ? VS extends null
+    ? { readonly __kind: N }
+    : VS extends readonly [infer K extends string, infer P]
+      ? Simplify<{ readonly __kind: N } & { readonly [PK in K]: InferJson<P> }>
+      : VS extends FieldMap
+        ? Simplify<{ readonly __kind: N } & { readonly [K in keyof VS]: InferJson<VS[K]> }>
+        : never
+  : never;
 
 /** Infer the lossless JSON-serializable representation for any Blubber value or account schema. */
 export type InferJson<S> = S extends { readonly schema: StructSchema<infer F>; readonly discriminatorHex: string }
@@ -59,8 +58,11 @@ export type InferJson<S> = S extends { readonly schema: StructSchema<infer F>; r
                       ? InferJson<T> | null
                       : S extends { readonly kind: 'struct'; readonly fields: infer F extends FieldMap }
                         ? Simplify<{ readonly [K in keyof F]: InferJson<F[K]> }>
-                        : S extends { readonly kind: 'enum'; readonly variants: readonly (infer V)[] }
-                          ? JsonValueOf<VariantOut<V>>
+                        : S extends {
+                              readonly kind: 'enum';
+                              readonly [TYPE_BRAND]?: { readonly variants: readonly (infer V)[] };
+                            }
+                          ? VariantJson<V>
                           : never;
 
 type JsonTarget = AnySchema | AnyAccountSchema;
@@ -167,7 +169,11 @@ function toJsonNode(schema: AnySchema, value: unknown): unknown {
     const out: [unknown, unknown][] = [];
     let i = 0;
     for (const pair of value as Iterable<readonly [unknown, unknown]>) {
-      req(Array.isArray(pair) && pair.length >= 2);
+      try {
+        req(Array.isArray(pair) && pair.length >= 2);
+      } catch (e) {
+        prependPath(e, i);
+      }
       let k: unknown;
       let v: unknown;
       try {
@@ -267,14 +273,21 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
   }
   if (kind === 'map') {
     req(Array.isArray(json));
-    const entries = new Array<[unknown, unknown]>(json.length);
+    const asMap = schema.as === 'map';
+    const mapOut = asMap ? new Map<unknown, unknown>() : null;
+    const entries = asMap ? null : new Array<[unknown, unknown]>(json.length);
     for (let i = 0; i < json.length; i++) {
       const pair = json[i];
-      req(Array.isArray(pair) && pair.length === 2);
+      try {
+        req(Array.isArray(pair) && pair.length === 2);
+      } catch (e) {
+        prependPath(e, i);
+      }
       let k: unknown;
       let v: unknown;
       try {
         k = fromJsonNode(schema.key, pair[0]);
+        if (mapOut) req(!mapOut.has(k), 'DuplicateKey');
       } catch (e) {
         prependPath(e, i, 0);
       }
@@ -283,9 +296,10 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
       } catch (e) {
         prependPath(e, i, 1);
       }
-      entries[i] = [k, v];
+      if (mapOut) mapOut.set(k, v);
+      else entries![i] = [k, v];
     }
-    return schema.as === 'map' ? new Map(entries) : entries;
+    return mapOut ?? entries;
   }
   if (kind === 'option' || kind === 'fixedOption') {
     if (schema.tagged) {

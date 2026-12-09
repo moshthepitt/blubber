@@ -226,14 +226,16 @@ export interface AccountRegistry<A extends readonly AnyAccountSchema[]> {
 
 const discKey = (bytes: Uint8Array): bigint => readInt(bytes, 0, 8, false) as bigint;
 
-const tryWrap = <T>(fn: () => T): DecodeResult<T> => {
-  try {
-    return { ok: true, value: fn() };
-  } catch (error) {
-    if (error instanceof BlubberError) return { ok: false, error };
-    throw error;
-  }
-};
+const tryFn =
+  <A extends readonly unknown[], R>(fn: (...args: A) => R) =>
+  (...args: A): DecodeResult<R> => {
+    try {
+      return { ok: true, value: fn(...args) };
+    } catch (error) {
+      if (error instanceof BlubberError) return { ok: false, error };
+      throw error;
+    }
+  };
 
 /** Define a Format 1 Blubber account schema (`12-byte header + packed struct body`). */
 export function account<Namespace extends string, F extends FieldMap>(
@@ -350,7 +352,9 @@ export function account<Namespace extends string, F extends FieldMap>(
       while (i < spans.length && spans[i]![0] === start + cur.length && cur.length + spans[i]![1].length <= 128) {
         cur = concatBytes([cur, spans[i++]![1]]);
       }
-      out.push(makeFilter(start, cur, enc));
+      for (let off = 0; off < cur.length; off += 128) {
+        out.push(makeFilter(start + off, cur.subarray(off, off + 128), enc));
+      }
     }
     return out;
   }) as AccountSchema<Namespace, F>['memcmpFilters'];
@@ -392,20 +396,19 @@ export function account<Namespace extends string, F extends FieldMap>(
     encoder: codec,
     codec,
     decode,
-    tryDecode: (bytes, decodeOpts) => tryWrap(() => decode(bytes, decodeOpts)),
+    tryDecode: tryFn(decode),
     decodeEnvelope,
-    tryDecodeEnvelope: (bytes, decodeOpts) => tryWrap(() => decodeEnvelope(bytes, decodeOpts)),
+    tryDecodeEnvelope: tryFn(decodeEnvelope),
     decodeFixedPrefix,
     encode,
     assertContract: (expected) => {
       const h = expected.discriminatorHex.toLowerCase();
-      const diffs = [
-        h !== discHex && `discriminatorHex ${h}!=${discHex}`,
-        expected.minAccountLen !== undefined &&
-          expected.minAccountLen !== minLen &&
-          `minAccountLen ${expected.minAccountLen}!=${minLen}`,
-      ].filter(Boolean);
-      req(!diffs.length, 'InvalidSchema', null, `${namespace}: ${diffs.join('; ')}`);
+      req(
+        h === discHex && (expected.minAccountLen === undefined || expected.minAccountLen === minLen),
+        'InvalidSchema',
+        null,
+        `${namespace}: discriminatorHex ${h}!=${discHex} minAccountLen ${expected.minAccountLen}!=${minLen}`,
+      );
       return api;
     },
     fieldOffset,
@@ -437,6 +440,6 @@ export function registry<const A extends readonly AnyAccountSchema[]>(accounts: 
     accounts,
     identify: (input) => (find(asUint8Array(input))?.namespace ?? null) as A[number]['namespace'] | null,
     decode,
-    tryDecode: (input, decodeOpts) => tryWrap(() => decode(input, decodeOpts)),
+    tryDecode: tryFn(decode),
   };
 }
