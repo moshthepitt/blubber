@@ -1,5 +1,3 @@
-version = 2
-
 [graph]
 all-features = true
 
@@ -19,11 +17,12 @@ allow = [
     "Zlib",
 ]
 unused-allowed-license = "allow"
+unused-license-exception = "allow"
 
 # fuzz/ uses libfuzzer-sys ((MIT OR Apache-2.0) AND NCSA), which stays out of
 # the published crate graph.
 [[licenses.exceptions]]
-name = "libfuzzer-sys"
+crate = "libfuzzer-sys"
 allow = ["NCSA"]
 
 [bans]
