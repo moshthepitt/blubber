@@ -4,41 +4,44 @@
 
 Released 2026-12-08.
 
+### Upgrading from 0.2.0
+
+Install the Rust crate with `cargo add blubber@0.3.0 --features pinocchio` and the TypeScript package with `npm install blubber-client@0.3.0`. Note: the `v0.3.0` git tag predates the unscoped npm package name; `blubber-client@0.3.0` is published from `main`.
+
+Breaking changes in `0.3.0`:
+
+- Split `alloc`-gated owned codec methods out of `Schema` into `OwnedSchema: Schema` (re-exported at `blubber::OwnedSchema`) so handwritten `Schema` types compile cleanly under feature unification with `alloc` enabled. Inherent `.to_owned()` and `*_owned()` methods stay unchanged.
+- Marked `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit` and `MapEdit` `#[non_exhaustive]`.
+- Replaced `Fixed::Encoded` and `Fixed::encode(self)` with `Fixed::encode_into(self, destination: &mut [u8])` to encode directly without intermediate stack buffers.
+- `pinocchio` authentication now rejects zero-lamport accounts with `ErrorKind::Closed` to block same-transaction revival of closed accounts.
+- `blubber` now requires exact matching versions (`=0.3.0`) of `blubber-core` and `blubber-derive`.
+
 ### Off-chain TypeScript client (`blubber-client`)
 
-- Added `blubber-client` under `clients/typescript/`: a strict, pure-ESM TypeScript codec and account client with two audited runtime dependencies (`@noble/hashes` and `@scure/base`), optional `@solana/kit` peer support (`blubber-client/kit`), and live-tested Codama hooked-account and LiteSVM end-to-end tests.
-- Supports every Format 1 type (strict `bigint` for 64/128-bit integers, strict `bool`, canonical `f32`/`f64`, strict UTF-8 with byte-offset reporting, `Address`, `.slice()` byte copies, `Option<T>`, `FixedOption<T>`, sorted `Map<K, V>` with `mapGet`, structs, variable enums, and equal-width or padded fixed enums), `account.assertContract`, `account.memcmp`, `account.fieldOffset`, `b.registry`, and 1:1 `BlubberError` codes (`0xB101`-`0xB121`).
-- Checked against shared `verification/identity-vectors.json` and production-Rust `verification/codec-vectors.json` for exact value, round-trip byte, and `(ErrorKind, offset)` parity.
+- Added `blubber-client` under `clients/typescript/`: a pure-ESM TypeScript decoder, encoder and optional `@solana/kit` client (`blubber-client/kit`) with two runtime dependencies (`@noble/hashes` and `@scure/base`) and no Node built-ins.
+- Supports every Blubber type, `account.assertContract`, `account.memcmp`, `account.fieldOffset`, `b.registry`, Codama hooked adapters, and `BlubberErrorCode` (`0xB101` through `0xB121`).
+- Tested against shared Rust identity and codec vectors, live Codama code generation, and in-process LiteSVM execution of `blubber_demo.so`.
 
-### Fixed-size `FixedOption<T>` and padded fixed enums
+### `FixedOption<T>` and padded fixed enums
 
-- Added `FixedOption<T>` (`Fixed`, `Schema`, `OwnedSchema`, `RootSchema`) for fixed-stride optional values inside fixed structs, lists, and maps with canonical zero padding when `None` (flat tag `15`, wire descriptor Node 6 Rule 2). Existing `Option<T>` stays variable-width (Node 6 Rule 1).
-- Added opt-in `#[blubber(padded)]` on `#[derive(blubber::Fixed)]` enums for mixed-width fixed enums up to 128 bytes (wire descriptor Node 11 Rule 3), zero-padding shorter variants and rejecting redundant `#[blubber(padded)]` on equal-width enums at compile time.
-- Added `ErrorKind::InvalidPadding` (`0xB121`), with exact fault precedence (tag, then active payload, then zero padding) and sticky-poison handling on lazy mutable sessions.
-- Existing `0.1.x` and `0.2.x` account bytes and schema identities remain byte-for-byte identical under Format 1.
+- Added `FixedOption<T>` for fixed-stride optional values inside fixed structs, lists and maps, using zeroed payload bytes for `None`. Existing `Option<T>` stays variable-width.
+- Added opt-in `#[blubber(padded)]` on `#[derive(blubber::Fixed)]` enums for unequal-width fixed enums up to 128 bytes, zero-padding shorter variants and rejecting redundant `#[blubber(padded)]` on equal-width enums at compile time.
+- Added `ErrorKind::InvalidPadding` (`0xB121`), checking tag, active payload, then zero padding, and poisoning lazy mutable sessions on invalid padding.
+- Existing `0.1.x` and `0.2.x` account bytes and schema identities remain byte-for-byte identical under [wire format 1](SPEC.md#wire-formats).
 
 ### Pinocchio ergonomics and verified collection operations
 
-- Added safe account closing (`T::close` and `T::with_close`) that authenticates the account and refund recipient, validates the envelope (and full root under `verify-on-load`), runs optional authorization logic, scrubs the 12-byte envelope, drops the data guard, closes the account, and credits the destination without revival or PDA-bricking hazards.
-- Added unified `CreateOptions` (`new`, `with_reserve`, `with_pda_seeds`) and `T::create_with_options`, unlocking zero-payer prefunded account creation with `Funding::Prepaid`. `T::create` and `T::create_pda` remain thin wrappers; `T::allocate_account` and `T::allocate_pda` are deprecated.
-- Added `PdaPayer` and `Funding::TopUpSigned(&PdaPayer)` for PDA-signed rent top-ups without growing `Funding`, plus `Headroom::EnsureSpare(usize)` and `EditOptions::with_spare(usize)` to avoid unnecessary resize calls when existing spare covers the requested bytes.
+- Added safe account closing (`T::close` and `T::with_close`), which authenticates the account and refund recipient, checks the header (and all used bytes under `verify-on-load`), runs optional authorisation logic, scrubs the 12-byte header, releases the borrow, closes the account and credits the destination.
+- Added `CreateOptions` (`new`, `with_reserve`, `with_pda_seeds`) and `T::create_with_options`, so you can create already-prefunded accounts with `Funding::Prepaid` and no payer. `T::create` and `T::create_pda` remain thin wrappers; `T::allocate_account` and `T::allocate_pda` are deprecated.
+- Added `PdaPayer` and `Funding::TopUpSigned(&PdaPayer)` for PDA-signed rent top-ups, plus `Headroom::EnsureSpare(usize)` and `EditOptions::with_spare(usize)` to avoid unnecessary resize calls when existing spare bytes cover the request.
 - Added `ListMut::try_read` and `MapMut::try_read`, `first`/`last`/`range` readers, `DoubleEndedIterator` with constant-time `nth`/`nth_back`, `MapMut::{pop_first, pop_last, first_entry, last_entry, pop_first_owned, pop_last_owned}`, and `Entry::key` / `OccupiedEntry::{try_get, get, get_mut, remove_entry}`.
-- Added Verus-verified, strictly non-growing `ListMut::remove_range`, `MapMut::remove_range`, `ListMut::{retain, try_retain}`, and `MapMut::{retain, try_retain}` across all four collection layouts with sticky-poison arming only on actual byte writes.
+- Added Verus-verified, non-growing `ListMut::remove_range`, `MapMut::remove_range`, `ListMut::{retain, try_retain}`, and `MapMut::{retain, try_retain}` across fixed and variable collection layouts.
 
-### Breaking changes and migration
+### Performance, verification and auditability
 
-- Split the `alloc`-gated owned codec methods out of `Schema` into `OwnedSchema: Schema` (re-exported at `blubber::OwnedSchema`) so handwritten `Schema` types compile cleanly under feature unification with `alloc` enabled. Inherent `.to_owned()` and `*_owned()` methods stay unchanged.
-- Marked `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit`, and `MapEdit` `#[non_exhaustive]`.
-- Replaced `Fixed::Encoded` / `Fixed::encode(self)` with `Fixed::encode_into(self, destination: &mut [u8])` to encode directly without intermediate stack buffers.
-- `pinocchio` authentication now rejects zero-lamport accounts with `ErrorKind::Closed` to block same-transaction revival of closed accounts.
-- `blubber` now requires exact matching versions (`=0.3.0`) of `blubber-core` and `blubber-derive`.
-- `0.3.0` is the active release line.
-
-### Performance, verification, and public auditability
-
-- Reduced single-operation SBF compute units across `View::field_tail`, `MapRef` lookups (4x`u64` key comparison and direct fixed/indexed value reads), equal-size `StrMut::set` (affine exact-span overwrite with zero `AccountEdit` growth), borrowed `MapMut::entry`, `RentCheck` prepaid-minimum caching (preserving `authenticate()` on settlement), and small fixed list-child encoding, while keeping all 52 SBF v0 and v3 program builds at or below 4,032 bytes (`>= 64` bytes headroom).
-- Hardened formal verification: Verus `--no-cheating` checks 632 required executable bodies (`1,921` verified items, `224` root theorem queries, `0` errors); Kani covers 100% of harnesses (`372` harnesses across `9` cohorts, `576` covers, `0` uncovered) with a dual independent IEEE-754 float NaN oracle; fuzzing and differential testing cover `f32`/`f64`, padded fixed enums, `FixedOption<T>`, `remove_range`, `retain`, and richer SBF corrupt-policy targets.
-- Added standalone public auditability via `bash scripts/reproduce.sh inventories` (stdlib-only, binding committed proof receipts to `public-source-sha256`), tightened `SECURITY.md`, added `deny.toml`, and added a SHA-pinned `security.yml` supply-chain workflow (`cargo-deny` + `npm audit`).
+- Reduced single-operation SBF compute units for map lookups, equal-size string overwrites, borrowed map entries, prepaid rent checks and small fixed lists while keeping all 52 SBF v0 and v3 program builds at or below 4,032 bytes (`>= 64` bytes below the 4,096-byte frame limit). See [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md).
+- Expanded Verus, Kani (100% cover coverage plus a dual independent IEEE-754 float NaN oracle), fuzzing and differential testing across floats, `FixedOption<T>`, padded fixed enums, `remove_range` and `retain`. See [`ASSURANCE.md`](ASSURANCE.md) for pinned counts and receipts.
+- Added `bash scripts/reproduce.sh inventories` to verify committed proof receipts against shipped sources, updated [`SECURITY.md`](SECURITY.md), and added `deny.toml` and `security.yml` supply-chain checks (`cargo-deny` and `npm audit`).
 
 ## 0.2.0<!-- num:release.blubber.v0_2_0 -->
 
@@ -59,7 +62,6 @@ Released 2026-12-03.
 - Raw path selector `Step::Some` is replaced by `Step::Variant(1)`.
 - `blubber` now requires exact matching versions (`=0.2.0`) of `blubber-core` and `blubber-derive`.
 - The parked Anchor adapter (`blubber-anchor`) and its generated account prefix API (`AccountSchema::Prefix`, `AccountSchema::read_prefix`, `MAX_CONSTRAINT_PREFIX_SIZE`, derived `NamePrefix` structs, and the `constraint_fields` macro option) are removed. Remove `constraint_fields` from `#[blubber::schema(account)]` attributes. Accounts with wide fixed fields no longer hit the old 1,024-byte prefix cap. Pinocchio remains the native integration.
-- `0.2.0` is the active release line.
 
 ### Pinocchio adapter and reliability fixes
 

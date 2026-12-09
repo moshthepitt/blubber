@@ -1,20 +1,20 @@
 # `blubber`
 
-`blubber` is the main crate for Blubber, a Rust library for Solana programs that edits lists, strings and maps in place.
+`blubber` is the main crate for Blubber, a Rust library for Solana programs that stores growable lists, strings and maps inside one account and edits them in place.
 
 ## What this crate gives you
 
-Your program's state lives in account data, which is the account's byte slice. A borrowed view reads those bytes while the borrow is live, copying scalars and borrowing strings. You can append to a list through a generated editor without decoding the account into owned values.
+Your program's state lives in the account's byte slice. A borrowed view reads those bytes while the borrow is live, copying scalars and borrowing strings. A generated editor appends, updates and prunes collections directly in the account bytes without decoding the account into owned `Vec`s.
 
-By default, `blubber` enables the `derive` feature and re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. The schema macro generates initializers and typed accessors. `Fixed` encodes fixed-width structs without Rust struct padding.
+By default, `blubber` enables the `derive` feature and re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. `#[blubber::schema]` generates initialisers, readers and editors. `#[derive(Fixed)]` packs fixed-width structs and enums without Rust struct padding.
 
-`blubber` 0.3.0<!-- num:release.blubber.version --> is published under the Apache-2.0 licence; see [release status](https://github.com/moshthepitt/blubber/blob/main/README.md#release-status). Some libraries with fixed slots or single-item edits are faster on individual benchmark rows; see [the comparison](https://github.com/moshthepitt/blubber/blob/main/benchmarks/COMPARE.md).
+`blubber` 0.3.0<!-- num:release.blubber.version --> is Apache-2.0 licensed; see [release status](https://github.com/moshthepitt/blubber/blob/main/README.md#release-status). Fixed-slot and single-item libraries can be faster on single-item lookups and edits; see [the comparison](https://github.com/moshthepitt/blubber/blob/main/benchmarks/COMPARE.md).
 
 ## Install
 
-`blubber` is `no_std`, so it builds without the standard library and keeps allocation opt-in. The minimum supported Rust version is 1.89.0<!-- num:release.rust.minimum -->.
+`blubber` is `no_std` and keeps allocation opt-in. The minimum supported Rust version is 1.89.0<!-- num:release.rust.minimum -->.
 
-For a Pinocchio program, enable `pinocchio` so the crate exposes the account guards, funding, sizing and account creation APIs:
+For a Pinocchio program, enable `pinocchio`:
 
 ```sh
 cargo add blubber@0.3.0 --features pinocchio
@@ -27,26 +27,50 @@ blubber = { version = "0.3.0", features = ["pinocchio"] }
 ```
 <!-- num-fence:{"2": "blubber = { version = \"{{num:release.blubber.version}}\", features = [\"pinocchio\"] }"} -->
 
-Enable `alloc` when you need `VecStore` or owned values.
+Optional features:
+
+- `derive` (default): `#[blubber::schema]` and `#[derive(blubber::Fixed)]`.
+- `pinocchio`: on-chain account creation, rent funding, headroom sizing, safe closing and `blubber::pinocchio_sdk` re-exports.
+- `alloc`: `VecStore`, owned mirror conversions, `Headroom::OnDemand` and heap-staged map rewrites.
+- `verify-on-load` (final programs only): turns lazy loads into full scans.
+- `max-depth-16` (final programs only): raises nested schema depth from 8 to 16 without changing account bytes.
 
 ## Try it on the host
 
-Host storage runs off-chain in tests and tools. `SliceStore::new(room)` wraps a mutable byte slice. `VecStore::new(buffer)` wraps a growable vector when `alloc` is enabled.
+`SliceStore` wraps a mutable byte slice for off-chain tests and tools (`VecStore` wraps a growable `Vec<u8>` with `alloc`):
 
-The runnable host round-trip doctest ships in [`src/lib.rs`](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/src/lib.rs) and in the crate-level rustdoc under [`#try-it-on-the-host`](https://docs.rs/blubber/latest/blubber/#try-it-on-the-host). For an on-chain handler, see [create an account](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#create-an-account) and [choose a load](https://github.com/moshthepitt/blubber/blob/main/docs/trust-model.md#choose-a-load).
+<!-- code:host-round-trip -->
+```rust
+use blubber::{List, SliceStore};
+
+#[blubber::schema(account)]
+struct Scores { values: List<u64> }
+
+let mut bytes = [0; 128];
+let mut store = SliceStore::new(&mut bytes);
+let mut scores = Scores::initialize(&mut store, ScoresInit { values: &[3, 4] })?;
+scores.values_mut().push(5)?;
+let receipt = scores.commit()?;
+let scores = Scores::load(&bytes[..receipt.used_len as usize])?;
+assert_eq!(scores.values().try_get(2)?, Some(5));
+```
+
+For a Pinocchio handler, see [create an account](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#create-an-account) and [choose a load](https://github.com/moshthepitt/blubber/blob/main/docs/trust-model.md#choose-a-load). For TypeScript clients, see [`blubber-client`](https://github.com/moshthepitt/blubber/blob/main/clients/typescript/README.md).
 
 ## Check the handler
 
-Before you finish a handler, run through the checklist below. Full task routing is in [`docs/agents.md`](https://github.com/moshthepitt/blubber/blob/main/docs/agents.md#find-the-task) and [`#check-the-handler`](https://github.com/moshthepitt/blubber/blob/main/docs/agents.md#check-the-handler).
+Before you finish a handler, run through the checklist below. Full task routing is in [`docs/agents.md`](https://github.com/moshthepitt/blubber/blob/main/docs/agents.md#find-the-task).
 
 <!-- agent-rules:start -->
 
-- **Owner and authority** - Pass the expected program ID as the account owner, and verify the application signer or authority in your handler. Blubber checks the owner against the program ID you pass, while your code checks who may act.
-- **Lazy load vs checked load** - A lazy load checks the account header up front and checks fields as you read them. A checked load scans the whole used account before your code runs. Use `with_read`, `with_edit` or `with_edit_options` when your program created or migrated the account under the current schema and every writer since kept it valid. Otherwise use `with_read_checked`, `with_edit_checked`, `with_edit_checked_options` or `load_checked_mut`.
-- **Headroom** - Headroom controls how much extra physical space an edit can request and when it requests it. The default is `Headroom::UpTo(0)`. When an edit can outgrow opening spare, pass `Headroom::UpTo` with the peak additional encoded bytes minus opening spare, `Headroom::EnsureSpare` (or `EditOptions::with_spare`) to guarantee at least that many spare bytes beyond `used_len`, `Headroom::Max`, or `Headroom::OnDemand` with `alloc` and a working allocator.
-- **Rent and funding** - Pass `Funding::Prepaid` to use existing lamports, `Funding::TopUp` with a writable, signing, System-owned, data-empty payer and System Program, or `Funding::TopUpSigned` with a `PdaPayer` to cover any rent deficit. `EditOptions` is `#[non_exhaustive]`: call `.with_refund(recipient)` to send the shrink rent delta to an authorised writable recipient, and chain `.with_sweep_surplus(true)` only when you also want to sweep surplus lamports above the final rent requirement.
-- **Fallible reads** - Fallible reads return a `Result` for bad bytes instead of panicking. Use `try_get`, `try_iter` and `try_<field>` so malformed data becomes an error.
-- **Borrows and commit** - Commit finishes the edit, releases the borrow, attempts any trim, settles rent if needed and returns `CommitInfo` on success. Scoped edits (`with_edit` and its variants) commit on `Ok`. Commit direct edits before a CPI that uses the account or a successful exit. Keep one editor per account and one child borrow per parent at a time.
-- **Rollback and error propagation** - Edits made before a callback fails stay in the account bytes until transaction rollback. Return the error with `?` to roll back, or restore the bytes and reopen with `load_checked_mut`.
+- **Import Pinocchio through Blubber** - Import `AccountView`, `Address` and entrypoints from `blubber::pinocchio_sdk`, not a separate `pinocchio` dependency, so versions cannot diverge.
+- **Owner and signer** - Pass the runtime `program_id` as the expected owner, never a pubkey from instruction data. Blubber checks account ownership; your handler checks the signer and stored authority.
+- **Lazy vs checked loads** - Method names do not match across host and Pinocchio. Pinocchio `with_read`, `with_edit*`, `Store::load` and `T::load_mut(Store)` are lazy (header check up front, fields checked as read). Host `T::load`, host `T::load_mut`, and any `*_checked*` call scan all used bytes up front. Use lazy loads only when your program created or migrated the account under this schema and every writer since kept it valid.
+- **Headroom and growth** - The default is `Headroom::UpTo(0)`, so any edit that outgrows existing spare bytes fails. Pass `Headroom::UpTo(peak_growth - spare)` or `Headroom::EnsureSpare(n)` (which requests spare bytes up to the runtime growth window, not a guarantee), `Headroom::Max`, or `Headroom::OnDemand` with `alloc` and a global allocator.
+- **Rent, shrink and refund** - Use `Funding::Prepaid` for existing lamports, `Funding::TopUp` for a writable, signing, System-owned, data-empty payer, or `Funding::TopUpSigned` with a `PdaPayer`. PDA signer seeds in `with_pda_seeds` and `PdaPayer` must include the bump byte as the last slice. Commit keeps the opening length by default, so `.with_refund(recipient)` refunds nothing unless the edit calls `shrink_to_fit()`. Chain `.with_sweep_surplus(true)` only when you also want to sweep extra lamports above the final rent requirement.
+- **Close safely** - Close accounts only through `close` or `with_close`, which scrub the header before draining lamports. Authenticated loads reject zero-lamport accounts with `ErrorKind::Closed`.
+- **Fallible reads** - Use `try_get`, `try_iter` and `try_<field>` so corrupt bytes return an error instead of panicking.
+- **Borrows, commit and rollback** - Scoped edits (`with_edit*`) commit on `Ok`. Direct edits must call `.commit()` before returning or running a CPI, or rent settlement is skipped. Return edit errors with `?` so the transaction rolls back; if you swallow an error, earlier writes remain in the account bytes.
+- **Features and SBF stack** - Enable `verify-on-load` and `max-depth-16` only in final program crates, not libraries. Check SBF build logs for stack-frame warnings and move heavy enum match arms into `#[inline(never)]` helpers.
 
 <!-- agent-rules:end -->

@@ -1,94 +1,101 @@
 # Trust model
 
-When you open an account in a handler, you choose how much of it to check and what to trust about the programs that wrote it before you. If you pick the wrong load, or keep reading after a failure, bad bytes can hide in untouched fields or survive inside storage.
+When your handler opens an account, you choose how much of it to scan and what you assume about the code that wrote it before you. Pick the wrong load, or ignore an error mid-edit, and bad bytes can hide in untouched fields or stay on-chain.
 
-For the wire contract and identity hashes, read [`SPEC.md`](../SPEC.md). For the Verus proofs and test scope, read [`ASSURANCE.md`](../ASSURANCE.md).
+For the wire specification and identity hashes, read [`SPEC.md`](../SPEC.md). For Verus proofs and test coverage, read [`ASSURANCE.md`](../ASSURANCE.md).
 
 ## Choose a load
 
-A load creates a typed reader or editor over existing bytes. Reopen means loading the account again after ending an earlier borrow or CPI handoff.
+A **lazy load** authenticates the runtime account and checks its header up front, then checks each field as you read or edit it. A **checked load** scans all used bytes against the schema before returning a view or calling your edit closure.
 
-A lazy load authenticates the runtime account and checks its header up front, then checks fields as you read or edit them. A checked load scans the complete used encoding against the schema before giving you the view or calling your edit closure. An account has an approved writer history when your program initialised it or migrated it under the exact current schema, and every writer since then has used the typed editor. A migration must be followed by a separate checked reopen. Raw means byte-level access outside the normal typed editor.
-
-Use a lazy load when your program created or migrated the account under the current schema and only approved writers have touched it since. Use a checked load after an unknown writer, a raw write, or a CPI handoff that could modify the account. A default lazy load leaves untouched fields uninspected. It can miss a key in an unsorted map or follow corrupt directory offsets into sibling content.
+An account has a valid **writer history** when your program created or migrated it under this exact schema and every writer since used Blubber's typed editor (with a checked reopen after migration). Use a lazy load only when you can establish that writer history. Otherwise - after an unknown writer, a raw byte write, or a CPI that could modify the account - use a checked load. A lazy load skips untouched fields, so it can miss a key in an unsorted map or follow bad directory offsets into sibling data.
 
 | Account history and entry point | What to call | What it checks |
 | --- | --- | --- |
-| Known valid initialisation or migration under this schema, followed only by approved writers | `with_read`, `with_edit`, `with_edit_options` | Runtime owner, non-executable state, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), write permission for edits, identity header, and borrow exclusion up front. Checks fields as you touch them. |
-| Unknown writer, raw write, recovery after corruption, or CPI handoff that could write outside that history | `with_read_checked`, `with_edit_checked`, `with_edit_checked_options`, `ReadStore::load_checked`, `Store::load_checked` | Everything above, plus a full scan of the complete used encoding before your code runs. |
-| Raw byte slice or host store (`&[u8]` or `&mut dyn Resize`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of the active root before returning. |
-| Explicit trusted byte slice or host store where you vouch for writer history | `T::load_trusted`, `T::load_trusted_mut` | Header only by default. You carry the obligation that the bytes match the schema and come from approved writers. |
+| Valid writer history under this schema | `with_read`, `with_edit`, `with_edit_options` | Owner, `!executable`, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), writability for edits, header and borrow exclusion up front. Checks fields as touched. |
+| Unknown writer, raw write, recovery, or modifying CPI | `with_read_checked`, `with_edit_checked`, `with_edit_checked_options`, `ReadStore::load_checked`, `Store::load_checked` | Everything above, plus a full scan of all used bytes before your code runs. |
+| Raw byte slice or host store (`&[u8]` or `&mut dyn Resize`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of all used bytes before returning. |
+| Explicit trusted byte slice or host store where you vouch for writer history | `T::load_trusted`, `T::load_trusted_mut` | Header only by default. You guarantee the bytes match the schema and come from valid writers. |
 
-In raw byte APIs (`load_trusted`, `load_trusted_mut`) and benchmark CSVs, `trusted` means a lazy load where the caller carries this writer-history obligation. The `load_mut` name also differs between host and Pinocchio entry points: on raw host stores, `T::load_mut` runs a full checked scan (call `T::load_trusted_mut` for a lazy host load), whereas passing a Pinocchio `Store` to `T::load_mut` (or calling `Store::load`) is lazy (call `T::load_checked_mut` or `Store::load_checked` for a full scan).
+**Watch the `load_mut` asymmetry across host and Pinocchio:**
+- On host stores (`SliceStore`, `VecStore`), `T::load_mut` runs a **full checked scan**. Call `T::load_trusted_mut` for a lazy host load.
+- On a Pinocchio `Store`, `T::load_mut` and `Store::load` are **lazy**. Call `T::load_checked_mut` or `Store::load_checked` for a full scan.
 
-You can also scan on demand. Calling `verify()` on the account root scans the full root, and calling `validate()` on a selected child scans that subtree. Enabling `verify-on-load` adds a full scan to lazy loads and initialisation, independent of debug assertions. See [`SPEC.md#loads-and-writer-history`](../SPEC.md#loads-and-writer-history).
+In raw byte APIs (`load_trusted`, `load_trusted_mut`), `trusted` means a lazy load where you vouch for writer history.
+
+You can also scan on demand: `verify()` on the account root scans all used bytes, and `validate()` on a selected child scans that subtree. Enabling `verify-on-load` turns lazy loads and creation into full scans regardless of debug assertions. See [`SPEC.md#loads-and-writer-history`](../SPEC.md#loads-and-writer-history).
 
 ## Check who may write
 
-The Solana account owner controls writes. The runtime program ID supplies the expected owner for your program's state, and your application checks who may act.
+Owner, identity, byte validity and application authority answer four separate questions:
 
-Owner, identity, byte validity, and application authority answer four different questions:
-
-- **Owner** - which program may modify the account's data. Pass the expected owner from a trusted constant or the authenticated runtime `program_id`, never from untrusted instruction data.
-- **Identity** - which schema and meaning version the bytes claim to have.
-- **Byte validity** - whether the used bytes conform to that schema's wire rules.
+- **Owner** - which program may write the account. Pass the runtime `program_id` or a trusted constant, never an address from instruction data.
+- **Identity** - which schema and meaning version the bytes claim.
+- **Byte validity** - whether the used bytes follow that schema's wire rules.
 - **Application authority** - which user or PDA is allowed to run this instruction.
 
-Checking the bytes or the account owner never checks whether a signer is allowed to act. In your handler, verify that the authority account is a signer and matches the expected address or PDA. See [`docs/guide.md`](guide.md).
+Checking the owner or the bytes never proves a signer may act. Always verify that your authority account signed and matches the stored authority or expected PDA.
+
+When closing an account, always use `T::close` or `T::with_close`. They zero the account header before draining lamports, and authenticated loads reject zero-lamport accounts with `ErrorKind::Closed` so a closed account cannot be revived in the same transaction.
 
 ## Reopen after a handoff or error
 
-End every reader and editor borrow before making a CPI call. When the call returns, reopen the account with the load policy that matches what the callee could have done.
+Drop every reader and editor borrow before making a CPI. When the CPI returns, reopen the account with the load policy that matches what the callee could have done.
 
-If an edit fails because of bad input, too little capacity, or too few lamports for funding, nothing is written to the payload and the poison state stays unchanged. In a detached resize, the edit releases the borrow, grows the physical storage, reacquires the borrow, and then runs the detached readiness check. If that check rejects the edit, the physical storage may already be larger, but the old used encoding is preserved.
+If an edit fails because of bad input, too little capacity or too few lamports, Blubber writes nothing to the payload and leaves the session unpoisoned. When `Headroom::OnDemand` grows an account mid-edit, it releases the borrow, asks the runtime to resize, re-borrows the bytes and checks account readiness again before writing. If that check fails, physical storage may already be larger, while the old used bytes stay intact.
 
-Poison blocks ordinary typed reuse after certain failures. A closed session has ended. If a lazy mutable session detects corrupt source bytes during a read or edit, it sets sticky poison even before a write. A late corruption or custom encoder failure can also leave a partial edit in storage.
+**Poison** blocks further typed reads or writes on the current editor after certain failures. If a lazy mutable session hits corrupt bytes during a read or edit, it poisons the session even before writing. A late corruption or custom encoder failure can also leave a partial write in storage.
 
-Rollback means the Solana runtime restores account state when the whole transaction fails. Partial progress means edits completed before a callback error remain in storage until that rollback happens. If you catch an error inside your handler, return `Ok(())` and the transaction succeeds, those earlier writes stay on chain. Always return callback and commit errors from your handler so the runtime rolls the transaction back.
+Always return callback and commit errors with `?` so the Solana runtime rolls the whole transaction back. If you catch an error and return `Ok(())`, any bytes written before the error stay on-chain.
 
-In recoverable storage, such as an off-chain host `Store` or an in-place recovery handler, a fresh lazy session or a root `verify()` call will not clear the problem. Calling `verify()` preserves poison, and dropping a `Store` loses its in-memory poison marker without fixing the corrupt bytes underneath. Restore or repair any invalid bytes, then reopen through an explicit checked mutable load (`with_edit_checked`, `Store::load_checked`, or `load_checked_mut`). `verify-on-load` adds scans to lazy loads, but it does not replace an explicit checked mutable load for recovery. See [`SPEC.md#typed-edits-and-atomicity`](../SPEC.md#typed-edits-and-atomicity).
+In recoverable host storage, neither a fresh lazy session nor `verify()` fixes corrupt bytes: `verify()` preserves poison, and dropping a `Store` clears the in-memory poison flag without repairing storage. Restore or repair the bytes, then reopen with an explicit checked mutable load (`with_edit_checked`, `Store::load_checked` or `load_checked_mut`). `verify-on-load` does not replace an explicit checked reopen for recovery. See [`SPEC.md#typed-edits-and-atomicity`](../SPEC.md#typed-edits-and-atomicity).
 
 ## Account identity
 
-A namespace is a stable schema name, and a semantic epoch is a version number you bump when the meaning of the fields changes. Together with the wire layout, they form the account's identity. The discriminator stores that identity in the first bytes of the account. A descriptor is a canonical description of the encoding.
+Rename a struct or swap two `u64` fields, and deployed accounts either stop loading or decode with the wrong meaning. Blubber prevents silent misreads with a layout-bound 8<!-- num:wire.account.discriminator_bytes -->-byte discriminator at the start of every account.
 
-By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`<!-- num-code:"{{num:schema.identity.default_epoch}}" -->. Automatic identity hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH`, and `AccountSchema::WIRE_DESCRIPTOR_BYTES`. Two account structs in different modules with the same Rust name and identical layout share that default `account:<Name>` namespace and collide unless you assign distinct `namespace = "..."` strings.
+By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`<!-- num-code:"{{num:schema.identity.default_epoch}}" -->. The automatic discriminator hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH` and `AccountSchema::WIRE_DESCRIPTOR_BYTES` (a canonical description of the field layout).
 
-If you rename a struct in Rust, freeze `namespace = "..."` so deployed accounts still match. If you change what fields mean without changing their types - such as swapping `debit: u64` and `credit: u64` - `WIRE_DESCRIPTOR_BYTES` does not change. Bump `semantic_epoch = ...` so old accounts cannot be loaded under the new meaning.
+- **Same struct name in two modules:** two account structs with the same Rust name and identical layout collide unless you set distinct `namespace = "..."` strings.
+- **Renaming a struct:** keep the old `namespace = "..."` so deployed accounts keep matching.
+- **Swapping meaning without changing types** (such as swapping `debit: u64` and `credit: u64`): bump `semantic_epoch` so old accounts fail load instead of decoding backwards.
+- **Explicit discriminator override:** opts out of automatic layout hashing, so you own manual versioning whenever the layout or meaning changes.
 
-An explicit discriminator override turns off automatic layout binding, so you must version it yourself whenever the wire contract or field meaning changes. See [`SPEC.md#layout-bound-identity`](../SPEC.md#layout-bound-identity).
+See [`SPEC.md#layout-bound-identity`](../SPEC.md#layout-bound-identity).
 
 ## Migrate an account
 
-Migration reads old data, converts it, validates the replacement, and writes the new identity. Across its lifecycle an account is uninitialized, prefunded, or ready. At open, a lazy reader checks the account owner and that the account is not executable, takes a shared borrow, and checks the account identity and header without scanning the full encoding. Because the all-zero discriminator is reserved, uninitialized accounts fail that identity check. Full validity of the bytes rests on approved writer history, or on a checked load that scans the full encoding.
+Migration converts existing accounts from an old schema or epoch to a new one:
 
-When you change an account's schema or bump its semantic epoch:
+1. Freeze the old schema struct and its identity (`namespace` and `semantic_epoch`, or explicit discriminator).
+2. Authenticate the account owner and the authority allowed to migrate it.
+3. Decode existing bytes with the old schema's checked loader.
+4. Build the new schema's input and write the complete replacement encoding.
+5. Validate the new bytes, then write the new discriminator last so normal handlers never see half-migrated data.
+6. Reopen the account with a checked load.
 
-1. Freeze the old schema struct and its identity (`namespace` and `semantic_epoch`, or the explicit discriminator).
-2. Authenticate the account owner and the application authority allowed to migrate it.
-3. Decode the existing bytes with the old schema's checked loader.
-4. Convert the values into the new schema's initializer or target encoding.
-5. Validate the complete new encoding, and write the new discriminator last.
-6. Reopen the migrated account with a checked load.
+If a migration spans multiple transactions, write into a new account or mark the account non-ready until conversion finishes. Because the all-zero discriminator is reserved, uninitialised accounts always fail identity checks. See [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) for an epoch-swap example and [Migrate a Borsh account](recipes.md#migrate-a-borsh-account).
 
-If a migration spans multiple instructions or transactions, write into a new account or mark the account non-ready until conversion and validation finish, or a normal handler could lazy-load half-migrated bytes. For a test that swaps equal-layout `debit` and `credit` fields across epochs, see [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs). See [Migrate a Borsh account](recipes.md#migrate-a-borsh-account).
+How enum changes affect existing accounts:
 
-Adding a new variant to an existing enum changes `AccountSchema::WIRE_DESCRIPTOR_BYTES` and therefore changes the automatic account discriminator; there is no automatic in-place upgrade path without a migration. If your account uses an explicit discriminator override and a variable `#[blubber::schema]` enum, appending a new variant with a fresh, non-colliding tag byte keeps previously stored bytes wire-compatible without rewriting existing accounts, and you own the manual versioning obligation for that override. For a fixed `#[derive(Fixed)]` enum, adding a variant that widens the maximum payload or switching between equal-width and `#[blubber(padded)]` changes the fixed slot width or wire rule and always requires rewriting stored bytes.
-
-When closing an account, use `T::close` or `T::with_close` so Blubber zeroes the account header before draining lamports, and rely on authenticated loads rejecting zero-lamport accounts with `ErrorKind::Closed` to block same-transaction re-use of closed accounts.
+| Schema change | Auto discriminator changes? | Must rewrite stored bytes? |
+| --- | --- | --- |
+| Add a variant to a `#[blubber::schema]` enum (automatic discriminator) | Yes | Yes, through migration. |
+| Add a variant with a new tag to a `#[blubber::schema]` enum (explicit discriminator override) | No (manual versioning) | No; existing bytes stay compatible. |
+| Add a wider variant to a `#[derive(Fixed)]` enum, or toggle `#[blubber(padded)]` | Yes | Yes; fixed slot width or padding rule changed. |
 
 ## Use raw writes or custom codecs
 
-Verus checks that Blubber's byte-moving core preserves bytes outside the edited region and keeps layouts valid under its stated assumptions. SDK calls, compiler lowering, raw byte writes, custom codecs, and application authority checks sit outside those proofs and rely on their own contracts and tests. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
+Verus checks that `blubber-core` preserves untouched bytes and keeps layouts valid under its stated preconditions. SDK calls, compiler code generation, raw byte writes, custom codecs and application authority sit outside those proofs; see [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
 
-If you use the raw gateways or low-level byte operations to write outside the typed editor, approved writer history ends. Restore a valid typed layout and reopen with a checked load before using lazy readers or editors again.
+Writing account bytes directly outside Blubber's typed editor ends valid writer history. Restore a valid layout and reopen with a checked load before using lazy readers or editors again.
 
-If you implement `Schema`, `OwnedSchema`, `Fixed`, or `MapKey` by hand, you must uphold the wire contract:
+Under `alloc`, owned conversion methods live on `OwnedSchema` (a subtrait of `Schema`) so handwritten `no_std` codecs still compile when another crate enables `alloc`. If you implement `Schema`, `OwnedSchema`, `Fixed` or `MapKey` by hand, uphold these rules:
 
-- Measure the exact byte length, reject bad input before writing, fill the entire selected region with valid bytes (writing directly into the supplied slice in `Fixed::encode_into`), and replay deterministically.
-- Select the exact child byte region in field projections.
-- Encode custom `MapKey` types injectively in canonical key order so binary search and uniqueness checks hold.
-- Leave the hidden completeness and replay markers at `false` unless your encoder meets those exact obligations. Setting them to `true` lets native lazy initialisation skip redundant replay and post-write scans, while checked loads and `verify-on-load` still scan in full.
-- For automatic account identity, give handwritten schemas a stable `WireDescriptor::Custom` with a non-empty codec namespace, epoch, and child descriptor tree. Give custom map keys a `MapKey::KEY_DESCRIPTOR` with their `CodecIdentity`, and bump the codec epoch when their encoding changes.
+- Measure exact byte length, reject bad input before writing, fill the entire selected region (`Fixed::encode_into` writes directly into the supplied slice) and replay deterministically.
+- Return the exact child byte range for selected fields.
+- Encode custom `MapKey` types so distinct keys produce distinct byte sequences whose byte order matches the key's sort order, or binary search and uniqueness checks break.
+- Leave the hidden completeness and replay constants at `false` unless your encoder guarantees exact deterministic writes. Setting them `true` lets lazy creation skip post-write scans, while checked loads and `verify-on-load` still scan in full.
+- Give handwritten schemas a stable `WireDescriptor::Custom` (namespace, epoch and child descriptors) and custom map keys a `MapKey::KEY_DESCRIPTOR`, bumping the epoch whenever the encoding changes.
 
 See [`SPEC.md#strict-raw-gateways`](../SPEC.md#strict-raw-gateways).

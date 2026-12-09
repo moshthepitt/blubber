@@ -6,9 +6,9 @@ These measurements record the cost of reading and rewriting collections across S
 
 Compare your handler with the mixed-caller files first: [`benchmarks/traversal-mixed-v0.csv`](traversal-mixed-v0.csv), [`benchmarks/traversal-mixed-v3.csv`](traversal-mixed-v3.csv), [`benchmarks/traversal-mixed-alternate-v0.csv`](traversal-mixed-alternate-v0.csv) and [`benchmarks/traversal-mixed-alternate-v3.csv`](traversal-mixed-alternate-v3.csv). Both the primary and alternate callers run the same library methods (`try_iter`, `try_for_each_mut`, `fill`, `rewrite_from`, `fill_values`, `rewrite_values` and `rewrite_values_from`) inside ordinary Rust loops and closures. The alternate caller changes the instruction dispatcher and cursor loop so you can see how caller shape moves the numbers.
 
-CU is the runtime work measure. Whole CU is the whole instruction total, covering the checked load, the method work, session completion and return data. Idle is a matching control instruction that runs setup, the relevant field or cursor setup and completion without the collection pass. Delta is the difference between whole CU and idle.
+Whole CU, idle and delta follow [`docs/performance.md#measure-the-whole-handler`](../docs/performance.md#measure-the-whole-handler); see [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row) for the column layout. In the tables below, **slope** is CU per extra item between `n=100` and `n=1000`, and **31-byte shared prefix** tests 32-byte map keys that share their first 31 bytes.
 
-Read runs fold decoded values and any copied map keys into a checksum so the compiler cannot drop the loop. See [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row) for the column layout.
+Read runs fold decoded values and any copied map keys into a checksum so the compiler cannot drop the loop.
 
 <!-- traversal-keyless:start -->
 
@@ -24,45 +24,45 @@ At n=1000, `rewrite_values` costs 125,726 / 125,729 CU for plain keys and
 | List cursor read | 12 / 12 | 12 / 12 | 12,808 / 12,807 | 12,805 / 12,803 | enforced |
 | List cursor set | 5 / 5 | 5 / 5 | 5,818 / 5,817 | 5,815 / 5,813 | enforced |
 | Map plain cursor read | 87 / 87 | 87 / 87 | 88,631 / 88,627 | 88,625 / 88,620 | enforced |
-| Map plain cursor set | 103 / 103 | 103 / 103 | 104,635 / 104,631 | 104,630 / 104,625 | tracked, not enforced (user decision 2026-10-30) |
-| Map common31 cursor read | 96 / 96 | 96 / 96 | 97,622 / 97,618 | 97,616 / 97,611 | enforced |
-| Map common31 cursor set | 112 / 112 | 112 / 112 | 113,626 / 113,622 | 113,621 / 113,616 | tracked, not enforced (user decision 2026-10-29) |
+| Map plain cursor set | 103 / 103 | 103 / 103 | 104,635 / 104,631 | 104,630 / 104,625 | monitored |
+| Map 31-byte shared prefix cursor read | 96 / 96 | 96 / 96 | 97,622 / 97,618 | 97,616 / 97,611 | enforced |
+| Map 31-byte shared prefix cursor set | 112 / 112 | 112 / 112 | 113,626 / 113,622 | 113,621 / 113,616 | monitored |
 | List empty callback | 18 / 18 | 18 / 18 | 18,964 / 18,963 | 18,961 / 18,959 | enforced |
 | List read callback | 14 / 14 | 14 / 14 | 14,965 / 14,964 | 14,962 / 14,960 | enforced |
 | List set callback | 6 / 6 | 6 / 6 | 6,968 / 6,967 | 6,965 / 6,963 | enforced |
 | Map plain empty callback | 73 / 73 | 73 / 73 | 74,702 / 74,701 | 74,734 / 74,730 | enforced |
 | Map plain read callback | 68 / 68 | 68 / 68 | 69,699 / 69,698 | 69,695 / 69,693 | enforced |
 | Map plain set callback | 61 / 61 | 61 / 61 | 62,701 / 62,700 | 62,697 / 62,695 | enforced |
-| Map common31 empty callback | 82 / 82 | 82 / 82 | 83,693 / 83,692 | 83,725 / 83,721 | enforced |
-| Map common31 read callback | 77 / 77 | 77 / 77 | 78,690 / 78,689 | 78,686 / 78,684 | enforced |
-| Map common31 set callback | 70 / 70 | 70 / 70 | 71,692 / 71,691 | 71,688 / 71,686 | enforced |
+| Map 31-byte shared prefix empty callback | 82 / 82 | 82 / 82 | 83,693 / 83,692 | 83,725 / 83,721 | enforced |
+| Map 31-byte shared prefix read callback | 77 / 77 | 77 / 77 | 78,690 / 78,689 | 78,686 / 78,684 | enforced |
+| Map 31-byte shared prefix set callback | 70 / 70 | 70 / 70 | 71,692 / 71,691 | 71,688 / 71,686 | enforced |
 
 <!-- traversal-ordinary:end -->
 
 <!-- traversal-tracked:start -->
 
-| Tracked ordinary row | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Primary / alternate slope, v0 / v3 | Original limit: slope; whole CU n=1000 | Policy |
+| Monitored ordinary row | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Primary / alternate slope, v0 / v3 | Original target: slope; whole CU n=1000 | Policy |
 |---|---|---|---|---|---|
-| Fixed map `cursor_set`, common31 | 113,626 / 113,622 | 113,621 / 113,616 | 112 / 112 / 112 / 112 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `cursor_set`, plain | 104,635 / 104,631 | 104,630 / 104,625 | 103 / 103 / 103 / 103 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-30) |
-| Fixed map `mut_iter`, common31 | 119,304 / 119,303 | 119,336 / 119,332 | 118 / 118 / 118 / 118 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_iter`, plain | 110,313 / 110,312 | 110,345 / 110,341 | 109 / 109 / 109 / 109 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_try_iter`, common31 | 115,334 / 115,333 | 115,366 / 115,362 | 114 / 114 / 114 / 114 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_try_iter`, plain | 106,343 / 106,342 | 106,375 / 106,371 | 105 / 105 / 105 / 105 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Indexed map `cursor_set`, common31 | 226,907 / 228,906 | 226,936 / 228,932 | 224.75 / 226.75 / 224.75 / 226.75 | ≤210; ≤212,800 | tracked, not enforced (user decision 2026-10-29) |
-| Indexed map `cursor_set`, plain | 217,916 / 219,915 | 217,947 / 219,943 | 215.75 / 217.75 / 215.75 / 217.75 | ≤205; ≤207,800 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `cursor_set`, 31-byte shared prefix | 113,626 / 113,622 | 113,621 / 113,616 | 112 / 112 / 112 / 112 | <=120; <=122,500 | monitored |
+| Fixed map `cursor_set`, plain | 104,635 / 104,631 | 104,630 / 104,625 | 103 / 103 / 103 / 103 | <=120; <=122,500 | monitored |
+| Fixed map `mut_iter`, 31-byte shared prefix | 119,304 / 119,303 | 119,336 / 119,332 | 118 / 118 / 118 / 118 | <=120; <=122,500 | monitored |
+| Fixed map `mut_iter`, plain | 110,313 / 110,312 | 110,345 / 110,341 | 109 / 109 / 109 / 109 | <=120; <=122,500 | monitored |
+| Fixed map `mut_try_iter`, 31-byte shared prefix | 115,334 / 115,333 | 115,366 / 115,362 | 114 / 114 / 114 / 114 | <=120; <=122,500 | monitored |
+| Fixed map `mut_try_iter`, plain | 106,343 / 106,342 | 106,375 / 106,371 | 105 / 105 / 105 / 105 | <=120; <=122,500 | monitored |
+| Indexed map `cursor_set`, 31-byte shared prefix | 226,907 / 228,906 | 226,936 / 228,932 | 224.75 / 226.75 / 224.75 / 226.75 | <=210; <=212,800 | monitored |
+| Indexed map `cursor_set`, plain | 217,916 / 219,915 | 217,947 / 219,943 | 215.75 / 217.75 / 215.75 / 217.75 | <=205; <=207,800 | monitored |
 
 <!-- traversal-tracked:end -->
 
-The rows above are named fixed-map cursor and mutable iteration passes, plus indexed-map cursor passes, where the cost missed the original goal. Their original targets stay beside the numbers so the gap is visible. Missing a CU target does not relax correctness: the independent model checks and matched idle checks still run on every exception row.
+The rows above are fixed-map cursor and mutable-iteration passes, plus indexed-map cursor passes, that sit above their original CU targets and remain monitored rather than failing the gate. Keeping the targets beside the numbers makes the gap visible; every independent model check and matched idle check still runs on each row.
 
 ## Staging and heap
 
-A bulk fill repeats one replacement across a collection. A rewrite supplies a replacement for every item. When a rewrite depends on the old value, the caller stages temporary values before changing the account. Heap is dynamic memory, and OOM means a run exhausted it.
+A bulk fill repeats one replacement across a collection. A rewrite supplies a replacement for every item. When each replacement depends on the old string in that slot, the caller stages temporary values before writing back to the account. In the recipe table below, **keyless** stages only replacement strings (updating values in existing key order), while **keyed** also copies each entry's key.
 
-In the primary checked v0 plain-key caller at 1,000 entries, the manual recipe that stages replacements in one `String` and an ends table (`try_for_each_mut` with `rewrite_values`) uses 41,008<!-- num:traversal.v0.n1000.map_rewrite.string_ends.heap_bytes --> bytes of diagnostic heap. The manual fixed-width-slice recipe in that same caller uses 33,008<!-- num:traversal.v0.n1000.map_rewrite.fixed_width.heap_bytes --> bytes. Both diagnostic watermarks exceed the default 32<!-- num:runtime.default.heap_kib --> KiB SDK heap.
+On SBF v3 at 1,000 plain-key entries on a checked load, manual staging in one `String` plus end offsets uses 41,008<!-- num:traversal.v3.n1000.map_rewrite.string_ends.heap_bytes --> bytes of heap, and manual fixed-width slices use 33,008<!-- num:traversal.v3.n1000.map_rewrite.fixed_width.heap_bytes --> bytes (matching SBF v0). Both exceed the default 32<!-- num:runtime.default.heap_kib --> KiB Solana heap.
 
-`MapMut<K, Str>::rewrite_values_with` writes replacements straight into one packed output buffer and allocates an ends table only when string lengths differ. In the checked traversal caller in `programs/cu-fixture/src/mixed_operations.rs`, on SBF v0 at 1,000 items with plain keys, `rewrite_values_with` takes 182,778<!-- num:traversal.v0.n1000.map_rewrite.with.whole --> CU and 17,008<!-- num:traversal.v0.n1000.map_rewrite.with.heap_bytes --> bytes of heap, while manual batching takes 264,856<!-- num:traversal.v0.n1000.map_rewrite.batched.whole --> CU and 33,008<!-- num:traversal.v0.n1000.map_rewrite.batched.heap_bytes --> bytes of heap, saving 82,078<!-- num:traversal.v0.n1000.map_rewrite.transform_saving --> CU. The comparison caller in `benchmarks/compare/program/src/blubber_adapter.rs` also uses `rewrite_values_with`; see [`benchmarks/COMPARE.md`](COMPARE.md). For handler code, see [`docs/recipes.md#replace-a-collection`](../docs/recipes.md#replace-a-collection) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values).
+`MapMut<K, Str>::rewrite_values_with` writes replacements straight into one packed output buffer and allocates an end-offset table only when string lengths differ. On SBF v3 at 1,000 items with plain keys, `rewrite_values_with` takes 182,773<!-- num:traversal.v3.n1000.map_rewrite.with.whole --> CU and 17,008<!-- num:traversal.v3.n1000.map_rewrite.with.heap_bytes --> bytes of heap, compared with 264,857<!-- num:traversal.v3.n1000.map_rewrite.batched.whole --> CU and 33,008<!-- num:traversal.v3.n1000.map_rewrite.batched.heap_bytes --> bytes for manual batching, saving 82,084<!-- num:traversal.v3.n1000.map_rewrite.transform_saving --> CU. See [`docs/recipes.md#replace-a-collection`](../docs/recipes.md#replace-a-collection) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values).
 
 <!-- traversal-recipes:start -->
 
@@ -93,6 +93,8 @@ across both measured intervals.
 
 The isolated files [`benchmarks/traversal-v0.csv`](traversal-v0.csv) and [`benchmarks/traversal-v3.csv`](traversal-v3.csv), along with the extended sweeps in [`benchmarks/traversal-extended-v0.csv`](traversal-extended-v0.csv) and [`benchmarks/traversal-extended-v3.csv`](traversal-extended-v3.csv), include isolated fixtures, with phase columns populated by separate diagnostic builds. Those builds insert markers to show where a pass spends work. Use them to inspect phase splits, not as ordinary handler costs or production limits.
 
-## Check the evidence
+## Check the evidence and reproduce
 
-An independent owned model supplies expected bytes and values. The harness checks account bytes and return data against its oracles. Each benchmark receipt records the inputs, tools, ELF hashes, model checks and baseline files for the run. Inspect [`verification/results/traversal/`](../verification/results/traversal/), including [`passes-v0.log`](../verification/results/traversal/passes-v0.log) and [`passes-v3.log`](../verification/results/traversal/passes-v3.log), and see [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries) for what the checks cover.
+An independent owned model supplies expected bytes and values, and the harness checks account bytes and return data against it. Each benchmark receipt records inputs, tools, ELF hashes, model checks and baseline files. Inspect [`verification/results/traversal/`](../verification/results/traversal/), including [`passes-v0.log`](../verification/results/traversal/passes-v0.log) and [`passes-v3.log`](../verification/results/traversal/passes-v3.log).
+
+To replay the mixed-caller calibration rows from a public checkout, run `bash scripts/reproduce.sh cu compare` (which builds `cu-fixture` with `--features mixed-operations` on both SBF v0 and v3 and verifies calibration against the recorded CSVs). See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries) for what the checks cover.

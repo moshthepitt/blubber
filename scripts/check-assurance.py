@@ -23,8 +23,8 @@ def counts():
     return '\n'.join([
         f'- {len(theorems)} required root theorem queries, each bound to a concrete premise witness; no open obligations.',
         f'- {len(core)} inventoried executable bodies in the production core.',
-        f'- {len(harnesses)} Kani harnesses across {len(groups)} cohorts; per-harness widths, unwind limits and covers are inventoried.',
-        f'- {len(rows("verification/control-markers.tsv"))} source control markers and {len(rows("verification/mutant-controls.tsv"))} directed mutation controls.',
+        f'- {len(harnesses)} Kani harnesses across {len(groups)} harness groups; per-harness widths, unwind limits and covers are inventoried.',
+        f'- {len(rows("verification/control-markers.tsv"))} source invariant markers and {len(rows("verification/mutant-controls.tsv"))} directed mutation controls.',
         f'- {len(rows("verification/miri-modules.tsv"))} classified Miri integration modules.',
     ])
 
@@ -46,8 +46,8 @@ def qa():
     lines = [f'- {len(rejected)} production negative controls rejected; {len(replayed)} include a named replay with a digest.']
     lines.append('- `policy_read` and `policy_edit` each had a 300-second budget, '
                  'started from the committed corpus and recorded zero crashes or timeouts.')
-    lines += [f'- Replay corpus: `policy_read` {corpora[0][0]} tapes; `policy_edit` {corpora[0][1]} tapes in each feature/architecture replay.']
-    lines += [f'- Feature {feature}, {arch}: {count} directed seed tapes.' for feature, arch, count in replays]
+    lines += [f'- Replay corpus: `policy_read` {corpora[0][0]} inputs; `policy_edit` {corpora[0][1]} inputs in each feature/architecture replay.']
+    lines += [f'- `verify-on-load` {feature}, SBF {arch}: {count} directed seed inputs.' for feature, arch, count in replays]
     return '\n'.join(lines)
 
 

@@ -2,7 +2,7 @@
 
 Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv). It probes a plain key near the front of a fixed-value map on SBF v0 and takes 906<!-- num:scaling.v0.n1000.map_lookup.front_hit --> CU for the whole instruction. SBF is Solana's on-chain build target, and v0 and v3 are two SBF binary architectures.
 
-I think a measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
+A measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
 
 ## Choose a dataset
 
@@ -22,19 +22,19 @@ CU is the runtime work measure. Whole CU is the instruction total. Idle is a mat
 - Extended CSVs use a lazy idle for checked mutable rows, so their delta includes validation. The `ref_methods` and `to_owned` rows use checked idles.
 - Runtime CSVs report whole CU only and have no idle or delta columns.
 
-Diagnostic phase columns come from separately built calibrated markers. Use them to see where time goes inside an operation, because they are not uninstrumented instruction totals. In those columns, `moved_bytes` counts relocated byte ranges, and `ends` counts visited offset entries including unchanged ones.
+Diagnostic phase columns come from separately built calibrated markers. Use them to see where time goes inside an operation, because they are not uninstrumented instruction totals. In those columns, `moved_bytes` counts relocated byte ranges, and `ends` counts visited directory end offsets including unchanged ones.
 
 Capacity is available storage. Used length covers the header and live payload. Spare is the physical space beyond used length, so storage and raw-lease physical byte columns include spare while used-byte columns do not. Depth counts schema nodes from root to leaf.
 
-Lease CSVs also record opened and peak bytes, re-leases, zeroing, funding CPIs, top-ups, refunds, probe and resize counts, and allocator slot bytes. Heap is dynamic memory, and OOM means a run exhausted it. Extended CSVs record the allocator policy.
+Lease CSVs also record opened and peak bytes, mid-edit resizes, zeroing, funding CPIs, top-ups, refunds, probe and resize counts, and allocator overhead. Heap is dynamic memory, and OOM means a run exhausted it. Extended CSVs record the allocator policy.
 
-Runtime CSVs record scope, expected results, and before-and-after bytes and lamports. Tests show that account growth is capped by the 10<!-- num:runtime.account.max_mib --> MiB account limit, the 10,240<!-- num:runtime.invocation.growth_bytes -->-byte invocation limit and shared runtime limits. A local headroom request can therefore grant less room. On bank rent errors, the account columns show the state the harness returned. Profile 0<!-- num:runtime.profile.copy --> copies account data, profile 1<!-- num:runtime.profile.simd0460 --> uses SIMD-0460 copy, and profile 2<!-- num:runtime.profile.direct --> uses direct mapping, which maps the account data buffer directly into guest memory.
+Runtime CSVs record scope, expected results, and before-and-after bytes and lamports. Solana caps account growth at the 10<!-- num:runtime.account.max_mib --> MiB account limit, the 10,240<!-- num:runtime.invocation.growth_bytes -->-byte per-invocation limit and shared transaction limits, so a local headroom request can receive less room. On bank rent errors, the account columns show the state the harness returned. Profile 0<!-- num:runtime.profile.copy --> copies account data, profile 1<!-- num:runtime.profile.simd0460 --> uses Solana's SIMD-0460 account copy path, and profile 2<!-- num:runtime.profile.direct --> uses direct mapping (mapping account data directly into guest memory without copying).
 
 ## Sample rows
 
 <!-- cu-samples:start -->
 
-| SBF | Scenario | Whole CU | Baseline CU | Difference CU |
+| SBF | Scenario | Whole CU | Idle CU | Delta CU |
 |---|---|---|---|---|
 | v0 | `list_fixed_n10_validate_all_plain` | 483 | 222 | 261 |
 | v3 | `list_fixed_n10_validate_all_plain` | 479 | 218 | 261 |

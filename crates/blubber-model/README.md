@@ -1,5 +1,5 @@
-# blubber-model
+# `blubber-model`
 
-Independent format-1 model for repository tests and measurement oracles.
-It constructs expected encodings separately from the production kernel.
-This crate is unpublished; applications should use `blubber`.
+Independent reference encoder for Blubber's tests and benchmarks.
+It builds expected account bytes separately from `blubber-core` so differential tests can compare the two.
+This crate is internal and unpublished; program code should depend on `blubber`.

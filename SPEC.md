@@ -50,8 +50,8 @@ examples. The comparison ignores documentation and indentation while preserving
 literal contents and executable statements.
 
 The dispatcher creates and initializes on opcode 0, reads under a shared guard
-on opcode 1, and authorizes and commits the edit exercise on opcode 2.
-Application authorization remains in the program. The complete instruction
+on opcode 1, and authorises and commits the edit exercise on opcode 2.
+Application authorisation remains in the program. The complete instruction
 includes account opening, validation and completion; separate operation and
 runtime costs never replace that whole-instruction measurement.
 
@@ -409,7 +409,7 @@ pub fn edit(book: &mut OrderBookMut<'_>, actor: Address) -> blubber::Result<()> 
 }
 ```
 
-The edit fixture expects entry `2` to be vacant. Application authorization remains with the program.
+The edit fixture expects entry `2` to be vacant. Application authorisation remains with the program.
 
 ## Wire formats
 
@@ -918,7 +918,7 @@ always scan. With the feature off, lazy load cost is constant in account content
 Authenticated history requires initialization or checked migration for this exact
 schema, followed only by approved typed writers. Under that premise and matching
 encoders, successful supported edits preserve the whole root. Owner and identity checks
-do not prove unvisited bytes valid or authorize application actions. An owner supplied
+do not prove unvisited bytes valid or authorise application actions. An owner supplied
 by unvalidated caller data supplies no provenance. A successful lazy edit may leave
 unrelated corrupted bytes intact. Unsorted maps can miss existing keys; corrupted
 directories can alias sibling content. Every admitted access remains physically
@@ -926,7 +926,7 @@ contained and terminating within its byte/depth geometry, without an instruction
 promise.
 
 Backend writer tokens, schema-bound Projection and owner-bound ProjectField capabilities
-seal the typed writer set. Width equality alone cannot authorize a foreign schema or
+seal the typed writer set. Width equality alone cannot authorise a foreign schema or
 bool/u8 reinterpretation. `__private` helpers retain the same authority requirement.
 Deliberate low-level bytes, plans, destinations and backend mutation live in explicit
 `raw` modules outside typed preservation. External SDK handles, custom codecs and
@@ -953,7 +953,7 @@ share descriptor bytes. Internal optimisation flags and native layouts are exclu
 An explicit eight-byte discriminator override is supported with an application
 versioning obligation; all-zero is reserved for uninitialized storage. A rename
 preserves identity only with a preserved namespace. Equal identities supply neither
-application authorization nor semantic field correspondence. Migration checks the old
+application authorisation nor semantic field correspondence. Migration checks the old
 schema, converts values, fully verifies the new root, and publishes the new identity
 last. The canonical grammar follows. Independent vectors are in
 [identity-vectors.json](verification/identity-vectors.json).
@@ -977,7 +977,7 @@ semantic_epoch:u32le || descriptor_len:u32le || descriptor
 ```
 
 Format is 1. Lengths count bytes, including UTF-8 and embedded nulls. The identity
-is the first eight bytes of SHA-256, in digest order. Descriptor serialization
+is the first eight bytes of SHA-256, in digest order. Descriptor serialisation
 and hashing run in constant evaluation. The SDK load compares eight bytes and
 performs no hashing. An all-zero identity is reserved for uninitialized storage;
 the generator rejects it, and account gateways reject a zero expected identity
@@ -1017,7 +1017,7 @@ governs their interpretation.
 
 Enum rule 1 selects variable kind. Rule 2 selects fixed kind with the all-unit or
 equal-width fixed-payload relation; the encoded width is derived from the variants, not
-serialized separately. Rule 3 selects padded fixed kind (`#[blubber(padded)]`): every
+serialised separately. Rule 3 selects padded fixed kind (`#[blubber(padded)]`): every
 variant is unit or a positive-width fixed payload with `min_width < max_width`, total
 width `1 + max_width`, and trailing zero padding after shorter variants. Count is in
 `1..=256`. Each record is `tag:byte || presence:byte`. Presence zero means unit and has no
@@ -1236,7 +1236,7 @@ editor's policy for source faults.
 The direct-write preflight shares destination and publication work for `Str`, `Option` and
 schema enums. It retains the string fast path and dispatches to the appropriate partition
 for tagged values. Tagged measurement and encoding share machinery and write the tag byte
-directly. `Option` retains its specialized runtime dispatch, node 6 and its original
+directly. `Option` retains its specialised runtime dispatch, node 6 and its original
 public value encoding. Option `set` continues to admit the old tag and immediate extent
 through `partition_option`; sharing the preflight does not change that requirement.
 
@@ -1813,7 +1813,7 @@ active-child ordinal is separately zero when a payload exists. An enum edge has 
 ancestor end word to patch.
 
 Typed ingress coverage includes the expected variant tag. An extent match alone does not
-authorize entry to a variant payload.
+authorise entry to a variant payload.
 
 `Plan::required_storage_len` is max(old_used, new_used), covering the old suffix source
 and its new destination. Existing spare need not be retained. Current storage and this
@@ -1906,7 +1906,7 @@ count, payload start, table growth and insertion offset.
 A detached plan through `Step::Variant(tag)` rechecks the tag on current storage, even if
 two variants have identical payload widths and spans. Incompatibility at the readiness
 gateway returns `InvalidPlan` with NO_OFFSET and does not write. A length-only plan or
-raw destination loan does not authorize a typed enum write.
+raw destination loan does not authorise a typed enum write.
 
 The shared precedence applies to both the [detached traversal](crates/blubber-core/src/replace_plan.rs#L446-L464) and the [flat typed selector](crates/blubber-core/src/replace_plan.rs#L857-L862).
 
@@ -2103,7 +2103,7 @@ On a cluster still using threshold 2.0, the runtime rejects accounts underfunded
 The payer can also be the refund recipient. State and the System Program must
 be distinct from both. Required writability, signature, owner and borrow checks
 still apply, and scoped options validate account type and refund eligibility
-before any speculative headroom resize. An authorized refund recipient receives
+before any speculative headroom resize. An authorised refund recipient receives
 at most the current rent quote for the opening length minus the quote for the
 actual final length, floored at zero. The refund is capped at the balance above
 the final rent minimum. Set `EditOptions::sweep_surplus` to send the entire
@@ -2151,7 +2151,7 @@ remain explicit trust boundaries. Their evidence and limits are in
 
 Option and enum admission refine one tagged-value relation: a declared tag selects either
 unit or one exact active child. Certification covers all branches; the traversal proof
-covers only the active branch of an admitted value. The specialized Option path keeps its
+covers only the active branch of an admitted value. The specialised Option path keeps its
 own runtime representation. Tagged projection and replacement retain the containment,
 fault-order, and byte-frame obligations of the other typed routes. Fixed destination admission
 and contiguous staged rewrite do not weaken those obligations.

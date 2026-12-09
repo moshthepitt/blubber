@@ -1,21 +1,29 @@
 # Working on Blubber
 
-## Use Blubber in a program
+## Use Blubber in a program or client
 
-If you are writing or editing a Solana program that uses Blubber, read [`docs/agents.md#find-the-task`](docs/agents.md#find-the-task).
+- Writing a Solana program in Rust: read [`docs/agents.md#find-the-task`](docs/agents.md#find-the-task).
+- Decoding or encoding accounts in TypeScript: read [`clients/typescript/README.md`](clients/typescript/README.md).
 
 ## Check a library change
 
-Keep `#![forbid(unsafe_code)]` in crate roots, because Blubber ships with zero `unsafe` in its source.
+Keep `#![forbid(unsafe_code)]` in crate roots, because shipped crates use zero `unsafe`.
 
-Run these checks before sending a patch:
+Run these checks before opening a pull request:
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
-- `bash scripts/reproduce.sh test`, so locked workspace tests, no-default-feature doc tests, and all-feature doc-example tests pass.
+- `bash scripts/reproduce.sh test` (workspace tests, no-default-feature doctests and doc examples)
+- `(cd clients/typescript && npm ci && npm test)` when you edit `clients/typescript/`
+- `bash scripts/reproduce.sh verus` when you edit `blubber-core` (keep `--no-cheating` so unproven assumptions fail; see [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce))
+- `bash scripts/reproduce.sh docs` and `bash scripts/reproduce.sh inventories` when you edit documentation or verification inventories
 
-The byte kernel is the low-level byte code in `blubber-core`. Verus checks its byte operations under their stated premises; see [`ASSURANCE.md#production-proofs-and-bounds`](ASSURANCE.md#production-proofs-and-bounds). If you edit `blubber-core`, run `bash scripts/reproduce.sh verus` (`cargo verus verify -p blubber-core --locked --fwd-verus-args-to roots -- --no-cheating --rlimit 60`). Keep `--no-cheating`, or an unproven assumption can pass. See [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce).
+## Generated documentation blocks
+
+- Edit the handler checklist only in [`docs/agents.md`](docs/agents.md); `crates/blubber/README.md` mirrors it automatically.
+- Benchmark tables in `benchmarks/COMPARE.md`, `benchmarks/CU.md`, `benchmarks/TRAVERSAL.md` and `benchmarks/compare/GAPS.md` are generated; do not edit generated blocks by hand.
+- Keep number markers on measured figures and verify with `bash scripts/reproduce.sh docs`.
 
 ## Report the results
 
-Include the commands you ran and their results in the pull request, so a reviewer can see what passed. See [`CONTRIBUTING.md#check-a-patch`](CONTRIBUTING.md#check-a-patch).
+Paste the commands you ran and their results into the pull request description. See [`CONTRIBUTING.md#check-a-patch`](CONTRIBUTING.md#check-a-patch).

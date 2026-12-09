@@ -4,7 +4,7 @@
 
 This file maps Blubber's assurance claims to their proof or test records and states where that evidence stops. For the wire and runtime rules themselves, see [`SPEC.md#find-a-contract`](SPEC.md#find-a-contract).
 
-The byte kernel is the low-level byte-moving and validation code in `blubber-core`. Verus is the contract verifier that checks those functions against their specifications (1,932<!-- num:proof.verus.verified --> verified items, 0<!-- num:proof.verus.errors --> errors in the pinned run). Kani is the bounded model checker that checks finite widths and unwind bounds. Miri is the host execution checker. A ground truth model is an independent owned implementation that computes expected values or bytes. A differential test feeds the same edits to the model and to production storage, then compares the result. A benchmark receipt is the recorded inputs, tools, hashes and output for a pinned run.
+`blubber-core` is the low-level byte-moving and validation crate. Verus is the formal verifier that checks those functions against their specifications, with 1,932<!-- num:proof.verus.verified --> verified items and 0<!-- num:proof.verus.errors --> errors in the pinned run. Kani is the bounded model checker for finite widths and unwind bounds. Miri checks Rust aliasing and provenance on the host under both Stacked Borrows and Tree Borrows. A ground truth model is an independent owned implementation that computes expected values or bytes. A differential test feeds the same edits to the model and to production storage, then compares the results. A benchmark or proof receipt records the inputs, tools, hashes and output for a pinned run. SBF is Solana's on-chain bytecode target (v3 primary, v0 compatibility).
 
 First-party production, test and generated crate roots forbid `unsafe` Rust. Dependencies and the comparison workspace sit outside that rule. There has been no external audit yet, and I plan an external review; see [`SECURITY.md#external-review`](https://github.com/moshthepitt/blubber/blob/main/SECURITY.md#external-review).
 
@@ -36,12 +36,12 @@ records the production proof run.
 <!-- assurance-counts:start -->
 - 224 required root theorem queries, each bound to a concrete premise witness; no open obligations.
 - 638 inventoried executable bodies in the production core.
-- 372 Kani harnesses across 9 cohorts; per-harness widths, unwind limits and covers are inventoried.
-- 13 source control markers and 72 directed mutation controls.
+- 372 Kani harnesses across 9 harness groups; per-harness widths, unwind limits and covers are inventoried.
+- 13 source invariant markers and 72 directed mutation controls.
 - 56 classified Miri integration modules.
 <!-- assurance-counts:end -->
 
-The 56 classified Cargo test targets in the Miri inventory comprise 2 included integration suites (`blubber::it` and `blubber::ergonomics_03`) plus library unit tests, and 54 excluded targets covered by native tests or proofs. All 372 Kani harnesses across 9 cohorts carry at least one non-vacuity cover (576 covers total, 0 uncovered).
+The 56 classified Cargo test targets in the Miri inventory comprise 2 included integration suites (`blubber::it` and `blubber::ergonomics_03`) plus library unit tests, and 54 excluded targets covered by native tests or proofs. All 372 Kani harnesses across 9 harness groups carry at least one non-vacuity cover (576 covers total, 0 uncovered).
 
 The [Kani receipt](verification/results/kani/all.log) binds the individual logs
 for [arithmetic](verification/results/kani/arithmetic.log),
@@ -59,17 +59,17 @@ for [arithmetic](verification/results/kani/arithmetic.log),
 | Core arithmetic, spans, words, moves, descriptor certification and partition selectors | Every executable body is inventoried in `core-proofs.tsv`; exact arithmetic, iff partitions, failure frames and no-unwind contracts. Core integration suites check boundaries and overlap. `Display`/error marker and optional SDK error conversions are outside Verus; host/Kani check stable errors and conversions. |
 | Full validation, root `verify()`, UTF-8, key order and binary search | Verus proves acceptance iff schema validity, depth limits under the default 8-node configuration (`MAX_DEPTH = 8`), exact search on ordered input and bounded access on invalid input. Host, Kani and SBF depth-matrix suites check the opt-in `max-depth-16` feature. `validation`, `leaves`, `utf8`, `search`, `verification_policy` and the runtime CU rows exercise the production paths. Root verification excludes spare bytes and preserves poison; selected `validate()` retains subtree scope. Local selectors prove conditional selection. |
 | Generic replacement, fixed/indexed list/map plans, Prepared/Apply and bulk slots | Kernel refinement/frame/error/phase contracts and the pinned theorem inventory include nested and fast admissions, exact walks and streamed rewrites. Bulk validity assumes each encoded new element satisfies its schema, never whole replacement validity. `fixed_list`, `indexed_insert`, `indexed_remove`, `fixed_map`, `indexed_map`, `prepared` and typed exhaustive suites compare actual results. |
-| `Fixed` (`encode_into`), `MapKey`, `Schema`, `OwnedSchema`, `RootSchema`; scalar/string/bytes/list/map/option/`FixedOption`/enum/padded fixed enum codecs | `codecs`, `fixed_derive`, `schema_encode`, `identity` and the Kani leaf/map-key/fixed/tagged/derive cohorts cover built-ins and representative derives, including canonical zero-padding (`InvalidPadding`) and a dual independent IEEE-754 float NaN oracle. Native padding is excluded. Arbitrary handwritten codecs remain caller obligations; Rust trait implementation alone establishes no semantic proof. |
-| `View::new/load/load_trusted`, fields, read/read_fixed/read_str/validate; collection constructors, get/try_get/contains, first/last/range, len/is_empty, double-ended iterators and validation | `readers`, `corrupt_reads`, `schema_read` and `flat_schema` check envelopes, exact child regions, absolute faults, spare bytes, fused and double-ended iteration, O(1) `nth`/`nth_back` and distant corruption. Miri covers the generic host paths; runtime matrix cases check copied values, fallible/shared reads and iterator exhaustion. |
+| `Fixed` (`encode_into`), `MapKey`, `Schema`, `OwnedSchema`, `RootSchema`; scalar/string/bytes/list/map/option/`FixedOption`/enum/padded fixed enum codecs | `codecs`, `fixed_derive`, `schema_encode`, `identity` and the Kani leaf, map-key, fixed, tagged and derive harness groups cover built-ins and representative derives, including canonical zero-padding (`InvalidPadding`) and a dual independent IEEE-754 float NaN oracle. Native padding is excluded. Arbitrary handwritten codecs remain caller obligations; Rust trait implementation alone establishes no semantic proof. |
+| `View::new/load/load_trusted`, fields, read/read_fixed/read_str/validate; collection constructors, get/try_get/contains, first/last/range, len/is_empty, double-ended iterators and validation | `readers`, `corrupt_reads`, `schema_read` and `flat_schema` check account headers, exact child regions, absolute faults, spare bytes, fused and double-ended iteration, O(1) `nth`/`nth_back` and distant corruption. Miri covers the generic host paths; runtime matrix cases check copied values, fallible/shared reads and iterator exhaustion. |
 | Generated root `load/load_mut/load_checked_mut/load_trusted`, initialization, field projections, reborrow, lengths, validate/verify, reserve, shrink_to_fit and commit; untyped `raw::Edit` | `schema_read`, `projections`, `prepared`, `fast_edits`, `storage`, `relocation` and `verification_policy` check lifecycle, failure bytes, poison, policy and forced relocation. Raw/host loads are checked; authenticated SDK mutable loads use the lazy default. Only explicit successful checked mutable recovery clears poison. Untyped raw edits are outside typed preservation; no universal Rust-wrapper refinement theorem is claimed. |
 | `ScalarMut` get/try_get/set; `StrMut` set/push_str/truncate/clear; `OptionMut` get/try_get/set/get_mut/some_mut; reborrow | `projections`, `fast_edits`, negative histories and runtime scalar/option/depth-eight fixtures cover unchanged/grow/shrink/regrow and UTF-8 boundaries. Root theorems compose valid input bytes; malformed untouched bytes may survive a lazy edit. |
 | `ListMut` `try_read`/reads, push/insert/replace/remove/pop/truncate/clear/`remove_range`/`retain`/`try_retain`, bulk insert/extend, remove_into, get_mut/at_mut | `list_edits`, `remove_into`, `exhaustive_record`, `exhaustive_typed_plan`, differential histories and runtime matrix assertions check result bytes, removed values, empty transitions, range removals, non-growing compaction (`retain`/`try_retain`) and extraction failures. Verus proves fixed and indexed `remove_range` and `retain` compaction frames and non-overlap invariants; bulk exact-slot encoder errors and short/long writes poison the store. |
 | `MapMut` `try_read`/reads, insert/remove/clear/`remove_range`/`retain`/`try_retain`/`pop_first`/`pop_last`/remove_into, borrowed get_mut/entry/`first_entry`/`last_entry`, consuming into_get_mut/into_entry/at_mut; occupied/vacant key/get/get_mut/insert/remove/remove_entry/into_mut and or_insert/or_insert_with/or_default/and_modify | `map_edits`, `entry`, entry-combinator call-count/borrow/unwind controls, `remove_into`, exhaustive typed plans and runtime cases check ordering, duplicate replacement, absent removal, range removal, `retain`/`try_retain` compaction, copied keys and return values. Fast fixed-map front/middle selection, `remove_range` and `retain` are among the pinned root contracts. |
-| List/map cursors and try_for_each_mut; shared-Mut IntoIterator | `cursor`, `projections`, UI borrow failures and traversal/runtime cases check lending lifetimes, exact fixed slots, indexed coordinates after growth/relocation, repeated exhaustion, full key/value checksums and partial progress after callback errors. A callback error keeps prior successful edits. The runtime retains packed growing fallback with quadratic worst-case movement; no gap theorem ships. |
+| List/map cursors and try_for_each_mut; shared-Mut IntoIterator | `cursor`, `projections`, UI borrow failures and traversal/runtime cases check lending lifetimes, exact fixed slots, indexed coordinates after growth/relocation, repeated exhaustion, full key/value checksums and partial progress after callback errors. A callback error keeps prior successful edits. Growing packed collections in a loop can still move bytes quadratically; no sub-quadratic movement bound is claimed for item-by-item growth. |
 | List fill/rewrite_from and map fill_values/rewrite_values/rewrite_values_from | `rewrite_kernel`, `list_edits`, `map_edits`, tractable Kani controls, both Miri models, targeted mutants and SBF oracles check exact count/keys, empty transitions, capacity/overflow, nested frames and sticky error/unwind poison. Production Verus proves slot, prefix, frame, geometry and root publication and keyless preflight and typed encode-slot composition, conditional on individual codec validity. Independent byte histories and counter assertions cover the wrappers; no universal handwritten-codec or variable typed-graph Kani claim. |
 | `OwnedSchema` and derived mirrors, to_owned, owned list/map insert/replace/remove/pop/`pop_first_owned`/`pop_last_owned`/push | `owned`, private allocation controls and both Miri models check roundtrips, sorted Vec maps, allocation errors and returned content. Moving owned items into `OwnedSchema: Schema` keeps non-`alloc` manual `Schema` implementations safe under Cargo feature unification. Allocating SBF helpers use n=1/2/10 with the default 32 KiB heap. Larger owned workloads have no runtime claim. |
-| `ReadStorage`, `Resize`, `SliceStore`, `VecStore`, `CommitInfo` and trait defaults | Host storage/relocation suites and private Miri controls cover object safety, initialized storage, zeroed regrowth, poison, first-commit closure, trim receipts, Drop/forget/swap and allocation failure. Safe Vec allocation is a trust boundary. |
-| Pinocchio ReadStore/Store typed `load/load_checked`, Funding (`Prepaid`/`TopUp`/`TopUpSigned(&PdaPayer)`), Headroom (`UpTo`/`EnsureSpare`/`Max`/`OnDemand`), `CreateOptions`/`create_with_options`, refund binding, `close`/`with_close` and zero-lamport `Closed` guard; generated lazy/checked scoped helpers | `borrow_resize`, `rent`, `initialize`, `scoped`, `verification_policy` and `policy` exercise genuine guards, owner, zero-lamport closed rejection, identity and envelope checks, lazy touched checks, full checked scans, net rent/refund, PDA payers, leases, trim failures, safe close scrubbing, rollback and aliases with both feature states. SDK/runtime behaviour remains outside the Verus/Kani adapter claim. |
+| `ReadStorage`, `Resize`, `SliceStore`, `VecStore`, `CommitInfo` and trait defaults | Host storage/relocation suites and private Miri controls cover object safety, initialized storage, zeroed regrowth, poison, first-commit closure, returned `CommitInfo` trim diagnostics, Drop/forget/swap and allocation failure. Safe Vec allocation is a trust boundary. |
+| Pinocchio ReadStore/Store typed `load/load_checked`, Funding (`Prepaid`/`TopUp`/`TopUpSigned(&PdaPayer)`), Headroom (`UpTo`/`EnsureSpare`/`Max`/`OnDemand`), `CreateOptions`/`create_with_options`, refund binding, `close`/`with_close` and zero-lamport `Closed` guard; generated lazy/checked scoped helpers | `borrow_resize`, `rent`, `initialize`, `scoped`, `verification_policy` and `policy` exercise genuine guards, owner, zero-lamport closed rejection, identity and header checks, lazy touched checks, full checked scans, net rent/refund, PDA payers, leases, trim failures, safe close scrubbing, rollback and aliases with `verify-on-load` off and on. SDK/runtime behaviour remains outside the Verus/Kani adapter claim. |
 | Off-chain TypeScript client (`blubber-client` and `blubber-client/kit`) | Tested against `verification/identity-vectors.json`, `verification/codec-vectors.json`, `demo.hex`, live `@codama/renderers-js` generation, and in-process LiteSVM execution of `blubber-demo.so` under Node's test runner, with static guards against Node builtins. Outside Verus, Kani and Miri. |
 | `schema`/`Fixed` macros, generated constructors/accessors, constants, Ref/Mut/Init/Owned families and metadata support | `ui`, `derive_hygiene`, `review_hygiene`, encoding/reader/projection suites, host/MSRV consumers, real rust-analyzer and SBF depth/width matrix check representative expansions and diagnostics. Generated guards compile under forbid(unsafe_code). No proof quantifies over every macro input. |
 | `AccountSchema` and `space` | `identity` and `schema_encode` check identity/override. `schema_encode` and `ui` cover fixed aliases, and `schema_encode` checks fixed markers. `schema_encode` runs both the generated and `AccountSchema` `space` functions, checking the packed minimum, added reserve, the `u32::MAX` size limit and the overflow error above it. `ui` compiles (without running) a call to the `AccountSchema` sizing function with the runtime adapter disabled. |
@@ -223,14 +223,17 @@ Mutation runs compile and exercise these helpers.
 | rustc, LLVM, SBF tools | Correct macro expansion, compilation and lowering. Digests bind source/ELFs; machine code is not proved. Fresh/cached stack controls require fatal frame diagnostics at 4,096 bytes. |
 | Kani, CBMC | Correct symbolic execution/solver within each inventoried width/unwind bound. Model-checking exclusions above remain explicit. |
 | SDK account guards | Genuine runtime memory, shared/exclusive exclusion, copied handle identity, rejection-before-write resize and safe close/lamport APIs. Accounts must originate from Pinocchio 0.12's `account-resize` entrypoint ABI (see cross-SDK `RuntimeAccount.padding` boundary below). Host tests do not manufacture SDK account memory. |
-| Cross-SDK `RuntimeAccount.padding` ABI | Pinocchio 0.12 (`solana-account-view` 3.0) stores unsigned `original_data_len: u32` (little-endian) in `RuntimeAccount.padding` and enforces `new_len.saturating_sub(original_data_len) <= 10,240` inside `AccountView::resize`. Older `pinocchio` 0.9.x, Star Frame and Quasar entrypoints leave `padding` zeroed or write a signed `resize_delta: i32` into the same 4 bytes. Mixing those crates with `blubber::pinocchio` on the same account causes false `InvalidRealloc` above 10 KiB and, after a prior shrink (negative `i32` read as ~4 GiB `u32`), defeats Pinocchio's 10 KiB bounds check and risks out-of-bounds memory corruption. Programs using `blubber::pinocchio` must enter via Pinocchio 0.12's entrypoint (or an ABI-identical entrypoint that writes `original_data_len: u32` LE into `padding`) and never mix `pinocchio` 0.9.x, Star Frame or Quasar on the same account within an instruction. |
-| Runtime, System Program | Correct serialization, CPI/borrow enforcement, rent, growth accounting and transaction rollback in the pinned cohort. These are runtime tests, not Verus theorems. |
-| Schemas, encoders, application | Matching metadata/encoding, semantic field projection, correct application authorization, callback behaviour and approved writer history. Arbitrary custom code and upgrades are outside the functional claim. |
+| Runtime, System Program | Correct encoding, CPI/borrow enforcement, rent, growth accounting and transaction rollback in the pinned run setup. These are runtime tests, not Verus theorems. |
+| Schemas, encoders, application | Matching metadata/encoding, semantic field selection, correct application authorisation, callback behaviour and valid writer history. Arbitrary custom code and upgrades are outside the functional claim. |
+
+### Cross-SDK `RuntimeAccount.padding` ABI
+
+Pinocchio 0.12 (`solana-account-view` 3.0) stores unsigned `original_data_len: u32` (little-endian) in `RuntimeAccount.padding` and enforces `new_len.saturating_sub(original_data_len) <= 10,240` inside `AccountView::resize`. Older `pinocchio` 0.9.x, Star Frame and Quasar entrypoints leave `padding` zeroed or write a signed `resize_delta: i32` into the same 4 bytes. Mixing those crates with `blubber::pinocchio` on the same account causes false `InvalidRealloc` above 10 KiB and, after a prior shrink (negative `i32` read as ~4 GiB `u32`), defeats Pinocchio's 10 KiB bounds check and risks out-of-bounds memory corruption. Programs using `blubber::pinocchio` must enter via Pinocchio 0.12's entrypoint (or an ABI-identical entrypoint that writes `original_data_len: u32` LE into `padding`) and never mix `pinocchio` 0.9.x, Star Frame or Quasar on the same account within an instruction.
 
 All local production/test/generated roots forbid unsafe code. The isolated
 competitor workspace is excluded and cannot enter a published crate's dependency
 graph. Dependency implementation correctness remains a trust boundary.
-Authenticated lazy loads check the owner, identity and envelope, then validate
+Authenticated lazy loads check the owner, identity and account header, then validate
 paths as they are touched. Raw writes and external handoffs require a checked
 load. A successful `verify()` preserves poison. After a
 destructive error, propagate failure or perform successful explicit checked
@@ -238,8 +241,8 @@ recovery; dropping a volatile flag is not recovery.
 
 ## Measured verification capacity
 
-The [feature-off](verification/results/policy/verify-capacity-off.log) and
-[feature-on](verification/results/policy/verify-capacity-on.log) receipts measure PolicyState:
+The [`verify-on-load` off](verification/results/policy/verify-capacity-off.log) and
+[`verify-on-load` on](verification/results/policy/verify-capacity-on.log) receipts measure `PolicyState`, a fixture account containing
 a fixed bool, `"ok"`, two bool-valued map entries and a list of n bools.
 Each cell below is v0/v3 CU on the pinned runtime. Delta subtracts matched
 lazy load CU from the whole instruction.
@@ -252,23 +255,23 @@ lazy load CU from the whole instruction.
 | 100 | 4918/4907 | 4469/4460 | 9694/9674 | 4469/4460 |
 | 1000 | 26518/26507 | 26069/26060 | 52894/52874 | 26069/26060 |
 
-With the feature on, the fixture scans at load and again at explicit verification. These fixture sizes
+With `verify-on-load` enabled, the fixture scans at load and again at explicit verification. These fixture sizes
 establish neither a maximum affordable account size nor a general per-byte
 rate. Wider keys, long strings and nested collections need their own budgets.
 
 ## Corrupted-byte QA evidence
 
-The retained receipt binds the source, corpus and runtime artifacts for the
+The recorded receipt binds the source, corpus and runtime artefacts for the
 checks below. [Corrupted-byte receipt](verification/results/policy/corrupt-qa.log)
 
 <!-- assurance-qa:start -->
 - 8 production negative controls rejected; 6 include a named replay with a digest.
 - `policy_read` and `policy_edit` each had a 300-second budget, started from the committed corpus and recorded zero crashes or timeouts.
-- Replay corpus: `policy_read` 61 tapes; `policy_edit` 62 tapes in each feature/architecture replay.
-- Feature off, v0: 366 directed seed tapes.
-- Feature off, v3: 366 directed seed tapes.
-- Feature on, v0: 366 directed seed tapes.
-- Feature on, v3: 366 directed seed tapes.
+- Replay corpus: `policy_read` 61 inputs; `policy_edit` 62 inputs in each feature/architecture replay.
+- `verify-on-load` off, SBF v0: 366 directed seed inputs.
+- `verify-on-load` off, SBF v3: 366 directed seed inputs.
+- `verify-on-load` on, SBF v0: 366 directed seed inputs.
+- `verify-on-load` on, SBF v3: 366 directed seed inputs.
 <!-- assurance-qa:end -->
 
 The host targets `validate` and `edit` each had a 300-second budget, started
@@ -285,16 +288,16 @@ The QA exploration uses a labelled CU bound above the production budget; product
 meters and the 4,096-byte SBF frame limit still apply. Successful lazy
 operations may leave unvisited corrupted bytes intact.
 
-## Tool cohort
+## Pinned toolchain
 
-| Component | Cohort |
+| Component | Version and setup |
 | --- | --- |
 | Host Rust | 1.100.0<!-- num:toolchain.rust.host --> |
 | Minimum supported Rust | 1.89.0, edition 2021 (raising MSRV is a minor version change, never a patch release) |
 | Verus | 0.2026.10.18.7d82994, commit `7d829946231d6413a398f6e4160cdfe951261dad`, isolated Rust 1.99.1 |
 | vstd | 0.0.0-2026-10-18-0147, default features disabled |
 | Kani / CBMC | 0.68.0 / 6.11.0, nightly-2026-08-21 |
-| Miri | nightly-2025-12-08, both alias models, strict provenance |
+| Miri | nightly-2025-12-08, Stacked Borrows and Tree Borrows, strict provenance |
 | SBF | cargo-build-sbf 4.0.0, platform-tools v1.53, LLVM 20.1.7, v3/v0 (peak frame <= 4,032 bytes across all 52 checked builds, >= 64 bytes headroom) |
 | Runtime | Mollusk/bencher 0.17.1<!-- num:runtime.mollusk.version -->, Agave 4.4.1<!-- num:runtime.agave.version --> |
 | Account runtime SDK | Pinocchio 0.12.0 with copy, account-view and instruction-view 3.x, pinocchio-system 0.7.0 |
@@ -306,32 +309,36 @@ requirements for every external versioned dependency except `vstd` in
 `blubber-core`, which is pinned with `=`, and the inter-crate workspace library
 dependencies (`blubber-core`, `blubber`, `blubber-derive`), which are also
 pinned with `=`; lockfiles bind resolved dependency versions.
-Tool wrappers enforce the verification/compiler
-cohort independently. [Toolchain receipts](verification/results/toolchains/)
+Tool wrappers enforce the verification and compiler
+versions independently. [Toolchain receipts](verification/results/toolchains/)
 record availability, same-source smoke checks and binary/fixture hashes.
 Smoke checks establish tool operation; they do not prove production containers.
 
 ## Reproduce
 
-Use the tools in the cohort table from `PATH` and run these commands from the
-repository root. The scripts check the tool versions used by each command.
+Put the pinned tools above on `PATH` and run these commands from the
+repository root. The scripts verify tool versions before running.
 
 | Evidence | Command |
 | --- | --- |
 | Host and documentation tests | `bash scripts/reproduce.sh test` |
+| Documentation markers, API mentions and doctests | `bash scripts/reproduce.sh docs` |
 | Published inventories and source-bound receipts | `bash scripts/reproduce.sh inventories` |
-| Production byte kernel and root theorems | `bash scripts/reproduce.sh verus` |
+| Packaged archive install check | `bash scripts/reproduce.sh install` |
+| Production core (`blubber-core`) and root theorems | `bash scripts/reproduce.sh verus` |
 | Bounded harnesses and the map key identity proof | `bash scripts/reproduce.sh kani` |
-| Host alias models and strict provenance | `bash scripts/reproduce.sh miri` |
-| SBF stack checks and Mollusk runtime tests | `bash scripts/reproduce.sh sbf` |
-| Fuzz targets | `bash scripts/reproduce.sh fuzz validate` or `bash scripts/reproduce.sh fuzz edit` |
+| Miri (Stacked Borrows, Tree Borrows and strict provenance) | `bash scripts/reproduce.sh miri` |
+| SBF stack checks and Mollusk runtime tests (`smoke` for quickstart only) | `bash scripts/reproduce.sh sbf` or `bash scripts/reproduce.sh sbf smoke` |
+| Host fuzz targets (15-second setup check: `fuzz validate smoke`) | `bash scripts/reproduce.sh fuzz validate` or `bash scripts/reproduce.sh fuzz edit` |
+| SBF SDK corrupt-policy fuzz targets | `bash scripts/reproduce.sh fuzz policy_read` or `bash scripts/reproduce.sh fuzz policy_edit` |
 | Instruction measurements | `bash scripts/reproduce.sh cu` |
-| Comparison measurements | `bash scripts/reproduce.sh cu compare` |
+| Comparison and enum comparison measurements | `bash scripts/reproduce.sh cu compare` or `bash scripts/reproduce.sh cu compare-enums` |
+| TypeScript client tests | `(cd clients/typescript && npm ci && npm test)` |
 
 Public CI runs five jobs in the main workflow (`rust`, `typescript`,
 `sbf-smoke`, `fuzz-smoke` and `verus`) plus a dedicated security workflow:
 - `rust`: formatting, Clippy, documentation checks, published inventory checks, install smoke, workspace and doctests on Rust 1.100.0<!-- num:toolchain.rust.host -->, the minimum Rust 1.89.0 build, package checks for `blubber-core` and `blubber-derive`, and local link checks.
-- `typescript`: `blubber-client` typechecking, build, Format 1 identity and codec vector parity, live Codama generation, and in-process LiteSVM SBF tests.
+- `typescript`: `blubber-client` typechecking, build, wire identity and codec vector tests, live Codama generation, and in-process LiteSVM SBF tests.
 - `sbf-smoke`: pinned `platform-tools` SBF stack checks and Mollusk smoke tests.
 - `fuzz-smoke`: pinned `cargo-fuzz` host validation smoke run.
 - `verus`: full Verus verification of `blubber-core` under `--no-cheating`.
