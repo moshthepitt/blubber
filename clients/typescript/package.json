@@ -57,7 +57,7 @@
     "typecheck": "tsc --noEmit",
     "lint:pkg": "publint --strict && attw --pack --profile esm-only",
     "test": "npm run build && npm run typecheck && node --test tests/*.test.ts tests/smoke.test.mjs",
-    "prepublishOnly": "npm test && npm run lint:pkg"
+    "prepublishOnly": "npm test"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",

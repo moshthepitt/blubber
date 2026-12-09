@@ -49,7 +49,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run lint:pkg
-      - run: npm publish --dry-run --access public
+      - run: npm publish --dry-run --ignore-scripts --access public
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -99,4 +99,4 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-          npm publish --provenance --access public
+          npm publish --provenance --ignore-scripts --access public
