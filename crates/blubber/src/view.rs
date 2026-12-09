@@ -2,8 +2,36 @@
 
 use blubber_core::{check_layout, checked_u32, Layout, LayoutHead, Span, MAX_DEPTH};
 
-use crate::schema::{checked_add, mul as checked_mul};
+use crate::schema::checked_add;
 use crate::{Error, ErrorKind, Fixed, Result, RootSchema, Schema};
+
+#[inline(always)]
+fn checked_mul(left: u32, right: u32) -> Result<u32> {
+    left.checked_mul(right)
+        .ok_or(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET))
+}
+
+#[cold]
+#[inline(never)]
+fn fault_at(base: u32, kind: ErrorKind, offset: u32) -> Error {
+    Error::new(kind, offset).rebase(base)
+}
+
+#[cold]
+#[inline(never)]
+fn rebase_error(error: Error, base: u32) -> Error {
+    error.rebase(base)
+}
+
+#[cold]
+#[inline(never)]
+fn exact_mismatch(base: u32, end: u32, len: usize, short_offset: u32) -> Error {
+    if end as usize > len {
+        Error::new(ErrorKind::Truncated, short_offset).rebase(base)
+    } else {
+        Error::new(ErrorKind::InvalidBoundary, end).rebase(base)
+    }
+}
 
 /// An exact immutable subtree, its descriptor, and its account-relative offset.
 ///
@@ -314,13 +342,13 @@ impl<'a> View<'a> {
     #[doc(hidden)]
     #[inline(always)]
     pub fn field_tail<S: RootSchema>(self, declaration: u16) -> Result<Self> {
-        let parent = S::__layout();
-        if parent.header(0) == 9 && parent.header(4) == 1 && parent.field(0, true).0 == declaration
-        {
+        if S::__HEADER.len() >= 8 && S::__HEADER[0] == 9 && S::__HEADER[4] == 1 {
             if let Layout::Flat { checked } = self.layout {
-                if core::ptr::eq(checked.words(), parent.words()) && checked.root() == parent.root()
+                if checked.header(0) == 9
+                    && checked.header(4) == 1
+                    && checked.field(0, true).0 == declaration
                 {
-                    let prefix = parent.header(1);
+                    let prefix = checked.header(1);
                     self.require(prefix, ErrorKind::Truncated, 0)?;
                     let child_layout = checked.child(0, true);
                     // Preserve the actual certificate, including its budget.
@@ -391,10 +419,15 @@ impl<'a> View<'a> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn relative<T>(self, result: Result<T>) -> Result<T> {
-        result.map_err(|error| error.rebase(self.base))
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(rebase_error(error, self.base)),
+        }
     }
 
+    #[inline(always)]
     pub(crate) fn fault(self, kind: ErrorKind, offset: u32) -> Error {
         Error::new(kind, offset).rebase(self.base)
     }
@@ -404,18 +437,24 @@ impl<'a> View<'a> {
         self.relative(blubber_core::read_u32(self.bytes, offset))
     }
 
+    #[inline(always)]
     fn require(self, end: u32, kind: ErrorKind, offset: u32) -> Result<()> {
         if end as usize > self.bytes.len() {
-            Err(self.fault(kind, offset))
+            Err(fault_at(self.base, kind, offset))
         } else {
             Ok(())
         }
     }
 
+    #[inline(always)]
     fn exact(self, end: u32, short_offset: u32) -> Result<()> {
-        self.require(end, ErrorKind::Truncated, short_offset)?;
         if end as usize != self.bytes.len() {
-            return Err(self.fault(ErrorKind::InvalidBoundary, end));
+            return Err(exact_mismatch(
+                self.base,
+                end,
+                self.bytes.len(),
+                short_offset,
+            ));
         }
         Ok(())
     }
@@ -554,7 +593,7 @@ impl<'a> View<'a> {
         if end < start
             // control: view-end-bound
             || end > payload_len
-            || (terminal && index + 1 == count && end != payload_len)
+            || (terminal && current.is_some_and(|at| at + 4 == payload) && end != payload_len)
         {
             return Err(self.fault(ErrorKind::InvalidBoundary, current.unwrap_or(directory)));
         }
@@ -662,11 +701,16 @@ impl<'a> View<'a> {
                 value,
             });
         }
-        let stride = count_try!(self, checked_add(key_width, width.unwrap_or(4)));
-        let extent = count_try!(
-            self,
-            checked_mul(count, stride).and_then(|n| checked_add(4, n))
-        );
+        let stride = u64::from(key_width) + u64::from(width.unwrap_or(4));
+        if stride > u64::from(u32::MAX) {
+            return Err(Error::new(ErrorKind::ArithmeticOverflow, self.base));
+        }
+        let stride = stride as u32;
+        let extent = u64::from(count) * u64::from(stride) + 4;
+        if extent > u64::from(u32::MAX) {
+            return Err(Error::new(ErrorKind::ArithmeticOverflow, self.base));
+        }
+        let extent = extent as u32;
         let payload = if width.is_some() {
             self.exact(extent, 4)?;
             4
@@ -718,6 +762,7 @@ pub(crate) fn width_for_region(layout: &Layout) -> Option<u32> {
             variable,
             ..
         } if variable.is_empty() => Some(fixed_bytes),
+        LayoutHead::FixedOption { width, .. } => Some(width),
         _ => None,
     }
 }
@@ -748,6 +793,7 @@ impl ListHeader {
     }
 
     #[inline(always)]
+    #[allow(dead_code)]
     pub fn check_element(self, view: View<'_>, index: u32) -> Result<()> {
         self.checked_span(view, index).map(|_| ())
     }
@@ -778,6 +824,7 @@ pub(crate) struct MapHeader {
 }
 
 impl MapHeader {
+    #[inline(always)]
     pub fn key<'a>(self, view: View<'a>, index: u32) -> Result<(&'a [u8], u32)> {
         let start = checked_add(4, checked_mul(index, self.stride)?)?;
         let end = checked_add(start, self.key_width)?;
@@ -785,6 +832,64 @@ impl MapHeader {
         Ok((
             &view.bytes[start as usize..end as usize],
             checked_add(view.base, start)?,
+        ))
+    }
+
+    /// Borrows a fixed map value directly from admitted header geometry.
+    #[inline(always)]
+    pub(crate) fn map_fixed_value<'a>(
+        self,
+        view: View<'a>,
+        index: u32,
+        key_width: u32,
+        width: u32,
+    ) -> (&'a [u8], u32) {
+        let stride = key_width as usize + width as usize;
+        let start = 4 + index as usize * stride + key_width as usize;
+        let end = start + width as usize;
+        (
+            &view.bytes[start..end],
+            blubber_core::raw::fixed_chunk_end(view.base, start),
+        )
+    }
+
+    /// Borrows an indexed map value directly from admitted header geometry,
+    /// preserving exact `InvalidBoundary` precedence and account-relative offsets.
+    #[inline]
+    pub(crate) fn map_indexed_value<'a>(
+        self,
+        view: View<'a>,
+        index: u32,
+        key_width: u32,
+    ) -> Result<(&'a [u8], u32)> {
+        let payload = self.payload as usize;
+        let stride = key_width as usize + 4;
+        let end_at = 4 + index as usize * stride + key_width as usize;
+        let prior = if index == 0 {
+            0
+        } else {
+            let prev_at = end_at - stride;
+            let start = blubber_core::raw::indexed_read_word(view.bytes, prev_at) as usize;
+            if start > view.bytes.len() - payload {
+                return Err(fault_at(
+                    view.base,
+                    ErrorKind::InvalidBoundary,
+                    prev_at as u32,
+                ));
+            }
+            start
+        };
+        let (chunk, start) = blubber_core::map_read::region(
+            view.bytes,
+            payload,
+            end_at,
+            index + 1 == self.count,
+            prior,
+        )
+        .map_err(|error| rebase_error(error, view.base))?;
+        Ok((
+            chunk,
+            blubber_core::raw::fixed_chunk_end(view.base, start as usize),
         ))
     }
 
@@ -815,10 +920,12 @@ impl MapHeader {
     }
 
     #[inline(always)]
+    #[allow(dead_code)]
     pub fn check_value(self, view: View<'_>, index: u32) -> Result<()> {
         self.checked_span(view, index).map(|_| ())
     }
 
+    #[inline]
     pub fn value<'a>(self, view: View<'a>, index: u32) -> Result<View<'a>> {
         let span = match self.width {
             Some(width) => {

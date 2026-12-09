@@ -8,8 +8,8 @@ use solana_account::Account;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
+use blubber::pinocchio::MAX_STORAGE as MAX;
 const INITIAL: usize = 128;
-const MAX: usize = 10_485_760;
 
 fn execute(
     opcode: u8,

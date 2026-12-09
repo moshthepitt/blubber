@@ -48,7 +48,9 @@ fn projected_numeric_widths_and_boolean_domain() {
         let view = leaf::boolean(&bytes);
         let mut output = [19u8];
         view.encode(&mut output);
-        assert_eq!(output, value.encode());
+        let mut fixed = [0u8; 1];
+        value.encode_into(&mut fixed);
+        assert_eq!(output, fixed);
         assert_eq!(bool::decode(&output), Ok(value));
     }
     macro_rules! width {
@@ -76,7 +78,9 @@ fn projected_numeric_widths_and_boolean_domain() {
     width!(i64, i64::MIN, signed);
     width!(i128, i128::MIN, signed);
     let key = Address::new_from_array([37; 32]);
-    assert_eq!(key.encode(), [37; 32]);
+    let mut key_bytes = [0u8; 32];
+    key.encode_into(&mut key_bytes);
+    assert_eq!(key_bytes, [37; 32]);
 }
 
 #[test]

@@ -146,12 +146,6 @@ impl wire::Schema for Missing {
     fn project(_: wire::__private::Projection<'_, Self>) {}
     fn measure(_: &()) -> wire::Result<u32> { Ok(0) }
     fn encode(_: &(), _: &mut [u8]) {}
-    wire::__private::with_alloc! {
-        type Owned = ();
-        fn measure_owned(_: &()) -> wire::Result<u32> { Ok(0) }
-        fn encode_owned(_: &(), _: &mut [u8]) {}
-        fn decode_owned(_: wire::View<'_>) -> wire::Result<()> { Ok(()) }
-    }
 }
 const _: u32 = <Generic<Missing> as wire::Schema>::MIN_SIZE;
 "#,

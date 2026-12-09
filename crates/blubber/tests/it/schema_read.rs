@@ -366,20 +366,6 @@ impl Schema for Interrupted {
     }
     type Init<'a> = ();
     type Removed = bool;
-    #[cfg(feature = "alloc")]
-    type Owned = bool;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(_: &bool) -> blubber::Result<u32> {
-        Self::measure(&())
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(_: &bool, destination: &mut [u8]) {
-        Self::encode(&(), destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<bool> {
-        Self::read(view)
-    }
 
     fn read<'a>(view: View<'a>) -> blubber::Result<bool> {
         view.read::<bool>()
@@ -393,6 +379,20 @@ impl Schema for Interrupted {
     fn encode(_: &(), bytes: &mut [u8]) {
         bytes[0] = 2;
         panic!("injected encoder panic")
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Interrupted {
+    type Owned = bool;
+    fn measure_owned(_: &bool) -> blubber::Result<u32> {
+        Self::measure(&())
+    }
+    fn encode_owned(_: &bool, destination: &mut [u8]) {
+        Self::encode(&(), destination);
+    }
+    fn decode_owned(view: View<'_>) -> blubber::Result<bool> {
+        Self::read(view)
     }
 }
 

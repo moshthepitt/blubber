@@ -284,7 +284,7 @@ proof fn removal_matches_generic<'key>(loan: TailRemove, after: Seq<u8>, root: L
         plan.old_used == loan.used, plan.new_used == loan.used - (loan.end - loan.start),
         plan.trail.root == root,
         plan.trail.selected == loan.selection@.layout,
-        key.is_none() ==> plan.map.is_none() && matches!(plan.list.unwrap().operation, ListEdit::Remove(_)),
+        key.is_none() ==> plan.map.is_none() && matches!(plan.list.unwrap().operation, ListOp::Remove(_)),
         key.is_some() ==> plan.map.is_some() && matches!(plan.map.unwrap().operation, MapEdit::Remove)
             && fixed_map::key_written(loan.original@, plan)
             && fixed_map::map_result(loan.original@, loan.original@, after, plan),
@@ -296,19 +296,19 @@ proof fn removal_matches_generic<'key>(loan: TailRemove, after: Seq<u8>, root: L
     let width = loan.stride@;
     admission::direct_checked(before, root, path, loan.used, s);
     let trail = admission::direct_trail(before, root, path, loan.used, s);
-    assert(admission::entries_ready(before, trail, ListEdit::Remove(index), 0, width, before.len() as u32)) by {
+    assert(admission::entries_ready(before, trail, ListOp::Remove(index), 0, 0, width, before.len() as u32)) by {
         reveal(removal_admitted);
         reveal(TailRemove::valid);
         reveal(admission::entries_ready);
         assert(trail.depth == 1 && trail.nodes[1].region.start == loan.count_at);
         assert(index < loan.count);
-        let indices = list_indices(ListEdit::Remove(index), loan.count);
+        let indices = list_indices(ListOp::Remove(index), 0, loan.count);
         assert(indices.0 == index && indices.1 == index as int + 1);
         assert((indices.1 - indices.0) * width == width) by(nonlinear_arith)
             requires indices.1 - indices.0 == 1;
         assert(words::le_word(before, 8) == loan.used);
         assert(before.len() <= u32::MAX);
-        assert(list_input(ListEdit::Remove(index), width) == 0);
+        assert(list_input(ListOp::Remove(index), width) == 0);
         assert(12 <= loan.used - width <= before.len());
         assert forall|i: int| 0 <= i < trail.depth implies run_safe(before, trail.nodes[i].run, (-(width as int)) as i64)
             && run_payload(before, trail.nodes[i].run, trail.nodes[i].payload_len) by {
@@ -319,8 +319,8 @@ proof fn removal_matches_generic<'key>(loan: TailRemove, after: Seq<u8>, root: L
         assert(loan.count_at == 12 + s.span.start);
         assert(loan.end - loan.start == width);
     }
-    admission::entries_checked(before, path, trail, ListEdit::Remove(index), 0, width, before.len() as u32);
-    let base = admission::entries_plan_for(before, path, trail, ListEdit::Remove(index), 0, width, before.len() as u32);
+    admission::entries_checked(before, path, trail, ListOp::Remove(index), 0, 0, width, before.len() as u32);
+    let base = admission::entries_plan_for(before, path, trail, ListOp::Remove(index), 0, 0, width, before.len() as u32);
     let plan = match key {
         None => base,
         Some(key) => {

@@ -97,6 +97,9 @@ pub use bulk_list_pass::{HeaderBulkLayout, HeaderBulkPlan, HeaderBulkSlots, Head
 #[path = "rewrite.rs"]
 mod rewrite;
 pub use rewrite::{resolve_rewrite_tail, RewritePlan, RewriteStream, RewriteTail};
+#[path = "retain.rs"]
+mod retain;
+pub use retain::{prepare_retain, RetainItem, RetainSession};
 #[cfg(verus_only)]
 #[path = "admission.rs"]
 mod admission;
@@ -685,6 +688,7 @@ fn select_enum_variant(bytes: &[u8], layout: &Layout, checked: crate::CheckedLay
     proof {
         crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
         crate::leaves::enum_partition_metadata(bytes@, *layout, MAX_DEPTH as nat);
+        reveal(crate::leaves::enum_child_span);
     }
     Ok(Selection { payload_len: 0, span, layout: child, ordinal,
         run: PatchRun { offset: 0, stride: 4, count: 0 } })
@@ -725,13 +729,16 @@ pub fn resolve_variant(bytes: &[u8], layout: &Layout, tag: u8) -> (result: Resul
     proof {
         if layout.head() is Enum {
             crate::leaves::enum_partition_metadata(bytes@, *layout, MAX_DEPTH as nat);
+            reveal(crate::leaves::enum_child_span);
         }
     }
     Ok((selected.span, selected.layout))
 }
 
 spec fn target_valid(bytes: Seq<u8>, layout: Layout) -> bool {
-    if matches!(layout.head(), LayoutHead::Enum { .. }) && width_spec(layout).is_some() {
+    if matches!(layout.head(), LayoutHead::Enum { .. } | LayoutHead::FixedOption { .. })
+        && width_spec(layout).is_some()
+    {
         crate::layout::descriptor_valid(layout, MAX_DEPTH as nat)
             && bytes.len() == width_spec(layout).unwrap()
     } else { crate::edit_layout::header_valid(bytes, layout) }
@@ -739,7 +746,7 @@ spec fn target_valid(bytes: Seq<u8>, layout: Layout) -> bool {
 
 #[inline(never)]
 fn admit_enum_target(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
-    requires layout.head() is Enum,
+    requires layout.head() is Enum || layout.head() is FixedOption,
     ensures result.is_ok() ==> target_valid(bytes@, *layout),
 {
     if fixed_width(layout).is_some() {
@@ -754,7 +761,8 @@ fn admit_enum_target(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
 fn admit_local_target(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
     ensures result.is_ok() ==> target_valid(bytes@, *layout),
 {
-    if layout.tag() == 11 { admit_enum_target(bytes, layout)?; }
+    let tag = layout.tag();
+    if tag == 11 || tag == 15 { admit_enum_target(bytes, layout)?; }
     else { crate::edit_layout::enter_local(bytes, layout, false)?; }
     Ok(())
 }
@@ -932,7 +940,8 @@ fn trace(bytes: &[u8], used: u32, layout: &Layout, path: &InlinePath) -> (result
     }
     let target = nodes[depth];
     let local = &bytes[target.region.start as usize..target.region.end as usize];
-    if active.tag() == 11 {
+    let tag = active.tag();
+    if tag == 11 || tag == 15 {
         admit_enum_target(local, &active).map_err(|e: Error| e.rebase(target.region.start))?;
     } else {
         let parts=enter(local, &active, false).map_err(|e: Error| e.rebase(target.region.start))?;
@@ -1115,7 +1124,8 @@ fn trace_flat(bytes: &[u8], used: u32, checked: crate::CheckedLayout<'static>, p
     let target = nodes[depth];
     let local = &bytes[target.region.start as usize..target.region.end as usize];
     proof { reveal(crate::layout_head::head_spec); }
-    if active.header(0) == 11 {
+    let tag = active.header(0);
+    if tag == 11 || tag == 15 {
         admit_enum_target(local, &(Layout::Flat { checked: active })).map_err(|e: Error| e.rebase(target.region.start))?;
     } else {
         let _parts = crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(target.region.start))?;
@@ -1427,6 +1437,7 @@ fn check_run_impl(bytes: &[u8], run: PatchRun, delta: i64, payload_len: u32) -> 
 }
 
 /// A single list operation. Indices and counts retain the full wire domain.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListEdit {
     /// Inserts before an ordinal in `0..=count`; `count` appends.
@@ -1444,8 +1455,46 @@ pub enum ListEdit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListOp {
+    Insert(u32),
+    Remove(u32),
+    Replace(u32),
+    Pop,
+    Truncate(u32),
+    Clear,
+    RemoveRange(u32),
+}
+
+pub(super) open spec fn list_op_spec(operation: ListEdit) -> ListOp {
+    match operation {
+        ListEdit::Insert(i) => ListOp::Insert(i),
+        ListEdit::Remove(i) => ListOp::Remove(i),
+        ListEdit::Replace(i) => ListOp::Replace(i),
+        ListEdit::Pop => ListOp::Pop,
+        ListEdit::Truncate(n) => ListOp::Truncate(n),
+        ListEdit::Clear => ListOp::Clear,
+    }
+}
+
+impl ListOp {
+    #[inline(always)]
+    pub(super) fn from_edit(operation: ListEdit) -> (result: Self)
+        ensures result == list_op_spec(operation),
+    {
+        match operation {
+            ListEdit::Insert(i) => Self::Insert(i),
+            ListEdit::Remove(i) => Self::Remove(i),
+            ListEdit::Replace(i) => Self::Replace(i),
+            ListEdit::Pop => Self::Pop,
+            ListEdit::Truncate(n) => Self::Truncate(n),
+            ListEdit::Clear => Self::Clear,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ListChange {
-    operation: ListEdit,
+    operation: ListOp,
     width: u32,
     old_count: u32,
     new_count: u32,
@@ -1454,21 +1503,22 @@ struct ListChange {
 }
 
 /// Mathematical ordinal interval deleted or replaced by the operation.
-spec fn list_indices(operation: ListEdit, count: u32) -> (int, int, int) {
+spec fn list_indices(operation: ListOp, range_end: u32, count: u32) -> (int, int, int) {
     match operation {
-        ListEdit::Insert(i) => (i as int, i as int, count + 1),
-        ListEdit::Remove(i) => (i as int, i + 1, count - 1),
-        ListEdit::Replace(i) => (i as int, i + 1, count as int),
-        ListEdit::Pop => (if count == 0 { 0int } else { count - 1 }, count as int,
+        ListOp::Insert(i) => (i as int, i as int, count + 1),
+        ListOp::Remove(i) => (i as int, i + 1, count - 1),
+        ListOp::Replace(i) => (i as int, i + 1, count as int),
+        ListOp::Pop => (if count == 0 { 0int } else { count - 1 }, count as int,
             if count == 0 { 0int } else { count - 1 }),
-        ListEdit::Truncate(n) => (if n < count { n as int } else { count as int }, count as int,
+        ListOp::Truncate(n) => (if n < count { n as int } else { count as int }, count as int,
             if n < count { n as int } else { count as int }),
-        ListEdit::Clear => (0int, count as int, 0int),
+        ListOp::Clear => (0int, count as int, 0int),
+        ListOp::RemoveRange(start) => (start as int, range_end as int, count as int - (range_end as int - start as int)),
     }
 }
 
-spec fn list_input(operation: ListEdit, width: u32) -> u32 {
-    match operation { ListEdit::Insert(_) | ListEdit::Replace(_) => width, _ => 0 }
+spec fn list_input(operation: ListOp, width: u32) -> u32 {
+    match operation { ListOp::Insert(_) | ListOp::Replace(_) => width, _ => 0 }
 }
 
 spec fn list_checked(bytes: Seq<u8>, plan: Plan) -> bool {
@@ -1478,7 +1528,7 @@ spec fn list_checked(bytes: Seq<u8>, plan: Plan) -> bool {
                 ==> plan.replacement_len == width_spec(plan.trail.nodes[plan.trail.depth as int].layout).unwrap()),
         Some(change) => {
             let node = plan.trail.nodes[plan.trail.depth as int];
-            let indices = list_indices(change.operation, change.old_count);
+            let indices = list_indices(change.operation, change.last, change.old_count);
             &&& match node.layout.head() {
                 LayoutHead::List { element } => width_spec(element) == Some(change.width),
                 LayoutHead::Map { key, value } => width_spec(value).is_some()
@@ -1496,7 +1546,7 @@ spec fn list_checked(bytes: Seq<u8>, plan: Plan) -> bool {
             &&& node.region.end + plan.delta == node.region.start + 4 + change.new_count * change.width
             &&& node.region.start + 4 <= node.region.end + plan.delta <= plan.new_used
             &&& change.new_count == change.old_count - (change.last - change.first)
-                + if matches!(change.operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int }
+                + if matches!(change.operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int }
         },
     }
 }
@@ -1708,7 +1758,8 @@ fn resolve_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, path: &Inl
     let ghost target = nodes[depth as int];
     let local = &bytes[region.start as usize..region.end as usize];
     proof { reveal(crate::layout_head::head_spec); }
-    if active.header(0) == 11 {
+    let tag = active.header(0);
+    if tag == 11 || tag == 15 {
         admit_enum_target(local, &(Layout::Flat { checked: active })).map_err(|e: Error| e.rebase(region.start))?;
     } else {
         let _parts = crate::edit_layout::enter_local(local, &(Layout::Flat { checked: active }), false).map_err(|e: Error| e.rebase(region.start))?;
@@ -1808,13 +1859,39 @@ fn attach_splice(plan: &mut Plan, change: IndexedSplice, Ghost(bytes): Ghost<Seq
     plan.splice = Some(change);
 }
 
+pub(super) closed spec fn planned_list_op_for(plan: Plan, operation: ListOp, range_end: u32) -> bool {
+    if let Some(change) = plan.splice {
+        operation == change.operation
+            && (matches!(operation, ListOp::RemoveRange(_)) ==> change.last == range_end)
+    } else { match plan.indexed {
+        Some(change) => operation == ListOp::Insert(change.index),
+        None => plan.list.is_some() && plan.list.unwrap().operation == operation
+            && (matches!(operation, ListOp::RemoveRange(_)) ==> plan.list.unwrap().last == range_end),
+    } }
+}
+
 /// The captured list operation, including a successful empty fixed-list pop.
 pub closed spec fn planned_list_for(plan: Plan, operation: ListEdit) -> bool {
-    if let Some(change) = plan.splice { operation == change.operation }
-    else { match plan.indexed {
-        Some(change) => operation == ListEdit::Insert(change.index),
-        None => plan.list.is_some() && plan.list.unwrap().operation == operation,
-    } }
+    planned_list_op_for(plan, list_op_spec(operation), 0)
+}
+
+/// The captured list range removal interval `[start..end)`.
+pub closed spec fn planned_list_remove_range_for(plan: Plan, start: u32, end: u32) -> bool {
+    planned_list_op_for(plan, ListOp::RemoveRange(start), end)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
+fn plan_list_op(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath,
+    operation: ListOp, range_end: u32, input_len: u32, storage_limit: u32) -> (result: Result<Plan<'static>>)
+    ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
+        && planned_for(result.unwrap(), used_len, *layout, *path, input_len, storage_limit)
+        && planned_list_op_for(result.unwrap(), operation, range_end),
+{
+    envelope(bytes, used_len)?;
+    if bytes.len() > storage_limit as usize { return Err(ErrorKind::Capacity.into()); }
+    let trail = trace(bytes, used_len, layout, path)?;
+    list_in_trail(bytes, used_len, layout, path, trail, operation, range_end, input_len, storage_limit)
 }
 
 /// Plans a list edit with checked local and ancestor geometry.
@@ -1832,10 +1909,18 @@ pub fn plan_list_edit(bytes: &[u8], used_len: u32, layout: &Layout, path: &Inlin
         && planned_for(result.unwrap(), used_len, *layout, *path, input_len, storage_limit)
         && planned_list_for(result.unwrap(), operation),
 {
-    envelope(bytes, used_len)?;
-    if bytes.len() > storage_limit as usize { return Err(ErrorKind::Capacity.into()); }
-    let trail = trace(bytes, used_len, layout, path)?;
-    list_in_trail(bytes, used_len, layout, path, trail, operation, input_len, storage_limit)
+    plan_list_op(bytes, used_len, layout, path, ListOp::from_edit(operation), 0, input_len, storage_limit)
+}
+
+/// Plans removing the half-open ordinal range `[start..end)` from a list.
+#[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
+pub fn plan_list_remove_range(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath,
+    start: u32, end: u32, storage_limit: u32) -> (result: Result<Plan<'static>>)
+    ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
+        && planned_for(result.unwrap(), used_len, *layout, *path, 0, storage_limit)
+        && planned_list_remove_range_for(result.unwrap(), start, end),
+{
+    plan_list_op(bytes, used_len, layout, path, ListOp::RemoveRange(start), end, 0, storage_limit)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1843,14 +1928,14 @@ pub fn plan_list_edit(bytes: &[u8], used_len: u32, layout: &Layout, path: &Inlin
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 #[cfg_attr(all(target_os = "solana", not(feature = "max-depth-16")), inline(always))]
 fn list_in_trail(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input_len: u32, storage_limit: u32)
+    trail: Trail, operation: ListOp, range_end: u32, input_len: u32, storage_limit: u32)
     -> (result: Result<Plan<'static>>)
     requires trail_valid(bytes@, *layout, *path, trail, used_len),
         12 <= used_len <= bytes.len() <= storage_limit <= u32::MAX,
         words::le_word(bytes@, 8) == used_len,
     ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
         && planned_for(result.unwrap(), used_len, *layout, *path, input_len, storage_limit)
-        && planned_list_for(result.unwrap(), operation),
+        && planned_list_op_for(result.unwrap(), operation, range_end),
 {
     let element = if let Layout::Flat {checked}=trail.selected {
         proof {reveal(crate::layout_head::head_spec);}
@@ -1862,11 +1947,11 @@ fn list_in_trail(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath
     }};
     let width = match fixed_width(&element) {
         Some(width) => width,
-        None => return if matches!(operation, ListEdit::Insert(_)) {
+        None => return if matches!(operation, ListOp::Insert(_)) {
             indexed_insert::plan_insert(bytes, used_len, path, trail, operation, input_len, storage_limit)
-        } else { indexed_remove::plan_splice(bytes, used_len, path, trail, operation, input_len, storage_limit) },
+        } else { indexed_remove::plan_splice(bytes, used_len, path, trail, operation, range_end, input_len, storage_limit) },
     };
-    plan_entries(bytes, used_len, layout, path, trail, operation, input_len, width, storage_limit)
+    plan_entries(bytes, used_len, layout, path, trail, operation, range_end, input_len, width, storage_limit)
 }
 
 #[verifier::spinoff_prover]
@@ -1874,7 +1959,7 @@ fn list_in_trail(bytes: &[u8], used_len: u32, layout: &Layout, path: &InlinePath
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 #[cfg_attr(all(target_os = "solana", not(feature = "max-depth-16")), inline(always))]
 fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input_len: u32, width: u32, storage_limit: u32)
+    trail: Trail, operation: ListOp, range_end: u32, input_len: u32, width: u32, storage_limit: u32)
     -> (result: Result<Plan<'static>>)
     requires trail_valid(bytes@, *_layout, *path, trail, used_len),
         12 <= used_len <= bytes.len() <= storage_limit <= u32::MAX,
@@ -1883,18 +1968,18 @@ fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath
             LayoutHead::List { element } => width_spec(element) == Some(width),
             LayoutHead::Map { key, value } => width_spec(value).is_some()
                 && (words::le_word(bytes@, trail.nodes[trail.depth as int].region.start as int) > 0
-                    || !matches!(operation, ListEdit::Clear | ListEdit::Truncate(_))
+                    || !matches!(operation, ListOp::Clear | ListOp::Truncate(_) | ListOp::RemoveRange(_))
                     ==> width == key.width + width_spec(value).unwrap()),
             _ => false,
         },
     ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
         && planned_for(result.unwrap(), used_len, *_layout, *path, input_len, storage_limit)
-        && planned_list_for(result.unwrap(), operation)
+        && planned_list_op_for(result.unwrap(), operation, range_end)
         && result.unwrap().trail == trail && result.unwrap().map.is_none()
         && result.unwrap().list.is_some() && result.unwrap().variable_map.is_none()
         && result.unwrap().indexed.is_none() && result.unwrap().splice.is_none(),
-        admission::entries_ready(bytes@, trail, operation, input_len, width, storage_limit)
-            ==> result == Ok(admission::entries_plan_for(bytes@, *path, trail, operation, input_len, width, storage_limit)),
+        admission::entries_ready(bytes@, trail, operation, range_end, input_len, width, storage_limit)
+            ==> result == Ok(admission::entries_plan_for(bytes@, *path, trail, operation, range_end, input_len, width, storage_limit)),
 {
     let node = trail.nodes[trail.depth];
     let count = read_u32(bytes, node.region.start)?;
@@ -1925,24 +2010,28 @@ fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath
                 local.len() == node.region.end - node.region.start;
     }
     let (first, last, new_count) = match operation {
-        ListEdit::Insert(i) => {
+        ListOp::Insert(i) => {
             if i > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
             let n = checked_delta(count, 1)?;
             (i, i, n)
         },
-        ListEdit::Remove(i) | ListEdit::Replace(i) => {
+        ListOp::Remove(i) | ListOp::Replace(i) => {
             if i >= count { return Err(ErrorKind::IndexOutOfBounds.into()); }
-            (i, i + 1, if matches!(operation, ListEdit::Remove(_)) { count - 1 } else { count })
+            (i, i + 1, if matches!(operation, ListOp::Remove(_)) { count - 1 } else { count })
         },
-        ListEdit::Pop => (if count == 0 { 0u32 } else { count - 1 }, count,
+        ListOp::Pop => (if count == 0 { 0u32 } else { count - 1 }, count,
             if count == 0 { 0u32 } else { count - 1 }),
-        ListEdit::Truncate(n) => {
+        ListOp::Truncate(n) => {
             let kept = if n < count { n } else { count };
             (kept, count, kept)
         },
-        ListEdit::Clear => (0u32, count, 0u32),
+        ListOp::Clear => (0u32, count, 0u32),
+        ListOp::RemoveRange(start) => {
+            if start > range_end || range_end > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            (start, range_end, count - (range_end - start))
+        },
     };
-    let expected_input = if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { width } else { 0u32 };
+    let expected_input = if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { width } else { 0u32 };
     if input_len != expected_input { return Err(ErrorKind::InvalidBoundary.into()); }
     proof {
         assert(first as int * width <= count as int * width) by(nonlinear_arith)
@@ -1958,7 +2047,7 @@ fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath
     }
     let delta = input_len as i64 - (end - start) as i64;
     proof {
-        let indices = list_indices(operation, count);
+        let indices = list_indices(operation, range_end, count);
         assert(delta == input_len as int - (indices.1 - indices.0) * width) by(nonlinear_arith)
             requires first == indices.0, last == indices.1,
                 start == node.region.start + 4 + first as int * width,
@@ -1975,7 +2064,7 @@ fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath
             12 <= used_len <= bytes.len() <= storage_limit <= u32::MAX,
             words::le_word(bytes@, 8) == used_len,
             count == words::le_word(bytes@, trail.nodes[trail.depth as int].region.start as int),
-            delta == input_len as int - (list_indices(operation, count).1 - list_indices(operation, count).0) * width,
+            delta == input_len as int - (list_indices(operation, range_end, count).1 - list_indices(operation, range_end, count).0) * width,
             new_used == used_len as int + delta,
             required == if new_used > used_len { new_used } else { used_len },
             forall|j: int| 0 <= j < i ==> run_safe(bytes@, trail.nodes[j].run, delta)
@@ -1997,8 +2086,8 @@ fn plan_entries(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath
                 start == node.region.start + 4 + first * width, end == node.region.start + 4 + last * width,
                 delta == input_len as int - (end - start),
                 new_count == count - (last - first)
-                    + if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int },
-                input_len == if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { width } else { 0u32 };
+                    + if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int },
+                input_len == if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { width } else { 0u32 };
     }
     assert(list_checked(bytes@, plan));
     Ok(plan)
@@ -2079,11 +2168,11 @@ pub closed spec fn removed_exact(plan: Plan, result: Option<Span>) -> bool {
     result == if plan.variable_map.is_some() { indexed_map::removed(plan) }
     else if plan.map.is_some() { fixed_map::removed(plan) }
     else if let Some(change) = plan.splice {
-        if matches!(change.operation, ListEdit::Remove(_) | ListEdit::Pop) && change.first < change.last {
+        if matches!(change.operation, ListOp::Remove(_) | ListOp::Pop) && change.first < change.last {
             Some(Span { start: (change.payload + change.offset) as u32, end: (change.payload + change.end_offset) as u32 })
         } else { None }
     } else { match plan.list {
-        Some(change) => if matches!(change.operation, ListEdit::Remove(_) | ListEdit::Pop)
+        Some(change) => if matches!(change.operation, ListOp::Remove(_) | ListOp::Pop)
                 && change.first < change.last { Some(target(plan)) } else { None },
         None => None,
     } }
@@ -2109,11 +2198,12 @@ fn same_list(a: Option<ListChange>, b: Option<ListChange>) -> (result: bool)
         (None, None) => true,
         (Some(a), Some(b)) => {
             let operation = match (a.operation, b.operation) {
-                (ListEdit::Insert(i), ListEdit::Insert(j))
-                | (ListEdit::Remove(i), ListEdit::Remove(j))
-                | (ListEdit::Replace(i), ListEdit::Replace(j))
-                | (ListEdit::Truncate(i), ListEdit::Truncate(j)) => i == j,
-                (ListEdit::Pop, ListEdit::Pop) | (ListEdit::Clear, ListEdit::Clear) => true,
+                (ListOp::Insert(i), ListOp::Insert(j))
+                | (ListOp::Remove(i), ListOp::Remove(j))
+                | (ListOp::Replace(i), ListOp::Replace(j))
+                | (ListOp::Truncate(i), ListOp::Truncate(j))
+                | (ListOp::RemoveRange(i), ListOp::RemoveRange(j)) => i == j,
+                (ListOp::Pop, ListOp::Pop) | (ListOp::Clear, ListOp::Clear) => true,
                 _ => false,
             };
             operation && a.width == b.width && a.old_count == b.old_count && a.new_count == b.new_count
@@ -2210,13 +2300,13 @@ impl<'key> Plan<'key> {
         if self.variable_map.is_some() { return indexed_map::removed_span(self); }
         if self.map.is_some() { return fixed_map::removed_span(self); }
         if let Some(change) = self.splice {
-            return if matches!(change.operation, ListEdit::Remove(_) | ListEdit::Pop) && change.first < change.last {
+            return if matches!(change.operation, ListOp::Remove(_) | ListOp::Pop) && change.first < change.last {
                 Some(Span { start: (change.payload as u64 + change.offset as u64) as u32,
                     end: (change.payload as u64 + change.end_offset as u64) as u32 })
             } else { None };
         }
         match self.list {
-            Some(change) => if matches!(change.operation, ListEdit::Remove(_) | ListEdit::Pop)
+            Some(change) => if matches!(change.operation, ListOp::Remove(_) | ListOp::Pop)
                     && change.first < change.last { Some(self.region) } else { None },
             None => None,
         }
@@ -2254,13 +2344,13 @@ impl<'key> Plan<'key> {
             fixed_map::plan_map_edit(bytes, self.old_used, &root, &self.path,
                 change.operation, self.key, fixed_map::input_size_exec(self), self.storage_limit)
         } else if let Some(change) = self.splice {
-            plan_list_edit(bytes, self.old_used, &root, &self.path, change.operation, change.input_len, self.storage_limit)
+            plan_list_op(bytes, self.old_used, &root, &self.path, change.operation, change.last, change.input_len, self.storage_limit)
         } else if let Some(change) = self.indexed {
-            plan_list_edit(bytes, self.old_used, &root, &self.path, ListEdit::Insert(change.index), change.input_len, self.storage_limit)
+            plan_list_op(bytes, self.old_used, &root, &self.path, ListOp::Insert(change.index), 0, change.input_len, self.storage_limit)
         } else { match self.list {
             None => plan_replace(bytes, self.old_used, &root, &self.path, self.replacement_len, self.storage_limit),
-            Some(change) => plan_list_edit(bytes, self.old_used, &root, &self.path,
-                change.operation, self.replacement_len, self.storage_limit),
+            Some(change) => plan_list_op(bytes, self.old_used, &root, &self.path,
+                change.operation, change.last, self.replacement_len, self.storage_limit),
         } };
         let fresh = match replanned {
             Ok(fresh) => fresh,
@@ -2628,10 +2718,75 @@ pub fn adjust_directory(bytes: &mut [u8], first: u32, stride: u32, count: u32,
     let length = checked_u32(bytes.len())?;
     let run = PatchRun { offset: first, stride, count };
     check_run_extent(run, length)?;
-    // This standalone gateway has no enclosing splice frame to protect.
-    check_run_impl(bytes, run, delta, payload_len)?;
     let ghost before = bytes@;
-    patch_run(bytes, run, delta);
+    if run.stride == 4 && run.count > 0 && delta != 0
+        && -(u32::MAX as i64) <= delta && delta <= u32::MAX as i64
+    {
+        let dir_len = run.count as usize * 4;
+        let local_run = PatchRun { offset: 0, stride: 4, count: run.count };
+        let ghost local_before = before.subrange(run.offset as int, run.offset + dir_len);
+        let ghost mut patched = local_before;
+        let mut failed: Option<Error> = None;
+        {
+            let directory = borrow_destination(bytes, run.offset, dir_len as u32);
+            if let Err(error) = check_contiguous_run(directory, local_run, delta, payload_len) {
+                failed = Some(error);
+                proof {
+                    assert(directory@ == local_before);
+                }
+            } else {
+                proof {
+                    assert forall|i: int| 0 <= i < run.count implies #[trigger] patch_safe_at(before, run, delta, i) by {
+                        indexed_insert::word_in_slice(before, run.offset as int, run.offset + dir_len, 4 * i);
+                        assert(patch_safe_at(local_before, local_run, delta, i));
+                    }
+                }
+                patch_contiguous_words(directory, run.count, delta);
+                proof {
+                    patched = directory@;
+                }
+            }
+        }
+        if let Some(error) = failed {
+            proof {
+                assert(bytes@.subrange(run.offset as int, run.offset + dir_len) == local_before);
+                assert forall|p: int| 0 <= p < bytes.len() implies bytes@[p] == before[p] by {
+                    if run.offset <= p < run.offset + dir_len {
+                        assert(bytes@[p] == bytes@.subrange(run.offset as int, run.offset + dir_len)[p - run.offset]);
+                        assert(before[p] == local_before[p - run.offset]);
+                    }
+                }
+                assert(bytes@ =~= before);
+            }
+            return Err(error.rebase(run.offset));
+        }
+        proof {
+            assert(bytes@.subrange(run.offset as int, run.offset + dir_len) == patched);
+            assert forall|i: int| 0 <= i < run.count implies #[trigger] words::encode_exact(bytes@,
+                run_at(run, i), (words::le_word(before, run_at(run, i)) + delta) as u32) by {
+                indexed_insert::word_in_slice(before, run.offset as int, run.offset + dir_len, 4 * i);
+                assert(patch_safe_at(local_before, local_run, delta, i));
+                assert(words::encode_exact(patched, run_at(local_run, i), (words::le_word(local_before, run_at(local_run, i)) + delta) as u32));
+                assert(bytes@[run_at(run, i) + 0] == patched[4 * i + 0]);
+                assert(bytes@[run_at(run, i) + 1] == patched[4 * i + 1]);
+                assert(bytes@[run_at(run, i) + 2] == patched[4 * i + 2]);
+                assert(bytes@[run_at(run, i) + 3] == patched[4 * i + 3]);
+            }
+            assert forall|p: int| 0 <= p < bytes.len() && !run_changed(run, run.count as int, p)
+                implies bytes@[p] == before[p] by {
+                if run.offset <= p < run.offset + dir_len {
+                    let i = (p - run.offset) / 4;
+                    assert(0 <= i < run.count);
+                    assert(run_at(run, i) <= p < run_at(run, i) + 4);
+                    assert(run_changed(run, run.count as int, p));
+                }
+            }
+        }
+    } else {
+        // This standalone gateway has no enclosing splice frame to protect.
+        check_run_impl(bytes, run, delta, payload_len)?;
+        patch_run(bytes, run, delta);
+    }
     proof {
         assert forall|i: int| 0 <= i < count implies #[trigger] words::le_word(bytes@, directory_word_at(first, stride, i))
             == words::le_word(before, directory_word_at(first, stride, i)) + delta by {
@@ -3155,14 +3310,15 @@ spec fn fixed_items(bytes: Seq<u8>, payload: int, count: int, width: int) -> Seq
 }
 
 /// Ordinary sequence operations, without wire offsets or production selectors.
-spec fn edited_items(items: Seq<Seq<u8>>, input: Seq<u8>, operation: ListEdit) -> Seq<Seq<u8>> {
+spec fn edited_items(items: Seq<Seq<u8>>, input: Seq<u8>, operation: ListOp, range_end: u32) -> Seq<Seq<u8>> {
     match operation {
-        ListEdit::Insert(i) => items.subrange(0, i as int) + seq![input] + items.subrange(i as int, items.len() as int),
-        ListEdit::Remove(i) => items.subrange(0, i as int) + items.subrange(i + 1, items.len() as int),
-        ListEdit::Replace(i) => items.update(i as int, input),
-        ListEdit::Pop => if items.len() == 0 { items } else { items.subrange(0, items.len() as int - 1) },
-        ListEdit::Truncate(n) => items.subrange(0, if n < items.len() { n as int } else { items.len() as int }),
-        ListEdit::Clear => seq![],
+        ListOp::Insert(i) => items.subrange(0, i as int) + seq![input] + items.subrange(i as int, items.len() as int),
+        ListOp::Remove(i) => items.subrange(0, i as int) + items.subrange(i + 1, items.len() as int),
+        ListOp::Replace(i) => items.update(i as int, input),
+        ListOp::Pop => if items.len() == 0 { items } else { items.subrange(0, items.len() as int - 1) },
+        ListOp::Truncate(n) => items.subrange(0, if n < items.len() { n as int } else { items.len() as int }),
+        ListOp::Clear => seq![],
+        ListOp::RemoveRange(start) => items.subrange(0, start as int) + items.subrange(range_end as int, items.len() as int),
     }
 }
 
@@ -3174,7 +3330,7 @@ spec fn list_model_refines(original: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, 
         let input = encoded.subrange(target(plan).start as int, target(plan).start + plan.replacement_len);
         &&& count_published(after, plan)
         &&& fixed_items(after, base + 4, change.new_count as int, change.width as int)
-            == edited_items(items, input, change.operation)
+            == edited_items(items, input, change.operation, change.last)
     }
 }
 
@@ -3225,24 +3381,24 @@ proof fn sequence_refinement(original: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>
         payload + change.new_count * change.width <= after.len(),
         0 <= change.first <= change.last <= change.old_count,
         (change.first as int, change.last as int, change.new_count as int)
-            == list_indices(change.operation, change.old_count),
+            == list_indices(change.operation, change.last, change.old_count),
         start == payload + change.first * change.width,
         input_len == list_input(change.operation, change.width),
         delta == input_len - (change.last - change.first) * change.width,
         change.new_count == change.old_count - (change.last - change.first)
-            + if matches!(change.operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int },
+            + if matches!(change.operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int },
         forall|p: int| payload <= p < payload + change.new_count * change.width ==> #[trigger] after[p]
             == if p < start { original[p] } else if p < start + input_len { encoded[p] } else { original[p - delta] },
     ensures fixed_items(after, payload, change.new_count as int, change.width as int)
         == edited_items(fixed_items(original, payload, change.old_count as int, change.width as int),
-            encoded.subrange(start, start + input_len), change.operation),
+            encoded.subrange(start, start + input_len), change.operation, change.last),
 {
     let width = change.width as int;
     let input = encoded.subrange(start, start + input_len);
     let old_items = fixed_items(original, payload, change.old_count as int, width);
-    let expected = edited_items(old_items, input, change.operation);
+    let expected = edited_items(old_items, input, change.operation, change.last);
     let actual = fixed_items(after, payload, change.new_count as int, width);
-    let inserted = if matches!(change.operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int };
+    let inserted = if matches!(change.operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int };
     assert(delta == (inserted - (change.last - change.first)) * width) by(nonlinear_arith)
         requires delta == input_len - (change.last - change.first) * width,
             input_len == inserted * width;
@@ -3317,7 +3473,7 @@ proof fn list_refinement(original: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, pl
 
 /// Insert agrees exactly with sequence insertion, including the append ordinal.
 pub closed spec fn list_insert_refines(apply: Apply, after: Seq<u8>) -> bool {
-    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListEdit::Insert(_))
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::Insert(_))
         ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan))
     &&& indexed_insert_refines(apply, after)
 }
@@ -3325,7 +3481,7 @@ pub closed spec fn list_insert_refines(apply: Apply, after: Seq<u8>) -> bool {
 /// Remove/pop agree with sequence deletion; empty pop retains the empty sequence.
 pub closed spec fn list_remove_refines(apply: Apply, after: Seq<u8>) -> bool {
     &&& indexed_splice_refines(apply, after)
-    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListEdit::Remove(_) | ListEdit::Pop)
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::Remove(_) | ListOp::Pop)
         ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan)
     )
 }
@@ -3333,7 +3489,7 @@ pub closed spec fn list_remove_refines(apply: Apply, after: Seq<u8>) -> bool {
 /// Replacement agrees with a sequence update and preserves cardinality.
 pub closed spec fn list_replace_refines(apply: Apply, after: Seq<u8>) -> bool {
     &&& indexed_splice_refines(apply, after)
-    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListEdit::Replace(_))
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::Replace(_))
         ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan)
     )
 }
@@ -3341,7 +3497,7 @@ pub closed spec fn list_replace_refines(apply: Apply, after: Seq<u8>) -> bool {
 /// Truncation agrees with taking the requested bounded prefix.
 pub closed spec fn list_truncate_refines(apply: Apply, after: Seq<u8>) -> bool {
     &&& indexed_splice_refines(apply, after)
-    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListEdit::Truncate(_))
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::Truncate(_))
         ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan)
     )
 }
@@ -3349,7 +3505,15 @@ pub closed spec fn list_truncate_refines(apply: Apply, after: Seq<u8>) -> bool {
 /// Clear publishes a zero count and the empty element sequence.
 pub closed spec fn list_clear_refines(apply: Apply, after: Seq<u8>) -> bool {
     &&& indexed_splice_refines(apply, after)
-    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListEdit::Clear)
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::Clear)
+        ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan)
+    )
+}
+
+/// Range removal agrees with deleting the requested contiguous ordinal interval.
+pub closed spec fn list_remove_range_refines(apply: Apply, after: Seq<u8>) -> bool {
+    &&& indexed_splice_refines(apply, after)
+    &&& (apply.plan.list.is_some() && matches!(apply.plan.list.unwrap().operation, ListOp::RemoveRange(_))
         ==> list_model_refines(apply.original@, apply.bytes@, after, apply.plan)
     )
 }
@@ -3389,6 +3553,14 @@ pub closed spec fn map_clear_refines(apply: Apply, after: Seq<u8>) -> bool {
     (apply.plan.map.is_some() && matches!(apply.plan.map.unwrap().operation, MapEdit::Clear)
         ==> fixed_map::map_result(apply.original@, apply.bytes@, after, apply.plan))
     && (apply.plan.variable_map.is_some() && matches!(apply.plan.variable_map.unwrap().change.operation, MapEdit::Clear)
+        ==> indexed_map::map_result(apply.original@, apply.bytes@, after, apply.plan))
+}
+
+/// Range removal refines deleting every key in the selected ordinal interval.
+pub closed spec fn map_remove_range_refines(apply: Apply, after: Seq<u8>) -> bool {
+    (apply.plan.map.is_some() && matches!(apply.plan.map.unwrap().operation, MapEdit::RemoveRange(_, _))
+        ==> fixed_map::map_result(apply.original@, apply.bytes@, after, apply.plan))
+    && (apply.plan.variable_map.is_some() && matches!(apply.plan.variable_map.unwrap().change.operation, MapEdit::RemoveRange(_, _))
         ==> indexed_map::map_result(apply.original@, apply.bytes@, after, apply.plan))
 }
 
@@ -3644,12 +3816,14 @@ impl<'a, 'key> Apply<'a, 'key> {
             list_replace_refines(self, final(apply_storage(self))@),
             list_truncate_refines(self, final(apply_storage(self))@),
             list_clear_refines(self, final(apply_storage(self))@),
+            list_remove_range_refines(self, final(apply_storage(self))@),
             indexed_insert_refines(self, final(apply_storage(self))@),
             indexed_splice_refines(self, final(apply_storage(self))@),
             map_insert_refines(self, final(apply_storage(self))@),
             map_replace_refines(self, final(apply_storage(self))@),
             map_remove_refines(self, final(apply_storage(self))@),
             map_clear_refines(self, final(apply_storage(self))@),
+            map_remove_range_refines(self, final(apply_storage(self))@),
         no_unwind
     {
         proof { use_type_invariant(&self); }
@@ -3801,12 +3975,12 @@ proof fn indexed_list_push_preserves(before: Seq<u8>, encoded: Seq<u8>, after: S
 /// Indexed list remove preserves the complete root at every checked depth.
 #[verifier::spinoff_prover]
 proof fn indexed_list_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
-    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListEdit::Remove(_) | ListEdit::Pop),
+    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListOp::Remove(_) | ListOp::Pop),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
         crate::list_layout::element_width(plan.trail.selected).is_none(),
         indexed_remove::splice_result(before, encoded, after, plan), plan.required <= before.len(),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.splice.unwrap().operation, ListEdit::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
+        matches!(plan.splice.unwrap().operation, ListOp::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
             destination_start(plan) + plan.splice.unwrap().input_len),
             validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -3821,12 +3995,12 @@ proof fn indexed_list_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after:
 /// Indexed list replace preserves the complete root at every checked depth.
 #[verifier::spinoff_prover]
 proof fn indexed_list_replace_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
-    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListEdit::Replace(_)),
+    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListOp::Replace(_)),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
         crate::list_layout::element_width(plan.trail.selected).is_none(),
         indexed_remove::splice_result(before, encoded, after, plan), plan.required <= before.len(),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.splice.unwrap().operation, ListEdit::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
+        matches!(plan.splice.unwrap().operation, ListOp::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
             destination_start(plan) + plan.splice.unwrap().input_len),
             validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -3841,12 +4015,12 @@ proof fn indexed_list_replace_preserves(before: Seq<u8>, encoded: Seq<u8>, after
 /// Indexed list truncate preserves the complete root at every checked depth.
 #[verifier::spinoff_prover]
 proof fn indexed_list_truncate_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
-    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListEdit::Truncate(_)),
+    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListOp::Truncate(_)),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
         crate::list_layout::element_width(plan.trail.selected).is_none(),
         indexed_remove::splice_result(before, encoded, after, plan), plan.required <= before.len(),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.splice.unwrap().operation, ListEdit::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
+        matches!(plan.splice.unwrap().operation, ListOp::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
             destination_start(plan) + plan.splice.unwrap().input_len),
             validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -3861,12 +4035,32 @@ proof fn indexed_list_truncate_preserves(before: Seq<u8>, encoded: Seq<u8>, afte
 /// Indexed list clear preserves the complete root at every checked depth.
 #[verifier::spinoff_prover]
 proof fn indexed_list_clear_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
-    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListEdit::Clear),
+    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListOp::Clear),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
         crate::list_layout::element_width(plan.trail.selected).is_none(),
         indexed_remove::splice_result(before, encoded, after, plan), plan.required <= before.len(),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.splice.unwrap().operation, ListEdit::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
+        matches!(plan.splice.unwrap().operation, ListOp::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
+            destination_start(plan) + plan.splice.unwrap().input_len),
+            validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
+    ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+{
+    hide(validation::schema_valid); hide(validation::local_valid);
+    nested::trail_schema(before, plan, MAX_DEPTH as nat, true, plan.trail.depth as int);
+    indexed_remove::selected_preserves(before, encoded, after, plan, (MAX_DEPTH - plan.trail.depth) as nat, true);
+    indexed_remove::replacement_frame(before, encoded, after, plan);
+    nested::lift_preserves(before, after, after, plan, MAX_DEPTH as nat, true, 0);
+}
+
+/// Indexed list range removal preserves the complete root at every checked depth.
+#[verifier::spinoff_prover]
+proof fn indexed_list_remove_range_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
+    requires replacement_checked(before, plan), plan.splice.is_some(), matches!(plan.splice.unwrap().operation, ListOp::RemoveRange(_)),
+        matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
+        crate::list_layout::element_width(plan.trail.selected).is_none(),
+        indexed_remove::splice_result(before, encoded, after, plan), plan.required <= before.len(),
+        validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        matches!(plan.splice.unwrap().operation, ListOp::Replace(_)) ==> validation::schema_valid(encoded.subrange(destination_start(plan) as int,
             destination_start(plan) + plan.splice.unwrap().input_len),
             validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -3943,6 +4137,26 @@ proof fn indexed_map_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after: 
 proof fn indexed_map_clear_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.variable_map.is_some(),
         matches!(plan.variable_map.unwrap().change.operation, MapEdit::Clear),
+        indexed_map::edit_result(before, encoded, after, plan),
+        validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        indexed_map::writes(plan.variable_map.unwrap()) ==> validation::schema_valid(
+            encoded.subrange(indexed_map::destination(plan) as int,
+                indexed_map::destination(plan) + plan.variable_map.unwrap().input_len),
+            validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
+    ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+{
+    hide(validation::schema_valid); hide(validation::local_valid);
+    nested::trail_schema(before, plan, MAX_DEPTH as nat, true, plan.trail.depth as int);
+    indexed_map::selected_preserves(before, encoded, after, plan, (MAX_DEPTH - plan.trail.depth) as nat, true);
+    indexed_map::replacement_frame(before, encoded, after, plan);
+    nested::lift_preserves(before, after, after, plan, MAX_DEPTH as nat, true, 0);
+}
+
+/// Indexed map range removal preserves sorted keys, recursive values and the root.
+#[verifier::spinoff_prover]
+proof fn indexed_map_remove_range_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
+    requires replacement_checked(before, plan), plan.variable_map.is_some(),
+        matches!(plan.variable_map.unwrap().change.operation, MapEdit::RemoveRange(_, _)),
         indexed_map::edit_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
         indexed_map::writes(plan.variable_map.unwrap()) ==> validation::schema_valid(
@@ -4092,7 +4306,7 @@ proof fn missing_fixed_remove_identity(before: Seq<u8>, plan: Plan)
     replacement_extent(before, plan);
     assert(plan.list.is_some());
     let change = plan.list.unwrap();
-    assert(change.operation == ListEdit::Truncate(change.old_count));
+    assert(change.operation == ListOp::Truncate(change.old_count));
     assert(change.first == change.last && change.new_count == change.old_count);
     assert(target(plan).start == target(plan).end);
     assert(plan.delta == 0 && plan.new_used == plan.old_used);
@@ -4146,37 +4360,41 @@ proof fn missing_fixed_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after
 
 /// Sequence insertion/removal retains each old element's recursive validity.
 #[verifier::spinoff_prover]
-proof fn edited_items_valid(items: Seq<Seq<u8>>, input: Seq<u8>, operation: ListEdit,
+proof fn edited_items_valid(items: Seq<Seq<u8>>, input: Seq<u8>, operation: ListOp, range_end: u32,
     layout: Layout, budget: nat, semantic: bool)
     requires items.len() <= u32::MAX,
-        0 <= list_indices(operation, items.len() as u32).0
-            <= list_indices(operation, items.len() as u32).1 <= items.len(),
+        0 <= list_indices(operation, range_end, items.len() as u32).0
+            <= list_indices(operation, range_end, items.len() as u32).1 <= items.len(),
         forall|i: int| 0 <= i < items.len()
             ==> #[trigger] validation::schema_valid(items[i], layout, budget, semantic),
-        matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(input, layout, budget, semantic),
-    ensures forall|i: int| 0 <= i < edited_items(items, input, operation).len()
-        ==> #[trigger] validation::schema_valid(edited_items(items, input, operation)[i], layout, budget, semantic),
+    ensures forall|i: int| 0 <= i < edited_items(items, input, operation, range_end).len()
+        ==> #[trigger] validation::schema_valid(edited_items(items, input, operation, range_end)[i], layout, budget, semantic),
 {
-    let edited = edited_items(items, input, operation);
+    let edited = edited_items(items, input, operation, range_end);
     assert forall|i: int| 0 <= i < edited.len() implies
         #[trigger] validation::schema_valid(edited[i], layout, budget, semantic) by {
         match operation {
-            ListEdit::Insert(index) => {
+            ListOp::Insert(index) => {
                 if i < index { assert(edited[i] == items[i]); }
                 else if i == index { assert(edited[i] == input); }
                 else { assert(edited[i] == items[i - 1]); }
             },
-            ListEdit::Remove(index) => {
+            ListOp::Remove(index) => {
                 if i < index { assert(edited[i] == items[i]); }
                 else { assert(edited[i] == items[i + 1]); }
             },
-            ListEdit::Replace(index) => {
+            ListOp::Replace(index) => {
                 if i == index { assert(edited[i] == input); }
                 else { assert(edited[i] == items[i]); }
             },
-            ListEdit::Pop | ListEdit::Truncate(_) => { assert(edited[i] == items[i]); },
-            ListEdit::Clear => { assert(false); },
+            ListOp::Pop | ListOp::Truncate(_) => { assert(edited[i] == items[i]); },
+            ListOp::Clear => { assert(false); },
+            ListOp::RemoveRange(start) => {
+                if i < start { assert(edited[i] == items[i]); }
+                else { assert(edited[i] == items[i + (range_end - start)]); }
+            },
         }
     }
 }
@@ -4190,7 +4408,7 @@ proof fn fixed_list_selected_preserves(before: Seq<u8>, encoded: Seq<u8>, after:
         replacement_result(before, encoded, after, plan),
         validation::schema_valid(node_bytes(before, plan.trail.nodes[plan.trail.depth as int]),
             plan.trail.selected, budget, semantic),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int,
                 plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (budget - 1) as nat, semantic),
@@ -4230,9 +4448,9 @@ proof fn fixed_list_selected_preserves(before: Seq<u8>, encoded: Seq<u8>, after:
         assert(items[i] =~= old.subrange(span.start as int, span.end as int));
         assert(validation::child_valid(old, layout, i, (budget - 1) as nat, semantic));
     }
-    edited_items_valid(items, input, change.operation, element, (budget - 1) as nat, semantic);
+    edited_items_valid(items, input, change.operation, change.last, element, (budget - 1) as nat, semantic);
     assert(validation::local_valid(new, layout, semantic));
-    assert(actual == edited_items(items, input, change.operation));
+    assert(actual == edited_items(items, input, change.operation, change.last));
     assert forall|i: int| 0 <= i < validation::child_count(new, layout) implies
         #[trigger] validation::child_valid(new, layout, i, (budget - 1) as nat, semantic) by {
         assert(0 <= i < change.new_count <= u32::MAX);
@@ -4255,7 +4473,7 @@ proof fn fixed_list_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>,
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
         replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4272,9 +4490,9 @@ proof fn fixed_list_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>,
 proof fn fixed_list_insert_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_)), replacement_result(before, encoded, after, plan),
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_)), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4289,9 +4507,9 @@ proof fn fixed_list_insert_preserves(before: Seq<u8>, encoded: Seq<u8>, after: S
 proof fn fixed_list_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        matches!(plan.list.unwrap().operation, ListEdit::Remove(_) | ListEdit::Pop), replacement_result(before, encoded, after, plan),
+        matches!(plan.list.unwrap().operation, ListOp::Remove(_) | ListOp::Pop), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4306,9 +4524,9 @@ proof fn fixed_list_remove_preserves(before: Seq<u8>, encoded: Seq<u8>, after: S
 proof fn fixed_list_push_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        plan.list.unwrap().operation == ListEdit::Insert(plan.list.unwrap().old_count), replacement_result(before, encoded, after, plan),
+        plan.list.unwrap().operation == ListOp::Insert(plan.list.unwrap().old_count), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4323,9 +4541,9 @@ proof fn fixed_list_push_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq
 proof fn fixed_list_replace_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        matches!(plan.list.unwrap().operation, ListEdit::Replace(_)), replacement_result(before, encoded, after, plan),
+        matches!(plan.list.unwrap().operation, ListOp::Replace(_)), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4340,9 +4558,9 @@ proof fn fixed_list_replace_preserves(before: Seq<u8>, encoded: Seq<u8>, after: 
 proof fn fixed_list_truncate_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        matches!(plan.list.unwrap().operation, ListEdit::Truncate(_)), replacement_result(before, encoded, after, plan),
+        matches!(plan.list.unwrap().operation, ListOp::Truncate(_)), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4357,9 +4575,26 @@ proof fn fixed_list_truncate_preserves(before: Seq<u8>, encoded: Seq<u8>, after:
 proof fn fixed_list_clear_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
     requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
         matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
-        matches!(plan.list.unwrap().operation, ListEdit::Clear), replacement_result(before, encoded, after, plan),
+        matches!(plan.list.unwrap().operation, ListOp::Clear), replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
+            ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
+                validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
+    ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+{
+    hide(validation::schema_valid);
+    hide(validation::local_valid);
+    fixed_list_preserves(before, encoded, after, plan);
+}
+
+/// Fixed-list range removal preserves the complete root at any checked depth.
+#[verifier::spinoff_prover]
+proof fn fixed_list_remove_range_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
+    requires replacement_checked(before, plan), plan.list.is_some(), plan.map.is_none(),
+        matches!(plan.trail.selected.head(), LayoutHead::List { .. }),
+        matches!(plan.list.unwrap().operation, ListOp::RemoveRange(_)), replacement_result(before, encoded, after, plan),
+        validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int, plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
     ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
@@ -4455,6 +4690,23 @@ proof fn fixed_map_clear_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq
     fixed_map_preserves(before, encoded, after, plan);
 }
 
+/// Fixed-map range removal preserves the complete root at any checked depth.
+#[verifier::spinoff_prover]
+proof fn fixed_map_remove_range_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, plan: Plan)
+    requires replacement_checked(before, plan), plan.map.is_some(),
+        matches!(plan.map.unwrap().operation, MapEdit::RemoveRange(_, _)),
+        replacement_result(before, encoded, after, plan), fixed_map::key_written(encoded, plan),
+        validation::schema_valid(before.subrange(12, plan.old_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+        fixed_map::writes(plan.map.unwrap()) ==> validation::schema_valid(
+            encoded.subrange(fixed_map::value_start(plan) as int, fixed_map::value_start(plan) + fixed_map::input_len(plan)),
+            validation::child_layout(plan.trail.selected, 0), (MAX_DEPTH - plan.trail.depth - 1) as nat, true),
+    ensures validation::schema_valid(after.subrange(12, plan.new_used as int), plan.trail.root, MAX_DEPTH as nat, true),
+{
+    hide(validation::schema_valid);
+    hide(validation::local_valid);
+    fixed_map_preserves(before, encoded, after, plan);
+}
+
 /// All fixed-list operations preserve a root list's complete recursive schema.
 ///
 /// This theorem covers root selection only; composing an enclosing path needs
@@ -4467,7 +4719,7 @@ proof fn fixed_list_root_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq
         replacement_result(before, encoded, after, plan),
         validation::schema_valid(before.subrange(12, plan.old_used as int),
             plan.trail.root, budget, semantic),
-        matches!(plan.list.unwrap().operation, ListEdit::Insert(_) | ListEdit::Replace(_))
+        matches!(plan.list.unwrap().operation, ListOp::Insert(_) | ListOp::Replace(_))
             ==> validation::schema_valid(encoded.subrange(plan.region.start as int,
                 plan.region.start + plan.replacement_len),
                 validation::child_layout(plan.trail.root, 0), (budget - 1) as nat, semantic),
@@ -4502,9 +4754,9 @@ proof fn fixed_list_root_preserves(before: Seq<u8>, encoded: Seq<u8>, after: Seq
         assert(items[i] =~= old.subrange(span.start as int, span.end as int));
         assert(validation::child_valid(old, layout, i, (budget - 1) as nat, semantic));
     }
-    edited_items_valid(items, input, change.operation, element, (budget - 1) as nat, semantic);
+    edited_items_valid(items, input, change.operation, change.last, element, (budget - 1) as nat, semantic);
     assert(validation::local_valid(new, layout, semantic));
-    assert(actual == edited_items(items, input, change.operation));
+    assert(actual == edited_items(items, input, change.operation, change.last));
     assert forall|i: int| 0 <= i < validation::child_count(new, layout) implies
         #[trigger] validation::child_valid(new, layout, i, (budget - 1) as nat, semantic) by {
         assert(0 <= i < change.new_count <= u32::MAX);
@@ -4748,10 +5000,10 @@ proof fn tail_list_admission_matches_generic(tail: TailAppend, before: Seq<u8>, 
             validation::child_layout(tail_edit::tail_selection(tail, before, layout, path, width, None).layout, 0),
             (MAX_DEPTH - 2) as nat, true),
     ensures replacement_checked(before, plan),
-        admission::entries_ready(before, plan.trail, ListEdit::Insert(tail_edit::tail_coordinates(tail).1),
-            width, width, before.len() as u32),
+        admission::entries_ready(before, plan.trail, ListOp::Insert(tail_edit::tail_coordinates(tail).1),
+            0, width, width, before.len() as u32),
         plan == admission::entries_plan_for(before, path, plan.trail,
-            ListEdit::Insert(tail_edit::tail_coordinates(tail).1), width, width, before.len() as u32),
+            ListOp::Insert(tail_edit::tail_coordinates(tail).1), 0, width, width, before.len() as u32),
         replacement_result(before, encoded, after, plan),
         validation::schema_valid(after.subrange(12, tail_edit::tail_coordinates(tail).4 as int),
             layout, MAX_DEPTH as nat, true),
@@ -4762,21 +5014,21 @@ proof fn tail_list_admission_matches_generic(tail: TailAppend, before: Seq<u8>, 
     let (at, count, used, start, end) = tail_edit::tail_coordinates(tail);
     admission::direct_checked(before, layout, path, used, s);
     let trail = admission::direct_trail(before, layout, path, used, s);
-    let operation = ListEdit::Insert(count);
+    let operation = ListOp::Insert(count);
     assert(start == used && end == used + width);
     {
         reveal(admission::entries_ready);
-        assert(list_indices(operation,count)==(count as int,count as int,count as int+1));
-        assert((list_indices(operation,count).1-list_indices(operation,count).0)*width==0) by(nonlinear_arith)
-            requires list_indices(operation,count).1==list_indices(operation,count).0;
+        assert(list_indices(operation,0,count)==(count as int,count as int,count as int+1));
+        assert((list_indices(operation,0,count).1-list_indices(operation,0,count).0)*width==0) by(nonlinear_arith)
+            requires list_indices(operation,0,count).1==list_indices(operation,0,count).0;
         assert forall|i:int| 0<=i<trail.depth implies run_safe(before,trail.nodes[i].run,width as i64)
             && (width!=0 ==> run_payload(before,trail.nodes[i].run,trail.nodes[i].payload_len)) by {
             assert(i==0);assert(trail.nodes[i].run.count==0);
         }
     }
-    assert(admission::entries_ready(before, trail, operation, width, width, before.len() as u32));
-    admission::entries_checked(before, path, trail, operation, width, width, before.len() as u32);
-    let plan = admission::entries_plan_for(before, path, trail, operation, width, width, before.len() as u32);
+    assert(admission::entries_ready(before, trail, operation, 0, width, width, before.len() as u32));
+    admission::entries_checked(before, path, trail, operation, 0, width, width, before.len() as u32);
+    let plan = admission::entries_plan_for(before, path, trail, operation, 0, width, width, before.len() as u32);
     tail_matches_generic(before, encoded, after, plan, at, count, used, start, end, Seq::empty());
     assert(tail_encoded(encoded, used, start, Seq::empty()) =~= encoded);
     fixed_list_insert_preserves(before, encoded, after, plan);
@@ -4798,8 +5050,8 @@ proof fn tail_map_admission_matches_generic<'key>(tail: TailAppend, before: Seq<
             (MAX_DEPTH - 2) as nat, true),
     ensures replacement_checked(before, plan), planned_map(plan, MapEdit::Insert, query@, width),
         admission::map_tail_ready(before, plan.trail, width, query, before.len() as u32),
-        admission::entries_ready(before, plan.trail, ListEdit::Insert(tail_edit::tail_coordinates(tail).1),
-            (width + query.len()) as u32, (width + query.len()) as u32, before.len() as u32),
+        admission::entries_ready(before, plan.trail, ListOp::Insert(tail_edit::tail_coordinates(tail).1),
+            0, (width + query.len()) as u32, (width + query.len()) as u32, before.len() as u32),
         plan == admission::map_tail_plan(before, path, plan.trail, width, query, before.len() as u32),
         replacement_result(before, tail_encoded(encoded, tail_edit::tail_coordinates(tail).2,
             tail_edit::tail_coordinates(tail).3, query@), after, plan),
@@ -4817,7 +5069,7 @@ proof fn tail_map_admission_matches_generic<'key>(tail: TailAppend, before: Seq<
     assert(validation::local_valid(node_bytes(before, trail.nodes[1]), s.layout, true));
     let stride = (width + query.len()) as u32;
     assert(width + query.len() <= u32::MAX);
-    assert(admission::entries_ready(before, trail, ListEdit::Insert(count), stride, stride, before.len() as u32));
+    assert(admission::entries_ready(before, trail, ListOp::Insert(count), 0, stride, stride, before.len() as u32));
     assert(admission::map_tail_ready(before, trail, width, query, before.len() as u32));
     admission::map_tail_attachment(before, path, trail, width, query, before.len() as u32);
     let plan = admission::map_tail_plan(before, path, trail, width, query, before.len() as u32);

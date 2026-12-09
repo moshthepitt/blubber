@@ -35,8 +35,8 @@ pub(super) open spec fn root_trail(layout: Layout, used: u32) -> Trail {
 pub(super) open spec fn replacement(before: Seq<u8>, layout: Layout, input: u32) -> Plan<'static> {
     admission::subtree_plan_for(before, path(), root_trail(layout, words::le_word(before, 8) as u32), input, before.len() as u32)
 }
-pub(super) open spec fn entries(before: Seq<u8>, layout: Layout, op: ListEdit, input: u32, width: u32) -> Plan<'static> {
-    admission::entries_plan_for(before, path(), root_trail(layout, words::le_word(before, 8) as u32), op, input, width, before.len() as u32)
+pub(super) open spec fn entries(before: Seq<u8>, layout: Layout, op: ListOp, range_end: u32, input: u32, width: u32) -> Plan<'static> {
+    admission::entries_plan_for(before, path(), root_trail(layout, words::le_word(before, 8) as u32), op, range_end, input, width, before.len() as u32)
 }
 
 /// One indexed entry has an exact terminal end, including an empty payload.
@@ -118,16 +118,16 @@ proof fn fixed_list_witness()
     let before = account(seq![1u8,0,0,0,7]);
     let after = account(seq![2u8,0,0,0,7,8]);
     let after = after.take(before.len() as int);
-    let plan = entries(before, FIXED_LIST, ListEdit::Insert(1), 1, 1);
+    let plan = entries(before, FIXED_LIST, ListOp::Insert(1), 0, 1, 1);
     fixed_list_insert_preserves(before, after, after, plan);
     fixed_list_push_preserves(before, after, after, plan);
     fixed_list_root_preserves(before, after, after, plan, MAX_DEPTH as nat, true);
-    edited_items_valid(seq![seq![7u8]], seq![8u8], ListEdit::Insert(1), BYTE, (MAX_DEPTH - 1) as nat, true);
+    edited_items_valid(seq![seq![7u8]], seq![8u8], ListOp::Insert(1), 0, BYTE, (MAX_DEPTH - 1) as nat, true);
     let empty = account(seq![0u8,0,0,0]);
-    fixed_list_remove_preserves(before, empty, empty, entries(before, FIXED_LIST, ListEdit::Remove(0), 0, 1));
-    fixed_list_truncate_preserves(before, empty, empty, entries(before, FIXED_LIST, ListEdit::Truncate(0), 0, 1));
-    fixed_list_clear_preserves(before, empty, empty, entries(before, FIXED_LIST, ListEdit::Clear, 0, 1));
-    fixed_list_replace_preserves(before, before, before, entries(before, FIXED_LIST, ListEdit::Replace(0), 1, 1));
+    fixed_list_remove_preserves(before, empty, empty, entries(before, FIXED_LIST, ListOp::Remove(0), 0, 0, 1));
+    fixed_list_truncate_preserves(before, empty, empty, entries(before, FIXED_LIST, ListOp::Truncate(0), 0, 0, 1));
+    fixed_list_clear_preserves(before, empty, empty, entries(before, FIXED_LIST, ListOp::Clear, 0, 0, 1));
+    fixed_list_replace_preserves(before, before, before, entries(before, FIXED_LIST, ListOp::Replace(0), 0, 1, 1));
 }
 
 
@@ -149,15 +149,15 @@ proof fn indexed_list_witness()
     indexed_list_insert_preserves(before, after, after, p);
     indexed_list_push_preserves(before, after, after, p);
     let empty = account(seq![0u8,0,0,0]);
-    let change = IndexedSplice { operation: ListEdit::Remove(0), count: 1, new_count: 0,
+    let change = IndexedSplice { operation: ListOp::Remove(0), count: 1, new_count: 0,
         first: 0, last: 1, payload: 16, offset: 0, end_offset: 1, table_shrink: 0, input_len: 0 };
     let p = Plan { splice: Some(change), ..replacement(before, INDEXED_LIST, 4) };
     indexed_list_remove_preserves(before, empty, empty, p);
     indexed_list_truncate_preserves(before, empty, empty,
-        Plan { splice: Some(IndexedSplice { operation: ListEdit::Truncate(0), ..change }), ..p });
+        Plan { splice: Some(IndexedSplice { operation: ListOp::Truncate(0), ..change }), ..p });
     indexed_list_clear_preserves(before, empty, empty,
-        Plan { splice: Some(IndexedSplice { operation: ListEdit::Clear, ..change }), ..p });
-    let p = Plan { splice: Some(IndexedSplice { operation: ListEdit::Replace(0), new_count: 1,
+        Plan { splice: Some(IndexedSplice { operation: ListOp::Clear, ..change }), ..p });
+    let p = Plan { splice: Some(IndexedSplice { operation: ListOp::Replace(0), new_count: 1,
         input_len: 1, ..change }), ..replacement(before, INDEXED_LIST, 5) };
     indexed_list_replace_preserves(before, before, before, p);
 }
@@ -193,7 +193,7 @@ proof fn fixed_map_witness()
     assert(replacement_checked(before, plan));
     assert(fixed_map::key_written(after, plan));
     fixed_map_insert_preserves(before, after, after, plan);
-    let base = entries(before, FIXED_MAP, ListEdit::Replace(0), 2, 2);
+    let base = entries(before, FIXED_MAP, ListOp::Replace(0), 0, 2, 2);
     assert(replacement_checked(before, base));
     let c = MapChange { operation: MapEdit::Replace, key_width: 1, value_width: 1, index: 0, found: true };
     let plan = Plan { key: vstd::array::spec_array_as_slice(&[1u8]), map: Some(c), ..base };
@@ -204,10 +204,10 @@ proof fn fixed_map_witness()
     assert(fixed_map::key_written(before, plan));
     fixed_map_replace_preserves(before, before, before, plan);
     let empty = account(seq![0u8,0,0,0]);
-    let base = entries(before, FIXED_MAP, ListEdit::Remove(0), 0, 2);
+    let base = entries(before, FIXED_MAP, ListOp::Remove(0), 0, 0, 2);
     fixed_map_remove_preserves(before, empty, empty,
         Plan { key: vstd::array::spec_array_as_slice(&[1u8]), map: Some(MapChange { operation: MapEdit::Remove, ..c }), ..base });
-    let base = entries(before, FIXED_MAP, ListEdit::Clear, 0, 2);
+    let base = entries(before, FIXED_MAP, ListOp::Clear, 0, 0, 2);
     fixed_map_clear_preserves(before, empty, empty,
         Plan { map: Some(MapChange { operation: MapEdit::Clear, index: 0, found: false, ..c }), ..base });
 }
@@ -368,9 +368,84 @@ proof fn indexed_map_clear_preserves_witness()
     let c = IndexedMap { change: MapChange { operation: MapEdit::Remove, value_width: 0, ..c.change },
         new_count: 0, input_len: 0, table_delta: -5i64, ..c };
     let p = Plan { key: vstd::array::spec_array_as_slice(&[1u8]), variable_map: Some(c), ..replacement(before, INDEXED_MAP, 4) };
-
+    single_map_shape(before.subrange(12, 22));
     indexed_map_clear_preserves(before, empty, empty, Plan { key: vstd::array::spec_array_as_slice(&[]), variable_map: Some(IndexedMap {
         change: MapChange { operation: MapEdit::Clear, found: false, ..c.change }, ..c }), ..p });
+}
+
+#[verifier::spinoff_prover]
+proof fn fixed_list_remove_range_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 4);
+    reveal_with_fuel(crate::layout::descriptor_fields, 4);
+    reveal_with_fuel(validation::schema_valid, 4);
+    reveal_with_fuel(validation::children_valid, 5);
+    let before = account(seq![1u8,0,0,0,7]);
+    let empty = account(seq![0u8,0,0,0]);
+    fixed_list_remove_range_preserves(before, empty, empty, entries(before, FIXED_LIST, ListOp::RemoveRange(0), 1, 0, 1));
+}
+
+#[verifier::spinoff_prover]
+proof fn indexed_list_remove_range_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 4);
+    reveal_with_fuel(crate::layout::descriptor_fields, 4);
+    reveal_with_fuel(validation::schema_valid, 4);
+    reveal_with_fuel(validation::children_valid, 5);
+    reveal_with_fuel(crate::utf8::utf8_valid, 3);
+    let before = account(seq![1u8,0,0,0,97]);
+    let empty = account(seq![0u8,0,0,0]);
+    let change = IndexedSplice { operation: ListOp::RemoveRange(0), count: 1, new_count: 0,
+        first: 0, last: 1, payload: 16, offset: 0, end_offset: 1, table_shrink: 0, input_len: 0 };
+    let p = Plan { splice: Some(change), ..replacement(before, INDEXED_LIST, 4) };
+    indexed_list_remove_range_preserves(before, empty, empty, p);
+}
+
+#[verifier::spinoff_prover]
+proof fn fixed_map_remove_range_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 4);
+    reveal_with_fuel(crate::layout::descriptor_fields, 4);
+    reveal_with_fuel(validation::schema_valid, 4);
+    reveal_with_fuel(validation::children_valid, 5);
+    let before = account(seq![1u8,0,0,0,1,7]);
+    let empty = account(seq![0u8,0,0,0]);
+    let base = entries(before, FIXED_MAP, ListOp::RemoveRange(0), 1, 0, 2);
+    let c = MapChange { operation: MapEdit::RemoveRange(0, 1), key_width: 1, value_width: 1, index: 0, found: false };
+    fixed_map_remove_range_preserves(before, empty, empty, Plan { map: Some(c), ..base });
+}
+
+#[verifier::spinoff_prover]
+proof fn indexed_map_remove_range_witness()
+{
+    broadcast use vstd::array::group_array_axioms;
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(crate::layout::descriptor_valid, 4);
+    reveal_with_fuel(crate::layout::descriptor_fields, 4);
+    reveal_with_fuel(validation::schema_valid, 4);
+    reveal_with_fuel(validation::children_valid, 5);
+    reveal_with_fuel(crate::utf8::utf8_valid, 3);
+    let before = account(seq![1u8,0,0,0,1,1,0,0,0,97]);
+    let empty = account(seq![0u8,0,0,0]);
+    let c = IndexedMap { change: MapChange { operation: MapEdit::RemoveRange(0, 1), key_width: 1, value_width: 0,
+        index: 0, found: false }, count: 1, new_count: 0, stride: 5, payload: 21,
+        offset: 0, end_offset: 1, input_len: 0, table_delta: -5i64 };
+    let p = Plan { key: vstd::array::spec_array_as_slice(&[]), variable_map: Some(c), ..replacement(before, INDEXED_MAP, 4) };
+    single_map_shape(before.subrange(12, 22));
+    assert(p.key@ =~= Seq::<u8>::empty());
+    assert(indexed_map::boundary(before, 12, c, 0) == 0);
+    assert(indexed_map::boundary(before, 12, c, 1) == 1);
+    assert(indexed_map::parameters(before, p.region, INDEXED_MAP, c, p.key@));
+    assert(indexed_map::checked(before, p));
+    assert(list_checked(before, p));
+    assert(replacement_checked(before, p));
+    indexed_map_remove_range_preserves(before, empty, empty, p);
 }
 
 
@@ -395,7 +470,7 @@ proof fn simple_admission_witness()
     assert(crate::search::lex_less(seq![1u8], seq![2u8]));
     let plan = Plan { key: vstd::array::spec_array_as_slice(&[2u8]), map: Some(MapChange { operation: MapEdit::Remove,
         key_width: 1, value_width: 1, index: 1, found: false }),
-        ..entries(before, FIXED_MAP, ListEdit::Truncate(1), 0, 2) };
+        ..entries(before, FIXED_MAP, ListOp::Truncate(1), 0, 0, 2) };
     assert(plan.key@ =~= seq![2u8]);
     assert(crate::search::encoded_key(before.subrange(12,18), FIXED_MAP, 0) =~= seq![1u8]);
     missing_fixed_remove_identity(before, plan);

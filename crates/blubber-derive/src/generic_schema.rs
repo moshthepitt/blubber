@@ -49,8 +49,20 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
     }
     let mut viewed = generics.clone();
     viewed.params.insert(0, parse_quote!(#lifetime));
+    let mut owned_generics = generics.clone();
+    for field in &item.fields {
+        let ty = &field.ty;
+        owned_generics
+            .make_where_clause()
+            .predicates
+            .push(parse_quote!(#ty: #library::OwnedSchema));
+    }
+    let mut owned_viewed = owned_generics.clone();
+    owned_viewed.params.insert(0, parse_quote!(#lifetime));
     let (ig, tg, wc) = generics.split_for_impl();
     let (vig, vtg, vwc) = viewed.split_for_impl();
+    let (owned_ig, _, owned_wc) = owned_generics.split_for_impl();
+    let (owned_vig, _, owned_vwc) = owned_viewed.split_for_impl();
     let mut init_copy = viewed.clone();
     for field in &item.fields {
         let ty = &field.ty;
@@ -107,9 +119,10 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
         }
         init_fields.push(quote!(#(#fa)* #[doc = "Borrowed field input."] #fv #id: <#ty as #library::Schema>::Init<#lifetime>));
         owned_fields.push(
-            quote!(#(#fa)* #[doc = "Owned field value."] #fv #id: <#ty as #library::Schema>::Owned),
+            quote!(#(#fa)* #[doc = "Owned field value."] #fv #id: <#ty as #library::OwnedSchema>::Owned),
         );
-        decode_owned.push(quote!(#id:<#ty as #library::Schema>::decode_owned(view.field(#ord)?)?));
+        decode_owned
+            .push(quote!(#id:<#ty as #library::OwnedSchema>::decode_owned(view.field(#ord)?)?));
         reads.push(quote! {
             /// Reads this field, panicking on detected corruption.
             #fv fn #accessor(self)-><#ty as #library::Schema>::Read<#lifetime> { self.#try_name().expect("invalid Blubber field") }
@@ -175,10 +188,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
             #(#reads)*
             /// Validates this complete subtree.
             pub fn validate(self)->#library::Result<()> { self.view.validate() }
-            #library::__private::with_alloc! {
-                /// Validates and copies this complete subtree.
-                pub fn to_owned(self)->#library::Result<#owned_name #tg> { <#name #tg as #library::Schema>::decode_owned(self.view) }
-            }
         }
         /// Exclusive generic subtree selection.
         #[forbid(unsafe_code)]
@@ -195,15 +204,11 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
             pub fn reborrow(&mut self)->#mut_name<'_,#(#args),*> { #mut_name { edit:self.edit.reborrow(),marker: ::core::marker::PhantomData } }
             /// Validates this complete subtree.
             pub fn validate(&self)->#library::Result<()> { self.edit.validate() }
-            #library::__private::with_alloc! {
-                /// Validates and copies this complete subtree.
-                pub fn to_owned(&self)->#library::Result<#owned_name #tg> { <#name #tg as #library::Schema>::decode_owned(self.edit.view()?) }
-            }
         }
         #library::__private::with_alloc! {
             /// Independent generic owned mirror.
             #[forbid(unsafe_code)]
-            #vis struct #owned_name #generics #wc { #(#owned_fields),* }
+            #vis struct #owned_name #owned_generics #owned_wc { #(#owned_fields),* }
         }
         impl #ig #library::Schema for #name #tg #wc {
             const __PROJECT_FIELDS: ::core::primitive::bool = true;
@@ -241,22 +246,34 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
             fn encode(init:&Self::Init<'_>,destination:&mut [::core::primitive::u8]) {
                 #library::__private::product::encode::<#representation>(&#borrowed, destination);
             }
+        }
+        const _: () = {
             #library::__private::with_alloc! {
-                type Owned=#owned_name #tg;
-                fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
-                    <Self as #library::Schema>::decode_owned(read.view)
+                impl #owned_vig #ref_name #vtg #owned_vwc {
+                    /// Validates and copies this complete subtree.
+                    pub fn to_owned(self)->#library::Result<#owned_name #tg> { <#name #tg as #library::OwnedSchema>::decode_owned(self.view) }
                 }
-                fn measure_owned(value:&Self::Owned)->#library::Result<::core::primitive::u32> {
-                    #library::__private::check_schema_depth::<Self>()?;
-                    #library::__private::product::measure_owned::<#representation>(&#owned)
+                impl #owned_vig #mut_name #vtg #owned_vwc {
+                    /// Validates and copies this complete subtree.
+                    pub fn to_owned(&self)->#library::Result<#owned_name #tg> { <#name #tg as #library::OwnedSchema>::decode_owned(self.edit.view()?) }
                 }
-                fn encode_owned(value:&Self::Owned,destination:&mut [::core::primitive::u8]) {
-                    #library::__private::product::encode_owned::<#representation>(&#owned, destination);
-                }
-                fn decode_owned(view:#library::View<'_>)->#library::Result<Self::Owned> {
-                    view.validate()?; ::core::result::Result::Ok(#owned_name { #(#decode_owned),* })
+                impl #owned_ig #library::OwnedSchema for #name #tg #owned_wc {
+                    type Owned=#owned_name #tg;
+                    fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
+                        <Self as #library::OwnedSchema>::decode_owned(read.view)
+                    }
+                    fn measure_owned(value:&Self::Owned)->#library::Result<::core::primitive::u32> {
+                        #library::__private::check_schema_depth::<Self>()?;
+                        #library::__private::product::measure_owned::<#representation>(&#owned)
+                    }
+                    fn encode_owned(value:&Self::Owned,destination:&mut [::core::primitive::u8]) {
+                        #library::__private::product::encode_owned::<#representation>(&#owned, destination);
+                    }
+                    fn decode_owned(view:#library::View<'_>)->#library::Result<Self::Owned> {
+                        view.validate()?; ::core::result::Result::Ok(#owned_name { #(#decode_owned),* })
+                    }
                 }
             }
-        }
+        };
     })
 }

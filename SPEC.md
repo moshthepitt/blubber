@@ -437,12 +437,15 @@ last child. Empty strings are zero bytes. Equal adjacent boundaries are valid.
 | `Str` | Raw UTF-8 bytes, no length word or terminator; entire exact region is the string |
 | `List<u8>` | Counted bytes, including the four-byte count word |
 | `Option<T>` | Always variable-kind: `00` alone for None; `01` followed by exact T encoding for Some |
+| `FixedOption<T>` | Fixed-kind (`T: Fixed`), width `1 + S(T)`: `00` followed by `S(T)` zero bytes for None; `01` followed by exact T encoding for Some |
 | `f32` | Four bytes, IEEE 754 binary32 bits in little-endian order; a NaN must be `0x7fc00000` |
 | `f64` | Eight bytes, IEEE 754 binary64 bits in little-endian order; a NaN must be `0x7ff8000000000000` |
-| Derived enum | One explicit tag byte followed by the exact active payload, if any |
+| Derived enum | One explicit tag byte followed by the exact active payload, if any (plus trailing zero padding for `#[blubber(padded)]` fixed enums) |
 
 `Option<T>` reserves no inactive payload. None with trailing bytes and tags above 1 are
-invalid. `Option<Str>::Some("")` is `01`, distinct from None.
+invalid. `Option<Str>::Some("")` is `01`, distinct from None. `FixedOption<T>` requires
+every inactive padding byte after tag `00` to be `0x00`; any nonzero padding byte returns
+`InvalidPadding` at the first offending byte.
 
 The only admitted NaN at either float width is the positive quiet NaN with only the quiet
 bit set in the fraction. Every other NaN bit pattern is invalid, including a negative quiet
@@ -500,11 +503,16 @@ A payload variant can encode an empty child. A one-field `Str` variant with an e
 string has only a tag byte, but denotes a payload, not a unit variant.
 
 A `#[blubber::schema]` enum is variable-kind, even if every variant has the same encoded
-length. A `#[derive(blubber::Fixed)]` enum is fixed-kind. Its variants are either all
-unit, with width one, or all have fixed-kind payloads of the same positive width `w`, with
-enum width `1 + w`. Fixed and variable enums use the same per-value encoding. Their kinds
-determine placement in struct prefixes and the stride or directory rules for lists and
-maps.
+length. A `#[derive(blubber::Fixed)]` enum is fixed-kind. By default its variants are
+either all unit (width one) or all have fixed-kind payloads of the same positive width `w`
+(enum width `1 + w`), with no padding. Adding opt-in `#[blubber(padded)]` allows unequal
+fixed-kind variant widths (including unit variants alongside fixed payloads): every
+variant is encoded as `[tag:u8][active payload:w_i][0x00 * (max_w - w_i)]` with total
+fixed width `1 + max_w`. Redundant `#[blubber(padded)]` on an already equal-width enum is
+rejected at compile time to preserve a strict one-to-one mapping between wire rules and
+canonical descriptors. Nonzero trailing padding bytes return `InvalidPadding` at the first
+nonzero byte. Fixed and variable kinds determine placement in struct prefixes and the
+stride or directory rules for lists and maps.
 
 ### Lists
 
@@ -612,11 +620,11 @@ keeps physical storage until completion. Commit reports physical shrink failure 
 
 ## Schemas and generated types
 
-The schema vocabulary is `List<T>`, `Map<K,V>`, `Str`, `Option<T>`, fixed scalars
-including `f32` and `f64`, native `Fixed` structs and enums, and derived schema structs
-and enums. Layout metadata, rather than a textual type-name list, selects fixed or indexed
-storage. Aliases, module-qualified types and cross-crate generated schemas resolve
-normally.
+The schema vocabulary is `List<T>`, `Map<K,V>`, `Str`, `Option<T>`, `FixedOption<T>`,
+fixed scalars including `f32` and `f64`, native `Fixed` structs and enums (including
+`#[blubber(padded)]`), and derived schema structs and enums. Layout metadata, rather than
+a textual type-name list, selects fixed or indexed storage. Aliases, module-qualified
+types and cross-crate generated schemas resolve normally.
 
 `#[blubber::schema]` consumes a declaration and emits a marker, borrowed `Init`,
 immutable `Ref` and mutable `Mut` types. The marker is not a native value type. With
@@ -679,23 +687,31 @@ unique integer-literal tags in `0..=255` (including ordinary hexadecimal literal
 rejecting paths and expressions), and the same variant shape rules. The native
 declaration retains its representation attribute. The derived encoded width, including the
 tag, must be at most 128 bytes. This cap applies to the native derive, not raw layout
-certification. Native frame limits still apply. Variant payloads must
-meet the all-unit or equal-width fixed rule. Adding a variable payload or a payload of a
-different width is a compile error, not a change to variable-kind storage. The native type
-supplies `Read`, `Init`, `Removed` and, with `alloc`, `Owned`. `Mut` is
+certification. Native frame limits still apply. Variant payloads must meet the all-unit or equal-width fixed rule unless `#[blubber(padded)]`
+is present, in which case every variant must be unit or a positive-width fixed type with
+at least two distinct variant widths (`min_w < max_w`). Adding a variable payload, a
+mismatched width without `#[blubber(padded)]`, or redundant `#[blubber(padded)]` on an
+equal-width enum is a compile error, not a change to variable-kind storage. `Fixed`
+encodes directly into a caller-supplied byte slice via `Fixed::encode_into(self, dst: &mut [u8])`
+(replacing an associated `Encoded` return buffer to reduce SBF stack frames). The native
+type supplies `Read`, `Init`, `Removed` and, with `alloc`, `Owned`. `Mut` is
 `ScalarMut<'a, Self>`. No enum companion types or variant child editors are generated for
-a native fixed enum.
+a native fixed enum. `FixedOption<T>` (`T: Fixed`) similarly uses `Self` for `Read`,
+`Init`, `Removed` and `Owned`, and `ScalarMut<'a, Self>` for `Mut`.
 
-Concrete schema enums, derived `Fixed` enums, `f32` and `f64` implement `RootSchema`. None
-implements `AccountSchema` by virtue of being one of these types.
+Concrete schema enums, derived `Fixed` enums, `FixedOption<T>`, `f32` and `f64` implement
+`RootSchema`. None implements `AccountSchema` by virtue of being one of these types.
 
 Owned conversions on generated enum views and editors follow [the struct-view conversion contract](crates/blubber-derive/src/schema_read.rs#L316), and `RootSchema` implementations follow [scalar roots](crates/blubber/src/schema.rs#L219) and [derived fixed roots](crates/blubber-derive/src/fixed.rs#L106). Consuming `#[repr(u8)]` on schema enums is an exception to [ordinary schema marker attribute forwarding](crates/blubber-derive/src/schema.rs#L569-L572).
 
 `Schema` supplies kind, optional fixed width, minimum size, wire descriptor, metadata,
 `Read<'a>`, `Mut<'a>`, `Init<'a>` and `Removed`, plus measurement, encoding, reading and
-schema-bound projection. `alloc` supplies owned measurement, encoding and decoding.
-`RootSchema` supplies a concrete certified layout accessor. `AccountSchema` adds
-identity, minimum envelope size and checked account-space calculation.
+schema-bound projection. Under `alloc`, owned measurement, encoding and decoding live on
+a separate subtrait `OwnedSchema: Schema` (so non-`alloc` crates with manual `Schema`
+implementations remain unaffected by Cargo feature unification). Core extensible enums
+(`ErrorKind`, `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit`, `MapEdit`) are
+`#[non_exhaustive]`. `RootSchema` supplies a concrete certified layout accessor.
+`AccountSchema` adds identity, minimum envelope size and checked account-space calculation.
 
 Built-in fixed scalars and native Fixed structs use native copied Read, Init and Removed
 values. `Str` reads and initializes with `&str`, and removes as `()`. Attribute schemas
@@ -769,15 +785,20 @@ cannot be a layout root or child. The owning enum additionally checks the exact 
 tag order, stronger child-before-block condition, width and depth.
 
 Certification visits every branch, including inactive branches. A positive enum width
-requires either all unit variants or all payload variants with the same positive fixed
-width `w`. The enum width must be exactly `1 + w`, and the sum must fit `u32`; use `w = 0`
-for the all-unit case. A zero width does not infer fixed kind from the children.
+requires every variant to be either unit or a positive-width fixed payload with
+`1 + child_width <= width`, and at least one variant attaining `1 + variant_width == width`
+(tight fixed slot width `1 + max_w`, fitting in `u32`; use `w = 0` for the all-unit case).
+A zero width does not infer fixed kind from the children.
 
 Flat node tags `13` and `14` are `f32` and `f64`, respectively. They use the fixed-leaf
-record form with width four or eight, depth one, and no child records. Use shared
-predicates for node tags, leaf tags and fixed-kind classification. The leaf predicate
-includes tags `1..=5`, `13` and `14`; enum tag `11` is a node but not a leaf. Record tags
-`10` and `12` are not nodes. Fixedness of an enum depends on its certified width, not its
+record form with width four or eight, depth one, and no child records. Flat node tag `15`
+is `FixedOption`: `[15, width, depth, 0, 1, f, 0, 0]` where `f = at - 8` is a single
+field record referencing a certified positive-width fixed child, with `width == child_width + 1`
+and `depth == child_depth + 1`. Use shared predicates for node tags, leaf tags and
+fixed-kind classification. The leaf predicate includes tags `1..=5`, `13` and `14`; enum
+tag `11` and `FixedOption` tag `15` are nodes, not leaves, and are never unrestricted
+(`all_bit_patterns = false`). Record tags `10` and `12` are not nodes. Fixedness of an
+enum depends on its certified width, not its
 tag alone. Floats and enums do not carry the all-bit-patterns optimisation flag.
 
 An enum consumes one depth unit, whether fixed or variable. Its certified depth is one
@@ -884,7 +905,7 @@ width and tag precedence on malformed input, as specified below.
 | Operation | Contract |
 | --- | --- |
 | Raw `T::load`, `View::load`, host `T::load_mut` | Complete active-root validation before return |
-| Authenticated runtime Store/ReadStore and generated `with_read`/`with_edit` | Expected owner, non-executable state, write permission for edits, identity/envelope and genuine exclusion. Contents load lazily |
+| Authenticated runtime Store/ReadStore and generated `with_read`/`with_edit`/`close`/`with_close` | Expected owner, non-executable state, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), write permission for edits/close, identity/envelope and genuine exclusion. Contents load lazily |
 | `load_checked_mut`, checked Stores/scoped helpers | Same runtime authentication plus full root validation |
 | Explicit raw trusted loads | Envelope checks with a caller-owned valid-schema and writer-history premise |
 | Root `verify()` | Full root scan; leaves poison unchanged |
@@ -976,30 +997,34 @@ explicit bytes, independent of Rust enum discriminants.
 | 3, bool | no bytes; domain is 0 or 1 |
 | 4, raw | positive width:u32 |
 | 5, UTF-8 | no bytes; exact parent-delimited UTF-8 |
-| 6, Option | rule:byte = 1, child |
+| 6, Option | rule:byte (1 = variable `Option`, 2 = fixed `FixedOption`), child |
 | 7, List | rule:byte = 1, child |
 | 8, Map | rule:byte = 1, key_len:u32, key, child value |
 | 9, Struct | fixed_bytes:u32, fixed_count:u32, variable_count:u32, field_count:u32, fields |
 | 10, Custom | codec namespace_len:u32, namespace_utf8, codec_epoch:u32, child wire |
-| 11, Enum | rule:byte, count:u32, then count variant records in strictly increasing tag order |
+| 11, Enum | rule:byte (1 = variable, 2 = equal-width fixed, 3 = padded fixed), count:u32, then count variant records in strictly increasing tag order |
 | 13, binary32 LE | no bytes; width four and the f32 domain above |
 | 14, binary64 LE | no bytes; width eight and the f64 domain above |
 
-Option rule 1 means tag 0 alone or tag 1 followed by the child. List rule 1
-means a u32 count, then fixed-stride children or a u32 cumulative-end directory
-with an implicit terminal end. Map rule 1 means a u32 count and strictly
-increasing canonical keys, then fixed-stride entries or a key/end table with a
-stored terminal cumulative value end. These are the format-1 rules;
-the descriptor version governs their interpretation.
+Option rule 1 means variable `Option<T>`: tag 0 alone or tag 1 followed by the child.
+Option rule 2 means fixed `FixedOption<T>`: a positive-width fixed child with total width
+`1 + width(child)`, tag 0 followed by `width(child)` zero bytes or tag 1 followed by the
+exact child. List rule 1 means a u32 count, then fixed-stride children or a u32
+cumulative-end directory with an implicit terminal end. Map rule 1 means a u32 count and
+strictly increasing canonical keys, then fixed-stride entries or a key/end table with a
+stored terminal cumulative value end. These are the format-1 rules; the descriptor version
+governs their interpretation.
 
 Enum rule 1 selects variable kind. Rule 2 selects fixed kind with the all-unit or
 equal-width fixed-payload relation; the encoded width is derived from the variants, not
-serialized separately. Both rules use one tag byte followed by the exact active payload.
-Count is in `1..=256`. Each record is `tag:byte || presence:byte`. Presence zero means
-unit and has no following bytes. Presence one is followed by `child_len:u32 || child_node`,
-using the same child grammar as the other nodes. All other presence and rule bytes are
-invalid. Tag 12 is not a canonical descriptor node; it is a flat-layout variant record tag
-only.
+serialized separately. Rule 3 selects padded fixed kind (`#[blubber(padded)]`): every
+variant is unit or a positive-width fixed payload with `min_width < max_width`, total
+width `1 + max_width`, and trailing zero padding after shorter variants. Count is in
+`1..=256`. Each record is `tag:byte || presence:byte`. Presence zero means unit and has no
+following bytes. Presence one is followed by `child_len:u32 || child_node`, using the same
+child grammar as the other nodes. All other presence and rule bytes are invalid. Tag 12 is
+a flat-layout variant record tag and tag 15 is a flat-layout `FixedOption` node tag;
+neither is a canonical descriptor node tag.
 
 A map key is `domain:byte || width:u32 || custom:byte`. Domains are 1 (unsigned
 big endian), 2 (signed big endian with the sign bit flipped), 3 (bool, width 1,
@@ -1013,8 +1038,9 @@ Placement 0 selects the fixed prefix; 1 selects the variable payload sequence.
 Ordinals count independently within each placement, starting at zero. Fixed
 offsets are packed sums of preceding fixed widths; variable offsets are zero.
 Structs have 1 through 65,535 fields. A struct is fixed when every child is
-fixed. Option, List, Map, UTF-8 and rule-1 enums are variable. Rule-2 enums and the
-binary32 and binary64 nodes are fixed. All byte lengths and packed widths must fit `u32`.
+fixed. Option (rule 1), List, Map, UTF-8 and rule-1 enums are variable. Option rule 2
+(`FixedOption`), rule-2 and rule-3 enums, and the binary32 and binary64 nodes are fixed.
+All byte lengths and packed widths must fit `u32`.
 
 No Rust type names, table indices, addresses, witness flags or optimisation fields occur
 in this encoding. `Address` and `[u8; 32]` share the raw contract. `List<u8>` uses the
@@ -1220,9 +1246,19 @@ List insertion accepts `index <= len`; replace/remove/selection require `index <
 The full usize index is checked before wire conversion. Pop on empty returns None;
 truncate beyond len is a checked no-op, including usize::MAX. Bulk slice insertion
 preserves input order and is one operation; empty runs still check source geometry and
-index. Fixed replacements write only the selected element. Removal validates/copies
-`Removed` before movement; truncate/clear may discard leaf domains while retaining
-required structure and key checks. No operation implicitly trims physical storage.
+index. `remove_range` removes a contiguous index or key range in one operation, and
+`retain` / `try_retain` compact a list or map in place without growing (arming sticky
+poison only on the first actual byte write when a lazy source fault or predicate error
+occurs mid-pass). `ListMut::try_read` and `MapMut::try_read` borrow read-only collection
+views directly from a mutable handle. Read views expose `try_first`/`first`,
+`try_last`/`last`, `try_first_key_value`/`first_key_value`,
+`try_last_key_value`/`last_key_value`, `try_range`/`range`, and `DoubleEndedIterator`
+with O(1) `nth`/`nth_back`; `MapMut` adds `pop_first`/`pop_last`,
+`pop_first_owned`/`pop_last_owned`, `first_entry`/`last_entry`, `Entry::key`, and
+`OccupiedEntry::{try_get, get, get_mut, remove_entry}`. Fixed replacements write only the
+selected element. Removal validates/copies `Removed` before movement; truncate/clear may
+discard leaf domains while retaining required structure and key checks. No operation
+implicitly trims physical storage.
 
 Scalar set and whole-string replacement may repair an invalid old leaf when its geometry
 is usable; in particular, scalar set may repair an invalid old bool or float when its
@@ -1566,8 +1602,12 @@ check before any field is visited.
 Unsigned and signed integers and raw bytes admit every bit pattern at their declared
 widths. Bool admits exactly 0 and 1. A non-canonical NaN returns `InvalidFloat` at the
 first byte of the float. A fixed enum's undeclared tag returns `InvalidTag` at its tag
-byte. Child errors are rebased once. Variable-kind descriptors return `InvalidSchema` with
-NO_OFFSET. The checked descriptor's node budget bounds the walk; no heap is used.
+byte. For `FixedOption<T>` and padded fixed enums, after width and tag admission the
+active payload (bytes `1..1 + w`) is validated first, then inactive trailing padding
+(bytes `1 + w..W`) is scanned for zero bytes; any nonzero padding byte returns
+`InvalidPadding` at the first nonzero byte. Child errors are rebased once. Variable-kind
+descriptors return `InvalidSchema` with NO_OFFSET. The checked descriptor's node budget
+bounds the walk; no heap is used.
 
 `Fixed::decode` for `f32`, `f64` and a derived native fixed enum follows the fixed codec
 convention: it rejects any slice length unequal to `SIZE` before inspecting the bits or
@@ -1937,7 +1977,7 @@ pub enum ErrorKind {
     RentShortfall = 22, Unauthorized = 23, InvalidPayer = 24,
     DuplicateAccount = 25, AlreadyInitialized = 26, Closed = 27,
     Poisoned = 28, InvalidPlan = 29, InvalidSchema = 30,
-    WrongVariant = 31, InvalidFloat = 32,
+    WrongVariant = 31, InvalidFloat = 32, InvalidPadding = 33,
 }
 pub type Result<T> = core::result::Result<T, Error>;
 impl Error {
@@ -1977,12 +2017,15 @@ tag. Lazy routes report faults as they encounter the geometry and domains they c
 `WrongVariant` has custom code `0xB11F`. It is an expectation mismatch after successful
 tag and immediate extent admission, not a source-corruption fault. `InvalidTag` retains
 code `0xB108` and identifies an undeclared stored tag. `InvalidFloat` has code `0xB120`
-and identifies a non-canonical NaN encoding. `InvalidFloat` is a source-corruption fault,
-like `InvalidBool`: when detected during lazy mutable admission it sets sticky poison,
-even before the first write. Checked pre-write admission retains its error frame; shared
-reads do not set poison. Neither new error kind has a special native SDK error mapping.
+and identifies a non-canonical NaN encoding. `InvalidPadding` has code `0xB121` and
+identifies a nonzero inactive padding byte in a `FixedOption<T>` or `#[blubber(padded)]`
+fixed enum. Both `InvalidFloat` and `InvalidPadding` are source-corruption faults, like
+`InvalidBool`: when detected during lazy mutable admission they set sticky poison, even
+before the first write. Checked pre-write admission retains its error frame; shared reads
+do not set poison. None of these error kinds has a special native SDK error mapping.
 
-The lazy source-fault classification includes `InvalidFloat`, `InvalidTag` and `InvalidUtf8`.
+The lazy source-fault classification includes `InvalidFloat`, `InvalidPadding`,
+`InvalidTag` and `InvalidUtf8`.
 
 The optional `blubber-core/program-error` feature owns the two SDK From implementations
 and depends only on the pinned solana-program-error crate. `blubber/pinocchio` enables
@@ -2018,7 +2061,11 @@ trim reduces exposure within the same loan.
 `Headroom::default() == Headroom::UpTo(0)` in every feature set. Store::new, Funding
 conversion and generated scoped helpers use this default.
 Existing opening spare can satisfy growth. Additional physical capacity requires
-explicit Max, UpTo(n), or alloc-only OnDemand.
+explicit Max, UpTo(n), EnsureSpare(n) (shorthand `EditOptions::with_spare(n)`), or
+alloc-only OnDemand. `EnsureSpare(0)` behaves like `UpTo(0)`; for positive `n` on a typed
+account open, Blubber inspects `used_len` from the envelope and grows only by the
+shortfall beyond existing spare bytes, skipping `resize` when existing spare already
+covers `n`.
 
 Max/positive UpTo discover safe SDK-local capacity before taking the exclusive data
 guard, using at most 15 rejection-before-write probes. Storage length is the current
@@ -2063,17 +2110,28 @@ the final rent minimum. Set `EditOptions::sweep_surplus` to send the entire
 balance above that minimum to the recipient. TopUp covers a final deficit with
 at most one System transfer. Finish edits before CPI and reload afterward.
 
-Generated helpers include lazy and checked read/edit closures, explicit EditOptions, and
-`with_edit_checked_options(account, program_id, options, edit)`. The checked options
-helper validates the complete root before invoking edit and returns `(R, CommitInfo)`
-after successful completion. Creation and allocation helpers measure input before
-System CPI, include the full envelope and check signer/PDA seeds and aliases.
-Targets must be writable, unborrowed, non-executable, System-owned and have empty
-data. Existing lamports count toward the rent minimum. Creation uses
-`CreateAccountAllowPrefund` for a positive opening balance, and allocation uses
-it at any balance. Both fund only the shortfall, then initialize and commit.
-Creation is bounded by the original-length growth window. Larger accounts require
-a separate runtime allocation instruction.
+Generated helpers include lazy and checked read/edit closures, explicit EditOptions,
+`with_edit_checked_options(account, program_id, options, edit)`, unified
+`create_with_options(state, program_id, options, init)` accepting `CreateOptions`
+(`Funding::Prepaid`, `Funding::TopUp`, or `Funding::TopUpSigned(&PdaPayer)` with optional
+`.with_reserve` and `.with_pda_seeds`), and safe closing helpers
+`close(account, program_id, destination)` and
+`with_close(account, program_id, destination, authorize)`. The checked options helper
+validates the complete root before invoking edit and returns `(R, CommitInfo)` after
+successful completion. `with_close` authenticates the account (including rejecting
+zero-lamport accounts with `ErrorKind::Closed`), validates writable destination rules
+(rejecting `state == destination`, `destination == System Program`, and executable
+destinations), checks `checked_add`, takes an exclusive borrow, checks the envelope (and
+full root under `verify-on-load`), invokes `authorize`, and only on `Ok` zeroes the
+12-byte envelope header, drops the borrow guard, closes the account, and credits
+`destination`. Creation helpers measure input before System CPI, include the full envelope
+and check signer/PDA seeds and aliases (`allocate_account` and `allocate_pda` remain as
+deprecated aliases). Targets must be writable, unborrowed, non-executable, System-owned
+and have empty data. Existing lamports count toward the rent minimum. Creation uses
+`CreateAccountAllowPrefund` for a positive opening balance (or `Funding::Prepaid` with no
+payer), and funds only the shortfall, then initializes and commits. Creation is bounded by
+the original-length growth window. Larger accounts require a separate runtime allocation
+instruction.
 
 ## Resource and assurance premises
 

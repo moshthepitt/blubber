@@ -164,7 +164,7 @@ pub(super) proof fn admitted_plan<'key>(loan: FixedInsert<'_, 'key>, before: Seq
     let trail = Trail { local: false, ..admission::direct_trail(before, root, path, loan.used, s) };
     let stride = (width + key.len()) as u32;
     assert(width + key.len() == loan.end - loan.insert_at);
-    assert(admission::entries_ready(before, trail, ListEdit::Insert(loan.index), stride, stride, before.len() as u32)) by {
+    assert(admission::entries_ready(before, trail, ListOp::Insert(loan.index), 0, stride, stride, before.len() as u32)) by {
         reveal(fixed_insert_admitted);
         reveal(FixedInsert::valid);
         reveal(admission::entries_ready);

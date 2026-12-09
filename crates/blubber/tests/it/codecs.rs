@@ -17,13 +17,19 @@ fn encoded<S: Schema>(init: &S::Init<'_>) -> Vec<u8> {
     second
 }
 
+fn fixed_bytes<T: Fixed>(value: T) -> Vec<u8> {
+    let mut bytes = vec![0u8; T::SIZE as usize];
+    value.encode_into(&mut bytes);
+    bytes
+}
+
 fn roundtrips<T: Fixed + MapKey + Debug>(values: &[T]) {
     for &value in values {
-        let bytes = value.encode();
+        let bytes = fixed_bytes(value);
         let key = value.encode_key();
-        assert_eq!(bytes.as_ref().len(), T::SIZE as usize);
+        assert_eq!(bytes.len(), T::SIZE as usize);
         assert_eq!(key.as_ref().len(), T::SIZE as usize);
-        assert_eq!(T::decode(bytes.as_ref()), Ok(value));
+        assert_eq!(T::decode(&bytes), Ok(value));
         assert_eq!(T::decode_key(key.as_ref()), Ok(value));
         for &other in values {
             assert_eq!(
@@ -68,20 +74,23 @@ fn all_integer_widths_roundtrip_and_preserve_order() {
 
 #[test]
 fn wire_examples_are_independent_of_host_endianness() {
-    assert_eq!(256u16.encode(), [0, 1]);
+    assert_eq!(fixed_bytes(256u16), [0, 1]);
     assert_eq!(256u16.encode_key(), [1, 0]);
     assert_eq!(u16::decode(&[0, 1]), Ok(256));
     assert_eq!(u16::decode_key(&[1, 0]), Ok(256));
-    assert_eq!(0x0102_0304u32.encode(), [4, 3, 2, 1]);
+    assert_eq!(fixed_bytes(0x0102_0304u32), [4, 3, 2, 1]);
     assert_eq!(0x0102_0304u32.encode_key(), [1, 2, 3, 4]);
-    assert_eq!(0x0102_0304_0506_0708u64.encode(), [8, 7, 6, 5, 4, 3, 2, 1]);
+    assert_eq!(
+        fixed_bytes(0x0102_0304_0506_0708u64),
+        [8, 7, 6, 5, 4, 3, 2, 1]
+    );
     assert_eq!(
         0x0102_0304_0506_0708u64.encode_key(),
         [1, 2, 3, 4, 5, 6, 7, 8]
     );
     let wide = 0x0001_0203_0405_0607_0809_0a0b_0c0d_0e0fu128;
     assert_eq!(
-        wide.encode(),
+        fixed_bytes(wide),
         [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
     );
     assert_eq!(
@@ -97,7 +106,7 @@ fn wire_examples_are_independent_of_host_endianness() {
         assert_eq!(value.encode_key(), bytes);
         assert_eq!(i16::decode_key(&bytes), Ok(value));
     }
-    assert_eq!((-2i32).encode(), [0xfe, 0xff, 0xff, 0xff]);
+    assert_eq!(fixed_bytes(-2i32), [0xfe, 0xff, 0xff, 0xff]);
     assert_eq!((-2i32).encode_key(), [0x7f, 0xff, 0xff, 0xfe]);
     assert_eq!(
         (-2i64).encode_key(),
@@ -114,7 +123,7 @@ fn one_byte_integer_domains_are_exhaustive() {
     roundtrips(&unsigned);
     roundtrips(&signed);
     for byte in unsigned {
-        assert_eq!(i8::decode(&[byte]).unwrap().encode(), [byte]);
+        assert_eq!(fixed_bytes(i8::decode(&[byte]).unwrap()), [byte]);
         assert_eq!(i8::decode_key(&[byte]).unwrap().encode_key(), [byte]);
     }
 }
@@ -169,7 +178,7 @@ fn pubkey_is_a_const_sdk_independent_raw_value() {
     const BYTES: [u8; 32] = KEY.to_bytes();
     assert_eq!(BYTES, [0x81; 32]);
     assert_eq!(KEY.as_ref(), BYTES);
-    assert_eq!(KEY.encode(), BYTES);
+    assert_eq!(fixed_bytes(KEY), BYTES);
     assert_eq!(KEY.encode_key(), BYTES);
     assert_eq!(encoded::<Address>(&KEY), BYTES);
     exact_width::<Address>();
@@ -338,24 +347,6 @@ impl Schema for Zeros {
     }
     type Init<'a> = u32;
     type Removed = ();
-    #[cfg(feature = "alloc")]
-    type Owned = u32;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u32) -> blubber::Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u32, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: blubber::View<'_>) -> blubber::Result<u32> {
-        view.validate()?;
-        if view.bytes().iter().any(|byte| *byte != 0) {
-            return Err(blubber::ErrorKind::InvalidBoundary.into());
-        }
-        blubber_core::checked_u32(view.bytes().len())
-    }
 
     fn read<'a>(view: blubber::View<'a>) -> blubber::Result<Self::Read<'a>> {
         view.validate()?;
@@ -435,7 +426,7 @@ fn sdk_addresses_roundtrip_as_values_and_keys() {
     ];
     roundtrips(&addresses);
     for address in addresses {
-        assert_eq!(address.encode(), address.to_bytes());
+        assert_eq!(fixed_bytes(address), address.to_bytes());
         assert_eq!(address.encode_key(), address.to_bytes());
         assert_eq!(encoded::<Address>(&address), address.to_bytes());
     }

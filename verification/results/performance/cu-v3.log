@@ -3,37 +3,37 @@ stage=cu; all cases passed
 scope=uninstrumented instructions; typed=open/load/edit/commit; lease_*=raw storage; Patch100=borrow + both passes
 runtime=Mollusk default features/sysvars; typed=Prepaid with default UpTo(0) or explicit growth budget; raw lease=declared policy/funding/refund; no allocator; fat LTO; codegen-units=1
 platform=rustc 1.89.0-dev; LLVM 20.1.7; cargo-build-sbf 4.0.0; host Rust 1.100.0
-sources-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
-blubber_borrow_resize.so sha256=e0607ff0b326d547f34262e7e8943ecd9efbe88bd5f55171436f55511e0212ef
-blubber_borrow_resize_runtime.so sha256=671d9bb73eef4b65fd6222e5a9698ef03b4c495e3f5e7bbfdcfa31a45a08eea1
-blubber_cu_fixture.so sha256=ef9fb2438e92ea244b30fa80e9d859da6afa8d709e6be89b781a8568d3b97813
-blubber_cu_fixture_metrics.so sha256=e6dd0483d4654d44568fb6df3475128116ae6fd482317e5a67236addf54e8770
-blubber_cu_matrix.so sha256=affdf8604db25cb39f6fd38b4dd4479ec4fd89fae4b3ae732664bd9010eb0ea4
-blubber_cu_matrix_alloc.so sha256=d7a89403e4603a601e46d999225e1432107148ae7f52ad3d86c9e3f3c25be066
-blubber_cu_matrix_alloc_metrics.so sha256=4f5ff6caa1170a3c68966fc28945b5e2db958ec7ccf732bc16393f1fcdbe622e
-blubber_cu_matrix_metrics.so sha256=eb558cc6f3507263e69db9cb74252516ccd3caeebc5526e4c029122aa8108c58
-blubber_demo.so sha256=fd720e7f532fe88c022385b8fe4b298e85b554c38a86c0358fdaa716b20eb8ce
+sources-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
+blubber_borrow_resize.so sha256=2b57f6f6a4bb3aa80da3f26081ec1b134a4a83a32f8478ba43f0dace63a77c6e
+blubber_borrow_resize_runtime.so sha256=7584fbb84c853043e4c491e738aa519b975c1b5e3a3607636ea660d3d8ec753d
+blubber_cu_fixture.so sha256=86fc87c789a6ee021937eaa937f3f1da8cbe6ba30817ae30f1b931c6468553ce
+blubber_cu_fixture_metrics.so sha256=2f5a76d62d22e38b95aa0dad05b0c7203c10c81107b95b4d014976fa26d912b9
+blubber_cu_matrix.so sha256=998cb784977dd28f15b406bb47bc74ce1062f2976aa92c2f372fad4973d2f1b1
+blubber_cu_matrix_alloc.so sha256=4b71289a99287ddba1125808bcb965cc2d38557854df48043a696752e8cbfc60
+blubber_cu_matrix_alloc_metrics.so sha256=673fd581fa579dfce597ef2bfe995e20ef392481b4da66fb207d4ff902f2fde3
+blubber_cu_matrix_metrics.so sha256=d49a9eff0b7f5576abb152b7b3bff6c956af84dcef7b3a104cffc0060aa3e35b
+blubber_demo.so sha256=df06f7b88ced670fe081adfdc48e3e65cfd815170e4f3ed6d13521c06c41e3e8
 lease rent CPIs: prepaid_same=0, topup_grow200=1, refund_shrink64=0, retained32=1; direct refund has no CPI
 lease resize calls: open=1 (10240 zeroed bytes), commit=1; retained storage=used+32 only for retained32
 case,whole_instruction_cu,before_len,after_len
-scalar,416,20,20
-string_same8,380,20,20
-string_grow32,680,20,44
-string_shrink1,456,20,20
-list100_push,1053,816,824
-pubkey100_append,1428,4016,4056
-pubkey100_middle,2318,4016,4056
-pubkey100_front,1723,4016,4056
-pubkey100_common_prefix,1439,4016,4056
-address100_append,1429,4016,4056
-address100_middle,2319,4016,4056
-address100_front,1724,4016,4056
-address100_common_prefix,1440,4016,4056
-patch100,1939,400,400
-validated_scalar,753,20,20
-validated_string_same8,583,20,20
-lease_prepaid_same,770,128,128
-lease_topup_grow200,2241,128,328
-lease_refund_shrink64,1033,128,64
-lease_retained32,2296,128,160
-tour,140032,146,118
+scalar,345,20,20
+string_same8,349,20,20
+string_grow32,633,20,44
+string_shrink1,425,20,20
+list100_push,1013,816,824
+pubkey100_append,1393,4016,4056
+pubkey100_middle,2280,4016,4056
+pubkey100_front,1686,4016,4056
+pubkey100_common_prefix,1404,4016,4056
+address100_append,1394,4016,4056
+address100_middle,2281,4016,4056
+address100_front,1687,4016,4056
+address100_common_prefix,1405,4016,4056
+patch100,1844,400,400
+validated_scalar,689,20,20
+validated_string_same8,552,20,20
+lease_prepaid_same,766,128,128
+lease_topup_grow200,2255,128,328
+lease_refund_shrink64,1035,128,64
+lease_retained32,2310,128,160
+tour,142837,146,118

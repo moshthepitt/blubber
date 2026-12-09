@@ -164,6 +164,7 @@ fn assert_mutation(original: &[u8], at: usize, value: u8, op: Operation) -> bool
                 | ErrorKind::InvalidBoundary
                 | ErrorKind::InvalidBool
                 | ErrorKind::InvalidFloat
+                | ErrorKind::InvalidPadding
                 | ErrorKind::InvalidUtf8
                 | ErrorKind::InvalidTag
                 | ErrorKind::UnsortedKeys
@@ -395,17 +396,17 @@ impl blubber::Schema for InputFault {
     fn encode(_: &bool, slot: &mut [u8]) {
         slot[0] = 42;
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for InputFault {
     type Owned = u8;
-    #[cfg(feature = "alloc")]
     fn decode_owned(v: blubber::View<'_>) -> blubber::Result<u8> {
         v.read::<u8>()
     }
-    #[cfg(feature = "alloc")]
     fn measure_owned(_: &u8) -> blubber::Result<u32> {
         Ok(1)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &u8, slot: &mut [u8]) {
         slot[0] = *value;
     }

@@ -74,6 +74,7 @@ pub proof fn encoder_option_valid<S: Source>(source: Option<&S>, child: Layout,
         match child.head() {
             crate::LayoutHead::Leaf(_) => {},
             crate::LayoutHead::Struct { .. } => {},
+            crate::LayoutHead::FixedOption { .. } => {},
             _ => {},
         }
         assert(crate::layout::width_spec(child).is_some() ==>

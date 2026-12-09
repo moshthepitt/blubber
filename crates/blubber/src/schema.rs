@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 
 use blubber_core::{checked_u32, Layout, Leaf, MAX_DEPTH};
 
-use crate::{Address, Error, ErrorKind, Fixed, MapKey, Result, View};
+use crate::{Address, Error, ErrorKind, Fixed, FixedOption, MapKey, Result, View};
 
 #[cfg(any(test, blubber_progress_guards))]
 #[path = "schema_work.rs"]
@@ -161,9 +161,12 @@ pub trait Schema: Sized + 'static {
         Self::encode(init, destination);
         Ok(destination.len())
     }
+}
 
-    /// Independent native mirror, available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
+/// Recursive owned mirrors and fallible allocation codecs, enabled by `alloc`.
+#[cfg(feature = "alloc")]
+pub trait OwnedSchema: Schema {
+    /// Independent native mirror, with no account borrow.
     type Owned;
 
     /// Converts a checked read into its owned mirror for inline enum payloads.
@@ -171,13 +174,11 @@ pub trait Schema: Sized + 'static {
     /// Custom codecs with a read type that supports this conversion can override
     /// the default. Raw-view decoding continues through `decode_owned`.
     #[doc(hidden)]
-    #[cfg(feature = "alloc")]
     fn __read_to_owned(_: &Self::Read<'_>) -> Result<Self::Owned> {
         Err(ErrorKind::InvalidSchema.into())
     }
 
     /// Checks sizes and canonical map order without allocating or writing.
-    #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> Result<u32>;
 
     /// Encodes a borrowed owned value directly, without allocating Init arrays.
@@ -185,11 +186,9 @@ pub trait Schema: Sized + 'static {
     /// # Panics
     ///
     /// The input must have passed `measure_owned`; destination must be exact.
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &Self::Owned, destination: &mut [u8]);
 
     /// Validates and copies an exact region using fallible allocation.
-    #[cfg(feature = "alloc")]
     fn decode_owned(view: View<'_>) -> Result<Self::Owned>;
 }
 
@@ -229,6 +228,11 @@ macro_rules! fixed_schema {
         impl RootSchema for $ty {
             fn __layout() -> blubber_core::CheckedLayout<'static> {
                 crate::__layout_of!($ty)
+            }
+        }
+        impl RootSchema for FixedOption<$ty> {
+            fn __layout() -> blubber_core::CheckedLayout<'static> {
+                crate::__layout_of!(FixedOption<$ty>)
             }
         }
         impl Schema for $ty {
@@ -277,25 +281,6 @@ macro_rules! fixed_schema {
             type Init<'a> = Self;
             type Removed = Self;
 
-            #[cfg(feature = "alloc")]
-            type Owned = Self;
-            #[cfg(feature = "alloc")]
-            fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-                Ok(*read)
-            }
-            #[cfg(feature = "alloc")]
-            fn measure_owned(value: &Self) -> Result<u32> {
-                Self::measure(value)
-            }
-            #[cfg(feature = "alloc")]
-            fn encode_owned(value: &Self, destination: &mut [u8]) {
-                <Self as Schema>::encode(value, destination);
-            }
-            #[cfg(feature = "alloc")]
-            fn decode_owned(view: View<'_>) -> Result<Self> {
-                Self::read(view)
-            }
-
             fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
                 view.read_fixed::<Self>()
             }
@@ -321,7 +306,23 @@ macro_rules! fixed_schema {
 
             #[inline(always)]
             fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
-                blubber_core::encoding_leaf::encode_array(&Fixed::encode(*init), destination);
+                Fixed::encode_into(*init, destination);
+            }
+        }
+        #[cfg(feature = "alloc")]
+        impl OwnedSchema for $ty {
+            type Owned = Self;
+            fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+                Ok(*read)
+            }
+            fn measure_owned(value: &Self) -> Result<u32> {
+                Self::measure(value)
+            }
+            fn encode_owned(value: &Self, destination: &mut [u8]) {
+                <Self as Schema>::encode(value, destination);
+            }
+            fn decode_owned(view: View<'_>) -> Result<Self> {
+                Self::read(view)
             }
         }
     };
@@ -364,25 +365,6 @@ impl<const N: usize> Schema for [u8; N] {
     type Init<'a> = Self;
     type Removed = Self;
 
-    #[cfg(feature = "alloc")]
-    type Owned = Self;
-    #[cfg(feature = "alloc")]
-    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-        Ok(*read)
-    }
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self) -> Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self, destination: &mut [u8]) {
-        <Self as Schema>::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self> {
-        Self::read(view)
-    }
-
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
         view.read_fixed::<Self>()
     }
@@ -408,6 +390,23 @@ impl<const N: usize> Schema for [u8; N] {
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<const N: usize> OwnedSchema for [u8; N] {
+    type Owned = Self;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        Ok(*read)
+    }
+    fn measure_owned(value: &Self) -> Result<u32> {
+        Self::measure(value)
+    }
+    fn encode_owned(value: &Self, destination: &mut [u8]) {
+        <Self as Schema>::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self> {
+        Self::read(view)
+    }
+}
+
 impl Schema for Str {
     const __ENCODER_AUDITED: bool = true;
     const __MEASURE_REUSABLE: bool = true;
@@ -429,25 +428,6 @@ impl Schema for Str {
     }
     type Init<'a> = &'a str;
     type Removed = ();
-
-    #[cfg(feature = "alloc")]
-    type Owned = alloc::string::String;
-    #[cfg(feature = "alloc")]
-    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-        crate::owned::string(read)
-    }
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        Self::measure(&value.as_str())
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        blubber_core::encoding_text::encode_text(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        crate::owned::string(Self::read(view)?)
-    }
 
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
         view.read_str()
@@ -477,6 +457,23 @@ impl Schema for Str {
     }
 }
 
+#[cfg(feature = "alloc")]
+impl OwnedSchema for Str {
+    type Owned = alloc::string::String;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        crate::owned::string(read)
+    }
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        Self::measure(&value.as_str())
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        blubber_core::encoding_text::encode_text(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        crate::owned::string(Self::read(view)?)
+    }
+}
+
 impl<T: Schema> Schema for Option<T> {
     const __ENCODER_AUDITED: bool = T::__ENCODER_AUDITED;
     const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
@@ -498,32 +495,6 @@ impl<T: Schema> Schema for Option<T> {
     }
     type Init<'a> = Option<T::Init<'a>>;
     type Removed = ();
-
-    #[cfg(feature = "alloc")]
-    type Owned = Option<T::Owned>;
-    #[cfg(feature = "alloc")]
-    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-        read.as_ref().map(T::__read_to_owned).transpose()
-    }
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        check_depth::<Self>()?;
-        let source = value
-            .as_ref()
-            .map(|value| crate::product::owned::<T>(value).source);
-        blubber_core::encoding_option::measure(source.as_ref())
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        let source = value
-            .as_ref()
-            .map(|value| crate::product::owned::<T>(value).source);
-        blubber_core::encoding_option::encode(source.as_ref(), destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        view.option()?.map(T::decode_owned).transpose()
-    }
 
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
         view.option()?.map(T::read).transpose()
@@ -549,6 +520,99 @@ impl<T: Schema> Schema for Option<T> {
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<T: OwnedSchema> OwnedSchema for Option<T> {
+    type Owned = Option<T::Owned>;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.as_ref().map(T::__read_to_owned).transpose()
+    }
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        check_depth::<Self>()?;
+        let source = value
+            .as_ref()
+            .map(|value| crate::product::owned::<T>(value).source);
+        blubber_core::encoding_option::measure(source.as_ref())
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        let source = value
+            .as_ref()
+            .map(|value| crate::product::owned::<T>(value).source);
+        blubber_core::encoding_option::encode(source.as_ref(), destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        view.option()?.map(T::decode_owned).transpose()
+    }
+}
+
+impl<T: Fixed + Schema> Schema for FixedOption<T> {
+    const __ENCODER_AUDITED: bool =
+        <T as Fixed>::__ENCODER_AUDITED && <T as Schema>::__ENCODER_AUDITED;
+    const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
+    const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
+        &crate::identity::WireDescriptor::FixedOption(T::WIRE_DESCRIPTOR);
+    const KIND: Kind = Kind::Fixed;
+    const FIXED_SIZE: Option<u32> = Some(Self::SIZE);
+    const MIN_SIZE: u32 = Self::SIZE;
+    const LAYOUT: &'static Layout = &Layout::FixedOption {
+        width: Self::SIZE,
+        value: T::LAYOUT,
+    };
+    const __LEN: usize = T::__LEN + 16;
+    const __HEADER: &'static [u32] = &[15, Self::SIZE, 0, 0, 1, 0, 0, 0, 0, 0];
+    type __Children = crate::__private::Cons<T, crate::__private::Nil>;
+    type Read<'a> = Self;
+    type Mut<'a> = crate::ScalarMut<'a, Self>;
+
+    #[inline(always)]
+    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
+        crate::ScalarMut::from_edit(edit)
+    }
+    type Init<'a> = Self;
+    type Removed = Self;
+
+    fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
+        view.read_fixed::<Self>()
+    }
+
+    const __READ_REGION_NEEDS_LAYOUT: bool = false;
+
+    #[inline(always)]
+    fn read_region<'a>(bytes: &'a [u8], _layout: Layout, base: u32) -> Result<Self::Read<'a>> {
+        <Self as Fixed>::__decode_region(bytes).map_err(|error| error.rebase(base))
+    }
+
+    fn read_removed(view: View<'_>) -> Result<Self::Removed> {
+        view.read_fixed::<Self>()
+    }
+
+    fn measure(_: &Self::Init<'_>) -> Result<u32> {
+        check_depth::<Self>()?;
+        Ok(Self::SIZE)
+    }
+
+    #[inline(always)]
+    fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
+        Fixed::encode_into(*init, destination);
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<T: Fixed + Schema> OwnedSchema for FixedOption<T> {
+    type Owned = Self;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        Ok(*read)
+    }
+    fn measure_owned(value: &Self) -> Result<u32> {
+        Self::measure(value)
+    }
+    fn encode_owned(value: &Self, destination: &mut [u8]) {
+        <Self as Schema>::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self> {
+        Self::read(view)
+    }
+}
+
 impl<T: Schema> Schema for List<T> {
     const __ENCODER_AUDITED: bool = T::__ENCODER_AUDITED;
     const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
@@ -570,25 +634,6 @@ impl<T: Schema> Schema for List<T> {
     }
     type Init<'a> = &'a [T::Init<'a>];
     type Removed = ();
-
-    #[cfg(feature = "alloc")]
-    type Owned = alloc::vec::Vec<T::Owned>;
-    #[cfg(feature = "alloc")]
-    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-        read.to_owned()
-    }
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        crate::owned::measure_list::<T>(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        crate::owned::encode_list::<T>(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        crate::owned::decode_list::<T>(view)
-    }
 
     #[inline(always)]
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
@@ -638,6 +683,23 @@ impl<T: Schema> Schema for List<T> {
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<T: OwnedSchema> OwnedSchema for List<T> {
+    type Owned = alloc::vec::Vec<T::Owned>;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.to_owned()
+    }
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        crate::owned::measure_list::<T>(value)
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        crate::owned::encode_list::<T>(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        crate::owned::decode_list::<T>(view)
+    }
+}
+
 impl<K: MapKey, V: Schema> Schema for Map<K, V> {
     const __ENCODER_AUDITED: bool = K::__KEY_ENCODER_AUDITED && V::__ENCODER_AUDITED;
     const __MEASURE_REUSABLE: bool = K::__ORDER_REUSABLE && V::__MEASURE_REUSABLE;
@@ -667,6 +729,7 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
             blubber_core::KeyDomain::Signed => 2,
             blubber_core::KeyDomain::Bool => 3,
             blubber_core::KeyDomain::Raw => 4,
+            _ => 0,
         },
         0,
         0,
@@ -681,25 +744,6 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
     }
     type Init<'a> = &'a [(K, V::Init<'a>)];
     type Removed = ();
-
-    #[cfg(feature = "alloc")]
-    type Owned = alloc::vec::Vec<(K, V::Owned)>;
-    #[cfg(feature = "alloc")]
-    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
-        read.to_owned()
-    }
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        crate::owned::measure_map::<K, V>(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        crate::owned::encode_map::<K, V>(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        crate::owned::decode_map::<K, V>(view)
-    }
 
     #[inline(always)]
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
@@ -757,6 +801,23 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
             width,
             false,
         );
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<K: MapKey, V: OwnedSchema> OwnedSchema for Map<K, V> {
+    type Owned = alloc::vec::Vec<(K, V::Owned)>;
+    fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
+        read.to_owned()
+    }
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        crate::owned::measure_map::<K, V>(value)
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        crate::owned::encode_map::<K, V>(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        crate::owned::decode_map::<K, V>(view)
     }
 }
 

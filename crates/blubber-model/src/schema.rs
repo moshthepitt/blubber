@@ -19,7 +19,9 @@ pub enum Error {
     InvalidBool,
     /// A float has non-canonical NaN bits.
     InvalidFloat,
-    /// An option tag is outside zero and one.
+    /// Non-zero padding bytes in a fixed option or padded fixed enum.
+    InvalidPadding,
+    /// An option or enum tag is invalid.
     InvalidTag,
     /// A string is not UTF-8.
     InvalidUtf8,
@@ -53,7 +55,8 @@ impl fmt::Display for Error {
             Self::InvalidBoundary => "invalid payload partition",
             Self::InvalidBool => "invalid boolean byte",
             Self::InvalidFloat => "non-canonical NaN float bytes",
-            Self::InvalidTag => "invalid option tag",
+            Self::InvalidPadding => "non-zero padding bytes",
+            Self::InvalidTag => "invalid option or enum tag",
             Self::InvalidUtf8 => "invalid UTF-8",
             Self::KeyOrder => "map keys are not strictly increasing",
             Self::Overflow => "encoding exceeds the wire domain",
@@ -161,6 +164,26 @@ impl KeySchema {
     }
 }
 
+/// Fixed or variable wire encoding mode for [`Schema::Enum`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnumKind {
+    /// Variable-size enum: `tag: u8` followed by exact active payload.
+    Variable,
+    /// Fixed-size enum where every variant has equal payload width (`1 + W <= 128`).
+    Fixed,
+    /// Fixed-size enum with unequal variant widths zero-padded to `1 + max_W <= 128`.
+    PaddedFixed,
+}
+
+/// One variant in a [`Schema::Enum`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumVariant {
+    /// Wire tag byte; tags within an enum must be strictly increasing.
+    pub tag: u8,
+    /// Optional variant payload (`None` for a unit variant).
+    pub payload: Option<Schema>,
+}
+
 /// An owned schema in declaration order, with no production layout metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Schema {
@@ -188,6 +211,15 @@ pub enum Schema {
     Map(KeySchema, Box<Schema>),
     /// A tag and only the active payload; always variable-kind.
     Option(Box<Schema>),
+    /// A fixed-width optional value (`1 + T::FIXED_WIDTH`), zero-padded on `None`.
+    FixedOption(Box<Schema>),
+    /// A tagged sum type with strictly increasing `u8` tags.
+    Enum {
+        /// Variable, equal-width fixed, or zero-padded fixed encoding rule.
+        kind: EnumKind,
+        /// Variant definitions in ascending tag order.
+        variants: Vec<EnumVariant>,
+    },
 }
 
 /// An owned logical value; struct fields remain in declaration order.
@@ -217,6 +249,15 @@ pub enum Value {
     Map(BTreeMap<Key, Value>),
     /// Optional active child.
     Option(Option<Box<Value>>),
+    /// Fixed-width optional active child.
+    FixedOption(Option<Box<Value>>),
+    /// Active enum variant tag and optional payload.
+    Enum {
+        /// Active variant tag byte.
+        tag: u8,
+        /// Variant payload (`None` for unit variants).
+        payload: Option<Box<Value>>,
+    },
 }
 
 impl PartialEq for Value {
@@ -234,6 +275,17 @@ impl PartialEq for Value {
             (Self::List(a), Self::List(b)) => a == b,
             (Self::Map(a), Self::Map(b)) => a == b,
             (Self::Option(a), Self::Option(b)) => a == b,
+            (Self::FixedOption(a), Self::FixedOption(b)) => a == b,
+            (
+                Self::Enum {
+                    tag: ta,
+                    payload: pa,
+                },
+                Self::Enum {
+                    tag: tb,
+                    payload: pb,
+                },
+            ) => ta == tb && pa == pb,
             _ => false,
         }
     }
@@ -310,6 +362,61 @@ impl Schema {
                     },
                 ));
             }
+            Self::FixedOption(child) => {
+                let (fixed, _) = child.info(budget - 1)?;
+                let child_width = fixed.ok_or(Error::InvalidSchema)?;
+                if child_width == 0 {
+                    return Err(Error::InvalidSchema);
+                }
+                add(1, child_width)?
+            }
+            Self::Enum { kind, variants } => {
+                if variants.is_empty() || variants.len() > 256 {
+                    return Err(Error::InvalidSchema);
+                }
+                let mut prev_tag: Option<u8> = None;
+                let mut min_size = usize::MAX;
+                let mut lo_fixed = usize::MAX;
+                let mut hi_fixed = 0usize;
+                for variant in variants {
+                    if prev_tag.is_some_and(|prev| prev >= variant.tag) {
+                        return Err(Error::InvalidSchema);
+                    }
+                    prev_tag = Some(variant.tag);
+                    let (fixed_w, child_min) = match &variant.payload {
+                        Some(child) => {
+                            let (fw, cm) = child.info(budget - 1)?;
+                            if *kind != EnumKind::Variable && fw.is_none_or(|w| w == 0) {
+                                return Err(Error::InvalidSchema);
+                            }
+                            (fw.unwrap_or(0), add(1, cm)?)
+                        }
+                        None => (0, 1),
+                    };
+                    min_size = min_size.min(child_min);
+                    if *kind != EnumKind::Variable {
+                        lo_fixed = lo_fixed.min(fixed_w);
+                        hi_fixed = hi_fixed.max(fixed_w);
+                    }
+                }
+                match kind {
+                    EnumKind::Variable => return Ok((None, min_size)),
+                    EnumKind::Fixed => {
+                        let total = add(1, hi_fixed)?;
+                        if total > 128 || lo_fixed != hi_fixed {
+                            return Err(Error::InvalidSchema);
+                        }
+                        total
+                    }
+                    EnumKind::PaddedFixed => {
+                        let total = add(1, hi_fixed)?;
+                        if total > 128 || !(lo_fixed < hi_fixed) {
+                            return Err(Error::InvalidSchema);
+                        }
+                        total
+                    }
+                }
+            }
             Self::Struct(fields) => {
                 if fields.is_empty() || fields.len() > u16::MAX as usize {
                     return Err(Error::InvalidSchema);
@@ -338,6 +445,15 @@ impl Schema {
             Self::Pubkey => Some(32),
             Self::Array(width) => Some(*width as usize),
             Self::Struct(fields) => fields.iter().map(Self::fixed).sum(),
+            Self::FixedOption(child) => child.fixed().map(|w| 1 + w),
+            Self::Enum {
+                kind: EnumKind::Fixed | EnumKind::PaddedFixed,
+                variants,
+            } => variants
+                .iter()
+                .map(|v| v.payload.as_ref().and_then(Self::fixed).unwrap_or(0))
+                .max()
+                .map(|max_w| 1 + max_w),
             _ => None,
         }
     }

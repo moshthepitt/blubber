@@ -530,24 +530,6 @@ impl Schema for Zeroes {
     }
     type Init<'a> = u32;
     type Removed = ();
-    #[cfg(feature = "alloc")]
-    type Owned = u32;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u32) -> blubber::Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u32, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: blubber::View<'_>) -> blubber::Result<u32> {
-        view.validate()?;
-        if view.bytes().iter().any(|byte| *byte != 0) {
-            return Err(blubber::ErrorKind::InvalidBoundary.into());
-        }
-        blubber_core::checked_u32(view.bytes().len())
-    }
 
     fn read<'a>(view: View<'a>) -> blubber::Result<Self::Read<'a>> {
         view.read::<Str>()
@@ -563,6 +545,24 @@ impl Schema for Zeroes {
 
     fn encode(_: &u32, destination: &mut [u8]) {
         destination.fill(0);
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Zeroes {
+    type Owned = u32;
+    fn measure_owned(value: &u32) -> blubber::Result<u32> {
+        Self::measure(value)
+    }
+    fn encode_owned(value: &u32, destination: &mut [u8]) {
+        Self::encode(value, destination);
+    }
+    fn decode_owned(view: blubber::View<'_>) -> blubber::Result<u32> {
+        view.validate()?;
+        if view.bytes().iter().any(|byte| *byte != 0) {
+            return Err(blubber::ErrorKind::InvalidBoundary.into());
+        }
+        blubber_core::checked_u32(view.bytes().len())
     }
 }
 
@@ -674,7 +674,9 @@ macro_rules! route_codec {
             fn encode(value: &u32, destination: &mut [u8]) {
                 destination.copy_from_slice(&value.to_le_bytes());
             }
-            blubber::__private::with_alloc! {
+        }
+        blubber::__private::with_alloc! {
+            impl blubber::OwnedSchema for $name {
                 type Owned = u32;
                 fn measure_owned(value: &u32) -> blubber::Result<u32> { Self::measure(value) }
                 fn encode_owned(value: &u32, destination: &mut [u8]) {
@@ -717,11 +719,12 @@ macro_rules! route_key {
         impl blubber::Fixed for $name {
             $($fixed)*
             const SIZE: u32 = 4;
-            type Encoded = [u8; 4];
             fn decode(bytes: &[u8]) -> blubber::Result<Self> {
                 <u32 as blubber::Fixed>::decode(bytes).map(Self)
             }
-            fn encode(self) -> Self::Encoded { self.0.to_le_bytes() }
+            fn encode_into(self, destination: &mut [u8]) {
+                destination.copy_from_slice(&self.0.to_le_bytes());
+            }
         }
         impl blubber::MapKey for $name {
             $($key)*
@@ -943,7 +946,10 @@ impl Schema for ChangingWidth {
         value.encoded.set(value.encoded.get() + 1);
         destination.fill(0xFE);
     }
-    blubber::__private::with_alloc! {
+}
+
+blubber::__private::with_alloc! {
+    impl blubber::OwnedSchema for ChangingWidth {
         type Owned = ChangingWidthState;
         fn measure_owned(value: &Self::Owned) -> blubber::Result<u32> { Self::measure(&value) }
         fn encode_owned(value: &Self::Owned, destination: &mut [u8]) { Self::encode(&value, destination); }
@@ -1035,6 +1041,7 @@ fn list_writers_preserve_exact_oracles_frames_and_repeated_measurements() {
         check::<List<Str>>(&&values[..count], &expected);
         #[cfg(feature = "alloc")]
         {
+            use blubber::OwnedSchema as _;
             let owned = values[..count].iter().map(|v| (*v).to_owned()).collect();
             assert_eq!(
                 List::<Str>::measure_owned(&owned),

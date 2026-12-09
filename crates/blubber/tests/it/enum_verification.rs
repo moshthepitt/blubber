@@ -1,6 +1,8 @@
 //! Model, property, 256-variant, and legacy-fixture verification for enums.
 
 use blubber::identity::account_identity;
+#[cfg(feature = "alloc")]
+use blubber::OwnedSchema;
 use blubber::{
     Entry, Error, ErrorKind, Fixed, Kind, List, Map, Resize, Result, Schema, SliceStore, Str, View,
 };
@@ -930,7 +932,9 @@ fn all_256_tags_sparse_and_gaps_preserve_offset_and_poison() -> Result<()> {
         let fixed_wire = [tag, 1u8];
         if declared_fixed.contains(&tag) {
             let decoded = SparseFixed::decode(&fixed_wire)?;
-            assert_eq!(Fixed::encode(decoded), fixed_wire);
+            let mut reencoded = [0u8; 2];
+            Fixed::encode_into(decoded, &mut reencoded);
+            assert_eq!(reencoded, fixed_wire);
             assert_eq!(
                 validate(&fixed_wire, SparseFixed::LAYOUT, MAX_DEPTH),
                 Ok(())
@@ -1901,7 +1905,8 @@ fn full_256_variant_schema_and_fixed_enums_compile_read_write_and_hash() -> Resu
     let all_fixed: Vec<Full256Fixed> = (0..=255u8).map(full256_fixed_from_tag).collect();
     for tag in 0..=255u8 {
         let v = all_fixed[tag as usize];
-        let encoded = Fixed::encode(v);
+        let mut encoded = [0u8; 1];
+        Fixed::encode_into(v, &mut encoded);
         assert_eq!(encoded, [tag]);
         let decoded = Full256Fixed::decode(&encoded)?;
         assert_eq!(decoded, v);

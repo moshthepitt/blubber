@@ -1,6 +1,6 @@
 Rust SBF v1.53; v0; source-identical host/MSRV/SBF fixed public types
 PASS45 FAIL0: representation and fixed generated slots n=0,1,10,100,1000; complete-byte/read-result oracles
 Q5 generated get/set/empty callback: common delta<=30*n+300; both whole slopes<=30
-source-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
-elf-sha256=2a42361acf354e5283a91d5db4d3f6a9d67ee7a35e63251eb093ebc367089b5a
-raw-sha256=b5ae1497b543056b6386a9d1200377dade1cab814f65412cb7917329a1b4e3c7
+source-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
+elf-sha256=1e033a5bba9df361486de4bc0301fcc470c684a16e32a6fc1a343613d9a46f19
+raw-sha256=5fb8a018fb24627b72436225032504aed4194937f1a7de378e2ce2275b64f2fb

@@ -36,7 +36,7 @@ mod indexed_map;
 pub use indexed_map::IndexedMap;
 
 mod schema;
-pub use schema::{Error, IntWidth, Key, KeySchema, Schema, Value};
+pub use schema::{EnumKind, EnumVariant, Error, IntWidth, Key, KeySchema, Schema, Value};
 
 mod codec;
 pub use codec::Account;

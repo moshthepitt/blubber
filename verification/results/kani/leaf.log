@@ -1,10 +1,10 @@
 Kani Rust Verifier 0.68.0 (standalone); CBMC 6.11.0; rustc 1.100.0-nightly (8925ea358 2026-08-20)
-Kani: 33 passed; 0 failed; 19839 properties (775 unreachable); default checks enabled
+Kani: 33 passed; 0 failed; 21856 properties (930 unreachable); default checks enabled
 D14 leaf: real production bodies; jobs=1; per-harness timeout=600s; unwind=0 denotes loop-free
-source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
-kani-raw-sha256: d87c5436b1736f4105aa8625cf3cd1f1f3401d92b7bfe1984dcbaf8ec210da8b
-Coverage: 13 expected covers satisfied; all 33 per-harness counts matched
-cover-inventory-sha256 (sorted name:count lines): 6040ffd9bf9a9512781b1c6d6ae41dacba2aaf3dc2f14c2ff82e53772641f05a
+public-source-sha256: 2513219c28b67ad949c69738b642e1ba352f59ce2530cbb57ab70b65a43e16f6
+kani-raw-sha256: a2b5dee6a91080db27f2502f7608e27b58ebc8fb6d2d3e3f7824de2369be58b7
+Coverage: 77 expected covers satisfied; all 33 per-harness counts matched
+cover-inventory-sha256 (sorted name:count lines): 5d284799fa748ada546cb8f6ac1d3a52b358ca317442b0fddd208eba2abf88c5
 leaf_bool_and_option: PASS; width=3; unwind=4
 leaf_chunk_admission: PASS; width=8; unwind=10
 leaf_chunk_bool: PASS; width=8; unwind=10

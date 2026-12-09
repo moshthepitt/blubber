@@ -5,7 +5,7 @@ use core::{cmp::Ordering, iter::FusedIterator, marker::PhantomData};
 use crate::view::{ListHeader, MapHeader};
 use crate::{ErrorKind, Fixed, MapKey, Result, Schema, Str, View};
 #[cfg(feature = "alloc")]
-use crate::{List, Map};
+use crate::{List, Map, OwnedSchema};
 
 #[cfg(any(test, blubber_progress_guards))]
 #[path = "reader_work.rs"]
@@ -18,7 +18,8 @@ mod work;
 /// and children are certified only by [`Self::validate`].
 pub struct ListRef<'a, T: Schema> {
     view: View<'a>,
-    fixed_width: Option<u32>,
+    /// Positive element width for admitted fixed lists; 0 for indexed/variable lists.
+    fixed_width: u32,
     marker: PhantomData<T>,
 }
 
@@ -43,7 +44,7 @@ impl<'a, T: Schema> ListRef<'a, T> {
     #[doc(hidden)]
     #[inline(always)]
     pub fn from_view(view: View<'a>) -> Result<Self> {
-        let fixed_width = view.list_width_for::<T>()?;
+        let fixed_width = view.list_width_for::<T>()?.unwrap_or(0);
         Ok(Self {
             view,
             fixed_width,
@@ -79,7 +80,8 @@ impl<'a, T: Schema> ListRef<'a, T> {
     /// cannot fit the wire index type. Header faults still take precedence.
     #[inline(always)]
     pub fn try_get(self, index: usize) -> Result<Option<T::Read<'a>>> {
-        if let Some(width) = self.fixed_width {
+        if self.fixed_width != 0 {
+            let width = self.fixed_width;
             let bytes = self.view.bytes();
             // A fixed list with only its admitted count word has no elements.
             if bytes.len() <= 4 {
@@ -132,11 +134,34 @@ impl<'a, T: Schema> ListRef<'a, T> {
         self.try_get(index).expect("invalid Blubber list element")
     }
 
+    /// Reads the first element after checking its exact selected boundaries.
+    pub fn try_first(self) -> Result<Option<T::Read<'a>>> {
+        self.try_get(0)
+    }
+
+    /// Returns the first element or absence, panicking on detected corruption.
+    pub fn first(self) -> Option<T::Read<'a>> {
+        self.try_first().expect("invalid Blubber list element")
+    }
+
+    /// Reads the last element after checking its exact selected boundaries.
+    pub fn try_last(self) -> Result<Option<T::Read<'a>>> {
+        match self.try_len()?.checked_sub(1) {
+            Some(index) => self.try_get(index),
+            None => Ok(None),
+        }
+    }
+
+    /// Returns the last element or absence, panicking on detected corruption.
+    pub fn last(self) -> Option<T::Read<'a>> {
+        self.try_last().expect("invalid Blubber list element")
+    }
+
     /// Iterates checked elements, yielding one error before permanent exhaustion.
     #[inline(always)]
     pub fn try_iter(self) -> TryListIter<'a, T> {
         if self.view.bytes().len() == 4
-            && (self.fixed_width.is_some()
+            && (self.fixed_width != 0
                 || blubber_core::raw::indexed_read_word(self.view.bytes(), 0) == 0)
         {
             return TryListIter {
@@ -150,26 +175,28 @@ impl<'a, T: Schema> ListRef<'a, T> {
     #[inline(always)]
     fn try_iter_nonempty(self) -> TryListIter<'a, T> {
         // The immutable view keeps the constructor's exact extent admission.
-        if self.fixed_width.is_some() && self.fixed_width == T::FIXED_SIZE {
-            return TryListIter {
-                state: ListState::Fixed(FixedListState {
-                    remaining: &self.view.bytes()[4..],
-                    end: blubber_core::raw::fixed_chunk_end(
-                        self.view.base(),
-                        self.view.bytes().len(),
-                    ),
-                    layout: if T::__READ_REGION_NEEDS_LAYOUT {
-                        Some(
-                            self.view
-                                .list_element_layout()
-                                .expect("checked list descriptor"),
-                        )
-                    } else {
-                        None
-                    },
-                }),
-                marker: PhantomData,
-            };
+        if let Some(expected) = T::FIXED_SIZE {
+            if self.fixed_width == expected {
+                return TryListIter {
+                    state: ListState::Fixed(FixedListState {
+                        remaining: &self.view.bytes()[4..],
+                        end: blubber_core::raw::fixed_chunk_end(
+                            self.view.base(),
+                            self.view.bytes().len(),
+                        ),
+                        layout: if T::__READ_REGION_NEEDS_LAYOUT {
+                            Some(
+                                self.view
+                                    .list_element_layout()
+                                    .expect("checked list descriptor"),
+                            )
+                        } else {
+                            None
+                        },
+                    }),
+                    marker: PhantomData,
+                };
+            }
         }
         let state = match self.view.walk_list_header() {
             Ok(header) if header.width.is_none() => ListState::Stream(StreamListState {
@@ -177,8 +204,8 @@ impl<'a, T: Schema> ListRef<'a, T> {
                 base: self.view.base(),
                 layout: header.element,
                 payload: header.payload as usize,
-                count: header.count,
                 next: 0,
+                back: header.count,
                 previous: 0,
             }),
             Ok(header) => ListState::Indexed {
@@ -197,26 +224,37 @@ impl<'a, T: Schema> ListRef<'a, T> {
     /// Iterates elements, panicking on the first detected corruption.
     #[inline(always)]
     pub fn iter(self) -> ListIter<'a, T> {
-        if self.fixed_width.is_some() && self.fixed_width == T::FIXED_SIZE {
-            return ListIter {
-                state: InfallibleListState::Fixed(FixedListState {
-                    remaining: &self.view.bytes()[4..],
-                    end: blubber_core::raw::fixed_chunk_end(
-                        self.view.base(),
-                        self.view.bytes().len(),
-                    ),
-                    layout: if T::__READ_REGION_NEEDS_LAYOUT {
-                        Some(
-                            self.view
-                                .list_element_layout()
-                                .expect("checked list descriptor"),
-                        )
-                    } else {
-                        None
-                    },
-                }),
-            };
+        if let Some(expected) = T::FIXED_SIZE {
+            if self.fixed_width == expected {
+                return ListIter {
+                    state: InfallibleListState::Fixed(FixedListState {
+                        remaining: &self.view.bytes()[4..],
+                        end: blubber_core::raw::fixed_chunk_end(
+                            self.view.base(),
+                            self.view.bytes().len(),
+                        ),
+                        layout: if T::__READ_REGION_NEEDS_LAYOUT {
+                            Some(
+                                self.view
+                                    .list_element_layout()
+                                    .expect("checked list descriptor"),
+                            )
+                        } else {
+                            None
+                        },
+                    }),
+                };
+            }
+            return Self::iter_other(self);
         }
+        ListIter {
+            state: InfallibleListState::Other(self.try_iter()),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn iter_other(self) -> ListIter<'a, T> {
         ListIter {
             state: InfallibleListState::Other(self.try_iter()),
         }
@@ -226,10 +264,12 @@ impl<'a, T: Schema> ListRef<'a, T> {
     pub fn validate(self) -> Result<()> {
         self.view.validate()
     }
+}
 
+#[cfg(feature = "alloc")]
+impl<T: OwnedSchema> ListRef<'_, T> {
     /// Validates and copies all elements using fallible recursive allocation.
-    #[cfg(feature = "alloc")]
-    pub fn to_owned(&self) -> Result<<List<T> as Schema>::Owned> {
+    pub fn to_owned(&self) -> Result<<List<T> as OwnedSchema>::Owned> {
         List::<T>::decode_owned(self.view)
     }
 }
@@ -315,6 +355,86 @@ impl<'a> ListRef<'a, Str> {
     }
 }
 
+#[inline(always)]
+fn compare_u64_be(left: &[u8], right: &[u8], offset: usize) -> Ordering {
+    let a = u64::from_le_bytes([
+        left[offset],
+        left[offset + 1],
+        left[offset + 2],
+        left[offset + 3],
+        left[offset + 4],
+        left[offset + 5],
+        left[offset + 6],
+        left[offset + 7],
+    ]);
+    let b = u64::from_le_bytes([
+        right[offset],
+        right[offset + 1],
+        right[offset + 2],
+        right[offset + 3],
+        right[offset + 4],
+        right[offset + 5],
+        right[offset + 6],
+        right[offset + 7],
+    ]);
+    if a == b {
+        Ordering::Equal
+    } else {
+        a.swap_bytes().cmp(&b.swap_bytes())
+    }
+}
+
+#[inline(always)]
+fn compare_keys_fast(left: &[u8], right: &[u8]) -> Ordering {
+    if left.len() == 32 && right.len() == 32 {
+        let ord = compare_u64_be(left, right, 0);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+        let ord = compare_u64_be(left, right, 8);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+        let ord = compare_u64_be(left, right, 16);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+        return compare_u64_be(left, right, 24);
+    }
+    if left.len() == 8 && right.len() == 8 {
+        return compare_u64_be(left, right, 0);
+    }
+    if left.len() == 4 && right.len() == 4 {
+        let a = u32::from_le_bytes([left[0], left[1], left[2], left[3]]);
+        let b = u32::from_le_bytes([right[0], right[1], right[2], right[3]]);
+        return if a == b {
+            Ordering::Equal
+        } else {
+            a.swap_bytes().cmp(&b.swap_bytes())
+        };
+    }
+    if left.len() == 2 && right.len() == 2 {
+        let a = u16::from_le_bytes([left[0], left[1]]);
+        let b = u16::from_le_bytes([right[0], right[1]]);
+        return if a == b {
+            Ordering::Equal
+        } else {
+            a.swap_bytes().cmp(&b.swap_bytes())
+        };
+    }
+    if left.len() == 1 && right.len() == 1 {
+        return left[0].cmp(&right[0]);
+    }
+    if left.len() == 16 && right.len() == 16 {
+        let ord = compare_u64_be(left, right, 0);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+        return compare_u64_be(left, right, 8);
+    }
+    blubber_core::compare_keys(left, right)
+}
+
 /// A borrowed sorted map with bounded binary search and checked value selection.
 ///
 /// Reads check only probed keys and selected value boundaries. Call
@@ -375,14 +495,53 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
         self.try_is_empty().expect("invalid Blubber map")
     }
 
-    #[inline(always)]
+    #[inline]
     fn search(self, header: MapHeader, key: &K) -> Result<Option<u32>> {
         let query = key.encode_key();
+        let query = query.as_ref();
         // Handwritten codecs cannot make an invalid query look like absence.
-        if query.as_ref().len() != K::SIZE as usize {
+        if query.len() != K::SIZE as usize {
             return Err(ErrorKind::InvalidBoundary.into());
         }
-        K::decode_key(query.as_ref()).map_err(|error| match error {
+        let unrestricted = K::__KEY_ENCODER_AUDITED
+            && !matches!(K::KEY_LAYOUT.domain, blubber_core::KeyDomain::Bool);
+        if !unrestricted {
+            return self.search_slow(header, query);
+        }
+        if header.count == 0 {
+            return Ok(None);
+        }
+        if header.key_width != K::SIZE || header.width != V::FIXED_SIZE {
+            return self.search_slow(header, query);
+        }
+        let stride = match V::FIXED_SIZE {
+            Some(width) => K::SIZE as usize + width as usize,
+            None => K::SIZE as usize + 4,
+        };
+        let bytes = self.view.bytes();
+        let mut lo = 0;
+        let mut hi = header.count;
+        #[cfg(any(test, blubber_progress_guards))]
+        let mut probes = work::SearchProbes::new();
+        while lo < hi {
+            #[cfg(any(test, blubber_progress_guards))]
+            probes.step();
+            let mid = lo + (hi - lo) / 2;
+            let start = 4 + mid as usize * stride;
+            let candidate = &bytes[start..start + K::SIZE as usize];
+            match compare_keys_fast(candidate, query) {
+                Ordering::Equal => return Ok(Some(mid)),
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+            }
+        }
+        Ok(None)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn search_slow(self, header: MapHeader, query: &[u8]) -> Result<Option<u32>> {
+        K::decode_key(query).map_err(|error| match error {
             crate::Error::Fault { kind, .. } => kind.into(),
             error => error,
         })?;
@@ -396,13 +555,10 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
             let mid = lo + (hi - lo) / 2;
             let (candidate, base) = header.key(self.view, mid)?;
             K::decode_key(candidate).map_err(|error| error.rebase(base))?;
-            if candidate == query.as_ref() {
-                return Ok(Some(mid));
-            }
-            if blubber_core::compare_keys(candidate, query.as_ref()) == Ordering::Less {
-                lo = mid + 1;
-            } else {
-                hi = mid;
+            match blubber_core::compare_keys(candidate, query) {
+                Ordering::Equal => return Ok(Some(mid)),
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
             }
         }
         Ok(None)
@@ -412,12 +568,31 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     ///
     /// Search takes at most 32 probes, including on malformed ordering. Absence
     /// has its ordinary meaning only after ordering has been validated.
-    #[inline(always)]
+    #[inline]
     pub fn try_get(self, key: &K) -> Result<Option<V::Read<'a>>> {
         let header = self.header;
-        self.search(header, key)?
-            .map(|index| V::read(header.value(self.view, index)?))
-            .transpose()
+        let Some(index) = self.search(header, key)? else {
+            return Ok(None);
+        };
+        if header.key_width == K::SIZE && header.width == V::FIXED_SIZE {
+            let (bytes, base) = match V::FIXED_SIZE {
+                Some(width) => header.map_fixed_value(self.view, index, K::SIZE, width),
+                None => header.map_indexed_value(self.view, index, K::SIZE)?,
+            };
+            let layout = if V::__READ_REGION_NEEDS_LAYOUT {
+                header.value
+            } else {
+                *V::LAYOUT
+            };
+            return V::read_region(bytes, layout, base).map(Some);
+        }
+        self.read_value_slow(header, index).map(Some)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn read_value_slow(self, header: MapHeader, index: u32) -> Result<V::Read<'a>> {
+        V::read(header.value(self.view, index)?)
     }
 
     /// Returns a value or absence, panicking on detected corruption.
@@ -434,6 +609,279 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     /// Tests key presence, panicking on detected header or key corruption.
     pub fn contains_key(self, key: &K) -> bool {
         self.try_contains_key(key).expect("invalid Blubber map key")
+    }
+
+    #[inline]
+    fn read_at(self, index: u32) -> Result<(K, V::Read<'a>)> {
+        let header = self.header;
+        let (key_bytes, key_base) = header.key(self.view, index)?;
+        let key = K::decode_key(key_bytes).map_err(|error| error.rebase(key_base))?;
+        let value = if header.key_width == K::SIZE && header.width == V::FIXED_SIZE {
+            let (bytes, base) = match V::FIXED_SIZE {
+                Some(width) => header.map_fixed_value(self.view, index, K::SIZE, width),
+                None => header.map_indexed_value(self.view, index, K::SIZE)?,
+            };
+            let layout = if V::__READ_REGION_NEEDS_LAYOUT {
+                header.value
+            } else {
+                *V::LAYOUT
+            };
+            V::read_region(bytes, layout, base)?
+        } else {
+            self.read_value_slow(header, index)?
+        };
+        Ok((key, value))
+    }
+
+    /// Reads the first entry in wire order without scanning the rest of the map.
+    ///
+    /// Checks only entry 0's key and value boundaries; call [`Self::validate`]
+    /// to certify global key order.
+    pub fn try_first_key_value(self) -> Result<Option<(K, V::Read<'a>)>> {
+        if self.header.count == 0 {
+            return Ok(None);
+        }
+        self.read_at(0).map(Some)
+    }
+
+    /// Returns the first entry or absence, panicking on detected corruption.
+    pub fn first_key_value(self) -> Option<(K, V::Read<'a>)> {
+        self.try_first_key_value()
+            .expect("invalid Blubber map entry")
+    }
+
+    /// Reads the last entry in wire order without scanning the rest of the map.
+    ///
+    /// Checks only the final entry's key and value boundaries; call
+    /// [`Self::validate`] to certify global key order.
+    pub fn try_last_key_value(self) -> Result<Option<(K, V::Read<'a>)>> {
+        match self.header.count.checked_sub(1) {
+            Some(last) => self.read_at(last).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Returns the last entry or absence, panicking on detected corruption.
+    pub fn last_key_value(self) -> Option<(K, V::Read<'a>)> {
+        self.try_last_key_value()
+            .expect("invalid Blubber map entry")
+    }
+
+    #[inline(always)]
+    fn check_query(key: &K, unrestricted: bool) -> Result<K::KeyBytes> {
+        let encoded = key.encode_key();
+        let query = encoded.as_ref();
+        if query.len() != K::SIZE as usize {
+            return Err(ErrorKind::InvalidBoundary.into());
+        }
+        if !unrestricted {
+            K::decode_key(query).map_err(|error| match error {
+                crate::Error::Fault { kind, .. } => kind.into(),
+                error => error,
+            })?;
+        }
+        Ok(encoded)
+    }
+
+    #[inline]
+    fn partition_point(
+        self,
+        header: MapHeader,
+        query: &[u8],
+        unrestricted: bool,
+        upper: bool,
+    ) -> Result<u32> {
+        if !unrestricted || header.key_width != K::SIZE || header.width != V::FIXED_SIZE {
+            return self.partition_point_slow(header, query, upper);
+        }
+        let stride = match V::FIXED_SIZE {
+            Some(width) => K::SIZE as usize + width as usize,
+            None => K::SIZE as usize + 4,
+        };
+        let bytes = self.view.bytes();
+        let mut lo = 0;
+        let mut hi = header.count;
+        #[cfg(any(test, blubber_progress_guards))]
+        let mut probes = work::SearchProbes::new();
+        while lo < hi {
+            #[cfg(any(test, blubber_progress_guards))]
+            probes.step();
+            let mid = lo + (hi - lo) / 2;
+            let start = 4 + mid as usize * stride;
+            let candidate = &bytes[start..start + K::SIZE as usize];
+            match compare_keys_fast(candidate, query) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Equal if upper => lo = mid + 1,
+                Ordering::Equal | Ordering::Greater => hi = mid,
+            }
+        }
+        Ok(lo)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn partition_point_slow(self, header: MapHeader, query: &[u8], upper: bool) -> Result<u32> {
+        let mut lo = 0;
+        let mut hi = header.count;
+        #[cfg(any(test, blubber_progress_guards))]
+        let mut probes = work::SearchProbes::new();
+        while lo < hi {
+            #[cfg(any(test, blubber_progress_guards))]
+            probes.step();
+            let mid = lo + (hi - lo) / 2;
+            let (candidate, base) = header.key(self.view, mid)?;
+            K::decode_key(candidate).map_err(|error| error.rebase(base))?;
+            match blubber_core::compare_keys(candidate, query) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Equal if upper => lo = mid + 1,
+                Ordering::Equal | Ordering::Greater => hi = mid,
+            }
+        }
+        Ok(lo)
+    }
+
+    /// Iterates entries whose keys fall within `range`, using bounded binary search.
+    ///
+    /// Rejects inverted bounds (`start > end`) and excluded equal bounds
+    /// `(Excluded(k), Excluded(k))` with [`ErrorKind::InvalidBoundary`]. Probes
+    /// check only touched keys; call [`Self::validate`] to certify global key order.
+    pub fn try_range<R: core::ops::RangeBounds<K>>(self, range: R) -> Result<TryMapIter<'a, K, V>> {
+        let unrestricted = K::__KEY_ENCODER_AUDITED
+            && !matches!(K::KEY_LAYOUT.domain, blubber_core::KeyDomain::Bool);
+        let start_bound = match range.start_bound() {
+            core::ops::Bound::Unbounded => None,
+            core::ops::Bound::Included(key) => Some((Self::check_query(key, unrestricted)?, false)),
+            core::ops::Bound::Excluded(key) => Some((Self::check_query(key, unrestricted)?, true)),
+        };
+        let end_bound = match range.end_bound() {
+            core::ops::Bound::Unbounded => None,
+            core::ops::Bound::Included(key) => Some((Self::check_query(key, unrestricted)?, true)),
+            core::ops::Bound::Excluded(key) => Some((Self::check_query(key, unrestricted)?, false)),
+        };
+        if let (Some((start_key, start_excl)), Some((end_key, end_incl))) =
+            (&start_bound, &end_bound)
+        {
+            match compare_keys_fast(start_key.as_ref(), end_key.as_ref()) {
+                Ordering::Greater => return Err(ErrorKind::InvalidBoundary.into()),
+                Ordering::Equal if *start_excl && !*end_incl => {
+                    return Err(ErrorKind::InvalidBoundary.into());
+                }
+                _ => {}
+            }
+        }
+        let header = self.header;
+        if header.count == 0 {
+            return Ok(TryMapIter {
+                state: MapState::Error(None),
+                marker: PhantomData,
+            });
+        }
+        let start_idx = match &start_bound {
+            None => 0,
+            Some((key, upper)) => {
+                self.partition_point(header, key.as_ref(), unrestricted, *upper)?
+            }
+        };
+        let end_idx = match &end_bound {
+            None => header.count,
+            Some((key, upper)) => {
+                self.partition_point(header, key.as_ref(), unrestricted, *upper)?
+            }
+        };
+        if start_idx > end_idx {
+            return Err(ErrorKind::UnsortedKeys.into());
+        }
+        if start_idx == end_idx {
+            return Ok(TryMapIter {
+                state: MapState::Error(None),
+                marker: PhantomData,
+            });
+        }
+        self.iter_slice(start_idx, end_idx)
+    }
+
+    /// Iterates entries whose keys fall within `range`, panicking on invalid
+    /// bounds or detected corruption.
+    pub fn range<R: core::ops::RangeBounds<K>>(self, range: R) -> MapIter<'a, K, V> {
+        let iter = self.try_range(range).expect("invalid Blubber map range");
+        match iter.state {
+            MapState::Fixed(fixed) => MapIter {
+                state: InfallibleMapState::Fixed(fixed),
+                marker: PhantomData,
+            },
+            other => MapIter {
+                state: InfallibleMapState::Other(TryMapIter {
+                    state: other,
+                    marker: PhantomData,
+                }),
+                marker: PhantomData,
+            },
+        }
+    }
+
+    fn iter_slice(self, start_idx: u32, end_idx: u32) -> Result<TryMapIter<'a, K, V>> {
+        let state = match self.header {
+            header
+                if header.width == V::FIXED_SIZE
+                    && header.width.is_some()
+                    && header.key_width == K::SIZE =>
+            {
+                let stride = K::SIZE as usize + header.width.expect("fixed map width") as usize;
+                let start_byte = 4 + start_idx as usize * stride;
+                let end_byte = 4 + end_idx as usize * stride;
+                MapState::Fixed(FixedMapState {
+                    remaining: &self.view.bytes()[start_byte..end_byte],
+                    end: blubber_core::raw::fixed_chunk_end(self.view.base(), end_byte),
+                    layout: if V::__READ_REGION_NEEDS_LAYOUT {
+                        Some(header.value)
+                    } else {
+                        None
+                    },
+                })
+            }
+            header if header.width.is_none() && header.key_width == K::SIZE => {
+                let bytes = self.view.bytes();
+                let payload = header.payload as usize;
+                let stride = K::SIZE as usize + 4;
+                let key_at = 4 + start_idx as usize * stride;
+                let previous = if start_idx == 0 {
+                    0
+                } else {
+                    let prev_end_at = key_at - 4;
+                    let start = blubber_core::raw::indexed_read_word(bytes, prev_end_at) as usize;
+                    if start > bytes.len() - payload {
+                        return Err(crate::Error::new(
+                            ErrorKind::InvalidBoundary,
+                            prev_end_at as u32,
+                        )
+                        .rebase(self.view.base()));
+                    }
+                    start
+                };
+                MapState::Stream(StreamMapState {
+                    bytes,
+                    base: self.view.base(),
+                    layout: header.value,
+                    payload,
+                    key_at,
+                    next: start_idx,
+                    back: end_idx,
+                    previous,
+                })
+            }
+            mut header => {
+                header.count = end_idx;
+                MapState::Indexed {
+                    view: self.view,
+                    header,
+                    next: start_idx,
+                }
+            }
+        };
+        Ok(TryMapIter {
+            state,
+            marker: PhantomData,
+        })
     }
 
     /// Iterates copied keys and borrowed/copied values, stopping after one error.
@@ -476,8 +924,8 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
                     layout: header.value,
                     payload: header.payload as usize,
                     key_at: 4,
-                    count: header.count,
                     next: 0,
+                    back: header.count,
                     previous: 0,
                 })
             }
@@ -547,10 +995,12 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     pub fn validate(self) -> Result<()> {
         self.view.validate()
     }
+}
 
+#[cfg(feature = "alloc")]
+impl<K: MapKey, V: OwnedSchema> MapRef<'_, K, V> {
     /// Returns canonical sorted owned entries using fallible allocation.
-    #[cfg(feature = "alloc")]
-    pub fn to_owned(&self) -> Result<<Map<K, V> as Schema>::Owned> {
+    pub fn to_owned(&self) -> Result<<Map<K, V> as OwnedSchema>::Owned> {
         Map::<K, V>::decode_owned(self.view)
     }
 }
@@ -644,6 +1094,64 @@ impl<K: MapKey, V: Fixed> Iterator for TryMapValues<'_, K, V> {
         let remaining = self.remaining.len() / stride + usize::from(self.error.is_some());
         (remaining, Some(remaining))
     }
+
+    /// Skips `n` slots in O(1) time without decoding skipped values, then yields the next.
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return (n == 0).then_some(Err(error));
+        }
+        let stride = (K::SIZE as usize).saturating_add(V::SIZE as usize).max(1);
+        let Some(skip) = n.checked_mul(stride) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        self.remaining = &self.remaining[skip..];
+        self.next()
+    }
+}
+
+impl<K: MapKey, V: Fixed> DoubleEndedIterator for TryMapValues<'_, K, V> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return Some(Err(error));
+        }
+        let stride = (K::SIZE as usize).saturating_add(V::SIZE as usize).max(1);
+        if self.remaining.len() < stride {
+            return None;
+        }
+        let split = self.remaining.len() - stride;
+        let (head, entry) = self.remaining.split_at(split);
+        let value_base = self.end - V::SIZE;
+        self.remaining = head;
+        self.end -= stride as u32;
+        let value = blubber_core::map_values::region(entry, K::SIZE as usize);
+        Some(V::__decode_region(value).map_err(|error| error.rebase(value_base)))
+    }
+
+    /// Skips `n` trailing slots in O(1) time without decoding skipped values, then yields the next from the back.
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return (n == 0).then_some(Err(error));
+        }
+        let stride = (K::SIZE as usize).saturating_add(V::SIZE as usize).max(1);
+        let Some(skip) = n.checked_mul(stride) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        let keep = self.remaining.len() - skip;
+        self.remaining = &self.remaining[..keep];
+        self.end -= skip as u32;
+        self.next_back()
+    }
 }
 
 impl<K: MapKey, V: Fixed> ExactSizeIterator for TryMapValues<'_, K, V> {}
@@ -729,7 +1237,7 @@ impl<'a> Iterator for TryBatchedListIter<'a> {
         let ListState::Stream(state) = &mut self.inner.state else {
             return self.inner.next();
         };
-        if state.next == state.count {
+        if state.next == state.back {
             return None;
         }
         let index = state.next;
@@ -737,7 +1245,7 @@ impl<'a> Iterator for TryBatchedListIter<'a> {
             state.bytes,
             state.payload,
             state.next as usize,
-            state.count as usize,
+            state.payload >> 2,
             state.previous,
         ) {
             Ok((chunk, start)) => {
@@ -752,7 +1260,7 @@ impl<'a> Iterator for TryBatchedListIter<'a> {
         state.next = state.next.wrapping_add(1);
         debug_assert!(state.next > index, "batch list iterator must advance");
         if result.is_err() {
-            state.next = state.count;
+            state.next = state.back;
         }
         Some(result)
     }
@@ -797,7 +1305,7 @@ impl<'a, K: MapKey> TryBatchedMapIter<'a, K> {
                 .next()
                 .map(|item| item.map(|(key, value)| map_kv(key, value)));
         };
-        if state.next == state.count {
+        if state.next == state.back {
             return None;
         }
         let next = state.next.wrapping_add(1);
@@ -807,21 +1315,22 @@ impl<'a, K: MapKey> TryBatchedMapIter<'a, K> {
         let key = match K::decode_key(key_bytes) {
             Ok(key) => key,
             Err(error) => {
-                state.next = state.count;
+                state.next = state.back;
                 return Some(Err(error.rebase(key_base)));
             }
         };
         let end_at = blubber_core::raw::indexed_coordinate(state.key_at, 1, K::SIZE as usize);
+        let next_key_at = blubber_core::raw::indexed_coordinate(end_at, 1, 4);
         let (chunk, start) = match blubber_core::map_read::region(
             state.bytes,
             state.payload,
             end_at,
-            next == state.count,
+            next_key_at == state.payload,
             state.previous,
         ) {
             Ok(region) => region,
             Err(error) => {
-                state.next = state.count;
+                state.next = state.back;
                 return Some(Err(error.rebase(state.base)));
             }
         };
@@ -829,12 +1338,12 @@ impl<'a, K: MapKey> TryBatchedMapIter<'a, K> {
         let value = match batched_text(self.text, state.previous, chunk, base) {
             Ok(value) => value,
             Err(error) => {
-                state.next = state.count;
+                state.next = state.back;
                 return Some(Err(error));
             }
         };
         state.previous = blubber_core::raw::indexed_coordinate(state.previous, 1, chunk.len());
-        state.key_at = blubber_core::raw::indexed_coordinate(end_at, 1, 4);
+        state.key_at = next_key_at;
         debug_assert!(next > state.next, "batch map iterator must advance");
         state.next = next;
         Some(Ok(map_kv(key, value)))
@@ -883,42 +1392,119 @@ struct StreamListState<'a> {
     base: u32,
     layout: blubber_core::Layout,
     payload: usize,
-    count: u32,
     next: u32,
+    back: u32,
     previous: usize,
 }
 
 impl<'a> StreamListState<'a> {
     #[inline(always)]
-    fn next<T: Schema>(&mut self) -> Option<Result<T::Read<'a>>> {
-        if self.next == self.count {
+    fn next_with<T: Schema, R>(&mut self, f: impl FnOnce(Result<T::Read<'a>>) -> R) -> Option<R> {
+        if self.next == self.back {
             return None;
         }
         let index = self.next;
+        let error = match blubber_core::list_read::region(
+            self.bytes,
+            self.payload,
+            index as usize,
+            self.payload >> 2,
+            self.previous,
+        ) {
+            Ok((chunk, start)) => {
+                let base = blubber_core::raw::fixed_chunk_end(self.base, start as usize);
+                let next_previous =
+                    blubber_core::raw::indexed_coordinate(self.previous, 1, chunk.len());
+                match T::read_region(chunk, self.layout, base) {
+                    Ok(value) => {
+                        // Keep the selected region intact if a custom decoder unwinds.
+                        self.previous = next_previous;
+                        self.next += 1;
+                        debug_assert!(self.next > index, "list iterator must advance");
+                        return Some(f(Ok(value)));
+                    }
+                    Err(error) => error,
+                }
+            }
+            Err(error) => error.rebase(self.base),
+        };
+        self.next = self.back;
+        Some(f(Err(error)))
+    }
+
+    #[inline(always)]
+    fn next_back<T: Schema>(&mut self) -> Option<Result<T::Read<'a>>> {
+        if self.next == self.back {
+            return None;
+        }
+        let index = self.back - 1;
+        let prior = if index == 0 {
+            0
+        } else {
+            let prev_at = 4 + (index as usize - 1) * 4;
+            let start = blubber_core::raw::indexed_read_word(self.bytes, prev_at) as usize;
+            if start > self.bytes.len() - self.payload {
+                self.next = self.back;
+                return Some(Err(crate::Error::new(
+                    ErrorKind::InvalidBoundary,
+                    prev_at as u32,
+                )
+                .rebase(self.base)));
+            }
+            start
+        };
         let selected = blubber_core::list_read::region(
             self.bytes,
             self.payload,
             index as usize,
-            self.count as usize,
-            self.previous,
+            self.payload >> 2,
+            prior,
         );
         let result = match selected {
             Ok((chunk, start)) => {
                 let base = blubber_core::raw::fixed_chunk_end(self.base, start as usize);
-                let result = T::read_region(chunk, self.layout, base);
-                // Keep the selected region intact if a custom decoder unwinds.
-                self.previous =
-                    blubber_core::raw::indexed_coordinate(self.previous, 1, chunk.len());
-                result
+                T::read_region(chunk, self.layout, base)
             }
             Err(error) => Err(error.rebase(self.base)),
         };
-        self.next += 1;
-        debug_assert!(self.next > index, "list iterator must advance");
+        self.back = index;
         if result.is_err() {
-            self.next = self.count;
+            self.next = self.back;
         }
         Some(result)
+    }
+
+    fn nth<T: Schema>(&mut self, n: usize) -> Option<Result<T::Read<'a>>> {
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        if n > 0 {
+            self.next += n as u32;
+            let prev_at = 4 + (self.next as usize - 1) * 4;
+            let start = blubber_core::raw::indexed_read_word(self.bytes, prev_at) as usize;
+            if start > self.bytes.len() - self.payload {
+                self.next = self.back;
+                return Some(Err(crate::Error::new(
+                    ErrorKind::InvalidBoundary,
+                    prev_at as u32,
+                )
+                .rebase(self.base)));
+            }
+            self.previous = start;
+        }
+        self.next_with::<T, _>(|r| r)
+    }
+
+    fn nth_back<T: Schema>(&mut self, n: usize) -> Option<Result<T::Read<'a>>> {
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        self.back -= n as u32;
+        self.next_back::<T>()
     }
 }
 
@@ -947,6 +1533,70 @@ impl<'a> FixedListState<'a> {
         }
         Some(f(result))
     }
+
+    #[inline(always)]
+    fn next_back_with<T: Schema, R>(
+        &mut self,
+        f: impl FnOnce(Result<T::Read<'a>>) -> R,
+    ) -> Option<R> {
+        let width = T::FIXED_SIZE.expect("fixed chunk schema") as usize;
+        if self.remaining.len() < width {
+            return None;
+        }
+        let split = self.remaining.len() - width;
+        let (head, chunk) = self.remaining.split_at(split);
+        let base = self.end - width as u32;
+        let layout = if T::__READ_REGION_NEEDS_LAYOUT {
+            self.layout.expect("checked fixed descriptor")
+        } else {
+            *T::LAYOUT
+        };
+        let result = T::read_region(chunk, layout, base);
+        self.remaining = head;
+        self.end = base;
+        if result.is_err() {
+            self.remaining = &[];
+        }
+        Some(f(result))
+    }
+
+    fn nth_with<T: Schema, R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<T::Read<'a>>) -> R,
+    ) -> Option<R> {
+        let width = T::FIXED_SIZE.expect("fixed chunk schema") as usize;
+        let Some(skip) = n.checked_mul(width) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        self.remaining = &self.remaining[skip..];
+        self.next_with::<T, R>(f)
+    }
+
+    fn nth_back_with<T: Schema, R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<T::Read<'a>>) -> R,
+    ) -> Option<R> {
+        let width = T::FIXED_SIZE.expect("fixed chunk schema") as usize;
+        let Some(skip) = n.checked_mul(width) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        let keep = self.remaining.len() - skip;
+        self.remaining = &self.remaining[..keep];
+        self.end -= skip as u32;
+        self.next_back_with::<T, R>(f)
+    }
 }
 
 impl<T: Schema> Clone for TryListIter<'_, T> {
@@ -963,7 +1613,7 @@ impl<'a, T: Schema> TryListIter<'a, T> {
     fn next_with<R>(&mut self, f: impl FnOnce(Result<T::Read<'a>>) -> R) -> Option<R> {
         let result = match &mut self.state {
             ListState::Fixed(state) => return state.next_with::<T, R>(f),
-            ListState::Stream(state) => return state.next::<T>().map(f),
+            ListState::Stream(state) => return state.next_with::<T, R>(f),
             ListState::Indexed { view, header, next } => {
                 if *next == header.count {
                     return None;
@@ -979,6 +1629,72 @@ impl<'a, T: Schema> TryListIter<'a, T> {
             ListState::Error(error) => return error.take().map(|error| f(Err(error))),
         };
         Some(f(result))
+    }
+
+    #[inline(always)]
+    fn next_back_with<R>(&mut self, f: impl FnOnce(Result<T::Read<'a>>) -> R) -> Option<R> {
+        let result = match &mut self.state {
+            ListState::Fixed(state) => return state.next_back_with::<T, R>(f),
+            ListState::Stream(state) => return state.next_back::<T>().map(f),
+            ListState::Indexed { view, header, next } => {
+                if *next == header.count {
+                    return None;
+                }
+                let index = header.count - 1;
+                let result = header.element(*view, index).and_then(T::read);
+                header.count = index;
+                if result.is_err() {
+                    *next = header.count;
+                }
+                result
+            }
+            ListState::Error(error) => return error.take().map(|error| f(Err(error))),
+        };
+        Some(f(result))
+    }
+
+    fn nth_with<R>(&mut self, n: usize, f: impl FnOnce(Result<T::Read<'a>>) -> R) -> Option<R> {
+        match &mut self.state {
+            ListState::Fixed(state) => state.nth_with::<T, R>(n, f),
+            ListState::Stream(state) => state.nth::<T>(n).map(f),
+            ListState::Indexed { header, next, .. } => {
+                let remaining = (header.count - *next) as usize;
+                if n >= remaining {
+                    *next = header.count;
+                    return None;
+                }
+                *next += n as u32;
+                self.next_with(f)
+            }
+            ListState::Error(error) => {
+                let err = error.take();
+                (n == 0).then_some(err).flatten().map(|e| f(Err(e)))
+            }
+        }
+    }
+
+    fn nth_back_with<R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<T::Read<'a>>) -> R,
+    ) -> Option<R> {
+        match &mut self.state {
+            ListState::Fixed(state) => state.nth_back_with::<T, R>(n, f),
+            ListState::Stream(state) => state.nth_back::<T>(n).map(f),
+            ListState::Indexed { header, next, .. } => {
+                let remaining = (header.count - *next) as usize;
+                if n >= remaining {
+                    *next = header.count;
+                    return None;
+                }
+                header.count -= n as u32;
+                self.next_back_with(f)
+            }
+            ListState::Error(error) => {
+                let err = error.take();
+                (n == 0).then_some(err).flatten().map(|e| f(Err(e)))
+            }
+        }
     }
 }
 
@@ -1001,10 +1717,42 @@ impl<'a, T: Schema> Iterator for TryListIter<'a, T> {
                 state.remaining.len() / T::FIXED_SIZE.expect("fixed chunk schema") as usize
             }
             ListState::Indexed { header, next, .. } => (header.count - next) as usize,
-            ListState::Stream(state) => (state.count - state.next) as usize,
+            ListState::Stream(state) => (state.back - state.next) as usize,
             ListState::Error(error) => usize::from(error.is_some()),
         };
         (usize::from(remaining > 0), Some(remaining))
+    }
+
+    /// Skips `n` elements in O(1) time without decoding or validating skipped items, then yields the next.
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::list_remaining(&self.state);
+        let result = self.nth_with(n, |result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::list_remaining(&self.state), result.is_some());
+        result
+    }
+}
+
+impl<'a, T: Schema> DoubleEndedIterator for TryListIter<'a, T> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::list_remaining(&self.state);
+        let result = self.next_back_with(|result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::list_remaining(&self.state), result.is_some());
+        result
+    }
+
+    /// Skips `n` trailing elements in O(1) time without decoding or validating skipped items, then yields the next from the back.
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::list_remaining(&self.state);
+        let result = self.nth_back_with(n, |result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::list_remaining(&self.state), result.is_some());
+        result
     }
 }
 impl<T: Schema> FusedIterator for TryListIter<'_, T> {}
@@ -1061,6 +1809,26 @@ impl<'a, T: Schema> Iterator for ListIter<'a, T> {
         };
         (usize::from(remaining > 0), Some(remaining))
     }
+    /// Skips `n` elements in O(1) time without decoding or validating skipped items, then yields the next.
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_list_remaining(&self.state);
+        let item = |result| match result {
+            Ok(value) => value,
+            Err(error) => invalid_list_element(error),
+        };
+        let result = match &mut self.state {
+            InfallibleListState::Fixed(fixed) => fixed.nth_with::<T, _>(n, item),
+            InfallibleListState::Other(iter) => iter.nth_with(n, item),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_list_remaining(&self.state),
+            result.is_some(),
+        );
+        result
+    }
     #[inline(always)]
     fn fold<B, F>(self, mut accumulator: B, mut f: F) -> B
     where
@@ -1093,6 +1861,49 @@ impl<'a, T: Schema> Iterator for ListIter<'a, T> {
             }
         }
         accumulator
+    }
+}
+impl<'a, T: Schema> DoubleEndedIterator for ListIter<'a, T> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_list_remaining(&self.state);
+        let item = |result| match result {
+            Ok(value) => value,
+            Err(error) => invalid_list_element(error),
+        };
+        let result = match &mut self.state {
+            InfallibleListState::Fixed(fixed) => fixed.next_back_with::<T, _>(item),
+            InfallibleListState::Other(iter) => iter.next_back_with(item),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_list_remaining(&self.state),
+            result.is_some(),
+        );
+        result
+    }
+
+    /// Skips `n` trailing elements in O(1) time without decoding or validating skipped items, then yields the next from the back.
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_list_remaining(&self.state);
+        let item = |result| match result {
+            Ok(value) => value,
+            Err(error) => invalid_list_element(error),
+        };
+        let result = match &mut self.state {
+            InfallibleListState::Fixed(fixed) => fixed.nth_back_with::<T, _>(n, item),
+            InfallibleListState::Other(iter) => iter.nth_back_with(n, item),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_list_remaining(&self.state),
+            result.is_some(),
+        );
+        result
     }
 }
 impl<T: Schema> FusedIterator for ListIter<'_, T> {}
@@ -1168,6 +1979,85 @@ impl<'a> FixedMapState<'a> {
         self.remaining = tail;
         Some(f(Ok((key, value))))
     }
+
+    #[inline(always)]
+    fn next_back_with<K: MapKey, V: Schema, R>(
+        &mut self,
+        f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R,
+    ) -> Option<R> {
+        let key_width = K::SIZE as usize;
+        let stride = key_width + V::FIXED_SIZE.expect("fixed map schema") as usize;
+        if self.remaining.len() < stride {
+            return None;
+        }
+        let split = self.remaining.len() - stride;
+        let (head, entry) = self.remaining.split_at(split);
+        let base = self.end - stride as u32;
+        let (key, value) = entry.split_at(key_width);
+        let key = match K::decode_key(key) {
+            Ok(key) => key,
+            Err(error) => {
+                self.remaining = &[];
+                return Some(f(Err(error.rebase(base))));
+            }
+        };
+        let value = match V::read_region(
+            value,
+            if V::__READ_REGION_NEEDS_LAYOUT {
+                self.layout.expect("checked map descriptor")
+            } else {
+                *V::LAYOUT
+            },
+            base + K::SIZE,
+        ) {
+            Ok(value) => value,
+            Err(error) => {
+                self.remaining = &[];
+                return Some(f(Err(error)));
+            }
+        };
+        self.remaining = head;
+        self.end = base;
+        Some(f(Ok((key, value))))
+    }
+
+    fn nth_with<K: MapKey, V: Schema, R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R,
+    ) -> Option<R> {
+        let stride = K::SIZE as usize + V::FIXED_SIZE.expect("fixed map schema") as usize;
+        let Some(skip) = n.checked_mul(stride) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        self.remaining = &self.remaining[skip..];
+        self.next_with::<K, V, R>(f)
+    }
+
+    fn nth_back_with<K: MapKey, V: Schema, R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R,
+    ) -> Option<R> {
+        let stride = K::SIZE as usize + V::FIXED_SIZE.expect("fixed map schema") as usize;
+        let Some(skip) = n.checked_mul(stride) else {
+            self.remaining = &[];
+            return None;
+        };
+        if skip >= self.remaining.len() {
+            self.remaining = &[];
+            return None;
+        }
+        let keep = self.remaining.len() - skip;
+        self.remaining = &self.remaining[..keep];
+        self.end -= skip as u32;
+        self.next_back_with::<K, V, R>(f)
+    }
 }
 
 #[derive(Clone)]
@@ -1177,15 +2067,15 @@ struct StreamMapState<'a> {
     layout: blubber_core::Layout,
     payload: usize,
     key_at: usize,
-    count: u32,
     next: u32,
+    back: u32,
     previous: usize,
 }
 
 impl<'a> StreamMapState<'a> {
     #[inline(always)]
     fn next<K: MapKey, V: Schema>(&mut self) -> Option<Result<(K, V::Read<'a>)>> {
-        if self.next == self.count {
+        if self.next == self.back {
             return None;
         }
         let next = self.next.wrapping_add(1);
@@ -1195,21 +2085,22 @@ impl<'a> StreamMapState<'a> {
         let key = match K::decode_key(key_bytes) {
             Ok(key) => key,
             Err(error) => {
-                self.next = self.count;
+                self.next = self.back;
                 return Some(Err(error.rebase(key_base)));
             }
         };
         let end_at = blubber_core::raw::indexed_coordinate(self.key_at, 1, K::SIZE as usize);
+        let next_key_at = blubber_core::raw::indexed_coordinate(end_at, 1, 4);
         let (chunk, start) = match blubber_core::map_read::region(
             self.bytes,
             self.payload,
             end_at,
-            next == self.count,
+            next_key_at == self.payload,
             self.previous,
         ) {
             Ok(region) => region,
             Err(error) => {
-                self.next = self.count;
+                self.next = self.back;
                 return Some(Err(error.rebase(self.base)));
             }
         };
@@ -1217,15 +2108,109 @@ impl<'a> StreamMapState<'a> {
         let value = match V::read_region(chunk, self.layout, base) {
             Ok(value) => value,
             Err(error) => {
-                self.next = self.count;
+                self.next = self.back;
                 return Some(Err(error));
             }
         };
         // Retain the selected state if a custom decoder unwinds.
         self.previous = blubber_core::raw::indexed_coordinate(self.previous, 1, chunk.len());
-        self.key_at = blubber_core::raw::indexed_coordinate(end_at, 1, 4);
+        self.key_at = next_key_at;
         self.next = next;
         Some(Ok((key, value)))
+    }
+
+    #[inline(always)]
+    fn next_back<K: MapKey, V: Schema>(&mut self) -> Option<Result<(K, V::Read<'a>)>> {
+        if self.next == self.back {
+            return None;
+        }
+        let index = self.back - 1;
+        let stride = K::SIZE as usize + 4;
+        let key_at = 4 + index as usize * stride;
+        let key_bytes =
+            blubber_core::map_read::key(self.bytes, self.payload, key_at, K::SIZE as usize);
+        let key_base = blubber_core::raw::fixed_chunk_end(self.base, key_at);
+        let key = match K::decode_key(key_bytes) {
+            Ok(key) => key,
+            Err(error) => {
+                self.next = self.back;
+                return Some(Err(error.rebase(key_base)));
+            }
+        };
+        let end_at = blubber_core::raw::indexed_coordinate(key_at, 1, K::SIZE as usize);
+        let prior = if index == 0 {
+            0
+        } else {
+            let prev_at = end_at - stride;
+            let start = blubber_core::raw::indexed_read_word(self.bytes, prev_at) as usize;
+            if start > self.bytes.len() - self.payload {
+                self.next = self.back;
+                return Some(Err(crate::Error::new(
+                    ErrorKind::InvalidBoundary,
+                    prev_at as u32,
+                )
+                .rebase(self.base)));
+            }
+            start
+        };
+        let (chunk, start) = match blubber_core::map_read::region(
+            self.bytes,
+            self.payload,
+            end_at,
+            blubber_core::raw::indexed_coordinate(end_at, 1, 4) == self.payload,
+            prior,
+        ) {
+            Ok(region) => region,
+            Err(error) => {
+                self.next = self.back;
+                return Some(Err(error.rebase(self.base)));
+            }
+        };
+        let base = blubber_core::raw::fixed_chunk_end(self.base, start as usize);
+        let value = match V::read_region(chunk, self.layout, base) {
+            Ok(value) => value,
+            Err(error) => {
+                self.next = self.back;
+                return Some(Err(error));
+            }
+        };
+        self.back = index;
+        Some(Ok((key, value)))
+    }
+
+    fn nth<K: MapKey, V: Schema>(&mut self, n: usize) -> Option<Result<(K, V::Read<'a>)>> {
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        if n > 0 {
+            let stride = K::SIZE as usize + 4;
+            self.next += n as u32;
+            self.key_at = 4 + self.next as usize * stride;
+            let prev_end_at = self.key_at - 4;
+            let start = blubber_core::raw::indexed_read_word(self.bytes, prev_end_at) as usize;
+            if start > self.bytes.len() - self.payload {
+                self.next = self.back;
+                return Some(Err(crate::Error::new(
+                    ErrorKind::InvalidBoundary,
+                    prev_end_at as u32,
+                )
+                .rebase(self.base)));
+            }
+            self.previous = start;
+        }
+        self.next::<K, V>()
+    }
+
+    fn nth_back<K: MapKey, V: Schema>(&mut self, n: usize) -> Option<Result<(K, V::Read<'a>)>> {
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        self.back -= n as u32;
+        self.next_back::<K, V>()
     }
 }
 
@@ -1262,6 +2247,80 @@ impl<'a, K: MapKey, V: Schema> TryMapIter<'a, K, V> {
             MapState::Error(error) => error.take().map(|error| f(Err(error))),
         }
     }
+
+    #[inline(always)]
+    fn next_back_with<R>(&mut self, f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R) -> Option<R> {
+        match &mut self.state {
+            MapState::Stream(state) => state.next_back::<K, V>().map(f),
+            MapState::Fixed(state) => state.next_back_with::<K, V, R>(f),
+            MapState::Indexed { view, header, next } => {
+                if *next == header.count {
+                    return None;
+                }
+                let index = header.count - 1;
+                let result = (|| {
+                    let (key, base) = header.key(*view, index)?;
+                    let key = K::decode_key(key).map_err(|error| error.rebase(base))?;
+                    let value = V::read(header.value(*view, index)?)?;
+                    Ok((key, value))
+                })();
+                header.count = index;
+                if result.is_err() {
+                    *next = header.count;
+                }
+                Some(f(result))
+            }
+            MapState::Error(error) => error.take().map(|error| f(Err(error))),
+        }
+    }
+
+    fn nth_with<R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R,
+    ) -> Option<R> {
+        match &mut self.state {
+            MapState::Stream(state) => state.nth::<K, V>(n).map(f),
+            MapState::Fixed(state) => state.nth_with::<K, V, R>(n, f),
+            MapState::Indexed { header, next, .. } => {
+                let remaining = (header.count - *next) as usize;
+                if n >= remaining {
+                    *next = header.count;
+                    return None;
+                }
+                *next += n as u32;
+                self.next_with(f)
+            }
+            MapState::Error(error) => {
+                let err = error.take();
+                (n == 0).then_some(err).flatten().map(|e| f(Err(e)))
+            }
+        }
+    }
+
+    fn nth_back_with<R>(
+        &mut self,
+        n: usize,
+        f: impl FnOnce(Result<(K, V::Read<'a>)>) -> R,
+    ) -> Option<R> {
+        match &mut self.state {
+            MapState::Stream(state) => state.nth_back::<K, V>(n).map(f),
+            MapState::Fixed(state) => state.nth_back_with::<K, V, R>(n, f),
+            MapState::Indexed { header, next, .. } => {
+                let remaining = (header.count - *next) as usize;
+                if n >= remaining {
+                    *next = header.count;
+                    return None;
+                }
+                header.count -= n as u32;
+                self.next_back_with(f)
+            }
+            MapState::Error(error) => {
+                let err = error.take();
+                (n == 0).then_some(err).flatten().map(|e| f(Err(e)))
+            }
+        }
+    }
 }
 impl<'a, K: MapKey, V: Schema> Iterator for TryMapIter<'a, K, V> {
     type Item = Result<(K, V::Read<'a>)>;
@@ -1284,10 +2343,41 @@ impl<'a, K: MapKey, V: Schema> Iterator for TryMapIter<'a, K, V> {
                     / (K::SIZE as usize + V::FIXED_SIZE.expect("fixed map schema") as usize)
             }
             MapState::Indexed { header, next, .. } => (header.count - next) as usize,
-            MapState::Stream(state) => (state.count - state.next) as usize,
+            MapState::Stream(state) => (state.back - state.next) as usize,
             MapState::Error(error) => usize::from(error.is_some()),
         };
         (usize::from(remaining > 0), Some(remaining))
+    }
+
+    /// Skips `n` entries in O(1) time without decoding or validating skipped items, then yields the next.
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::map_remaining(&self.state);
+        let result = self.nth_with(n, |result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::map_remaining(&self.state), result.is_some());
+        result
+    }
+}
+impl<'a, K: MapKey, V: Schema> DoubleEndedIterator for TryMapIter<'a, K, V> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::map_remaining(&self.state);
+        let result = self.next_back_with(|result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::map_remaining(&self.state), result.is_some());
+        result
+    }
+
+    /// Skips `n` trailing entries in O(1) time without decoding or validating skipped items, then yields the next from the back.
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::map_remaining(&self.state);
+        let result = self.nth_back_with(n, |result| result);
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(before, work::map_remaining(&self.state), result.is_some());
+        result
     }
 }
 impl<K: MapKey, V: Schema> FusedIterator for TryMapIter<'_, K, V> {}
@@ -1350,6 +2440,26 @@ impl<'a, K: MapKey, V: Schema> Iterator for MapIter<'a, K, V> {
             InfallibleMapState::Other(iter) => iter.size_hint(),
         }
     }
+    /// Skips `n` entries in O(1) time without decoding or validating skipped items, then yields the next.
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_map_remaining(&self.state);
+        let decode = |result| match result {
+            Ok(item) => item,
+            Err(error) => invalid_map_entry(error),
+        };
+        let result = match &mut self.state {
+            InfallibleMapState::Fixed(state) => state.nth_with::<K, V, _>(n, decode),
+            InfallibleMapState::Other(iter) => iter.nth_with(n, decode),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_map_remaining(&self.state),
+            result.is_some(),
+        );
+        result
+    }
     #[inline(always)]
     fn fold<B, F>(mut self, initial: B, mut f: F) -> B
     where
@@ -1372,6 +2482,49 @@ impl<'a, K: MapKey, V: Schema> Iterator for MapIter<'a, K, V> {
             }
         }
         accumulator
+    }
+}
+impl<'a, K: MapKey, V: Schema> DoubleEndedIterator for MapIter<'a, K, V> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_map_remaining(&self.state);
+        let decode = |result| match result {
+            Ok(item) => item,
+            Err(error) => invalid_map_entry(error),
+        };
+        let result = match &mut self.state {
+            InfallibleMapState::Fixed(state) => state.next_back_with::<K, V, _>(decode),
+            InfallibleMapState::Other(iter) => iter.next_back_with(decode),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_map_remaining(&self.state),
+            result.is_some(),
+        );
+        result
+    }
+
+    /// Skips `n` trailing entries in O(1) time without decoding or validating skipped items, then yields the next from the back.
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        #[cfg(any(test, blubber_progress_guards))]
+        let before = work::infallible_map_remaining(&self.state);
+        let decode = |result| match result {
+            Ok(item) => item,
+            Err(error) => invalid_map_entry(error),
+        };
+        let result = match &mut self.state {
+            InfallibleMapState::Fixed(state) => state.nth_back_with::<K, V, _>(n, decode),
+            InfallibleMapState::Other(iter) => iter.nth_back_with(n, decode),
+        };
+        #[cfg(any(test, blubber_progress_guards))]
+        work::assert_progress(
+            before,
+            work::infallible_map_remaining(&self.state),
+            result.is_some(),
+        );
+        result
     }
 }
 impl<K: MapKey, V: Schema> FusedIterator for MapIter<'_, K, V> {}
@@ -1459,5 +2612,20 @@ mod batched_tests {
         assert!(iter.text.is_none());
         assert_eq!(iter.next(), Some(Ok("x")));
         assert!(iter.next().unwrap().is_err());
+    }
+
+    #[test]
+    fn stream_states_absorb_back_field_into_existing_padding() {
+        // Layout is 40 B (or 48 B depending on alignment); the 4 u32 fields
+        // (base, count, next, back) pack cleanly into 16 B with zero trailing pad.
+        let layout_size = core::mem::size_of::<blubber_core::Layout>();
+        assert_eq!(
+            core::mem::size_of::<StreamMapState<'_>>(),
+            16 + layout_size + 8 * 3 + 16
+        );
+        assert_eq!(
+            core::mem::size_of::<StreamListState<'_>>(),
+            16 + layout_size + 8 * 2 + 16
+        );
     }
 }

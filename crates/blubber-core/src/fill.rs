@@ -229,9 +229,8 @@ pub(crate) fn uniform_stream<E: ValueEncoder>(directory:&mut[u8],payload:&mut[u8
         crate::words::write_contained_word(word,0,next as u32);
         proof {
             let previous=prefix;
-            let updated=prefix+_keys@+word@;
             assert(_keys@=~=before.subrange(prefix.len() as int,prefix.len() as int+key));
-            let _=directory_step_frame(
+            let updated=directory_step_frame(
                 before,prefix,_keys@,word@,done,stride as int,key as int,next as int,
             );
             assert forall|i:int|0<=i<done+1 implies #[trigger] crate::words::le_word(updated,i*stride+key)==(i+1)*width by {

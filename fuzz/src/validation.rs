@@ -1,7 +1,7 @@
 //! Complete validation plus bounded lazy access, including corrupt states.
 
-use super::{account, bridge::Bridge, Packed, Record, ID};
-use blubber::{Address, List, Map, MapKey, Schema, Str, View};
+use super::{account, bridge::Bridge, FuzzPadded, Packed, PaddedFloatRecord, Record, ID};
+use blubber::{Address, FixedOption, List, Map, MapKey, OwnedSchema, Schema, Str, View};
 
 pub(crate) trait Walk: Schema {
     fn visit(value: Self::Read<'_>, budget: &mut usize);
@@ -12,8 +12,14 @@ macro_rules! leaves {
         fn visit(_: Self::Read<'_>, _: &mut usize) {}
     })* };
 }
-leaves!(bool, u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, Address, Str, Packed);
+leaves!(
+    bool, u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, f32, f64, Address, Str, Packed,
+    FuzzPadded
+);
 impl<const N: usize> Walk for [u8; N] {
+    fn visit(_: Self::Read<'_>, _: &mut usize) {}
+}
+impl<T: blubber::Fixed + Schema> Walk for FixedOption<T> {
     fn visit(_: Self::Read<'_>, _: &mut usize) {}
 }
 impl<T: Walk> Walk for Option<T> {
@@ -76,6 +82,21 @@ impl Walk for Record {
         }
     }
 }
+impl Walk for PaddedFloatRecord {
+    fn visit(value: Self::Read<'_>, budget: &mut usize) {
+        let _ = value.try_price();
+        let _ = value.try_total();
+        let _ = value.try_opt();
+        let _ = value.try_event();
+        if let Ok(items) = value.try_items() {
+            List::<FuzzPadded>::visit(items, budget);
+        }
+        if let Ok(scores) = value.try_scores() {
+            Map::<u8, f64>::visit(scores, budget);
+        }
+        let _ = value.try_tail();
+    }
+}
 
 fn lazy<S: Walk>(view: View<'_>) {
     if let Ok(value) = view.read::<S>() {
@@ -93,6 +114,30 @@ pub(crate) fn check<S: Bridge + Walk + blubber::RootSchema>(bytes: &[u8], probe:
         expected.is_ok(),
         "validation differs: {shape:?}"
     );
+    if matches!(
+        shape,
+        blubber_model::Schema::F32
+            | blubber_model::Schema::F64
+            | blubber_model::Schema::FixedOption(_)
+            | blubber_model::Schema::Enum {
+                kind: blubber_model::EnumKind::Fixed | blubber_model::EnumKind::PaddedFixed,
+                ..
+            }
+    ) {
+        if let (Err(blubber::Error::Fault { kind, .. }), Err(model_err)) = (&actual, &expected) {
+            let expected_match = match model_err {
+                blubber_model::Error::InvalidFloat => *kind == blubber::ErrorKind::InvalidFloat,
+                blubber_model::Error::InvalidPadding => *kind == blubber::ErrorKind::InvalidPadding,
+                blubber_model::Error::InvalidTag => *kind == blubber::ErrorKind::InvalidTag,
+                blubber_model::Error::InvalidBool => *kind == blubber::ErrorKind::InvalidBool,
+                _ => true,
+            };
+            assert!(
+                expected_match,
+                "validation ErrorKind differs for {shape:?}: prod={kind:?} model={model_err:?}"
+            );
+        }
+    }
     lazy::<S>(view);
     if let Ok(value) = expected {
         assert_eq!(S::value(S::decode_owned(view).unwrap()), value);

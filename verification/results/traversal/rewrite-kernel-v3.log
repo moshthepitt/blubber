@@ -4,25 +4,25 @@ M7c exact delta ceilings: benchmarks/m7c-cu-decisions.csv (user decision 2026-11
 Per n: top-level measures=2n; encodes=n; ends=list max(n-1,0)/map n;
 fixture reserve=0; outer suffix=0; ancestor/envelope publication=1 when n>0;
 nested suffix/ancestor and backend failure controls: rewrite_kernel tests
-source-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
-raw-sha256=c0c18f90b7e1e0b72bd5bcc6ff33287e95e6f36927a2baff21bf2112613486fa
-elf-sha256=3fd4cf77025c34a3db5211df629869e35ee5705a779d8d7818c01dfb4a902a00
-diagnostic-elf-sha256=6d2e30d0e8583246b8883f42c3da7095b655246806ed342dd942af3708df7134
-bencher-sha256=aecaa00e9e78100a7398dff68981fd32372bf358e1eaa0c785f5a8bf59bea854
+source-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
+raw-sha256=b9fce7e9b20e680d2e31eb0bccaaafafce77cfbb22379c4960987450c3344b77
+elf-sha256=c358f527bedd059c40a7365d2f00745b2878ed8410dfdf617098ae0f1e4fb1b3
+diagnostic-elf-sha256=0e2b87dfa318eafa471f84779eadf87ac04681e7cbeefbd2086e1cadfc6d3c90
+bencher-sha256=d678fdd2f139997c956f18b7fa07b557300c815d073b35ea316388d669985020
 oracles={"tests/mollusk/benches/support/traversal.rs": "8af047a1ca598eeb6f3b02add08b3bfd589a384af0808222a369bfc6aa99455c", "tests/mollusk/src/matrix.rs": "87882b0399e2f11b0e43109906a9ee706b9e13361e1db7f0c5ef7070073e3b78", "tests/mollusk/src/traversal.rs": "d408ecf7397db341ba2c20a41c2cebc7e28a08bf164daf14735eba2c24baf85d"}
-tools={"Cargo.lock": "24005125192aadae2ed2682a1101e691f69d23991a5000954d90cfe106e576b0", "host-rust/bin/rustc": "5073422953727c9427a76b7fce03aa9404da46315e5a1e4965389512a41e8db0", "platform-tools/rust/bin/rustc": "d95c95b68e321ad76634e1fd26b0a7c20ccdbae9ad9ca733f3ae2f2b4a0b6002"}
-list_indexed_n0_kernel_rewrite_plain: whole=1262 common=1146 admitted=1370 delta=116
-list_indexed_n1_kernel_rewrite_plain: whole=1802 common=1291 admitted=1536 delta=511
-list_indexed_n10_kernel_rewrite_plain: whole=2785 common=1518 admitted=1925 delta=1267
-list_indexed_n100_kernel_rewrite_plain: whole=11486 common=2659 admitted=4686 delta=8827
-list_indexed_n1000_kernel_rewrite_plain: whole=100361 common=15934 admitted=34161 delta=84427
-map_indexed_n0_kernel_rewrite_plain: whole=1254 common=1132 admitted=1362 delta=122
-map_indexed_n1_kernel_rewrite_plain: whole=1916 common=1366 admitted=1637 delta=550
-map_indexed_n10_kernel_rewrite_plain: whole=3076 common=1815 admitted=2248 delta=1261
-map_indexed_n100_kernel_rewrite_plain: whole=13397 common=5026 admitted=7079 delta=8371
-map_indexed_n1000_kernel_rewrite_plain: whole=118472 common=39001 admitted=57254 delta=79471
-map_indexed_n0_kernel_rewrite_common31_adjacent: whole=1254 common=1132 admitted=1362 delta=122
-map_indexed_n1_kernel_rewrite_common31_adjacent: whole=1916 common=1366 admitted=1637 delta=550
-map_indexed_n10_kernel_rewrite_common31_adjacent: whole=3157 common=1896 admitted=2329 delta=1261
-map_indexed_n100_kernel_rewrite_common31_adjacent: whole=14288 common=5917 admitted=7970 delta=8371
-map_indexed_n1000_kernel_rewrite_common31_adjacent: whole=127463 common=47992 admitted=66245 delta=79471
+tools={"Cargo.lock": "0dbdbca5721155af9650e952792e543ae10e7836be9bd34279f1bad7e2e9f5c8", "host-rust/bin/rustc": "5073422953727c9427a76b7fce03aa9404da46315e5a1e4965389512a41e8db0", "platform-tools/rust/bin/rustc": "d95c95b68e321ad76634e1fd26b0a7c20ccdbae9ad9ca733f3ae2f2b4a0b6002"}
+list_indexed_n0_kernel_rewrite_plain: whole=1271 common=1152 admitted=1374 delta=119
+list_indexed_n1_kernel_rewrite_plain: whole=1794 common=1301 admitted=1544 delta=493
+list_indexed_n10_kernel_rewrite_plain: whole=2804 common=1528 admitted=1933 delta=1276
+list_indexed_n100_kernel_rewrite_plain: whole=11775 common=2669 admitted=4694 delta=9106
+list_indexed_n1000_kernel_rewrite_plain: whole=103350 common=15944 admitted=34169 delta=87406
+map_indexed_n0_kernel_rewrite_plain: whole=1272 common=1144 admitted=1372 delta=128
+map_indexed_n1_kernel_rewrite_plain: whole=1923 common=1382 admitted=1651 delta=541
+map_indexed_n10_kernel_rewrite_plain: whole=3083 common=1831 admitted=2262 delta=1252
+map_indexed_n100_kernel_rewrite_plain: whole=13404 common=5042 admitted=7093 delta=8362
+map_indexed_n1000_kernel_rewrite_plain: whole=118479 common=39017 admitted=57268 delta=79462
+map_indexed_n0_kernel_rewrite_common31_adjacent: whole=1272 common=1144 admitted=1372 delta=128
+map_indexed_n1_kernel_rewrite_common31_adjacent: whole=1923 common=1382 admitted=1651 delta=541
+map_indexed_n10_kernel_rewrite_common31_adjacent: whole=3164 common=1912 admitted=2343 delta=1252
+map_indexed_n100_kernel_rewrite_common31_adjacent: whole=14295 common=5933 admitted=7984 delta=8362
+map_indexed_n1000_kernel_rewrite_common31_adjacent: whole=127470 common=48008 admitted=66259 delta=79462

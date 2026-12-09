@@ -1,7 +1,7 @@
 {
   "stage": "Q7",
   "architecture": "v0",
-  "source_sha256": "167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f",
+  "source_sha256": "3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76",
   "indexed_limits": "enforced",
   "recovery_targets_sha256": "5aa790bde74214f20aa690a44d536ae9c3e75980098dee8fcb23378d37021867",
   "tools": {
@@ -10,9 +10,9 @@
     "runtime": "Mollusk 0.17.1/Agave 4.4.1",
     "bencher": "0.17.1"
   },
-  "bencher_sha256": "0424f49ddddc2f065233e8159a44e1ec6bc781a9624d58a2084b22406ac7562d",
-  "raw_sha256": "b7fc70708b626786b6188e2b7437f49bd3d660e8984c2bb3952ddcb895795ca1",
-  "diagnostic_sha256": "a187e04d9830d8cccb004c3863f0158facf0e1171b8493dbb845e0eb2b200416",
+  "bencher_sha256": "4a6f246e373f2ce03abda65e2af296424bb1016a0e6ec5aa0066b604122a3622",
+  "raw_sha256": "dbd96c20d7b5c241de5618d256fc35f3475e4d6f52a4fd721697c25debb5d2a9",
+  "diagnostic_sha256": "b1510a12760513389b20c152f0df56fcd810dcb41ee31fb99f2d75adb95668b7",
   "baseline_sha256": "0ddb05d4e28d078f144e3036298af7be557d6243d5f3c33b3333b2c0c867c6d5",
   "oracles": {
     "tests/mollusk/src/matrix.rs": "87882b0399e2f11b0e43109906a9ee706b9e13361e1db7f0c5ef7070073e3b78",
@@ -20,13 +20,13 @@
     "tests/mollusk/benches/support/traversal.rs": "8af047a1ca598eeb6f3b02add08b3bfd589a384af0808222a369bfc6aa99455c"
   },
   "elfs": {
-    "blubber_cu_traversal": "13dbf094b35f84a09413725249be3f21d7e6316c25ffd202795bff140b57df06",
-    "blubber_cu_traversal_metrics": "ba1cac0cd8d5c7999a4f3e8bd48cde54f6d7cc35a447d56e1ee0d82aa7464560"
+    "blubber_cu_traversal": "9bf22f1a09446161689802d5d123e6408301f7d08b5ee7c5fdd6761c740f1fcd",
+    "blubber_cu_traversal_metrics": "e97d100e3fb0c58ddda4baaf8ea27fd2df24d66b57f737a5e6936372dc2e8aaa"
   },
   "tool_sha256": {
     "host_rustc": "5073422953727c9427a76b7fce03aa9404da46315e5a1e4965389512a41e8db0",
     "sbf_rustc": "d95c95b68e321ad76634e1fd26b0a7c20ccdbae9ad9ca733f3ae2f2b4a0b6002",
-    "lockfile": "24005125192aadae2ed2682a1101e691f69d23991a5000954d90cfe106e576b0"
+    "lockfile": "0dbdbca5721155af9650e952792e543ae10e7836be9bd34279f1bad7e2e9f5c8"
   },
   "pass": 1215,
   "fail": 0

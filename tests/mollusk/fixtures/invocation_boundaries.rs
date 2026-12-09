@@ -18,8 +18,8 @@ const OWNER: Pubkey = Pubkey::new_from_array([7; 32]);
 const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
 const PAYER: Pubkey = Pubkey::new_from_array([9; 32]);
 const INITIAL: usize = 128;
+use blubber::pinocchio::MAX_STORAGE as MAX;
 use pinocchio::account::MAX_PERMITTED_DATA_INCREASE as WINDOW;
-const MAX: usize = 10_485_760;
 
 fn runtime(profile: u8) -> Mollusk {
     let mut vm = Mollusk::default();

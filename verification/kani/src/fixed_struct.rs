@@ -13,7 +13,8 @@ fn fixed_struct_limits_roundtrip() {
         enabled: kani::any(),
         limit: kani::any(),
     };
-    let wire = value.encode();
+    let mut wire = [0u8; 3];
+    value.encode_into(&mut wire);
     assert_eq!(Limits::SIZE, 3);
     assert_eq!(core::mem::size_of::<Limits>(), 4);
     assert_eq!(
@@ -29,6 +30,8 @@ fn fixed_struct_limits_roundtrip() {
     let mut destination: [u8; 3] = kani::any();
     <Limits as Schema>::encode(&value, &mut destination);
     assert_eq!(destination, wire);
+    kani::cover!(value.enabled, "enabled limits roundtrip");
+    kani::cover!(!value.enabled, "disabled limits roundtrip");
 }
 
 #[kani::proof]
@@ -41,10 +44,14 @@ fn fixed_struct_limits_corrupted() {
         Ok(value) => {
             assert_eq!(value.enabled, bytes[0] == 1);
             assert_eq!(value.limit, u16::from_le_bytes([bytes[1], bytes[2]]));
-            assert_eq!(value.encode(), bytes);
+            let mut encoded = [0u8; 3];
+            value.encode_into(&mut encoded);
+            assert_eq!(encoded, bytes);
         }
         Err(error) => assert_eq!(error, Error::new(ErrorKind::InvalidBool, 0)),
     }
+    kani::cover!(decoded.is_ok(), "valid limits accepted");
+    kani::cover!(decoded.is_err(), "corrupted limits rejected");
 }
 
 #[kani::proof]
@@ -59,19 +66,30 @@ fn fixed_struct_padded_roundtrip() {
         },
         raw: kani::any(),
     };
-    let wire = value.encode();
+    let mut wire = [0u8; 15];
+    value.encode_into(&mut wire);
     assert_eq!(Padded::SIZE, 15);
     assert_eq!(core::mem::size_of::<Padded>(), 32);
     assert_eq!(core::mem::offset_of!(Padded, total), 8);
     assert_eq!(wire[0], u8::from(value.flag));
     assert_eq!(&wire[1..9], &value.total.to_le_bytes());
-    assert_eq!(&wire[9..12], &value.limits.encode());
+    let mut limits_wire = [0u8; 3];
+    value.limits.encode_into(&mut limits_wire);
+    assert_eq!(&wire[9..12], &limits_wire);
     assert_eq!(&wire[12..], &value.raw);
     assert_eq!(Padded::decode(&wire), Ok(value));
     assert_eq!(Padded::measure(&value), Ok(15));
     let mut destination: [u8; 15] = kani::any();
     <Padded as Schema>::encode(&value, &mut destination);
     assert_eq!(destination, wire);
+    kani::cover!(
+        value.flag && value.limits.enabled,
+        "both bools true roundtrip"
+    );
+    kani::cover!(
+        !value.flag && !value.limits.enabled,
+        "both bools false roundtrip"
+    );
 }
 
 #[kani::proof]
@@ -81,12 +99,19 @@ fn fixed_struct_padded_corrupted() {
     let decoded = Padded::decode(&bytes);
     assert_eq!(decoded.is_ok(), bytes[0] <= 1 && bytes[9] <= 1);
     match decoded {
-        Ok(value) => assert_eq!(value.encode(), bytes),
+        Ok(value) => {
+            let mut encoded = [0u8; 15];
+            value.encode_into(&mut encoded);
+            assert_eq!(encoded, bytes);
+        }
         Err(error) => assert_eq!(
             error,
             Error::new(ErrorKind::InvalidBool, if bytes[0] > 1 { 0 } else { 9 })
         ),
     }
+    kani::cover!(decoded.is_ok(), "valid padded struct accepted");
+    kani::cover!(bytes[0] > 1, "offset-0 bool fault");
+    kani::cover!(bytes[0] <= 1 && bytes[9] > 1, "offset-9 nested bool fault");
 }
 
 #[kani::proof]
@@ -112,4 +137,10 @@ fn fixed_struct_exact_lengths() {
     } else {
         assert_eq!(result.is_ok(), bytes[0] <= 1);
     }
+    kani::cover!(
+        length == 15 && bytes[0] <= 1 && bytes[9] <= 1,
+        "exact padded length accepted"
+    );
+    kani::cover!(length == 3 && bytes[0] <= 1, "exact limits length accepted");
+    kani::cover!(length > 15, "trailing bytes rejected for both");
 }

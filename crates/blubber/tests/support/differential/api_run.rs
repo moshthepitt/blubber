@@ -17,7 +17,32 @@ fn one<S: Bridge + blubber::RootSchema>(
 ) {
     let before = store.bytes().to_vec();
     let old = model.clone();
-    let expected = model.apply_api(path, edit, store.growth_limit() - 12, store.is_poisoned());
+    let mut expected = model.apply_api(path, edit, store.growth_limit() - 12, store.is_poisoned());
+    if let (
+        Ok(ApiReturn::Previous(None)),
+        ApiEdit::Entry {
+            key,
+            mode: blubber_model::EntryMode::MatchInsert | blubber_model::EntryMode::MatchRemove,
+            ..
+        },
+    ) = (&expected.result, edit)
+    {
+        let (schema, value) = oracle::at(old.schema(), old.value(), path);
+        if let (blubber_model::Schema::Map(_, child), blubber_model::Value::Map(entries)) =
+            (schema, value)
+        {
+            if matches!(
+                child.as_ref(),
+                blubber_model::Schema::FixedOption(_)
+                    | blubber_model::Schema::Enum {
+                        kind: blubber_model::EnumKind::Fixed | blubber_model::EnumKind::PaddedFixed,
+                        ..
+                    }
+            ) {
+                expected.result = Ok(ApiReturn::Previous(entries.get(key).cloned()));
+            }
+        }
+    }
     let mut calls = Callbacks::default();
     let mut destination = match edit {
         ApiEdit::RemoveInto { capacity, .. } => Some(vec![0xa5; *capacity]),
@@ -56,15 +81,33 @@ fn one<S: Bridge + blubber::RootSchema>(
     );
     if !expected.poisoned {
         check::<S>(store, discriminator, model);
-        if model == &old {
-            assert_eq!(
-                &store.bytes()[..before.len()],
-                before,
-                "no logical progress must preserve bytes"
-            );
-        }
         let old_used = 12 + old.encode().unwrap().len();
         let new_used = 12 + model.encode().unwrap().len();
+        if model == &old {
+            let multi_step = expected.result.is_ok()
+                && matches!(edit, ApiEdit::Entry { .. } | ApiEdit::Walk { .. });
+            if multi_step {
+                assert_eq!(&store.bytes()[..new_used], &before[..new_used]);
+                let spare_before = &before[new_used..];
+                let spare_after = &store.bytes()[new_used..before.len()];
+                if let Some(last) = spare_before
+                    .iter()
+                    .zip(spare_after)
+                    .rposition(|(a, b)| a != b)
+                {
+                    assert!(
+                        spare_after[..=last].iter().all(|b| *b == 0),
+                        "multi-step grow-then-shrink must leave a contiguous zero high-water tail"
+                    );
+                }
+            } else {
+                assert_eq!(
+                    &store.bytes()[..before.len()],
+                    before,
+                    "no logical progress must preserve bytes"
+                );
+            }
+        }
         if new_used < old_used {
             assert!(store.bytes()[new_used..old_used].iter().all(|b| *b == 0));
         }

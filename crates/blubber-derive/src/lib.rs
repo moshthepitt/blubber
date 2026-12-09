@@ -170,8 +170,11 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | --- | --- |
 /// | [`Queue::create`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create) | Create and initialize a signer-provided account with exact measured space. |
 /// | [`Queue::create_pda`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create_pda) | Create and initialize a program-derived account using seeds and bump. |
-/// | [`Queue::allocate_account`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_account) | Allocate and initialize a prefunded signer-provided account. |
-/// | [`Queue::allocate_pda`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_pda) | Allocate and initialize a prefunded program-derived account. |
+/// | [`Queue::create_with_options`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create_with_options) | Create and initialize an account with explicit funding, spare reserve, and optional PDA seeds. |
+/// | [`Queue::allocate_account`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_account) | Deprecated wrapper around `create_with_options` for a signer-provided account. |
+/// | [`Queue::allocate_pda`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_pda) | Deprecated wrapper around `create_with_options` for a program-derived account. |
+/// | [`Queue::close`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.close) | Close an authenticated account, scrub its envelope, and reclaim lamports. |
+/// | [`Queue::with_close`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_close) | Authorize via a read closure, then close the account in one exclusive borrow. |
 /// | [`Queue::with_read`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_read) | Authenticate and read lazily within a shared account borrow. |
 /// | [`Queue::with_read_checked`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_read_checked) | Validate the complete account before the read callback. |
 /// | [`Queue::with_edit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_edit) | Edit lazily with default headroom and commit on callback success. |

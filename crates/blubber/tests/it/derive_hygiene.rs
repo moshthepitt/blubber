@@ -13,7 +13,8 @@ fn primitive_aliases_preserve_input_types_and_exact_wire_bytes() {
         word: 0x5678_9abc,
         flag: true,
     };
-    let bytes: [u8; 7] = native.encode();
+    let mut bytes = [0u8; 7];
+    native.encode_into(&mut bytes);
     assert_eq!(bytes, [0x34, 0x12, 0xbc, 0x9a, 0x78, 0x56, 1]);
     assert_eq!(Native::decode(&bytes), Ok(native));
     let mut room = [0; 128];
@@ -42,7 +43,8 @@ fn helper_names_and_suffixes_do_not_capture_consumer_const_expressions() {
         first: [1; 2],
         second: [2; 3],
     };
-    let bytes: [u8; 5] = native.encode();
+    let mut bytes = [0u8; 5];
+    native.encode_into(&mut bytes);
     assert_eq!(bytes, [1, 1, 2, 2, 2]);
     assert_eq!(Native::decode(&bytes), Ok(native));
     let init = RecordInit {

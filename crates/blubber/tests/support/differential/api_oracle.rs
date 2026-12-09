@@ -34,6 +34,8 @@ fn patch(schema: &Schema, value: &Value, salt: u64) -> Patch {
                     | Schema::F64
                     | Schema::Pubkey
                     | Schema::Array(_)
+                    | Schema::FixedOption(_)
+                    | Schema::Enum { .. }
             )
         })
         .cloned()
@@ -202,7 +204,9 @@ pub(crate) fn at(schema: &Schema, value: &Value, command: &Command) -> ApiEdit {
                         EntryMode::MatchRemove,
                     ][(kind - 12) as usize];
                     // Derived borrowed initializers have no Default implementation.
-                    if mode == EntryMode::Default && matches!(child.as_ref(), Schema::Struct(_)) {
+                    if mode == EntryMode::Default
+                        && matches!(child.as_ref(), Schema::Struct(_) | Schema::Enum { .. })
+                    {
                         mode = EntryMode::InsertWith;
                     }
                     let old = values.get(&key).unwrap_or(&sample);

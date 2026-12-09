@@ -185,12 +185,11 @@ struct ProbeKey(u8);
 
 impl blubber::Fixed for ProbeKey {
     const SIZE: u32 = 1;
-    type Encoded = [u8; 1];
     fn decode(bytes: &[u8]) -> blubber::Result<Self> {
         <u8 as blubber::Fixed>::decode(bytes).map(Self)
     }
-    fn encode(self) -> Self::Encoded {
-        [self.0]
+    fn encode_into(self, destination: &mut [u8]) {
+        destination[0] = self.0;
     }
 }
 

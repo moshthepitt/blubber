@@ -5,6 +5,7 @@ use crate::{CheckedLayout, FixedField, KeyDomain, KeyLayout, Layout, Leaf, Varia
 use vstd::prelude::*;
 
 verus! {
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 /// Immediate node metadata decoded from native descriptors or certified words.
 pub enum LayoutHead<'a> {
@@ -24,6 +25,13 @@ pub enum LayoutHead<'a> {
     /// Tagged optional child.
     Option {
         /// Present value descriptor.
+        value: Layout,
+    },
+    /// Fixed-width tagged optional child.
+    FixedOption {
+        /// Exact total fixed width (`1 + child_width`).
+        width: u32,
+        /// Present fixed-width value descriptor.
         value: Layout,
     },
     /// Count-prefixed sequence.
@@ -163,6 +171,7 @@ pub open spec fn head_spec<'a>(layout: &'a Layout) -> LayoutHead<'a> {
             fixed_bytes: *fixed_bytes, fixed: Fields::Fixed(fixed), variable: Fields::Variable(variable),
         },
         Layout::Option { value } => LayoutHead::Option { value: **value },
+        Layout::FixedOption { width, value } => LayoutHead::FixedOption { width: *width, value: **value },
         Layout::List { element } => LayoutHead::List { element: **element },
         Layout::Map { key, value } => LayoutHead::Map { key: *key, value: **value },
         Layout::Flat { checked } => {
@@ -183,6 +192,7 @@ pub open spec fn head_spec<'a>(layout: &'a Layout) -> LayoutHead<'a> {
                     3 => KeyDomain::Bool, _ => KeyDomain::Raw,
                 } }, value: child },
                 11 => LayoutHead::Enum { layout: checked },
+                15 => LayoutHead::FixedOption { width: w[r+1], value: child },
                 _ => LayoutHead::Struct { fixed_bytes: w[r+1],
                     fixed: Fields::Flat { layout: checked, variable: false },
                     variable: Fields::Flat { layout: checked, variable: true },
@@ -201,6 +211,7 @@ impl Layout {
             LayoutHead::Leaf(_)=>crate::flat_layout::is_fixed_leaf_tag(result),
             LayoutHead::Str=>result==5,
             LayoutHead::Option{..}=>result==6,
+            LayoutHead::FixedOption{..}=>result==15,
             LayoutHead::List{..}=>result==7,
             LayoutHead::Map{..}=>result==8,
             LayoutHead::Struct{..}=>result==9,
@@ -218,6 +229,7 @@ impl Layout {
             Layout::Leaf(_)=>1,
             Layout::Str=>5,
             Layout::Option{..}=>6,
+            Layout::FixedOption{..}=>15,
             Layout::List{..}=>7,
             Layout::Map{..}=>8,
             Layout::Struct{..}=>9,
@@ -240,6 +252,7 @@ impl Layout {
                 fixed_bytes: *fixed_bytes, fixed: Fields::Fixed(fixed), variable: Fields::Variable(variable),
             },
             Layout::Option { value } => LayoutHead::Option { value: **value },
+        Layout::FixedOption { width, value } => LayoutHead::FixedOption { width: *width, value: **value },
             Layout::List { element } => LayoutHead::List { element: **element },
             Layout::Map { key, value } => LayoutHead::Map { key: *key, value: **value },
             Layout::Flat { checked } => {
@@ -263,6 +276,7 @@ impl Layout {
                         match checked.header(0) {
                             6 => LayoutHead::Option { value: child },
                             7 => LayoutHead::List { element: child },
+                            15 => LayoutHead::FixedOption { width: checked.header(1), value: child },
                             _ => LayoutHead::Map { key: KeyLayout {
                                 width: checked.header(6), domain: match checked.header(7) {
                                     1 => KeyDomain::Unsigned, 2 => KeyDomain::Signed,

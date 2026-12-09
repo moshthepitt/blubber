@@ -108,7 +108,7 @@ fn generated_creation_paths_commit_and_release_at_runtime_rent() {
                 let original = accounts(state, balance);
                 let result = run(&mollusk, action, &original, 1, None);
                 let inner = &result.inner_instructions[0].instruction;
-                let opcode: u32 = if action < 3 && balance == 0 { 0 } else { 13 };
+                let opcode: u32 = if balance == 0 { 0 } else { 13 };
                 assert_eq!(&inner.data[..4], &opcode.to_le_bytes());
                 let keys = result.message.as_ref().unwrap().account_keys();
                 assert_eq!(keys[inner.program_id_index as usize], SYSTEM);

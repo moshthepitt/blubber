@@ -54,17 +54,16 @@ macro_rules! schema_fixture {
             fn encode(init: &&[u8], destination: &mut [u8]) {
                 destination.copy_from_slice(init);
             }
-            #[cfg(feature = "alloc")]
+        }
+        #[cfg(feature = "alloc")]
+        impl blubber::OwnedSchema for $name {
             type Owned = Infallible;
-            #[cfg(feature = "alloc")]
             fn measure_owned(value: &Self::Owned) -> blubber::Result<u32> {
                 match *value {}
             }
-            #[cfg(feature = "alloc")]
             fn encode_owned(value: &Self::Owned, _: &mut [u8]) {
                 match *value {}
             }
-            #[cfg(feature = "alloc")]
             fn decode_owned(_: View<'_>) -> blubber::Result<Self::Owned> {
                 Err(ErrorKind::InvalidSchema.into())
             }
@@ -592,8 +591,8 @@ fn certifies_all_variant_slots_and_rejects_invalid_enum_headers() {
         (27, 25), // unaligned child
         (27, 16), // record as child
         (27, 32), // child after its record
-        (9, 1),   // unequal fixed payload widths
-        (33, 4),  // incorrect enum width
+        (9, 4),   // payload wider than fixed enum slot
+        (33, 4),  // over-padded enum width (not tight to 1 + max_w)
         (34, 1),
         (34, 3), // incorrect depth
         (35, 0),
@@ -611,6 +610,11 @@ fn certifies_all_variant_slots_and_rejects_invalid_enum_headers() {
             "word {word} = {value}"
         );
     }
+    // Narrower fixed payload (width 1 inside width 3 enum, where other variant has width 2)
+    // is admitted as a tight padded fixed enum.
+    let mut padded = source;
+    padded[9] = 1;
+    assert!(certify(&padded, root, MAX_DEPTH).is_some());
     assert!(certify(&source, 16, MAX_DEPTH).is_none());
     assert!(price.subroot(16).is_none());
     assert!(certify(&source, root, 1).is_none());
@@ -722,6 +726,23 @@ const VARIABLE_PRICE_WIRE: WireDescriptor = WireDescriptor::Enum {
     kind: Kind::Variable,
     variants: PRICE_VARIANTS,
 };
+const PADDED_TIER_VARIANTS: &[WireVariant] = &[
+    WireVariant {
+        tag: 0,
+        payload: None,
+    },
+    WireVariant {
+        tag: 1,
+        payload: Some(&WireDescriptor::Bool),
+    },
+    WireVariant {
+        tag: 2,
+        payload: Some(&WireDescriptor::Unsigned(4)),
+    },
+];
+const PADDED_TIER_WIRE: WireDescriptor = WireDescriptor::PaddedEnum {
+    variants: PADDED_TIER_VARIANTS,
+};
 
 #[test]
 fn enum_wire_descriptors_match_independent_bytes_and_identities() {
@@ -729,12 +750,14 @@ fn enum_wire_descriptors_match_independent_bytes_and_identities() {
     const PRICE_BYTES: [u8; PRICE_WIRE.encoded_len()] = PRICE_WIRE.encode();
     const VARIABLE_PRICE_BYTES: [u8; VARIABLE_PRICE_WIRE.encoded_len()] =
         VARIABLE_PRICE_WIRE.encode();
+    const PADDED_TIER_BYTES: [u8; PADDED_TIER_WIRE.encoded_len()] = PADDED_TIER_WIRE.encode();
     const OPTION: WireDescriptor = WireDescriptor::Option(&WireDescriptor::Str);
     assert_eq!(OPTION.encode::<11>(), [1, 0, 0, 0, 6, 1, 1, 0, 0, 0, 5]);
     assert_eq!(WireDescriptor::F32.encode::<5>(), [1, 0, 0, 0, 13]);
     assert_eq!(WireDescriptor::F64.encode::<5>(), [1, 0, 0, 0, 14]);
     assert_eq!(PRICE_WIRE.fixed_width(), Some(3));
     assert_eq!(VARIABLE_PRICE_WIRE.fixed_width(), None);
+    assert_eq!(PADDED_TIER_WIRE.fixed_width(), Some(5));
     let vectors: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/identity-vectors.json")).unwrap();
     let cases = [
@@ -752,6 +775,11 @@ fn enum_wire_descriptors_match_independent_bytes_and_identities() {
             "variable_price",
             VARIABLE_PRICE_BYTES.as_slice(),
             account_identity("test:enum", 0, &VARIABLE_PRICE_BYTES),
+        ),
+        (
+            "padded_tier",
+            PADDED_TIER_BYTES.as_slice(),
+            account_identity("test:enum", 0, &PADDED_TIER_BYTES),
         ),
     ];
     let rows = vectors["enum_vectors"].as_array().unwrap();

@@ -1,7 +1,7 @@
 //! Generated scoped sessions and signer/PDA creation with SDK Address fields.
 
 use blubber::{
-    pinocchio::{EditOptions, Funding, Headroom, Store},
+    pinocchio::{CreateOptions, EditOptions, Funding, Headroom, PdaPayer, Store},
     ErrorKind, Map, RootSchema, Schema, Str,
 };
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
@@ -30,6 +30,9 @@ struct FixedWord {
 
 pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
     let [70, action, bump] = *ix else {
+        if ix.len() >= 4 && ix[0] == 70 && ix[1] >= 40 {
+            return ergonomics_03(id, accounts, ix);
+        }
         return Err(ProgramError::InvalidInstructionData);
     };
     let [state, payer, system_program] = accounts else {
@@ -133,7 +136,9 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         let receipt = match action {
             0 => Book::create(state, payer, system_program, id, init)?,
             2 => Book::create_pda(state, payer, system_program, id, &seeds, init)?,
+            #[allow(deprecated)]
             3 => Book::allocate_account(state, payer, system_program, id, init)?,
+            #[allow(deprecated)]
             4 => Book::allocate_pda(state, payer, system_program, id, &seeds, init)?,
             _ => return Err(ProgramError::InvalidInstructionData),
         };
@@ -500,5 +505,250 @@ fn interrupt_growth(state: &mut AccountView, id: &Address) -> ProgramResult {
     assert_eq!(state.data_len(), opening + 16);
     assert!(!state.is_borrowed());
     assert!(Texts::with_read_checked(state, id, |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[inline(never)]
+fn ergonomics_03(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
+    let action = ix[1];
+    let state_bump = [ix[2]];
+    let payer_bump = [ix[3]];
+    let state_seeds: [&[u8]; 2] = [b"erg_state", &state_bump];
+    let payer_seeds: [&[u8]; 2] = [b"erg_payer", &payer_bump];
+    let bad_payer_seeds: [&[u8]; 2] = [b"wrong_payer", &payer_bump];
+    match action {
+        // Direct Book::close(state, id, destination)
+        40 => {
+            let [state, dest, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let drained = Book::close(state, id, dest)?;
+            assert!(!state.is_borrowed());
+            pinocchio::cpi::set_return_data(&drained.to_le_bytes());
+        }
+        // Scoped Book::with_close(state, id, dest, auth)
+        41 => {
+            let [state, dest, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let dest_addr = *dest.address();
+            let (text_len, drained) = Book::with_close(state, id, dest, |book| {
+                if book.authority() != dest_addr {
+                    return Err(ErrorKind::Unauthorized.into());
+                }
+                Ok(book.text().len() as u64)
+            })?;
+            assert!(!state.is_borrowed());
+            let mut out = [0u8; 16];
+            out[..8].copy_from_slice(&text_len.to_le_bytes());
+            out[8..].copy_from_slice(&drained.to_le_bytes());
+            pinocchio::cpi::set_return_data(&out);
+        }
+        // Zero-lamport guard on with_read
+        42 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            Book::with_read(state, id, |_| Ok(()))?;
+        }
+        // Zero-lamport guard on with_edit (Prepaid)
+        43 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            Book::with_edit(state, id, Funding::Prepaid, |_| Ok(()))?;
+        }
+        // Zero-lamport guard on with_edit_options (TopUp — must NOT revive!)
+        44 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            Book::with_edit_options(
+                state,
+                id,
+                EditOptions::new(Funding::TopUp {
+                    payer,
+                    system_program,
+                }),
+                |_| Ok(()),
+            )?;
+        }
+        // Wrong discriminator rejected on close
+        45 => {
+            let [state, dest, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let _ = Numbers::close(state, id, dest)?;
+        }
+        // Close PDA then immediately re-create PDA in the same instruction (zero M7a bricking)
+        46 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let drained = Book::close(state, id, payer)?;
+            assert_eq!(state.lamports(), 0);
+            assert_eq!(state.data_len(), 0);
+            let authority = *payer.address();
+            let init = BookInit {
+                authority,
+                balances: &[],
+                text: "reborn",
+            };
+            let receipt = Book::create_with_options(
+                state,
+                id,
+                CreateOptions::new(Funding::TopUp {
+                    payer,
+                    system_program,
+                })
+                .with_pda_seeds(&state_seeds),
+                init,
+            )?;
+            assert_eq!(receipt.used_len, Book::encoded_len_of(&init)?);
+            pinocchio::cpi::set_return_data(&drained.to_le_bytes());
+        }
+        // Zero-payer prefunded keypair creation with 64 B reserve
+        47 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let init = NumbersInit { values: &[11] };
+            let receipt = Numbers::create_with_options(
+                state,
+                id,
+                CreateOptions::new(Funding::Prepaid).with_reserve(64),
+                init,
+            )?;
+            assert_eq!(receipt.used_len + 64, receipt.storage_len);
+            assert_eq!(receipt.topped_up, 0);
+        }
+        // Zero-payer prefunded PDA creation with 64 B reserve
+        48 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let init = NumbersInit { values: &[22] };
+            let receipt = Numbers::create_with_options(
+                state,
+                id,
+                CreateOptions::new(Funding::Prepaid)
+                    .with_reserve(64)
+                    .with_pda_seeds(&state_seeds),
+                init,
+            )?;
+            assert_eq!(receipt.used_len + 64, receipt.storage_len);
+            assert_eq!(receipt.topped_up, 0);
+        }
+        // PDA payer (TopUpSigned) creating PDA state with 64 B reserve (2 PDA signers!)
+        49 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let pda_payer = PdaPayer {
+                payer,
+                system_program,
+                seeds: &payer_seeds,
+            };
+            let init = NumbersInit { values: &[33] };
+            let receipt = Numbers::create_with_options(
+                state,
+                id,
+                CreateOptions::new(Funding::TopUpSigned(&pda_payer))
+                    .with_reserve(64)
+                    .with_pda_seeds(&state_seeds),
+                init,
+            )?;
+            assert_eq!(receipt.used_len + 64, receipt.storage_len);
+        }
+        // Headroom::EnsureSpare(32) with TopUpSigned PDA payer (zero-resize when spare >= 32, shortfall when < 32)
+        50 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let pda_payer = PdaPayer {
+                payer,
+                system_program,
+                seeds: &payer_seeds,
+            };
+            let (_, receipt) = Numbers::with_edit_options(
+                state,
+                id,
+                EditOptions::new(Funding::TopUpSigned(&pda_payer)).with_spare(32),
+                |root| root.values_mut().push(99),
+            )?;
+            pinocchio::cpi::set_return_data(&receipt.storage_len.to_le_bytes());
+        }
+        // Headroom::EnsureSpare(0) fast path
+        51 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            Numbers::with_edit_options(state, id, EditOptions::default().with_spare(0), |root| {
+                root.values_mut().get_mut(0)?.unwrap().set(77)
+            })?;
+        }
+        // TopUpSigned with payer == refund (shrink + refund to PDA payer)
+        52 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let payer_ref = *payer;
+            let pda_payer = PdaPayer {
+                payer: &payer_ref,
+                system_program,
+                seeds: &payer_seeds,
+            };
+            let (_, receipt) = Numbers::with_edit_options(
+                state,
+                id,
+                EditOptions::new(Funding::TopUpSigned(&pda_payer))
+                    .with_refund(payer)
+                    .with_spare(0),
+                |root| {
+                    root.values_mut().pop()?;
+                    root.shrink_to_fit()?;
+                    Ok(())
+                },
+            )?;
+            pinocchio::cpi::set_return_data(&receipt.refunded.to_le_bytes());
+        }
+        // Invalid PdaPayer seeds rejected at preflight before any byte write
+        53 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let bad_payer = PdaPayer {
+                payer,
+                system_program,
+                seeds: &bad_payer_seeds,
+            };
+            Numbers::with_edit_options(
+                state,
+                id,
+                EditOptions::new(Funding::TopUpSigned(&bad_payer)).with_spare(32),
+                |root| root.values_mut().push(123),
+            )?;
+        }
+        // Book::create_pda to set up a PDA Book account for close tests
+        54 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let authority = *payer.address();
+            Book::create_pda(
+                state,
+                payer,
+                system_program,
+                id,
+                &state_seeds,
+                BookInit {
+                    authority,
+                    balances: &[],
+                    text: "hello",
+                },
+            )?;
+        }
+        _ => return Err(ProgramError::InvalidInstructionData),
+    }
     Ok(())
 }

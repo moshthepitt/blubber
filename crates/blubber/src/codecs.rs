@@ -17,8 +17,10 @@ use blubber_core::{KeyDomain, KeyLayout};
 /// struct Limits { enabled: bool, limit: u16 }
 /// let value = Limits { enabled: true, limit: 100 };
 /// assert_eq!(Limits::SIZE, 3);
-/// assert_eq!(value.encode(), [1, 100, 0]);
-/// assert_eq!(Limits::decode(&[1, 100, 0]), Ok(value));
+/// let mut bytes = [0u8; 3];
+/// value.encode_into(&mut bytes);
+/// assert_eq!(bytes, [1, 100, 0]);
+/// assert_eq!(Limits::decode(&bytes), Ok(value));
 /// # }
 /// ```
 pub trait Fixed: Sized + Copy + 'static {
@@ -36,8 +38,6 @@ pub trait Fixed: Sized + Copy + 'static {
     const __ENCODER_AUDITED: bool = false;
     /// Exact encoded width, in bytes.
     const SIZE: u32;
-    /// Owned bytes returned without allocating.
-    type Encoded: AsRef<[u8]>;
 
     /// Decodes an exact region, rejecting short, trailing, or invalid bytes.
     ///
@@ -53,8 +53,13 @@ pub trait Fixed: Sized + Copy + 'static {
         Self::decode(bytes)
     }
 
-    /// Encodes the complete value without native padding or allocation.
-    fn encode(self) -> Self::Encoded;
+    /// Encodes the complete value directly into an exact `Self::SIZE`-byte slice
+    /// without native padding or allocation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `destination.len() != Self::SIZE as usize`.
+    fn encode_into(self, destination: &mut [u8]);
 }
 
 /// A fixed key whose canonical byte order agrees with its Rust total order.
@@ -103,6 +108,17 @@ pub trait MapKey: Fixed + Ord {
     fn decode_key(bytes: &[u8]) -> Result<Self>;
 }
 
+#[cold]
+#[inline(never)]
+fn exact_array_error(len: usize, expected: usize) -> Error {
+    let (kind, offset) = if len < expected {
+        (ErrorKind::Truncated, len)
+    } else {
+        (ErrorKind::InvalidBoundary, expected)
+    };
+    Error::new(kind, u32::try_from(offset).unwrap_or(Error::NO_OFFSET))
+}
+
 fn exact_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N]> {
     bytes.try_into().map_err(|_| {
         let (kind, offset) = if bytes.len() < N {
@@ -119,7 +135,6 @@ macro_rules! integer {
         impl Fixed for $unsigned {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
-            type Encoded = [u8; $size];
 
             fn decode(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
@@ -131,8 +146,11 @@ macro_rules! integer {
             }
 
             #[inline(always)]
-            fn encode(self) -> Self::Encoded {
-                blubber_core::encoding_leaf::array_bytes(self.to_le_bytes())
+            fn encode_into(self, destination: &mut [u8]) {
+                blubber_core::encoding_leaf::encode_array(
+                    &blubber_core::encoding_leaf::array_bytes(self.to_le_bytes()),
+                    destination,
+                );
             }
         }
 
@@ -164,7 +182,6 @@ macro_rules! integer {
         impl Fixed for $signed {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
-            type Encoded = [u8; $size];
 
             fn decode(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
@@ -176,8 +193,11 @@ macro_rules! integer {
             }
 
             #[inline(always)]
-            fn encode(self) -> Self::Encoded {
-                blubber_core::encoding_leaf::array_bytes(self.to_le_bytes())
+            fn encode_into(self, destination: &mut [u8]) {
+                blubber_core::encoding_leaf::encode_array(
+                    &blubber_core::encoding_leaf::array_bytes(self.to_le_bytes()),
+                    destination,
+                );
             }
         }
 
@@ -221,7 +241,6 @@ integer!(u128, i128, 16);
 impl Fixed for bool {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 1;
-    type Encoded = [u8; 1];
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         match exact_array::<1>(bytes)?[0] {
@@ -232,8 +251,11 @@ impl Fixed for bool {
     }
 
     #[inline(always)]
-    fn encode(self) -> Self::Encoded {
-        blubber_core::encoding_leaf::bool_bytes(self)
+    fn encode_into(self, destination: &mut [u8]) {
+        blubber_core::encoding_leaf::encode_array(
+            &blubber_core::encoding_leaf::bool_bytes(self),
+            destination,
+        );
     }
 }
 
@@ -252,7 +274,7 @@ impl MapKey for bool {
 
     #[inline(always)]
     fn encode_key(self) -> Self::KeyBytes {
-        self.encode()
+        blubber_core::encoding_leaf::bool_bytes(self)
     }
 
     #[inline(always)]
@@ -268,7 +290,6 @@ impl<const N: usize> Fixed for [u8; N] {
         assert!(N <= u32::MAX as usize, "fixed array width exceeds u32");
         N as u32
     };
-    type Encoded = Self;
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let _ = Self::SIZE;
@@ -276,9 +297,9 @@ impl<const N: usize> Fixed for [u8; N] {
     }
 
     #[inline(always)]
-    fn encode(self) -> Self::Encoded {
+    fn encode_into(self, destination: &mut [u8]) {
         let _ = Self::SIZE;
-        blubber_core::encoding_leaf::array_bytes(self)
+        blubber_core::encoding_leaf::encode_array(&self, destination);
     }
 }
 
@@ -297,7 +318,8 @@ impl<const N: usize> MapKey for [u8; N] {
 
     #[inline(always)]
     fn encode_key(self) -> Self::KeyBytes {
-        self.encode()
+        let _ = Self::SIZE;
+        blubber_core::encoding_leaf::array_bytes(self)
     }
 
     #[inline(always)]
@@ -309,16 +331,18 @@ impl<const N: usize> MapKey for [u8; N] {
 impl Fixed for crate::Address {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = <[u8; 32] as Fixed>::SIZE;
-    type Encoded = [u8; 32];
 
     #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
-        Ok(Self::new_from_array(<[u8; 32] as Fixed>::decode(bytes)?))
+        match bytes.try_into() {
+            Ok(array) => Ok(Self::new_from_array(array)),
+            Err(_) => Err(exact_array_error(bytes.len(), 32)),
+        }
     }
 
     #[inline(always)]
-    fn encode(self) -> Self::Encoded {
-        blubber_core::encoding_leaf::array_bytes(*self.as_array())
+    fn encode_into(self, destination: &mut [u8]) {
+        blubber_core::encoding_leaf::encode_array(self.as_array(), destination);
     }
 }
 
@@ -346,7 +370,6 @@ impl MapKey for crate::Address {
 impl Fixed for f32 {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 4;
-    type Encoded = [u8; 4];
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let exact = exact_array::<4>(bytes)?;
@@ -357,21 +380,20 @@ impl Fixed for f32 {
     }
 
     #[inline(always)]
-    fn encode(self) -> Self::Encoded {
+    fn encode_into(self, destination: &mut [u8]) {
         let raw = self.to_bits();
         let bits = if (raw & 0x7fff_ffff) > 0x7f80_0000 {
             0x7fc0_0000
         } else {
             raw
         };
-        bits.to_le_bytes()
+        blubber_core::encoding_leaf::encode_array(&bits.to_le_bytes(), destination);
     }
 }
 
 impl Fixed for f64 {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 8;
-    type Encoded = [u8; 8];
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let exact = exact_array::<8>(bytes)?;
@@ -382,13 +404,132 @@ impl Fixed for f64 {
     }
 
     #[inline(always)]
-    fn encode(self) -> Self::Encoded {
+    fn encode_into(self, destination: &mut [u8]) {
         let raw = self.to_bits();
         let bits = if (raw & 0x7fff_ffff_ffff_ffff) > 0x7ff0_0000_0000_0000 {
             0x7ff8_0000_0000_0000
         } else {
             raw
         };
-        bits.to_le_bytes()
+        blubber_core::encoding_leaf::encode_array(&bits.to_le_bytes(), destination);
+    }
+}
+
+/// Fixed-width optional wrapper for any [`Fixed`] payload `T`.
+///
+/// Always occupies `1 + T::SIZE` bytes on the wire: `[0x00][0x00 * T::SIZE]` for
+/// `None` and `[0x01][encode(T)]` for `Some(T)`. Inactive padding bytes on `None`
+/// are strictly checked to be zero (`ErrorKind::InvalidPadding`).
+///
+/// Unlike [`Option<T>`] (which is always `Kind::Variable`), `FixedOption<T>` has
+/// `Kind::Fixed`, keeping containing structs, [`List`](crate::List)s, and
+/// [`Map`](crate::Map)s in fixed-stride storage, and can also be embedded in
+/// `#[derive(blubber::Fixed)]` structs and enums.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FixedOption<T>(pub Option<T>);
+
+impl<T> FixedOption<T> {
+    /// Wraps a present value.
+    #[inline(always)]
+    pub const fn some(value: T) -> Self {
+        Self(Some(value))
+    }
+
+    /// Creates an absent fixed optional.
+    #[inline(always)]
+    pub const fn none() -> Self {
+        Self(None)
+    }
+
+    /// Unwraps the inner [`Option<T>`].
+    #[inline(always)]
+    pub fn into_inner(self) -> Option<T> {
+        self.0
+    }
+}
+
+impl<T> Default for FixedOption<T> {
+    #[inline(always)]
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> core::ops::Deref for FixedOption<T> {
+    type Target = Option<T>;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> core::ops::DerefMut for FixedOption<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<T> From<Option<T>> for FixedOption<T> {
+    #[inline(always)]
+    fn from(value: Option<T>) -> Self {
+        Self(value)
+    }
+}
+
+impl<T> From<FixedOption<T>> for Option<T> {
+    #[inline(always)]
+    fn from(value: FixedOption<T>) -> Self {
+        value.0
+    }
+}
+
+impl<T: Fixed> Fixed for FixedOption<T> {
+    const __ENCODER_AUDITED: bool = <T as Fixed>::__ENCODER_AUDITED;
+    const SIZE: u32 = {
+        assert!(T::SIZE > 0, "fixed option child must have positive width");
+        match T::SIZE.checked_add(1) {
+            Some(size) => size,
+            None => panic!("fixed option width exceeds u32"),
+        }
+    };
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let size = Self::SIZE as usize;
+        if bytes.len() < size {
+            return Err(Error::new(
+                ErrorKind::Truncated,
+                u32::try_from(bytes.len()).unwrap_or(Error::NO_OFFSET),
+            ));
+        }
+        if bytes.len() > size {
+            return Err(Error::new(ErrorKind::InvalidBoundary, Self::SIZE));
+        }
+        match bytes[0] {
+            0 => {
+                blubber_core::check_zero_padding(&bytes[1..]).map_err(|error| error.rebase(1))?;
+                Ok(Self(None))
+            }
+            1 => T::decode(&bytes[1..])
+                .map(|value| Self(Some(value)))
+                .map_err(|error| error.rebase(1)),
+            _ => Err(Error::new(ErrorKind::InvalidTag, 0)),
+        }
+    }
+
+    #[inline(always)]
+    fn encode_into(self, destination: &mut [u8]) {
+        assert!(
+            destination.len() == Self::SIZE as usize,
+            "fixed option destination length mismatch"
+        );
+        match self.0 {
+            None => destination.fill(0),
+            Some(value) => {
+                destination[0] = 1;
+                value.encode_into(&mut destination[1..]);
+            }
+        }
     }
 }

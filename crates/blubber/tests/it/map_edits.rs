@@ -424,20 +424,6 @@ impl blubber::Schema for Interrupt {
     type Mut<'a> = blubber::raw::Edit<'a>;
     type Init<'a> = u8;
     type Removed = u8;
-    #[cfg(feature = "alloc")]
-    type Owned = u8;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u8) -> blubber::Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u8, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
-        Self::read(view)
-    }
 
     fn read<'a>(view: View<'a>) -> blubber::Result<u8> {
         view.read::<u8>()
@@ -454,6 +440,20 @@ impl blubber::Schema for Interrupt {
     fn encode(value: &u8, destination: &mut [u8]) {
         destination[0] = *value;
         assert_ne!(*value, 99, "injected post-move encoder unwind");
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Interrupt {
+    type Owned = u8;
+    fn measure_owned(value: &u8) -> blubber::Result<u32> {
+        <Self as blubber::Schema>::measure(value)
+    }
+    fn encode_owned(value: &u8, destination: &mut [u8]) {
+        <Self as blubber::Schema>::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
+        <Self as blubber::Schema>::read(view)
     }
 }
 

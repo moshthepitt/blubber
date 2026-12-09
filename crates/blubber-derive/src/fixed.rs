@@ -85,6 +85,7 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
     let children = crate::schema::children(field_types.iter().copied(), library);
     let root = crate::schema::root(name, library);
     let schema = scalar_schema(&lifetime, library);
+    let owned_schema = scalar_owned_schema(name, library);
     let check_width = check_width(library);
     Ok(quote! {
         // Keep generated constants out of the application's item namespace.
@@ -101,17 +102,17 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
             impl #library::Fixed for #name {
                 const __ENCODER_AUDITED: ::core::primitive::bool = <#representation as #library::__private::product::NativeTypes>::AUDITED;
                 const SIZE: ::core::primitive::u32 = #offsets[#count];
-                type Encoded = [::core::primitive::u8; #offsets[#count] as ::core::primitive::usize];
 
                 fn decode(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
                     #check_width
                     ::core::result::Result::Ok(Self { #(#decode),* })
                 }
 
-                fn encode(self) -> Self::Encoded {
-                    let mut destination = [0u8; #offsets[#count] as ::core::primitive::usize];
-                    #library::__private::product::pack::<#representation>(&#projection, &mut destination);
-                    destination
+                fn encode_into(self, destination: &mut [::core::primitive::u8]) {
+                    if destination.len() != #offsets[#count] as ::core::primitive::usize {
+                        ::core::panic!("Fixed destination length mismatch");
+                    }
+                    #library::__private::product::pack::<#representation>(&#projection, destination);
                 }
             }
 
@@ -140,6 +141,8 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 type __Children = #children;
                 #schema
             }
+
+            #owned_schema
         };
     })
 }
@@ -171,22 +174,6 @@ pub(crate) fn scalar_schema(lifetime: &syn::Lifetime, library: &TokenStream) -> 
         type Init<#lifetime> = Self;
         type Removed = Self;
 
-        #library::__private::with_alloc! {
-            type Owned = Self;
-            fn __read_to_owned(read: &Self) -> #library::Result<Self> {
-                ::core::result::Result::Ok(*read)
-            }
-            fn measure_owned(value: &Self) -> #library::Result<::core::primitive::u32> {
-                <Self as #library::Schema>::measure(value)
-            }
-            fn encode_owned(value: &Self, destination: &mut [::core::primitive::u8]) {
-                <Self as #library::Schema>::encode(value, destination);
-            }
-            fn decode_owned(view: #library::View<'_>) -> #library::Result<Self> {
-                <Self as #library::Schema>::read(view)
-            }
-        }
-
         fn read<#lifetime>(view: #library::View<#lifetime>) -> #library::Result<Self> {
             view.read_fixed::<Self>()
         }
@@ -208,8 +195,29 @@ pub(crate) fn scalar_schema(lifetime: &syn::Lifetime, library: &TokenStream) -> 
         }
 
         fn encode(init: &Self, destination: &mut [::core::primitive::u8]) {
-            let encoded = <Self as #library::Fixed>::encode(*init);
-            destination.copy_from_slice(::core::convert::AsRef::<[::core::primitive::u8]>::as_ref(&encoded));
+            <Self as #library::Fixed>::encode_into(*init, destination);
+        }
+    }
+}
+
+pub(crate) fn scalar_owned_schema(name: &syn::Ident, library: &TokenStream) -> TokenStream {
+    quote! {
+        #library::__private::with_alloc! {
+            impl #library::OwnedSchema for #name {
+                type Owned = Self;
+                fn __read_to_owned(read: &Self) -> #library::Result<Self> {
+                    ::core::result::Result::Ok(*read)
+                }
+                fn measure_owned(value: &Self) -> #library::Result<::core::primitive::u32> {
+                    <Self as #library::Schema>::measure(value)
+                }
+                fn encode_owned(value: &Self, destination: &mut [::core::primitive::u8]) {
+                    <Self as #library::Schema>::encode(value, destination);
+                }
+                fn decode_owned(view: #library::View<'_>) -> #library::Result<Self> {
+                    <Self as #library::Schema>::read(view)
+                }
+            }
         }
     }
 }

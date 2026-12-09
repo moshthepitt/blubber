@@ -48,6 +48,7 @@ fn oracle(operation: MapEdit) -> FixedMapEdit {
         MapEdit::Remove => FixedMapEdit::Remove,
         MapEdit::Replace => FixedMapEdit::Replace,
         MapEdit::Clear => FixedMapEdit::Clear,
+        _ => unreachable!("unexpected MapEdit variant"),
     }
 }
 #[allow(clippy::too_many_arguments)]

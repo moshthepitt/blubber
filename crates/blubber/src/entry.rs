@@ -18,6 +18,14 @@ pub enum Entry<'a, K: MapKey, V: Schema> {
 }
 
 impl<'a, K: MapKey, V: Schema> Entry<'a, K, V> {
+    /// Copies the selected key without borrowing account bytes.
+    pub fn key(&self) -> K {
+        match self {
+            Self::Occupied(entry) => entry.key(),
+            Self::Vacant(entry) => entry.key(),
+        }
+    }
+
     /// Selects the current value, inserting `value` only when the key is absent.
     ///
     /// Occupied entries leave the unused input unmeasured and unencoded. The
@@ -124,6 +132,26 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
         self.key
     }
 
+    /// Reads the current value at this selected entry.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn try_get(&self) -> Result<V::Read<'_>> {
+        let view = self.edit.view()?;
+        let header = view.map_header()?;
+        V::read(header.value(view, self.index)?)
+    }
+
+    /// Reads the current value, panicking on detected corruption.
+    pub fn get(&self) -> V::Read<'_> {
+        self.try_get().expect("invalid Blubber map value")
+    }
+
+    /// Borrows this entry to edit its value without consuming the entry.
+    pub fn get_mut(&mut self) -> V::Mut<'_> {
+        V::project(crate::projection::Projection::new(
+            self.edit.reborrow().index(self.index),
+        ))
+    }
+
     /// Consumes the entry to edit its value, preserving every map key.
     pub fn into_mut(self) -> V::Mut<'a> {
         V::project(crate::projection::Projection::new(
@@ -163,6 +191,12 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
             None,
             |view| V::read_removed(view.ok_or(ErrorKind::InvalidPlan)?),
         )
+    }
+
+    /// Removes the entry, returning its copied key and checked removed value.
+    pub fn remove_entry(self) -> Result<(K, V::Removed)> {
+        let key = self.key;
+        Ok((key, self.remove()?))
     }
 }
 

@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use blubber_model::{Edit, Key, KeySchema, PathSegment as Segment, Schema, Value};
+use blubber_model::{Edit, EnumKind, Key, KeySchema, PathSegment as Segment, Schema, Value};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Command {
@@ -73,7 +73,25 @@ pub(crate) fn sample(schema: &Schema, entropy: &mut Entropy, expanded: bool) -> 
         Schema::Signed(w) => Value::Signed(signed(entropy.number(), w.bytes())),
         Schema::Bool => Value::Bool(entropy.next() & 1 != 0),
         Schema::F32 => {
-            let v = f32::from_bits(entropy.next() as u32);
+            const SPECIAL_F32: [u32; 10] = [
+                0x0000_0000, // +0.0
+                0x8000_0000, // -0.0
+                0x3f80_0000, // 1.0
+                0xbf80_0000, // -1.0
+                0x7f80_0000, // +inf
+                0xff80_0000, // -inf
+                0x7fc0_0000, // canonical NaN
+                0x0000_0001, // smallest positive subnormal
+                0x8000_0001, // smallest negative subnormal
+                0x7f7f_ffff, // f32::MAX
+            ];
+            let pick = entropy.next();
+            let bits = if pick.is_multiple_of(3) {
+                SPECIAL_F32[(pick as usize / 3) % SPECIAL_F32.len()]
+            } else {
+                entropy.next() as u32
+            };
+            let v = f32::from_bits(bits);
             Value::F32(if v.is_nan() {
                 f32::from_bits(0x7fc0_0000)
             } else {
@@ -81,7 +99,25 @@ pub(crate) fn sample(schema: &Schema, entropy: &mut Entropy, expanded: bool) -> 
             })
         }
         Schema::F64 => {
-            let v = f64::from_bits(entropy.next());
+            const SPECIAL_F64: [u64; 10] = [
+                0x0000_0000_0000_0000, // +0.0
+                0x8000_0000_0000_0000, // -0.0
+                0x3ff0_0000_0000_0000, // 1.0
+                0xbff0_0000_0000_0000, // -1.0
+                0x7ff0_0000_0000_0000, // +inf
+                0xfff0_0000_0000_0000, // -inf
+                0x7ff8_0000_0000_0000, // canonical NaN
+                0x0000_0000_0000_0001, // smallest positive subnormal
+                0x8000_0000_0000_0001, // smallest negative subnormal
+                0x7fef_ffff_ffff_ffff, // f64::MAX
+            ];
+            let pick = entropy.next();
+            let bits = if pick.is_multiple_of(3) {
+                SPECIAL_F64[(pick as usize / 3) % SPECIAL_F64.len()]
+            } else {
+                entropy.next()
+            };
+            let v = f64::from_bits(bits);
             Value::F64(if v.is_nan() {
                 f64::from_bits(0x7ff8_0000_0000_0000)
             } else {
@@ -121,6 +157,20 @@ pub(crate) fn sample(schema: &Schema, entropy: &mut Entropy, expanded: bool) -> 
             (expanded || entropy.next() & 1 != 0)
                 .then(|| Box::new(sample(child, entropy, expanded))),
         ),
+        Schema::FixedOption(child) => Value::FixedOption(
+            (expanded || entropy.next() & 1 != 0)
+                .then(|| Box::new(sample(child, entropy, expanded))),
+        ),
+        Schema::Enum { variants, .. } => {
+            let variant = &variants[entropy.next() as usize % variants.len()];
+            Value::Enum {
+                tag: variant.tag,
+                payload: variant
+                    .payload
+                    .as_ref()
+                    .map(|child| Box::new(sample(child, entropy, expanded))),
+            }
+        }
     }
 }
 
@@ -147,6 +197,21 @@ pub(crate) fn children<'a>(
         (Schema::Option(child), Value::Option(Some(value))) => {
             vec![(Segment::Some, child.as_ref(), value.as_ref())]
         }
+        (
+            Schema::Enum {
+                kind: EnumKind::Variable,
+                variants,
+            },
+            Value::Enum {
+                tag,
+                payload: Some(value),
+            },
+        ) => variants
+            .iter()
+            .find(|v| v.tag == *tag)
+            .and_then(|v| v.payload.as_ref())
+            .map(|child| vec![(Segment::Variant(*tag), child, value.as_ref())])
+            .unwrap_or_default(),
         _ => vec![],
     }
 }
@@ -260,6 +325,15 @@ pub(crate) fn action(schema: &Schema, value: &Value, command: &Command) -> (Path
             }
             _ => Edit::Clear,
         },
+        (Schema::FixedOption(child), _) => match command.kind % 4 {
+            0 => Edit::Set(Value::FixedOption(None)),
+            1 | 2 => Edit::Set(Value::FixedOption(Some(Box::new(sample(
+                child,
+                &mut entropy,
+                false,
+            ))))),
+            _ => Edit::Clear,
+        },
         _ => Edit::Set(sample(schema, &mut entropy, false)),
     };
     (path, edit)
@@ -316,7 +390,15 @@ pub(crate) fn frames(schema: &Schema, value: &Value, path: &[Segment], edit: &Ed
 pub(crate) fn depth(schema: &Schema) -> usize {
     1 + match schema {
         Schema::Struct(fields) => fields.iter().map(depth).max().unwrap(),
-        Schema::List(child) | Schema::Map(_, child) | Schema::Option(child) => depth(child),
+        Schema::List(child)
+        | Schema::Map(_, child)
+        | Schema::Option(child)
+        | Schema::FixedOption(child) => depth(child),
+        Schema::Enum { variants, .. } => variants
+            .iter()
+            .filter_map(|v| v.payload.as_ref().map(depth))
+            .max()
+            .unwrap_or(0),
         _ => 0,
     }
 }

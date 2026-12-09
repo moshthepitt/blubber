@@ -607,20 +607,6 @@ impl blubber::Schema for Interrupt {
     type Mut<'a> = blubber::raw::Edit<'a>;
     type Init<'a> = u8;
     type Removed = u8;
-    #[cfg(feature = "alloc")]
-    type Owned = u8;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u8) -> blubber::Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u8, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
-        Self::read(view)
-    }
 
     fn read<'a>(view: View<'a>) -> blubber::Result<u8> {
         view.read::<u8>()
@@ -648,6 +634,20 @@ impl blubber::Schema for Interrupt {
             98 => Ok(2),
             _ => Ok(destination.len()),
         }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Interrupt {
+    type Owned = u8;
+    fn measure_owned(value: &u8) -> blubber::Result<u32> {
+        <Self as blubber::Schema>::measure(value)
+    }
+    fn encode_owned(value: &u8, destination: &mut [u8]) {
+        <Self as blubber::Schema>::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
+        <Self as blubber::Schema>::read(view)
     }
 }
 
@@ -757,20 +757,6 @@ impl blubber::Schema for InterruptText {
     type Mut<'a> = blubber::StrMut<'a>;
     type Init<'a> = &'a str;
     type Removed = ();
-    #[cfg(feature = "alloc")]
-    type Owned = String;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &String) -> blubber::Result<u32> {
-        <Str as blubber::Schema>::measure_owned(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &String, destination: &mut [u8]) {
-        <Str as blubber::Schema>::encode_owned(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<String> {
-        <Str as blubber::Schema>::decode_owned(view)
-    }
     fn read<'a>(view: View<'a>) -> blubber::Result<&'a str> {
         <Str as blubber::Schema>::read(view)
     }
@@ -798,6 +784,20 @@ impl blubber::Schema for InterruptText {
             "long" => Ok(destination.len() + 1),
             _ => Ok(destination.len()),
         }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for InterruptText {
+    type Owned = String;
+    fn measure_owned(value: &String) -> blubber::Result<u32> {
+        <Str as blubber::OwnedSchema>::measure_owned(value)
+    }
+    fn encode_owned(value: &String, destination: &mut [u8]) {
+        <Str as blubber::OwnedSchema>::encode_owned(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> blubber::Result<String> {
+        <Str as blubber::OwnedSchema>::decode_owned(view)
     }
 }
 

@@ -345,7 +345,7 @@ pub(crate) fn expand(
                 /// Validates and copies this subtree, returning allocation failures.
                 #[allow(dead_code)]
                 pub fn to_owned(&self) -> #library::Result<#owned_return> {
-                    let owned = <#name as #library::Schema>::decode_owned(self.view)?;
+                    let owned = <#name as #library::OwnedSchema>::decode_owned(self.view)?;
                     #owned_conversion
                 }
             }
@@ -381,7 +381,7 @@ pub(crate) fn expand(
                 /// Validates and copies this selection before any account mutation.
                 #[allow(dead_code)]
                 pub fn to_owned(&self) -> #library::Result<#owned_return> {
-                    let owned = <#name as #library::Schema>::decode_owned(self.edit.view()?)?;
+                    let owned = <#name as #library::OwnedSchema>::decode_owned(self.edit.view()?)?;
                     #owned_conversion
                 }
             }

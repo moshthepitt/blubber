@@ -609,8 +609,8 @@ pub fn split_fixed_map_entry(bytes: &mut [u8], key_width: usize, value_width: us
         final(bytes)@ == result.0@ + final(result.1)@ + final(result.2)@,
     no_unwind
 {
-    let (key, rest) = bytes.split_at_mut(key_width);
-    let (value, tail) = rest.split_at_mut(value_width);
+    let (entry, tail) = bytes.split_at_mut(key_width + value_width);
+    let (key, value) = entry.split_at_mut(key_width);
     (key, value, tail)
 }
 

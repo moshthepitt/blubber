@@ -16,6 +16,30 @@ pub(crate) struct Variant<'a> {
     pub fields: &'a Fields,
 }
 
+pub(crate) fn parse_padded(input: &DeriveInput) -> syn::Result<bool> {
+    let mut padded = false;
+    for attr in &input.attrs {
+        if !attr.path().is_ident("blubber") {
+            continue;
+        }
+        let args = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+        if args.len() != 1 || !matches!(&args[0], Meta::Path(path) if path.is_ident("padded")) {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "expected #[blubber(padded)] on a #[derive(blubber::Fixed)] enum",
+            ));
+        }
+        if padded {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "duplicate #[blubber(padded)] attribute",
+            ));
+        }
+        padded = true;
+    }
+    Ok(padded)
+}
+
 pub(crate) fn variants(input: &DeriveInput, fixed: bool) -> syn::Result<Vec<Variant<'_>>> {
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(input, "expected an enum"));
@@ -26,7 +50,7 @@ pub(crate) fn variants(input: &DeriveInput, fixed: bool) -> syn::Result<Vec<Vari
             "generic enums are unsupported",
         ));
     }
-    if fixed {
+    if !fixed {
         if let Some(attr) = input
             .attrs
             .iter()
@@ -34,7 +58,7 @@ pub(crate) fn variants(input: &DeriveInput, fixed: bool) -> syn::Result<Vec<Vari
         {
             return Err(syn::Error::new_spanned(
                 attr,
-                "blubber attributes require #[blubber::schema]",
+                "#[blubber(padded)] is only supported on #[derive(blubber::Fixed)] enums",
             ));
         }
     }
@@ -215,6 +239,7 @@ pub(crate) fn metadata(
     variants: &[Variant<'_>],
     library: &TokenStream,
     fixed: bool,
+    padded: bool,
 ) -> TokenStream {
     let payloads = variants
         .iter()
@@ -258,12 +283,16 @@ pub(crate) fn metadata(
             minimum,
         )
     };
+    let wire_descriptor = if padded {
+        quote!(&#library::identity::WireDescriptor::PaddedEnum { variants: &[#(#descriptors),*] })
+    } else {
+        quote!(&#library::identity::WireDescriptor::Enum { kind: Self::KIND, variants: &[#(#descriptors),*] })
+    };
     quote! {
         const KIND: #library::Kind = #library::Kind::#kind;
         const FIXED_SIZE: ::core::option::Option<::core::primitive::u32> = #fixed_size;
         const MIN_SIZE: ::core::primitive::u32 = #minimum;
-        const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
-            &#library::identity::WireDescriptor::Enum { kind: Self::KIND, variants: &[#(#descriptors),*] };
+        const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor = #wire_descriptor;
         const LAYOUT: &'static #library::__private::Layout =
             &#library::__private::Layout::Flat { checked: #library::__layout_of!(#name) };
         type __Children = #children;

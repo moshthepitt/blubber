@@ -162,12 +162,11 @@ fn custom_codec_and_key_epochs_enter_the_preimage() {
     struct Key(u16);
     impl blubber::Fixed for Key {
         const SIZE: u32 = 2;
-        type Encoded = [u8; 2];
         fn decode(bytes: &[u8]) -> blubber::Result<Self> {
             <u16 as blubber::Fixed>::decode(bytes).map(Self)
         }
-        fn encode(self) -> Self::Encoded {
-            <u16 as blubber::Fixed>::encode(self.0)
+        fn encode_into(self, destination: &mut [u8]) {
+            <u16 as blubber::Fixed>::encode_into(self.0, destination);
         }
     }
     impl blubber::MapKey for Key {

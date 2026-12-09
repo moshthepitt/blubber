@@ -131,6 +131,10 @@ pub(super) proof fn child_bounds(bytes: Seq<u8>, layout: Layout, index: int, sem
         },
         LayoutHead::Enum { .. } => {
             crate::leaves::enum_partition_metadata(bytes,layout,MAX_DEPTH as nat);
+            reveal(crate::leaves::enum_child_span);
+        },
+        LayoutHead::FixedOption { .. } => {
+            reveal(crate::leaves::fixed_option_shape);
         },
         _ => {},
     }
@@ -597,6 +601,13 @@ proof fn fixed_child_delta(before: Seq<u8>, layout: Layout, selected: int, child
             validation::leaf_span_bounds(before, layout, selected, semantic);
         },
         LayoutHead::Option { value } => {
+            assert(before[0] == 1);
+            assert(before.len() == 1 + width_spec(value).unwrap());
+            assert(validation::child_span(before, layout, selected).start == 1);
+            assert(validation::child_span(before, layout, selected).end == before.len());
+        },
+        LayoutHead::FixedOption { width: _, value } => {
+            reveal(crate::leaves::fixed_option_shape);
             assert(before[0] == 1);
             assert(before.len() == 1 + width_spec(value).unwrap());
             assert(validation::child_span(before, layout, selected).start == 1);
@@ -1324,7 +1335,7 @@ proof fn rebuild_words_option(before: Seq<u8>, after: Seq<u8>, layout: Layout, s
 proof fn rebuild_words(before: Seq<u8>, after: Seq<u8>, layout: Layout, selected: int,
     child: Seq<u8>, budget: nat, semantic: bool)
     requires validation::local_valid(before, layout, semantic),
-        !matches!(layout.head(), LayoutHead::Enum { .. }),
+        !matches!(layout.head(), LayoutHead::Enum { .. } | LayoutHead::FixedOption { .. }),
         0 <= selected < validation::child_count(before, layout),
         validation::schema_valid(child, validation::child_layout(layout, selected), budget, semantic),
         after == rebuild(before, layout, selected, child), after.len() <= u32::MAX,
@@ -1672,7 +1683,7 @@ proof fn edited_child_valid(after: Seq<u8>, layout: Layout, selected: int, child
 #[verifier::spinoff_prover]
 proof fn enum_rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout,
     child: Seq<u8>, budget: nat, semantic: bool)
-    requires layout.head() is Enum,
+    requires layout.head() is Enum, width_spec(layout).is_none(),
         validation::schema_valid(before, layout, budget, semantic),
         validation::child_count(before, layout) == 1,
         validation::schema_valid(child, validation::active_child_layout(before, layout, 0),
@@ -1680,9 +1691,13 @@ proof fn enum_rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout,
         after == rebuild(before, layout, 0, child), after.len() <= u32::MAX,
     ensures validation::schema_valid(after, layout, budget, semantic),
         preservation::framed_path(before, after, layout, seq![0int], semantic),
+        validation::child_span(after, layout, 0) == (Span { start: 1, end: after.len() as u32 }),
         after.subrange(1, after.len() as int) == child,
 {
     reveal(validation::schema_valid);
+    reveal(crate::leaves::enum_child_span);
+    reveal(crate::leaves::enum_padding_valid);
+    reveal(crate::leaves::zero_bytes_valid);
     assert(crate::layout::descriptor_valid(layout, MAX_DEPTH as nat));
     crate::leaves::enum_partition_metadata(before, layout, MAX_DEPTH as nat);
     let selected = validation::active_child_layout(before, layout, 0);
@@ -1709,6 +1724,8 @@ proof fn enum_rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout,
 proof fn rebuild_preserves(before: Seq<u8>, after: Seq<u8>, layout: Layout, selected: int,
     child: Seq<u8>, budget: nat, semantic: bool)
     requires validation::schema_valid(before, layout, budget, semantic),
+        layout.head() is Enum ==> width_spec(layout).is_none(),
+        !(layout.head() is FixedOption),
         0 <= selected < validation::child_count(before, layout),
         validation::schema_valid(child, validation::active_child_layout(before, layout, selected), (budget - 1) as nat, semantic),
         after == rebuild(before, layout, selected, child), after.len() <= u32::MAX,

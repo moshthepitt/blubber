@@ -6,7 +6,9 @@ use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
     ErrorKind, Resize,
 };
-use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
+use pinocchio::{
+    account::MAX_PERMITTED_DATA_INCREASE, error::ProgramError, AccountView, Address, ProgramResult,
+};
 
 const _: () = assert!(core::mem::size_of::<AccountView>() == 8);
 
@@ -108,12 +110,12 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
             }
         }
         8 => {
-            used = initial + 10_240;
+            used = initial + MAX_PERMITTED_DATA_INCREASE;
             resize(&mut store, used)?;
         }
         9 => {
             assert_eq!(
-                store.resize(initial + 10_241),
+                store.resize(initial + MAX_PERMITTED_DATA_INCREASE + 1),
                 Err(ErrorKind::GrowthLimit.into())
             );
             assert_eq!(store.storage_len(), opened);

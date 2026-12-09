@@ -28,6 +28,7 @@ pub enum Leaf {
 }
 
 /// Order-preserving map-key encoding domain.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum KeyDomain {
     /// Big-endian unsigned integer.
@@ -73,6 +74,7 @@ pub struct VariableField {
 ///
 /// Public construction is checked by [`check_layout`]. A struct with no variable
 /// fields has fixed kind; all strings, options, lists, and maps have variable kind.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum Layout {
     /// Code-constructed view of an exact certified integer table.
@@ -96,6 +98,13 @@ pub enum Layout {
     /// One tag followed by the active child's exact encoding.
     Option {
         /// Schema of a present value.
+        value: &'static Layout,
+    },
+    /// Fixed-width optional: tag zero with zero-padded bytes, or tag one with child.
+    FixedOption {
+        /// Exact total fixed width (`1 + child_width`).
+        width: u32,
+        /// Schema of a present fixed-width value.
         value: &'static Layout,
     },
     /// Counted fixed-stride or indexed elements.
@@ -131,6 +140,7 @@ pub open spec fn width_spec(layout: Layout) -> Option<u32> {
             let width = layout.view()[layout.root_index()+1];
             if width > 0 { Some(width) } else { None }
         },
+        LayoutHead::FixedOption { width, value: _ } => Some(width),
         _ => None,
     }
 }
@@ -168,6 +178,7 @@ fn unflat_fixed_width(layout: &Layout) -> (result: Option<u32>)
         }),
         LayoutHead::Struct { fixed_bytes, fixed: _, variable } =>
             if variable.is_empty() { Some(fixed_bytes) } else { None },
+        LayoutHead::FixedOption { width, value: _ } => Some(width),
         _ => None,
     }
 }
@@ -269,6 +280,63 @@ pub open spec fn descriptor_valid(layout: Layout, budget: nat) -> bool
             && descriptor_fields(fixed.view(), variable.view(), fixed_bytes, 0, 0, 0, budget),
         LayoutHead::Enum { layout } => enum_certificate(*layout)
             && layout.view()[layout.root_index()+2] <= budget,
+        LayoutHead::FixedOption { width, value } =>
+            match width_spec(value) {
+                Some(child_width) => child_width > 0 && width == child_width + 1
+                    && descriptor_valid(value, (budget - 1) as nat),
+                None => false,
+            },
+    }
+}
+
+/// Descriptor validity is monotone in the available node budget up to `MAX_DEPTH`.
+pub(crate) proof fn descriptor_valid_monotone(layout: Layout, small: nat, large: nat)
+    requires
+        descriptor_valid(layout, small),
+        small <= large <= crate::MAX_DEPTH,
+    ensures
+        descriptor_valid(layout, large),
+    decreases small, 1int, 0int,
+{
+    reveal_with_fuel(descriptor_valid, 2);
+    match layout.head() {
+        LayoutHead::Option { value }
+        | LayoutHead::Map { value, .. }
+        | LayoutHead::FixedOption { value, .. } => {
+            descriptor_valid_monotone(value, (small - 1) as nat, (large - 1) as nat);
+        },
+        LayoutHead::List { element } => {
+            descriptor_valid_monotone(element, (small - 1) as nat, (large - 1) as nat);
+        },
+        LayoutHead::Struct { fixed_bytes, fixed, variable } => {
+            descriptor_fields_monotone(fixed.view(), variable.view(), fixed_bytes, 0, 0, 0, small, large);
+        },
+        _ => {},
+    }
+}
+
+proof fn descriptor_fields_monotone(
+    fixed: Seq<crate::Field>, variable: Seq<crate::Field>, fixed_bytes: u32,
+    i: int, j: int, offset: int, small: nat, large: nat,
+)
+    requires
+        descriptor_fields(fixed, variable, fixed_bytes, i, j, offset, small),
+        0 < small <= large <= crate::MAX_DEPTH,
+    ensures
+        descriptor_fields(fixed, variable, fixed_bytes, i, j, offset, large),
+    decreases small, 0int, fixed.len() + variable.len() - i - j,
+{
+    descriptor_fields_step(fixed, variable, fixed_bytes, i, j, offset, small);
+    descriptor_fields_step(fixed, variable, fixed_bytes, i, j, offset, large);
+    if i < fixed.len() || j < variable.len() {
+        if i < fixed.len() && (j == variable.len() || fixed[i].declaration <= variable[j].declaration) {
+            let width = width_spec(fixed[i].layout).unwrap();
+            descriptor_valid_monotone(fixed[i].layout, (small - 1) as nat, (large - 1) as nat);
+            descriptor_fields_monotone(fixed, variable, fixed_bytes, i + 1, j, offset + width, small, large);
+        } else {
+            descriptor_valid_monotone(variable[j].layout, (small - 1) as nat, (large - 1) as nat);
+            descriptor_fields_monotone(fixed, variable, fixed_bytes, i, j + 1, offset, small, large);
+        }
     }
 }
 
@@ -334,9 +402,10 @@ pub(crate) proof fn certified_descriptor(checked: crate::CheckedLayout, budget: 
     reveal(crate::layout_head::head_spec);
     let w = checked.view(); let r = checked.root_index();
     match w[r] {
-        6 | 7 | 8 => {
+        6 | 7 | 8 | 15 => {
             let child = w[w[r+5] as int+3] as int;
             checked.retarget_valid(child);
+            if w[r] == 15 { certified_width(checked.retarget(child)); }
             certified_descriptor(checked.retarget(child), (budget-1) as nat);
         },
         9 => { certified_fields(checked,0,0,0,budget); },
@@ -399,6 +468,16 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
         },
         LayoutHead::Str => {},
         LayoutHead::Option { value } => { check_layout_inner(&value, max_depth - 1)?; },
+        LayoutHead::FixedOption { width, value } => {
+            let child_width = match fixed_width(&value) {
+                Some(child_width) if child_width > 0 => child_width,
+                _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+            };
+            if child_width.checked_add(1) != Some(width) {
+                return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+            }
+            check_layout_inner(&value, max_depth - 1)?;
+        },
         LayoutHead::List { element } => { check_layout_inner(&element, max_depth - 1)?; },
         LayoutHead::Enum { layout: checked } => {
             checked.witness();

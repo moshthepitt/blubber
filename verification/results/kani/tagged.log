@@ -1,10 +1,15 @@
 Kani Rust Verifier 0.68.0 (standalone); CBMC 6.11.0; rustc 1.100.0-nightly (8925ea358 2026-08-20)
-Kani: 3 passed; 0 failed; 1637 properties (62 unreachable); default checks enabled
+Kani: 8 passed; 0 failed; 5399 properties (253 unreachable); default checks enabled
 D14 tagged: real production bodies; jobs=1; per-harness timeout=600s; unwind=0 denotes loop-free
-source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
-kani-raw-sha256: 09efc5939c1680db2184da919f9a5b2d096a3b8d3f896b7b5e75686affc7cd87
-Coverage: 6 expected covers satisfied; all 3 per-harness counts matched
-cover-inventory-sha256 (sorted name:count lines): 0f367b5f408d31db29f1af91dc2a64377048d9c10946d396a29ea95c531dbd4c
+public-source-sha256: 2513219c28b67ad949c69738b642e1ba352f59ce2530cbb57ab70b65a43e16f6
+kani-raw-sha256: 8a1557abd04b472fedcbe7a04d46166d10eb2b94b9403099c92a300e870e0ccd
+Coverage: 27 expected covers satisfied; all 8 per-harness counts matched
+cover-inventory-sha256 (sorted name:count lines): de89dd3561255db1641436e6b2721723cb043984f9c193abad74190391a17fc8
 tagged_enum_variant_resolution: PASS; width=4; unwind=6
+tagged_fixed_option_bool: PASS; width=2; unwind=6
+tagged_fixed_option_u16: PASS; width=3; unwind=6
+tagged_padded_encoder: PASS; width=6; unwind=7
+tagged_padded_fixed_enum: PASS; width=3; unwind=6
 tagged_tag_byte_encoder: PASS; width=5; unwind=5
 tagged_variant_resolution: PASS; width=3; unwind=6
+tagged_zero_padding: PASS; width=4; unwind=6

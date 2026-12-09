@@ -82,9 +82,15 @@ mod tests {
             for member in &item.items {
                 match member {
                     syn::ImplItem::Fn(method)
-                        if ["measure", "encode", "measure_owned", "encode_owned"]
-                            .iter()
-                            .any(|name| method.sig.ident == name) =>
+                        if [
+                            "measure",
+                            "encode",
+                            "encode_into",
+                            "measure_owned",
+                            "encode_owned",
+                        ]
+                        .iter()
+                        .any(|name| method.sig.ident == name) =>
                     {
                         let body = &method.block;
                         let tokens = quote!(#body).to_string();

@@ -5,10 +5,12 @@ use crate::demo;
 blubber::__root_schema!(__ConcreteRoot0, List<demo::Limits>);
 
 use blubber::Resize as _;
-use blubber::{Address, Error, ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str, View};
+use blubber::{
+    Address, Error, ErrorKind, List, Map, OwnedSchema, ReadStorage, Schema, SliceStore, Str, View,
+};
 use demo::{MyAccount, MyAccountOwned, RecordOwned};
 
-fn encoded<S: Schema>(value: &S::Owned) -> Vec<u8> {
+fn encoded<S: OwnedSchema>(value: &S::Owned) -> Vec<u8> {
     let mut bytes = vec![0xa5; S::measure_owned(value).unwrap() as usize];
     S::encode_owned(value, &mut bytes);
     View::new(&bytes, S::LAYOUT, 0).unwrap().validate().unwrap();
@@ -31,7 +33,6 @@ fn custom_schema_read_to_owned_requires_an_override() {
         type Mut<'a> = ();
         type Init<'a> = u8;
         type Removed = u8;
-        type Owned = u8;
 
         fn read(view: View<'_>) -> blubber::Result<u8> {
             u8::read(view)
@@ -50,6 +51,10 @@ fn custom_schema_read_to_owned_requires_an_override() {
         fn encode(value: &u8, destination: &mut [u8]) {
             <u8 as Schema>::encode(value, destination);
         }
+    }
+
+    impl OwnedSchema for Custom {
+        type Owned = u8;
 
         fn measure_owned(value: &u8) -> blubber::Result<u32> {
             Self::measure(value)
@@ -65,7 +70,7 @@ fn custom_schema_read_to_owned_requires_an_override() {
     }
 
     assert_eq!(
-        <Custom as Schema>::__read_to_owned(&0u8),
+        <Custom as OwnedSchema>::__read_to_owned(&0u8),
         Err(ErrorKind::InvalidSchema.into())
     );
 }
@@ -559,4 +564,103 @@ fn renamed_alloc_dependency_generates_owned_items_without_consumer_feature_flags
     fs::write(fixture.join("check.log"), &raw).unwrap();
     assert!(output.status.success(), "{raw}");
     assert!(!raw.contains("warning:"), "{raw}");
+}
+
+#[test]
+fn handwritten_schema_without_owned_schema_compiles_under_alloc() {
+    struct HandwrittenNoOwned;
+
+    impl Schema for HandwrittenNoOwned {
+        const KIND: blubber::Kind = u8::KIND;
+        const FIXED_SIZE: Option<u32> = u8::FIXED_SIZE;
+        const MIN_SIZE: u32 = u8::MIN_SIZE;
+        const LAYOUT: &'static blubber_core::Layout = u8::LAYOUT;
+        const __LEN: usize = u8::__LEN;
+        const __HEADER: &'static [u32] = u8::__HEADER;
+        type __Children = blubber::__private::Nil;
+        type Read<'a> = u8;
+        type Mut<'a> = ();
+        type Init<'a> = u8;
+        type Removed = u8;
+
+        fn read(view: View<'_>) -> blubber::Result<u8> {
+            u8::read(view)
+        }
+
+        fn project(_: blubber::__private::Projection<'_, Self>) {}
+
+        fn read_removed(view: View<'_>) -> blubber::Result<u8> {
+            u8::read_removed(view)
+        }
+
+        fn measure(value: &u8) -> blubber::Result<u32> {
+            u8::measure(value)
+        }
+
+        fn encode(value: &u8, destination: &mut [u8]) {
+            <u8 as Schema>::encode(value, destination);
+        }
+    }
+
+    #[blubber::schema]
+    struct Wrapper<T> {
+        value: T,
+    }
+
+    // List<HandwrittenNoOwned> works with Schema-only operations under `alloc`.
+    let list_init: &[u8] = &[3, 7, 11];
+    let mut list_bytes =
+        vec![0u8; List::<HandwrittenNoOwned>::measure(&list_init).unwrap() as usize];
+    List::<HandwrittenNoOwned>::encode(&list_init, &mut list_bytes);
+    let list_ref = View::new(&list_bytes, List::<HandwrittenNoOwned>::LAYOUT, 0)
+        .unwrap()
+        .read::<List<HandwrittenNoOwned>>()
+        .unwrap();
+    assert_eq!(list_ref.try_len().unwrap(), 3);
+    assert_eq!(list_ref.try_get(1).unwrap(), Some(7));
+
+    // Option<HandwrittenNoOwned> works with Schema-only operations under `alloc`.
+    let opt_init = Some(42u8);
+    let mut opt_bytes =
+        vec![0u8; Option::<HandwrittenNoOwned>::measure(&opt_init).unwrap() as usize];
+    Option::<HandwrittenNoOwned>::encode(&opt_init, &mut opt_bytes);
+    let opt_read = View::new(&opt_bytes, Option::<HandwrittenNoOwned>::LAYOUT, 0)
+        .unwrap()
+        .read::<Option<HandwrittenNoOwned>>()
+        .unwrap();
+    assert_eq!(opt_read, Some(42));
+
+    // Map<u8, HandwrittenNoOwned> works with Schema-only operations under `alloc`.
+    let map_init: &[(u8, u8)] = &[(1, 10), (2, 20)];
+    let mut map_bytes =
+        vec![0u8; Map::<u8, HandwrittenNoOwned>::measure(&map_init).unwrap() as usize];
+    Map::<u8, HandwrittenNoOwned>::encode(&map_init, &mut map_bytes);
+    let map_ref = View::new(&map_bytes, Map::<u8, HandwrittenNoOwned>::LAYOUT, 0)
+        .unwrap()
+        .read::<Map<u8, HandwrittenNoOwned>>()
+        .unwrap();
+    assert_eq!(map_ref.try_get(&2).unwrap(), Some(20));
+
+    // Generic derived Wrapper<HandwrittenNoOwned> works without implementing OwnedSchema.
+    let wrapped_init = WrapperInit { value: 99u8 };
+    let mut wrapped_bytes =
+        vec![0u8; Wrapper::<HandwrittenNoOwned>::measure(&wrapped_init).unwrap() as usize];
+    Wrapper::<HandwrittenNoOwned>::encode(&wrapped_init, &mut wrapped_bytes);
+    let wrapped_ref = View::new(&wrapped_bytes, Wrapper::<HandwrittenNoOwned>::LAYOUT, 0)
+        .unwrap()
+        .read::<Wrapper<HandwrittenNoOwned>>()
+        .unwrap();
+    assert_eq!(wrapped_ref.try_value().unwrap(), 99);
+
+    // Meanwhile Wrapper<u64> still implements OwnedSchema and supports to_owned().
+    let owned_in = WrapperOwned { value: 123_456u64 };
+    let wire = encoded::<Wrapper<u64>>(&owned_in);
+    let owned_view = View::new(&wire, Wrapper::<u64>::LAYOUT, 0).unwrap();
+    let owned_ref = owned_view.read::<Wrapper<u64>>().unwrap();
+    let owned_out = owned_ref.to_owned().unwrap();
+    assert_eq!(owned_out.value, 123_456u64);
+    assert_eq!(
+        Wrapper::<u64>::decode_owned(owned_view).unwrap().value,
+        123_456u64
+    );
 }

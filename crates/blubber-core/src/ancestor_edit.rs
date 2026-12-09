@@ -5,7 +5,7 @@ verus! {
 /// Admits fixed-entry geometry while deferring contiguous ancestor values.
 #[allow(clippy::too_many_arguments)] // Shared checked request and movement geometry.
 pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input_len: u32, width: u32, storage_limit: u32)
+    trail: Trail, operation: ListOp, range_end: u32, input_len: u32, width: u32, storage_limit: u32)
     -> (result: Result<Plan<'static>>)
     requires trail_valid(bytes@, *_layout, *path, trail, used_len),
         12 <= used_len <= bytes.len() <= storage_limit <= u32::MAX,
@@ -14,18 +14,18 @@ pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path:
             LayoutHead::List { element } => width_spec(element) == Some(width),
             LayoutHead::Map { key, value } => width_spec(value).is_some()
                 && (words::le_word(bytes@, trail.nodes[trail.depth as int].region.start as int) > 0
-                    || !matches!(operation, ListEdit::Clear | ListEdit::Truncate(_))
+                    || !matches!(operation, ListOp::Clear | ListOp::Truncate(_) | ListOp::RemoveRange(_))
                     ==> width == key.width + width_spec(value).unwrap()),
             _ => false,
         },
     ensures result.is_ok() ==> replacement_admitted(bytes@, result.unwrap())
         && planned_for(result.unwrap(), used_len, *_layout, *path, input_len, storage_limit)
-        && planned_list_for(result.unwrap(), operation)
+        && planned_list_op_for(result.unwrap(), operation, range_end)
         && result.unwrap().trail == trail && result.unwrap().map.is_none()
         && result.unwrap().list.is_some() && result.unwrap().variable_map.is_none()
         && result.unwrap().indexed.is_none() && result.unwrap().splice.is_none(),
-        admission::entries_ready(bytes@, trail, operation, input_len, width, storage_limit)
-            ==> result == Ok(admission::entries_plan_for(bytes@, *path, trail, operation, input_len, width, storage_limit)),
+        admission::entries_ready(bytes@, trail, operation, range_end, input_len, width, storage_limit)
+            ==> result == Ok(admission::entries_plan_for(bytes@, *path, trail, operation, range_end, input_len, width, storage_limit)),
 {
     let node = trail.nodes[trail.depth];
     let count = read_u32(bytes, node.region.start)?;
@@ -56,24 +56,28 @@ pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path:
                 local.len() == node.region.end - node.region.start;
     }
     let (first, last, new_count) = match operation {
-        ListEdit::Insert(i) => {
+        ListOp::Insert(i) => {
             if i > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
             let n = checked_delta(count, 1)?;
             (i, i, n)
         },
-        ListEdit::Remove(i) | ListEdit::Replace(i) => {
+        ListOp::Remove(i) | ListOp::Replace(i) => {
             if i >= count { return Err(ErrorKind::IndexOutOfBounds.into()); }
-            (i, i + 1, if matches!(operation, ListEdit::Remove(_)) { count - 1 } else { count })
+            (i, i + 1, if matches!(operation, ListOp::Remove(_)) { count - 1 } else { count })
         },
-        ListEdit::Pop => (if count == 0 { 0u32 } else { count - 1 }, count,
+        ListOp::Pop => (if count == 0 { 0u32 } else { count - 1 }, count,
             if count == 0 { 0u32 } else { count - 1 }),
-        ListEdit::Truncate(n) => {
+        ListOp::Truncate(n) => {
             let kept = if n < count { n } else { count };
             (kept, count, kept)
         },
-        ListEdit::Clear => (0u32, count, 0u32),
+        ListOp::Clear => (0u32, count, 0u32),
+        ListOp::RemoveRange(start) => {
+            if start > range_end || range_end > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            (start, range_end, count - (range_end - start))
+        },
     };
-    let expected_input = if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { width } else { 0u32 };
+    let expected_input = if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { width } else { 0u32 };
     if input_len != expected_input { return Err(ErrorKind::InvalidBoundary.into()); }
     proof {
         assert(first as int * width <= count as int * width) by(nonlinear_arith)
@@ -89,7 +93,7 @@ pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path:
     }
     let delta = input_len as i64 - (end - start) as i64;
     proof {
-        let indices = list_indices(operation, count);
+        let indices = list_indices(operation, range_end, count);
         assert(delta == input_len as int - (indices.1 - indices.0) * width) by(nonlinear_arith)
             requires first == indices.0, last == indices.1,
                 start == node.region.start + 4 + first as int * width,
@@ -109,8 +113,8 @@ pub(super) fn entry_headers(bytes: &[u8], used_len: u32, _layout: &Layout, path:
                 start == node.region.start + 4 + first * width, end == node.region.start + 4 + last * width,
                 delta == input_len as int - (end - start),
                 new_count == count - (last - first)
-                    + if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int },
-                input_len == if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { width } else { 0u32 };
+                    + if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int },
+                input_len == if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { width } else { 0u32 };
     }
     assert(list_checked(bytes@, plan));
     Ok(plan)
@@ -155,13 +159,21 @@ pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, pa
     let local = &bytes[n.region.start as usize..n.region.end as usize];
     if !trail.local { crate::validate_map_keys(local, &trail.selected).map_err(|e: Error| e.rebase(n.region.start))?; }
     let count = read_u32(local, 0)?;
-    let lookup = if matches!(operation, MapEdit::Clear) {
-        if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
-        crate::Search { index: 0, found: false }
-    } else { match hint {
-        Some(hint) => crate::search::search_selected(local, &trail.selected, key, hint).map_err(|e: Error| e.rebase(n.region.start))?,
-        None => if trail.local { crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))? } else { crate::search_map(local, &trail.selected, key)? },
-    } };
+    let lookup = match operation {
+        MapEdit::Clear => {
+            if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
+            crate::Search { index: 0, found: false }
+        },
+        MapEdit::RemoveRange(first, last) => {
+            if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
+            if first > last || last > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            crate::Search { index: first, found: false }
+        },
+        _ => match hint {
+            Some(hint) => crate::search::search_selected(local, &trail.selected, key, hint).map_err(|e: Error| e.rebase(n.region.start))?,
+            None => if trail.local { crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))? } else { crate::search_map(local, &trail.selected, key)? },
+        },
+    };
     proof {
         if matches!(operation, MapEdit::Insert) && hint.is_none()
             && admission::map_tail_ready(bytes@, trail, input, key, storage_limit) {
@@ -180,17 +192,18 @@ pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, pa
     let expected = if matches!(operation, MapEdit::Insert | MapEdit::Replace) { value_width } else { 0u32 };
     if input != expected { return Err(ErrorKind::InvalidBoundary.into()); }
     let change = MapChange { operation, key_width, value_width, index: lookup.index, found: lookup.found };
-    let entry_op = match operation {
-        MapEdit::Insert => if lookup.found { ListEdit::Replace(lookup.index) } else { ListEdit::Insert(lookup.index) },
-        MapEdit::Replace => ListEdit::Replace(lookup.index),
-        MapEdit::Remove => if lookup.found { ListEdit::Remove(lookup.index) } else { ListEdit::Truncate(count) },
-        MapEdit::Clear => ListEdit::Clear,
+    let (entry_op, entry_end) = match operation {
+        MapEdit::Insert => (if lookup.found { ListOp::Replace(lookup.index) } else { ListOp::Insert(lookup.index) }, 0u32),
+        MapEdit::Replace => (ListOp::Replace(lookup.index), 0u32),
+        MapEdit::Remove => (if lookup.found { ListOp::Remove(lookup.index) } else { ListOp::Truncate(count) }, 0u32),
+        MapEdit::Clear => (ListOp::Clear, 0u32),
+        MapEdit::RemoveRange(first, last) => (ListOp::RemoveRange(first), last),
     };
     // Empty no-ops need no representable stride. A later insertion checks it.
-    let width = if count == 0 && matches!(operation, MapEdit::Clear | MapEdit::Remove) { 0u32 }
+    let width = if count == 0 && matches!(operation, MapEdit::Clear | MapEdit::Remove | MapEdit::RemoveRange(_, _)) { 0u32 }
         else { checked_u32(checked_add(key_width as usize, value_width as usize)?)? };
     let entry_input = if matches!(operation, MapEdit::Insert | MapEdit::Replace) { width } else { 0u32 };
-    let base = entry_headers(bytes, used_len, layout, path, trail, entry_op, entry_input, width, storage_limit)?;
+    let base = entry_headers(bytes, used_len, layout, path, trail, entry_op, entry_end, entry_input, width, storage_limit)?;
     let plan = Plan { key, map: Some(change), ..base };
     proof {
         reveal(replacement_admitted);reveal(fixed_map::map_checked);reveal(list_checked);
@@ -253,14 +266,15 @@ fn list_element_width(selected: &Layout) -> (result: Result<u32>)
 }
 
 #[verifier::spinoff_prover]
-fn list_headers(bytes:&[u8],used:u32,path:&InlinePath,trail:Trail,operation:ListEdit,input:u32,limit:u32)->(result:Result<Plan<'static>>)
+#[allow(clippy::too_many_arguments)]
+fn list_headers(bytes:&[u8],used:u32,path:&InlinePath,trail:Trail,operation:ListOp,range_end:u32,input:u32,limit:u32)->(result:Result<Plan<'static>>)
     requires trail_valid(bytes@,trail.root,*path,trail,used),12<=used<=bytes.len()<=limit<=u32::MAX,words::le_word(bytes@,8)==used,
     ensures result.is_ok() ==> replacement_admitted(bytes@,result.unwrap())
         && planned_for(result.unwrap(),used,trail.root,*path,input,limit)
         && result.unwrap().indexed.is_none() && result.unwrap().splice.is_none() && result.unwrap().variable_map.is_none(),
 {
     let width = list_element_width(&trail.selected)?;
-    entry_headers(bytes,used,&trail.root,path,trail,operation,input,width,limit)
+    entry_headers(bytes,used,&trail.root,path,trail,operation,range_end,input,width,limit)
 }
 
 /// Header and interval admission without reading contiguous ancestor values.
@@ -587,6 +601,8 @@ pub closed spec fn prepared_required(p:AncestorPrepared)->u32{p.plan.required}
 pub closed spec fn prepared_removed(p:AncestorPrepared,span:Option<Span>)->bool{removed_exact(p.plan,span)}
 /// Captured fixed-list operation.
 pub closed spec fn prepared_list(p:AncestorPrepared,operation:ListEdit)->bool{planned_list_for(p.plan,operation)}
+/// Captured fixed-list range removal.
+pub closed spec fn prepared_list_remove_range(p:AncestorPrepared,start:u32,end:u32)->bool{planned_list_remove_range_for(p.plan,start,end)}
 /// Captured fixed-map operation, query and encoded input width.
 pub closed spec fn prepared_map(p:AncestorPrepared,operation:MapEdit,key:Seq<u8>,input:u32)->bool{fixed_map::planned_map_for(p.plan,operation,key,input)}
 /// Exact request retained across a detached backend growth boundary.
@@ -713,7 +729,7 @@ impl<'key> AncestorPlan<'key> {
         let fresh=if let Some(c)=p.map {
             map_headers(bytes,p.old_used,&p.trail.root,&p.path,trail,c.operation,p.key,fixed_map::input_size_exec(p),p.storage_limit,None)
         } else if let Some(c)=p.list {
-            list_headers(bytes,p.old_used,&p.path,trail,c.operation,p.replacement_len,p.storage_limit)
+            list_headers(bytes,p.old_used,&p.path,trail,c.operation,c.last,p.replacement_len,p.storage_limit)
         } else{return Err(ErrorKind::InvalidPlan.into());};
         let fresh=match fresh{Ok(p)=>p,Err(error)=>{source_at(error,poisoned);return Err(ErrorKind::InvalidPlan.into());}};
         if !same_geometry(p,&fresh){return Err(ErrorKind::InvalidPlan.into());}
@@ -799,19 +815,27 @@ impl<'a,'key> AncestorApply<'a,'key> {
 
 /// Prepares a fixed-width list splice over an existing exact resolution.
 #[verifier::spinoff_prover]
-pub(super) fn prepare_entries<'a>(bytes:&'a mut [u8],used:u32,path:&InlinePath,trail:Trail,operation:ListEdit,input:u32,limit:u32 )
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_entries<'a>(bytes:&'a mut [u8],used:u32,path:&InlinePath,trail:Trail,operation:ListOp,range_end:u32,input:u32,limit:u32 )
     ->(result:Result<AncestorPrepared<'a,'static>>)
     requires trail_valid(old(bytes)@,trail.root,*path,trail,used),12<=used<=old(bytes).len()<=u32::MAX,words::le_word(old(bytes)@,8)==used,
     ensures result.is_err() ==> final(bytes)@==old(bytes)@,
         result.is_ok() ==> prepared_for(result.unwrap(),old(bytes)@,used,trail.root,*path,input,limit)
-            && prepared_list(result.unwrap(),operation),
+            && planned_list_op_for(prepared_plan(result.unwrap()),operation,range_end)
+            && (forall|op: ListEdit| operation == list_op_spec(op) ==> #[trigger] prepared_list(result.unwrap(), op))
+            && (forall|start: u32| operation == ListOp::RemoveRange(start) ==> #[trigger] prepared_list_remove_range(result.unwrap(), start, range_end)),
 {
     if bytes.len()>limit as usize{return Err(ErrorKind::Capacity.into());}
     let width = list_element_width(&trail.selected)?;
-    let plan=match entry_headers(bytes,used,&trail.root,path,trail,operation,input,width,limit){Ok(p)=>p,Err(error)=>{return Err(error);}};
+    let plan=match entry_headers(bytes,used,&trail.root,path,trail,operation,range_end,input,width,limit){Ok(p)=>p,Err(error)=>{return Err(error);}};
     match admit_ancestors(bytes,&plan){Ok(())=>(),Err(error)=>{return Err(error);}}
     let original=Ghost(bytes@);
-    Ok(AncestorPrepared{bytes,plan,original})
+    let out = AncestorPrepared{bytes,plan,original};
+    proof {
+        reveal(planned_list_for);
+        reveal(planned_list_remove_range_for);
+    }
+    Ok(out)
 }
 
 /// Prepares a fixed-value map edit while keeping its key search read-only.
@@ -849,7 +873,7 @@ proof fn entry_refinement(before:Seq<u8>,encoded:Seq<u8>,after:Seq<u8>,p:Plan)
         p.map.is_none() ==> matches!(p.trail.selected.head(),LayoutHead::List{..}),
         replacement_result(before,encoded,after,p),fixed_map::key_written(encoded,p),
         validation::schema_valid(before.subrange(12,p.old_used as int),p.trail.root,MAX_DEPTH as nat,true),
-        (p.map.is_none() && matches!(p.list.unwrap().operation,ListEdit::Insert(_)|ListEdit::Replace(_))) ==>
+        (p.map.is_none() && matches!(p.list.unwrap().operation,ListOp::Insert(_)|ListOp::Replace(_))) ==>
             validation::schema_valid(encoded.subrange(p.region.start as int,p.region.start+p.replacement_len),
                 validation::child_layout(p.trail.selected,0),(MAX_DEPTH-p.trail.depth-1) as nat,true),
         (p.map.is_some() && fixed_map::writes(p.map.unwrap())) ==>
@@ -884,7 +908,7 @@ proof fn map_entry_refinement(before:Seq<u8>,encoded:Seq<u8>,after:Seq<u8>,p:Pla
         p.map.is_none() ==> matches!(p.trail.selected.head(),LayoutHead::List{..}),
         replacement_result(before,encoded,after,p),fixed_map::key_written(encoded,p),
         validation::schema_valid(before.subrange(12,p.old_used as int),p.trail.root,MAX_DEPTH as nat,true),
-        (p.map.is_none() && matches!(p.list.unwrap().operation,ListEdit::Insert(_)|ListEdit::Replace(_))) ==>
+        (p.map.is_none() && matches!(p.list.unwrap().operation,ListOp::Insert(_)|ListOp::Replace(_))) ==>
             validation::schema_valid(encoded.subrange(p.region.start as int,p.region.start+p.replacement_len),
                 validation::child_layout(p.trail.selected,0),(MAX_DEPTH-p.trail.depth-1) as nat,true),
         (p.map.is_some() && fixed_map::writes(p.map.unwrap())) ==>
@@ -930,8 +954,8 @@ proof fn list_entry_premises() -> (witness: (Seq<u8>, Seq<u8>, Seq<u8>, Plan<'st
     assert(validation::schema_valid(before.subrange(12,30),root,MAX_DEPTH as nat,true));
     admission::direct_checked(before,root,path,30,selection);
     let trail=admission::direct_trail(before,root,path,30,selection);
-    admission::entries_checked(before,path,trail,ListEdit::Insert(0),1,1,64);
-    let p=admission::entries_plan_for(before,path,trail,ListEdit::Insert(0),1,1,64);
+    admission::entries_checked(before,path,trail,ListOp::Insert(0),0,1,1,64);
+    let p=admission::entries_plan_for(before,path,trail,ListOp::Insert(0),0,1,1,64);
     let encoded=after.update(8,30u8).update(16,5u8).update(20,1u8);
     assert(admitted(before,p));
     assert(patch_delta(before,after,p.trail.nodes[0].run,1,1));
@@ -986,8 +1010,8 @@ proof fn map_entry_witness()
     assert(validation::schema_valid(before.subrange(12,32),root,MAX_DEPTH as nat,true));
     admission::direct_checked(before,root,path,32,selection);
     let trail=admission::direct_trail(before,root,path,32,selection);
-    admission::entries_checked(before,path,trail,ListEdit::Insert(1),2,2,64);
-    let base=admission::entries_plan_for(before,path,trail,ListEdit::Insert(1),2,2,64);
+    admission::entries_checked(before,path,trail,ListOp::Insert(1),0,2,2,64);
+    let base=admission::entries_plan_for(before,path,trail,ListOp::Insert(1),0,2,2,64);
     let p=Plan{key:vstd::array::spec_array_as_slice(&[2u8]),map:Some(MapChange{operation:MapEdit::Insert,key_width:1,value_width:1,index:1,found:false}),..base};
     assert(crate::search::same_prefix(seq![1u8],seq![2u8],0));
     assert(crate::search::lex_less(seq![1u8],seq![2u8]));

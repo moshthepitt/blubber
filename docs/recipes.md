@@ -64,7 +64,200 @@ Commit finishes the edit session and releases the Pinocchio account borrow. A su
 
 By default, shrinking the logical `used_len` keeps freed bytes as spare capacity instead of trimming the physical allocation. If a requested physical trim fails, the valid encoded bytes stay intact and `CommitInfo` reports it in `shrink_error` if commit otherwise succeeds. If your edit callback returns an error, Blubber skips rent settlement and only attempts physical trim on drop; dropping an uncommitted store skips physical trim when the account was never admitted or is poisoned. Always return edit errors from your handler; never swallow an edit error and return `Ok(())`.
 
-When initialising a new PDA account, `create_pda` handles already-prefunded PDA addresses safely, and `allocate_pda` remains available beside it. See [`docs/guide.md#size-and-fund-an-edit`](guide.md#size-and-fund-an-edit) for the entry walkthrough.
+When initialising a new account, `create` and `create_pda` handle already-prefunded addresses safely, and `create_with_options` accepts `CreateOptions` for `Funding::Prepaid` zero-payer creation, `Funding::TopUpSigned` PDA rent payers, spare reserves and PDA seeds (`allocate_account` and `allocate_pda` remain as deprecated aliases). See [`docs/guide.md#size-and-fund-an-edit`](guide.md#size-and-fund-an-edit) for the entry walkthrough.
+
+## Create with options, PDA payers and spare headroom
+
+Use `CreateOptions` with `T::create_with_options` when you want zero-payer prefunded creation (`Funding::Prepaid`), a System-owned PDA rent payer (`Funding::TopUpSigned`), extra initial spare bytes (`.with_reserve`), or PDA state seeds (`.with_pda_seeds`). When storing a PDA account, derive the canonical bump on creation, verify the address against your program ID, and store that bump in a fixed field so later instructions verify the PDA without repeating a full bump search.
+
+When editing an account that may already hold spare capacity from earlier shrinks or reserves, call `EditOptions::with_spare` (`Headroom::EnsureSpare`) instead of `Headroom::UpTo`: Blubber reads `used_len` from the account header and skips `resize` altogether when existing spare already covers your request.
+
+```rust,no_run
+use blubber::{
+    pinocchio::{CreateOptions, EditOptions, Funding, PdaPayer},
+    pinocchio_sdk::AccountView,
+    Address, List,
+};
+
+#[blubber::schema(account)]
+pub struct Vault {
+    pub bump: u8,
+    pub authority: Address,
+    pub entries: List<u64>,
+}
+
+fn create_with_pda_payer(
+    program_id: &Address,
+    state: &mut AccountView,
+    authority: &Address,
+    bump: u8,
+    state_seeds: &[&[u8]],
+    treasury: &AccountView,
+    system_program: &AccountView,
+    treasury_seeds: &[&[u8]],
+) -> blubber::Result<()> {
+    let pda_payer = PdaPayer {
+        payer: treasury,
+        system_program,
+        seeds: treasury_seeds,
+    };
+    Vault::create_with_options(
+        state,
+        program_id,
+        CreateOptions::new(Funding::TopUpSigned(&pda_payer))
+            .with_reserve(64)
+            .with_pda_seeds(state_seeds),
+        VaultInit {
+            bump,
+            authority: *authority,
+            entries: &[],
+        },
+    )?;
+    Ok(())
+}
+
+fn append_with_spare(
+    program_id: &Address,
+    state: &mut AccountView,
+    value: u64,
+) -> blubber::Result<()> {
+    Vault::with_edit_options(
+        state,
+        program_id,
+        EditOptions::new(Funding::Prepaid).with_spare(8),
+        |vault| vault.entries_mut().push(value),
+    )?;
+    Ok(())
+}
+```
+
+## Pay from a program-owned treasury
+
+Blubber intentionally omits a program-owned payer variant from `Funding`. A System-owned payer (`Funding::TopUp` or `Funding::TopUpSigned`) relies on the System Program checking the payer's signature or PDA signer seeds; a program-owned account has no such System check, so blindly debiting a caller-supplied program-owned account could drain an unrelated account owned by your program.
+
+When your protocol funds rent from a program-owned treasury PDA, authenticate the treasury explicitly (verify its owner, PDA seeds and authority rules, keep it above its own rent-exempt minimum, and reject aliasing with `state`), move the lamports in your handler, and then run Blubber with `Funding::Prepaid`:
+
+```rust,no_run
+use blubber::{
+    pinocchio::{EditOptions, Funding},
+    pinocchio_sdk::{AccountView, Address},
+    ErrorKind,
+};
+
+fn fund_from_program_treasury(
+    treasury: &mut AccountView,
+    state: &mut AccountView,
+    needed_lamports: u64,
+    treasury_rent_floor: u64,
+) -> blubber::Result<()> {
+    // Caller must already have verified treasury's owner, PDA address, and authority.
+    if treasury.address() == state.address() {
+        return Err(ErrorKind::DuplicateAccount.into());
+    }
+    let next_treasury = treasury
+        .lamports()
+        .checked_sub(needed_lamports)
+        .filter(|&rem| rem >= treasury_rent_floor)
+        .ok_or(ErrorKind::RentShortfall)?;
+    let next_state = state
+        .lamports()
+        .checked_add(needed_lamports)
+        .ok_or(ErrorKind::ArithmeticOverflow)?;
+    treasury.set_lamports(next_treasury);
+    state.set_lamports(next_state);
+    // Now call State::with_edit_options(state, program_id, EditOptions::new(Funding::Prepaid)..., ...).
+    let _ = EditOptions::new(Funding::Prepaid);
+    Ok(())
+}
+```
+
+## Close an account safely
+
+Use `T::with_close` (or `T::close` when authority was already checked) to close a Blubber account and reclaim its lamports. `with_close` authenticates the account owner, non-executable state and nonzero lamport balance, validates the writable destination (rejecting aliasing with the state account, the System Program, and executable destinations), runs your authority closure on a typed view, and only on `Ok` scrubs the 12<!-- num:wire.account.header_bytes -->-byte account header to zero, drops the borrow guard, closes the account, and credits `destination`. If your closure returns `Err`, the account stays untouched.
+
+Authenticated loads (`ReadStore`, `Store`, `with_read`, `with_edit`, `close`, and `with_close`) reject zero-lamport accounts with `ErrorKind::Closed`, preventing same-transaction re-use of a drained account even if another instruction re-credits lamports to a scrubbed account.
+
+```rust,no_run
+use blubber::{pinocchio_sdk::AccountView, Address, ErrorKind, List};
+
+#[blubber::schema(account)]
+pub struct CloseableQueue {
+    pub authority: Address,
+    pub values: List<u64>,
+}
+
+fn close_queue(
+    program_id: &Address,
+    state: &mut AccountView,
+    authority: &AccountView,
+    destination: &mut AccountView,
+) -> blubber::Result<u64> {
+    if !authority.is_signer() {
+        return Err(ErrorKind::Unauthorized.into());
+    }
+    let signer = *authority.address();
+    let ((), drained) = CloseableQueue::with_close(state, program_id, destination, |queue| {
+        if queue.try_authority()? != signer {
+            return Err(ErrorKind::Unauthorized.into());
+        }
+        Ok(())
+    })?;
+    Ok(drained)
+}
+```
+
+## Navigate, prune and model sets or order books
+
+Blubber provides sorted maps (`Map<K, V>`), range removal (`remove_range`), non-growing filtering (`retain` and `try_retain`), read-only reborrows (`try_read`), endpoint helpers (`try_first`, `try_last`, `try_first_key_value`, `try_last_key_value`, `pop_first`, `pop_last`, `first_entry`, `last_entry`), and double-ended iterators (`try_range` and reverse iteration):
+
+- **Sorted allowlist or set:** Model a set with `Map<Address, bool>` (inserting `true`, checking membership with `contains_key`, removing individual entries with `remove`, or pruning in place with `remove_range` and `retain`).
+- **Back-deletion and avoiding stale handles:** Removing from the back of a `List` (`pop`, `truncate`, or `remove_range` at the tail) avoids shifting every remaining element, unlike `remove(0)`. Never carry an index across a collection edit that shifts elements; re-query through `try_read` or `try_get`, iterate with `cursor_mut`, or batch removals with `remove_range` and `retain`.
+- **Descending order books:** Because `Map<K, V>` sorts keys in ascending canonical order, either read and pop bids from the high end with `try_last_key_value`, `pop_last`, `last_entry`, and reverse double-ended iteration over `try_iter`, or store inverted keys (`!price`) so the highest bid sits at the front for ascending prefix scans (`try_first_key_value`, `pop_first`, `try_range`).
+- **Multi-part composite keys:** Pack fixed big-endian fields into a `[u8; N]` key (for signed integers, flip the sign bit by XORing the leading big-endian byte with `0x80` to match Blubber's signed key order). For example, `[u8; 16]` packs `(market_id: u64, inverted_price: u64)` so entries sort by market first and highest price second.
+
+```rust
+use blubber::{Map, SliceStore};
+
+#[blubber::schema(account)]
+pub struct OrderBook {
+    pub allowlist: Map<u64, bool>,
+    pub bids: Map<[u8; 16], u64>,
+}
+
+fn composite_bid_key(market_id: u64, price: u64) -> [u8; 16] {
+    let mut key = [0u8; 16];
+    key[..8].copy_from_slice(&market_id.to_be_bytes());
+    key[8..].copy_from_slice(&(!price).to_be_bytes());
+    key
+}
+
+fn main() -> blubber::Result<()> {
+    let mut buf = [0u8; 512];
+    let mut store = SliceStore::new(&mut buf);
+    let mut book = OrderBook::initialize(
+        &mut store,
+        OrderBookInit {
+            allowlist: &[(1, true), (2, true), (3, true), (4, true)],
+            bids: &[
+                (composite_bid_key(7, 250), 20),
+                (composite_bid_key(7, 100), 50),
+            ],
+        },
+    )?;
+
+    // Prune allowlist in place without allocating.
+    book.allowlist_mut().remove_range(2..4)?;
+    book.allowlist_mut().retain(|id, _| id != 1)?;
+    assert_eq!(book.allowlist_mut().try_read()?.len(), 1);
+
+    // Highest bid for market 7 sits at the front under inverted price keys.
+    let (best_key, best_qty) = book.bids_mut().pop_first()?.unwrap();
+    let best_price = !u64::from_be_bytes(best_key[8..].try_into().unwrap());
+    assert_eq!((best_price, best_qty), (250, 20));
+    book.commit()?;
+    Ok(())
+}
+```
 
 ## Edit a selected value
 
@@ -223,7 +416,7 @@ An in-place shift only works when the wire layouts match. Borsh strings carry a 
 
 For those accounts, parse and validate the old values, build the new schema's typed input, and call `initialize` into a staging buffer. For schemas with variable-size fields, the generated `encoded_len_of` gives the staging length, while [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) shows the staging and publish order in a fixed-size buffer. On chain, check growth and funding before writing, copy the verified encoding from byte 8<!-- num:wire.account.discriminator_bytes --> onward under an exclusive borrow, verify the destination, write the new discriminator last, and reopen with a checked load. Borsh enums use a variant index byte followed by Borsh-encoded fields, whereas Blubber variable enums use Format 1 nested framing (and fixed enums pad every variant to the enum's fixed width), so migrate Borsh enums through the decode-and-stage path above.
 
-Blubber 0.2.0<!-- num:release.blubber.version --> has no allocator-free general converter; your program supplies the old decoder and the staging space. A larger conversion may need an allocator or a migration planned across instructions; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
+Blubber 0.3.0<!-- num:release.blubber.version --> has no allocator-free general converter; your program supplies the old decoder and the staging space. A larger conversion may need an allocator or a migration planned across instructions; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
 
 ## Call another program
 
@@ -237,3 +430,55 @@ Before making a CPI:
 If the other program could have modified the account or broken your writer history, reopen with a checked load (`ReadStore::load_checked` or `with_edit_checked`) so Blubber scans the full encoding before you touch it again. See [`docs/trust-model.md#reopen-after-a-handoff-or-error`](trust-model.md#reopen-after-a-handoff-or-error) for the policy.
 
 Closing, trimming, or making a CPI and reopening does not reset Solana's per-invocation growth budget. The tests in [`tests/mollusk/tests/tour.rs`](../tests/mollusk/tests/tour.rs) and [`tests/mollusk/tests/invocation_boundaries.rs`](../tests/mollusk/tests/invocation_boundaries.rs) exercise the 10,240<!-- num:runtime.invocation.growth_bytes -->-byte growth window above the account's length at the start of the top-level instruction. The separate account maximum is 10<!-- num:runtime.account.max_mib --> MiB.
+
+## Decode raw account bytes across clients
+
+Blubber accounts are plain Format 1 binary buffers, so any client (including Anchor frontends, raw RPC scripts, or `@solana/kit` apps) can decode them directly from raw bytes without a framework plugin:
+
+```ts
+import { b } from '@blubber/client';
+
+const Queue = b.account('account:Queue', {
+  authority: b.address(),
+  values: b.list(b.u64()),
+});
+
+// Works on raw bytes from getAccountInfo, Anchor provider.connection, or @solana/kit:
+const info = await connection.getAccountInfo(queuePubkey);
+if (!info || !info.owner.equals(PROGRAM_ID) || info.executable) throw new Error('invalid account');
+const queue = Queue.decode(new Uint8Array(info.data));
+```
+
+In Rust off-chain code, pass the raw `&[u8]` slice straight to `Queue::load(bytes)` after verifying the account address, owner and non-executable flag (see [`docs/guide.md#read-an-account-from-a-rust-client`](guide.md#read-an-account-from-a-rust-client)).
+
+## Index accounts in Carbon or Yellowstone Vixen
+
+Off-chain Rust indexers such as SevenLabs Carbon and Triton Yellowstone Vixen can decode Blubber accounts directly by depending on `blubber` with `features = ["alloc", "derive"]` (no `pinocchio` feature required). Check the account owner and the 8<!-- num:wire.account.discriminator_bytes -->-byte `AccountSchema::DISCRIMINATOR` prefix, validate with `T::load`, and call `to_owned` when forwarding owned structs to downstream processors:
+
+<!-- doctest-ignore: demonstrates integration with external Carbon or Yellowstone Vixen indexer traits -->
+```rust,ignore
+use blubber::{AccountSchema, Address, List, OwnedSchema};
+
+#[blubber::schema(account)]
+pub struct Queue {
+    pub authority: Address,
+    pub values: List<u64>,
+}
+
+pub enum IndexedAccount {
+    Queue(QueueOwned),
+}
+
+pub fn decode_program_account(owner: &Address, program_id: &Address, data: &[u8]) -> Option<IndexedAccount> {
+    if owner != program_id || data.len() < 8 {
+        return None;
+    }
+    match data[..8].try_into().ok()? {
+        Queue::DISCRIMINATOR => {
+            let view = Queue::load(data).ok()?;
+            Some(IndexedAccount::Queue(view.to_owned().ok()?))
+        }
+        _ => None,
+    }
+}
+```

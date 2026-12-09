@@ -13,7 +13,9 @@ fn leaf_bool_and_option() {
     let decoded = bool::decode(region);
     assert_eq!(decoded.is_ok(), len == 1 && bytes[0] <= 1);
     if let Ok(value) = decoded {
-        assert_eq!(value.encode(), [bytes[0]]);
+        let mut encoded = [0u8; 1];
+        value.encode_into(&mut encoded);
+        assert_eq!(encoded, [bytes[0]]);
     }
     if len == 0 {
         assert_eq!(decoded, Err(Error::new(ErrorKind::Truncated, 0)));
@@ -61,8 +63,10 @@ macro_rules! integer {
         #[kani::unwind(19)]
         fn $name() {
             let value: $ty = kani::any();
-            assert_eq!(Fixed::encode(value), value.to_le_bytes());
-            assert_eq!(<$ty>::decode(value.encode().as_ref()), Ok(value));
+            let mut encoded = [0u8; $width];
+            Fixed::encode_into(value, &mut encoded);
+            assert_eq!(encoded, value.to_le_bytes());
+            assert_eq!(<$ty>::decode(&encoded), Ok(value));
             let bytes: [u8; 17] = kani::any();
             let len: u8 = kani::any();
             kani::assume(len <= 17);
@@ -75,6 +79,9 @@ macro_rules! integer {
                 let exact: [u8; $width] = bytes[..$width].try_into().unwrap();
                 assert_eq!(result, Ok(<$ty>::from_le_bytes(exact)));
             }
+            kani::cover!(len == $width, "exact width decoded");
+            kani::cover!(len < $width, "truncated rejected");
+            kani::cover!(len > $width, "trailing rejected");
         }
     };
 }
@@ -90,6 +97,18 @@ integer!(leaf_i64, i64, 8);
 integer!(leaf_i128, i128, 16);
 
 macro_rules! utf8 {
+    ($name:ident, 0) => {
+        #[kani::proof]
+        #[kani::unwind(10)]
+        fn $name() {
+            let bytes: [u8; 0] = kani::any();
+            let expected = core::str::from_utf8(&bytes)
+                .map(|_| ())
+                .map_err(|error| Error::new(ErrorKind::InvalidUtf8, error.valid_up_to() as u32));
+            assert_eq!(validate_utf8(&bytes), expected);
+            kani::cover!(expected.is_ok(), "empty utf8 accepted");
+        }
+    };
     ($name:ident, $n:literal) => {
         #[kani::proof]
         #[kani::unwind(10)]
@@ -99,6 +118,8 @@ macro_rules! utf8 {
                 .map(|_| ())
                 .map_err(|error| Error::new(ErrorKind::InvalidUtf8, error.valid_up_to() as u32));
             assert_eq!(validate_utf8(&bytes), expected);
+            kani::cover!(expected.is_ok(), "valid utf8 accepted");
+            kani::cover!(expected.is_err(), "invalid utf8 rejected");
         }
     };
 }
@@ -122,6 +143,10 @@ fn leaf_fixed_region_decoders() {
     macro_rules! same { ($($t:ty),*) => { $(assert_eq!(<$t>::__decode_region(input), <$t>::decode(input));)* }; }
     same!(u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, bool);
     assert_eq!(<[u8; 8]>::__decode_region(input), <[u8; 8]>::decode(input));
+    kani::cover!(len == 1 && bytes[0] <= 1, "valid bool region decoded");
+    kani::cover!(len == 1 && bytes[0] > 1, "invalid bool region rejected");
+    kani::cover!(len == 8, "eight-byte scalar and array region decoded");
+    kani::cover!(len == 16, "sixteen-byte scalar region decoded");
 }
 
 #[path = "../../../crates/blubber/tests/support/region.rs"]
@@ -300,11 +325,34 @@ fn leaf_chunk_decoder_selection() {
     );
 }
 
+// Independent IEEE-754 binary32 canonical-NaN oracle (no shared byte logic with blubber-core).
+fn ieee754_f32_canonical(exact: [u8; 4]) -> (u32, u32, u32, bool, bool) {
+    let bits = u32::from_le_bytes(exact);
+    let exp = (bits >> 23) & 0xff;
+    let frac = bits & 0x007f_ffff;
+    let is_nan_bits = exp == 0xff && frac != 0;
+    assert_eq!(is_nan_bits, f32::from_bits(bits).is_nan());
+    let expected_valid = !is_nan_bits || bits == 0x7fc0_0000;
+    (bits, exp, frac, is_nan_bits, expected_valid)
+}
+
+// Independent IEEE-754 binary64 canonical-NaN oracle (no shared byte logic with blubber-core).
+fn ieee754_f64_canonical(exact: [u8; 8]) -> (u64, u64, u64, bool, bool) {
+    let bits = u64::from_le_bytes(exact);
+    let exp = (bits >> 52) & 0x7ff;
+    let frac = bits & 0x000f_ffff_ffff_ffff;
+    let is_nan_bits = exp == 0x7ff && frac != 0;
+    assert_eq!(is_nan_bits, f64::from_bits(bits).is_nan());
+    let expected_valid = !is_nan_bits || bits == 0x7ff8_0000_0000_0000;
+    (bits, exp, frac, is_nan_bits, expected_valid)
+}
+
 #[kani::proof]
 #[kani::unwind(6)]
 fn leaf_f32() {
     let value: f32 = kani::any();
-    let encoded = value.encode();
+    let mut encoded = [0u8; 4];
+    value.encode_into(&mut encoded);
     if value.is_nan() {
         assert_eq!(encoded, 0x7fc0_0000u32.to_le_bytes());
     } else {
@@ -321,18 +369,52 @@ fn leaf_f32() {
     let bytes: [u8; 5] = kani::any();
     let len: u8 = kani::any();
     kani::assume(len <= 5);
-    let result = f32::decode(&bytes[..len as usize]);
+    let region = &bytes[..len as usize];
+    let core_layout = Layout::Leaf(blubber_core::Leaf::F32);
+    let result = f32::decode(region);
     if len < 4 {
+        assert!(!blubber_core::is_valid_f32_bytes(region));
+        assert_eq!(
+            blubber_core::validate_fixed(region, &core_layout),
+            Err(Error::new(ErrorKind::Truncated, 0))
+        );
         assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
     } else if len > 4 {
+        assert!(!blubber_core::is_valid_f32_bytes(region));
+        assert_eq!(
+            blubber_core::validate_fixed(region, &core_layout),
+            Err(Error::new(ErrorKind::InvalidBoundary, 4))
+        );
         assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 4)));
     } else {
         let exact: [u8; 4] = bytes[..4].try_into().unwrap();
-        let valid = blubber_core::is_valid_f32_bytes(&exact);
-        assert_eq!(result.is_ok(), valid);
-        if !valid {
-            assert_eq!(result, Err(Error::new(ErrorKind::InvalidFloat, 0)));
+        let (bits, exp, frac, is_nan_bits, expected_valid) = ieee754_f32_canonical(exact);
+        assert_eq!(blubber_core::is_valid_f32_bytes(&exact), expected_valid);
+        let core_res = blubber_core::validate_fixed(&exact, &core_layout);
+        assert_eq!(
+            core_res,
+            if expected_valid {
+                Ok(())
+            } else {
+                Err(Error::new(ErrorKind::InvalidFloat, 0))
+            }
+        );
+        match result {
+            Ok(decoded) => {
+                assert!(expected_valid);
+                assert_eq!(decoded.to_bits(), bits);
+            }
+            Err(err) => {
+                assert!(!expected_valid);
+                assert_eq!(err, Error::new(ErrorKind::InvalidFloat, 0));
+            }
         }
+        kani::cover!(bits == 0x0000_0000, "positive zero accepted");
+        kani::cover!(bits == 0x8000_0000, "negative zero preserved");
+        kani::cover!(exp == 0 && frac != 0, "subnormal accepted");
+        kani::cover!(exp == 0xff && frac == 0, "infinity accepted");
+        kani::cover!(bits == 0x7fc0_0000, "canonical quiet NaN accepted");
+        kani::cover!(is_nan_bits && !expected_valid, "non-canonical NaN rejected");
     }
 }
 
@@ -340,7 +422,8 @@ fn leaf_f32() {
 #[kani::unwind(10)]
 fn leaf_f64() {
     let value: f64 = kani::any();
-    let encoded = value.encode();
+    let mut encoded = [0u8; 8];
+    value.encode_into(&mut encoded);
     if value.is_nan() {
         assert_eq!(encoded, 0x7ff8_0000_0000_0000u64.to_le_bytes());
     } else {
@@ -357,18 +440,55 @@ fn leaf_f64() {
     let bytes: [u8; 9] = kani::any();
     let len: u8 = kani::any();
     kani::assume(len <= 9);
-    let result = f64::decode(&bytes[..len as usize]);
+    let region = &bytes[..len as usize];
+    let core_layout = Layout::Leaf(blubber_core::Leaf::F64);
+    let result = f64::decode(region);
     if len < 8 {
+        assert!(!blubber_core::is_valid_f64_bytes(region));
+        assert_eq!(
+            blubber_core::validate_fixed(region, &core_layout),
+            Err(Error::new(ErrorKind::Truncated, 0))
+        );
         assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
     } else if len > 8 {
+        assert!(!blubber_core::is_valid_f64_bytes(region));
+        assert_eq!(
+            blubber_core::validate_fixed(region, &core_layout),
+            Err(Error::new(ErrorKind::InvalidBoundary, 8))
+        );
         assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 8)));
     } else {
         let exact: [u8; 8] = bytes[..8].try_into().unwrap();
-        let valid = blubber_core::is_valid_f64_bytes(&exact);
-        assert_eq!(result.is_ok(), valid);
-        if !valid {
-            assert_eq!(result, Err(Error::new(ErrorKind::InvalidFloat, 0)));
+        let (bits, exp, frac, is_nan_bits, expected_valid) = ieee754_f64_canonical(exact);
+        assert_eq!(blubber_core::is_valid_f64_bytes(&exact), expected_valid);
+        let core_res = blubber_core::validate_fixed(&exact, &core_layout);
+        assert_eq!(
+            core_res,
+            if expected_valid {
+                Ok(())
+            } else {
+                Err(Error::new(ErrorKind::InvalidFloat, 0))
+            }
+        );
+        match result {
+            Ok(decoded) => {
+                assert!(expected_valid);
+                assert_eq!(decoded.to_bits(), bits);
+            }
+            Err(err) => {
+                assert!(!expected_valid);
+                assert_eq!(err, Error::new(ErrorKind::InvalidFloat, 0));
+            }
         }
+        kani::cover!(bits == 0x0000_0000_0000_0000, "positive zero accepted");
+        kani::cover!(bits == 0x8000_0000_0000_0000, "negative zero preserved");
+        kani::cover!(exp == 0 && frac != 0, "subnormal accepted");
+        kani::cover!(exp == 0x7ff && frac == 0, "infinity accepted");
+        kani::cover!(
+            bits == 0x7ff8_0000_0000_0000,
+            "canonical quiet NaN accepted"
+        );
+        kani::cover!(is_nan_bits && !expected_valid, "non-canonical NaN rejected");
     }
 }
 
@@ -529,7 +649,7 @@ fn leaf_enum_slot_certification() {
         0,
         0,
     ];
-    let fixed = (p == 0 && q == 0 && width == 1) || (p == 1 && q == 1 && width == 2);
+    let fixed = (p == 0 && q == 0 && width == 1) || ((p == 1 || q == 1) && width == 2);
     let valid = low < high
         && p <= 1
         && q <= 1
@@ -539,6 +659,10 @@ fn leaf_enum_slot_certification() {
     let checked = certify(&words, 24, MAX_DEPTH);
     assert_eq!(checked.is_some(), valid && (width == 0 || fixed));
     assert!(certify(&words, 8, MAX_DEPTH).is_none());
-    kani::cover!(valid && fixed && p == 0, "all unit fixed enum");
-    kani::cover!(valid && fixed && p == 1, "equal payload fixed enum");
+    kani::cover!(valid && fixed && p == 0 && q == 0, "all unit fixed enum");
+    kani::cover!(
+        valid && fixed && p == 1 && q == 1,
+        "equal payload fixed enum"
+    );
+    kani::cover!(valid && fixed && p != q, "padded mixed-width fixed enum");
 }

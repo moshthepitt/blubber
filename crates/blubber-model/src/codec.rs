@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     schema::{add, mul, wire_size},
-    Error, Key, KeySchema, Schema, Value,
+    EnumKind, Error, Key, KeySchema, Schema, Value,
 };
 
 /// Decoded logical account and physical envelope metadata.
@@ -194,6 +194,32 @@ fn encode(schema: &Schema, value: &Value) -> Result<Vec<u8>, Error> {
             append(&mut output, &encode(child, value)?)?;
             Ok(output)
         }
+        (Schema::FixedOption(child), Value::FixedOption(None)) => {
+            let child_width = child.fixed().ok_or(Error::InvalidSchema)?;
+            Ok(vec![0; add(1, child_width)?])
+        }
+        (Schema::FixedOption(child), Value::FixedOption(Some(value))) => {
+            let mut output = vec![1];
+            append(&mut output, &encode(child, value)?)?;
+            Ok(output)
+        }
+        (Schema::Enum { kind, variants }, Value::Enum { tag, payload }) => {
+            let variant = variants
+                .iter()
+                .find(|v| v.tag == *tag)
+                .ok_or(Error::InvalidTag)?;
+            let mut output = vec![*tag];
+            match (&variant.payload, payload.as_deref()) {
+                (None, None) => {}
+                (Some(child), Some(val)) => append(&mut output, &encode(child, val)?)?,
+                _ => return Err(Error::TypeMismatch),
+            }
+            if matches!(kind, EnumKind::Fixed | EnumKind::PaddedFixed) {
+                let total = schema.fixed().ok_or(Error::InvalidSchema)?;
+                output.resize(total, 0);
+            }
+            Ok(output)
+        }
         (Schema::Struct(fields), Value::Struct(values)) => {
             if fields.len() != values.len() {
                 return Err(Error::TypeMismatch);
@@ -375,6 +401,62 @@ fn decode(schema: &Schema, bytes: &[u8]) -> Result<Value, Error> {
             Some(_) => Err(Error::InvalidTag),
             None => Err(Error::InvalidLength),
         },
+        Schema::FixedOption(child) => {
+            let child_width = child.fixed().ok_or(Error::InvalidSchema)?;
+            exact(bytes, add(1, child_width)?)?;
+            match bytes[0] {
+                0 => {
+                    if bytes[1..].iter().any(|&b| b != 0) {
+                        return Err(Error::InvalidPadding);
+                    }
+                    Ok(Value::FixedOption(None))
+                }
+                1 => Ok(Value::FixedOption(Some(Box::new(decode(
+                    child,
+                    &bytes[1..],
+                )?)))),
+                _ => Err(Error::InvalidTag),
+            }
+        }
+        Schema::Enum { kind, variants } => {
+            let (&tag, rest) = bytes.split_first().ok_or(Error::InvalidLength)?;
+            let variant = variants
+                .iter()
+                .find(|v| v.tag == tag)
+                .ok_or(Error::InvalidTag)?;
+            match kind {
+                EnumKind::Variable => match &variant.payload {
+                    None => {
+                        exact(rest, 0)?;
+                        Ok(Value::Enum { tag, payload: None })
+                    }
+                    Some(child) => Ok(Value::Enum {
+                        tag,
+                        payload: Some(Box::new(decode(child, rest)?)),
+                    }),
+                },
+                EnumKind::Fixed | EnumKind::PaddedFixed => {
+                    let total = schema.fixed().ok_or(Error::InvalidSchema)?;
+                    exact(bytes, total)?;
+                    let active_len = variant
+                        .payload
+                        .as_ref()
+                        .and_then(Schema::fixed)
+                        .unwrap_or(0);
+                    let decoded = match &variant.payload {
+                        None => None,
+                        Some(child) => Some(Box::new(decode(child, &rest[..active_len])?)),
+                    };
+                    if rest[active_len..].iter().any(|&b| b != 0) {
+                        return Err(Error::InvalidPadding);
+                    }
+                    Ok(Value::Enum {
+                        tag,
+                        payload: decoded,
+                    })
+                }
+            }
+        }
         Schema::Struct(fields) => {
             let mut reader = Reader::new(bytes);
             let mut values = vec![None; fields.len()];

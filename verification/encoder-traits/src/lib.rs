@@ -65,13 +65,15 @@ mod tests {
             generic_route::<ConsumerGraph<Packed>>(),
             EncoderRoute::Contract
         );
-        assert_eq!(
-            <Packed as blubber::Fixed>::encode(Packed {
+        let mut packed = [0u8; 5];
+        <Packed as blubber::Fixed>::encode_into(
+            Packed {
                 flag: true,
-                count: 0x0102_0304
-            }),
-            [1, 4, 3, 2, 1]
+                count: 0x0102_0304,
+            },
+            &mut packed,
         );
+        assert_eq!(packed, [1, 4, 3, 2, 1]);
         let mut output = [0; 3];
         erased_borrowed_drivers(&[3, 5, 7], &mut output);
         assert_eq!(output, [3, 5, 7]);

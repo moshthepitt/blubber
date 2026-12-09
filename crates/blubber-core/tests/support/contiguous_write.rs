@@ -155,35 +155,36 @@ fn write_contiguous_rejects_invalid_inputs_before_writing_any_byte() {
     let mut fixed_stream = fixed_plan.begin(&mut fixed_bytes).unwrap();
     assert_eq!(
         fixed_stream.write_contiguous(b"12345678", &[4], None, 0),
-        Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET))
+        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
     );
     assert!(fixed_stream.finish().is_err());
     assert_eq!(fixed_bytes, fixed_before);
 
     let (orig_map, orig_used) = build_collection(1, &[b"aa", b"bbb"], 16);
-    let check_rejected = |payload: &[u8], ends: &[u32], uniform: Option<u32>, key: u32| {
-        let mut bytes = orig_map.clone();
-        let plan = RewritePlan::check(&bytes[..orig_used], &TEXT_MAP_K1, 2, 5).unwrap();
-        let new_len = plan.encoded_len() as usize;
-        let snapshot = bytes.clone();
-        let mut stream = plan.begin(&mut bytes[..new_len]).unwrap();
-        assert_eq!(
-            stream.write_contiguous(payload, ends, uniform, key),
-            Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET))
-        );
-        assert!(stream.finish().is_err());
-        assert_eq!(bytes, snapshot);
-    };
-    check_rejected(b"12345", &[2], None, 0);
-    check_rejected(b"1234", &[2], None, 1);
-    check_rejected(b"123456", &[2], None, 1);
-    check_rejected(b"12345", &[], None, 1);
-    check_rejected(b"12345", &[2, 5], None, 1);
-    check_rejected(b"12345", &[4, 3], None, 1);
-    check_rejected(b"12345", &[6], None, 1);
-    check_rejected(b"12345", &[2], Some(2), 1);
-    check_rejected(b"12345", &[], Some(2), 1);
-    check_rejected(b"12345", &[], Some(u32::MAX), 1);
+    let check_rejected =
+        |payload: &[u8], ends: &[u32], uniform: Option<u32>, key: u32, expected_kind: ErrorKind| {
+            let mut bytes = orig_map.clone();
+            let plan = RewritePlan::check(&bytes[..orig_used], &TEXT_MAP_K1, 2, 5).unwrap();
+            let new_len = plan.encoded_len() as usize;
+            let snapshot = bytes.clone();
+            let mut stream = plan.begin(&mut bytes[..new_len]).unwrap();
+            assert_eq!(
+                stream.write_contiguous(payload, ends, uniform, key),
+                Err(Error::new(expected_kind, Error::NO_OFFSET))
+            );
+            assert!(stream.finish().is_err());
+            assert_eq!(bytes, snapshot);
+        };
+    check_rejected(b"12345", &[2], None, 0, ErrorKind::InvalidSchema);
+    check_rejected(b"1234", &[2], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"123456", &[2], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[2, 5], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[4, 3], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[6], None, 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[2], Some(2), 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[], Some(2), 1, ErrorKind::InvalidBoundary);
+    check_rejected(b"12345", &[], Some(u32::MAX), 1, ErrorKind::InvalidBoundary);
 
     let (mut three_bytes, three_used) = build_collection(1, &[b"a", b"bb", b"cc"], 16);
     let three_plan = RewritePlan::check(&three_bytes[..three_used], &TEXT_MAP_K1, 3, 5).unwrap();

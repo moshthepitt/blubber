@@ -17,6 +17,7 @@ crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn detache
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn moved_value <'a ,'key > (value : AncestorMoved <'a ,'key >) -> AncestorApply <'a ,'key >
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_for (p : AncestorPrepared , original : Seq < u8 >, used : u32 , root : Layout , path : InlinePath , input : u32 , limit : u32) -> bool
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_list (p : AncestorPrepared , operation : ListEdit) -> bool
+crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_list_remove_range (p : AncestorPrepared , start : u32 , end : u32) -> bool
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_map (p : AncestorPrepared , operation : MapEdit , key : Seq < u8 >, input : u32) -> bool
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_missing (p : AncestorPrepared) -> bool
 crates/blubber-core/src/ancestor_edit.rs	crate	verus	 pub closed spec fn prepared_original (p : AncestorPrepared) -> Seq < u8 >
@@ -86,7 +87,7 @@ crates/blubber-core/src/bulk_list.rs	impl <'a > BulkLayout <'a >	verus	 # [verif
 crates/blubber-core/src/bulk_list.rs	impl <'a > BulkListSource <'a >	verus	 # [inline (always)] # [allow (non_shorthand_field_patterns)] pub fn plan (self , index : u32 , added : u32 , input_len : u32) -> (result : Result < BulkListPlan >)
 crates/blubber-core/src/bulk_list.rs	impl <'a > BulkListSource <'a >	verus	 # [inline (always)] pub fn check (bytes : &'a [u8] , layout : & Layout) -> (result : Result < Self >)
 crates/blubber-core/src/bulk_list.rs	impl <'a > BulkListSource <'a >	verus	 # [inline (always)] pub fn count (& self) -> (result : u32)
-crates/blubber-core/src/bulk_list.rs	impl <'a > BulkSlots <'a >	verus	 # [inline (always)] pub fn slot (& mut self , index : u32) -> (result : & mut [u8])
+crates/blubber-core/src/bulk_list.rs	impl <'a > BulkSlots <'a >	verus	 # [verifier :: spinoff_prover] # [inline (always)] pub fn slot (& mut self , index : u32) -> (result : & mut [u8])
 crates/blubber-core/src/bulk_list.rs	impl BulkListPlan	verus	 # [inline (always)] pub fn begin <'a > (self , bytes : &'a mut [u8]) -> (result : Result < BulkLayout <'a >>)
 crates/blubber-core/src/bulk_list.rs	impl BulkListPlan	verus	 # [inline (always)] pub fn encoded_len (& self) -> (result : u32)
 crates/blubber-core/src/bulk_list.rs	impl BulkListPlan	verus	 # [inline (always)] pub fn fixed_layout <'a > (self , bytes : &'a mut [u8]) -> (result : Result < BulkSlots <'a >>)
@@ -431,9 +432,11 @@ crates/blubber-core/src/encoding_struct.rs	crate	verus	 pub proof fn variable_or
 crates/blubber-core/src/encoding_struct.rs	crate	verus	 pub proof fn variable_region (items : Seq < Item >, layout : crate :: Layout , after : Seq < u8 >, index : int)
 crates/blubber-core/src/encoding_struct.rs	crate	verus	 pub proof fn zero_variables (items : Seq < Item >)
 crates/blubber-core/src/encoding_tagged.rs	crate	verus	 # [inline (always)] pub fn encode < S : Source > (tag : u8 , source : Option <& S >, destination : & mut [u8])
+crates/blubber-core/src/encoding_tagged.rs	crate	verus	 # [inline (always)] pub fn encode_padded < S : Source > (tag : u8 , source : Option <& S >, payload_len : usize , destination : & mut [u8] ,)
 crates/blubber-core/src/encoding_tagged.rs	crate	verus	 # [inline (always)] pub fn measure < S : Source > (source : Option <& S >) -> (result : Result < u32 >)
 crates/blubber-core/src/encoding_tagged.rs	crate	verus	 pub open spec fn bytes < S : Source > (tag : u8 , source : Option <& S >) -> Seq < u8 >
 crates/blubber-core/src/encoding_tagged.rs	crate	verus	 pub open spec fn measurement < S : Source > (source : Option <& S >) -> Result < u32 >
+crates/blubber-core/src/encoding_tagged.rs	crate	verus	 pub open spec fn padded_bytes < S : Source > (tag : u8 , source : Option <& S >, width : nat) -> Seq < u8 >
 crates/blubber-core/src/encoding_tagged.rs	crate	verus	 pub open spec fn trusted < S : Source > (source : Option <& S >) -> bool
 crates/blubber-core/src/encoding_text.rs	crate	verus	 # [inline (always)] pub fn encode_text (source : & str , destination : & mut [u8])
 crates/blubber-core/src/encoding_text.rs	crate	verus	 # [inline (always)] pub fn text (source : & str) -> (value : Text <'_ >)
@@ -443,7 +446,7 @@ crates/blubber-core/src/encoding_text.rs	crate	verus	 pub struct Text <'a >
 crates/blubber-core/src/encoding_utf8.rs	crate	verus	 pub proof fn scalar_bridge (bytes : Seq < u8 >)
 crates/blubber-core/src/encoding_utf8.rs	crate	verus	 pub proof fn string_bridge (bytes : Seq < u8 >, at : int)
 crates/blubber-core/src/error.rs	 impl core :: fmt :: Display for Error	fn	 fn fmt (& self , formatter : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
-crates/blubber-core/src/error.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] # [repr (u16)] pub enum ErrorKind	variants	 # [doc = " A required header or value extends beyond the supplied bytes."] Truncated = 1 , # [doc = " The account discriminator differs from the expected schema."] Discriminator = 2 , # [doc = " The stored used length is invalid."] UsedLength = 3 , # [doc = " A size, product, delta, or offset is not representable."] ArithmeticOverflow = 4 , # [doc = " A region boundary is outside its parent or out of order."] InvalidBoundary = 5 , # [doc = " A boolean byte is neither zero nor one."] InvalidBool = 6 , # [doc = " A string contains invalid UTF-8."] InvalidUtf8 = 7 , # [doc = " An option or enum tag is invalid."] InvalidTag = 8 , # [doc = " Map keys descend in wire order."] UnsortedKeys = 9 , # [doc = " Adjacent map keys are equal."] DuplicateKey = 10 , # [doc = " An API index is outside the collection."] IndexOutOfBounds = 11 , # [doc = " A requested map key is absent."] MissingKey = 12 , # [doc = " A requested value or variant payload is absent."] MissingValue = 13 , # [doc = " A string edit splits a UTF-8 code point."] Utf8Boundary = 14 , # [doc = " The backing storage has insufficient capacity."] Capacity = 15 , # [doc = " A storage allocation failed."] Allocation = 16 , # [doc = " The schema or selected path exceeds the depth budget."] DepthExceeded = 17 , # [doc = " The account belongs to another program."] WrongOwner = 18 , # [doc = " An account required for mutation is read-only."] NotWritable = 19 , # [doc = " An outstanding runtime borrow conflicts with this operation."] BorrowConflict = 20 , # [doc = " Account growth exceeds the permitted window."] GrowthLimit = 21 , # [doc = " Available lamports cannot cover rent."] RentShortfall = 22 , # [doc = " The program has not authorized the requested action."] Unauthorized = 23 , # [doc = " A top-up payer fails its preflight checks."] InvalidPayer = 24 , # [doc = " Accounts that must be distinct share an address."] DuplicateAccount = 25 , # [doc = " Initialization was requested for an initialized account."] AlreadyInitialized = 26 , # [doc = " The root or account is closed."] Closed = 27 , # [doc = " An interrupted edit left the backend poisoned."] # [doc = " Recover through a checked mutable reopen (`load_checked_mut` or"] # [doc = " `Store::load_checked`) after repairing invalid bytes. Only a successful"] # [doc = " complete scan clears poison; ordinary reopen and `verify` do not."] Poisoned = 28 , # [doc = " A plan is stale or does not match its buffer."] InvalidPlan = 29 , # [doc = " A descriptor violates the schema construction rules."] InvalidSchema = 30 , # [doc = " A mutable projection requested a different admitted enum variant."] WrongVariant = 31 , # [doc = " A floating-point encoding uses a non-canonical NaN payload."] InvalidFloat = 32 ,
+crates/blubber-core/src/error.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] # [repr (u16)] pub enum ErrorKind	variants	 # [doc = " A required header or value extends beyond the supplied bytes."] Truncated = 1 , # [doc = " The account discriminator differs from the expected schema."] Discriminator = 2 , # [doc = " The stored used length is invalid."] UsedLength = 3 , # [doc = " A size, product, delta, or offset is not representable."] ArithmeticOverflow = 4 , # [doc = " A region boundary is outside its parent or out of order."] InvalidBoundary = 5 , # [doc = " A boolean byte is neither zero nor one."] InvalidBool = 6 , # [doc = " A string contains invalid UTF-8."] InvalidUtf8 = 7 , # [doc = " An option or enum tag is invalid."] InvalidTag = 8 , # [doc = " Map keys descend in wire order."] UnsortedKeys = 9 , # [doc = " Adjacent map keys are equal."] DuplicateKey = 10 , # [doc = " An API index is outside the collection."] IndexOutOfBounds = 11 , # [doc = " A requested map key is absent."] MissingKey = 12 , # [doc = " A requested value or variant payload is absent."] MissingValue = 13 , # [doc = " A string edit splits a UTF-8 code point."] Utf8Boundary = 14 , # [doc = " The backing storage has insufficient capacity."] Capacity = 15 , # [doc = " A storage allocation failed."] Allocation = 16 , # [doc = " The schema or selected path exceeds the depth budget."] DepthExceeded = 17 , # [doc = " The account belongs to another program."] WrongOwner = 18 , # [doc = " An account required for mutation is read-only."] NotWritable = 19 , # [doc = " An outstanding runtime borrow conflicts with this operation."] BorrowConflict = 20 , # [doc = " Account growth exceeds the permitted window."] GrowthLimit = 21 , # [doc = " Available lamports cannot cover rent."] RentShortfall = 22 , # [doc = " The program has not authorized the requested action."] Unauthorized = 23 , # [doc = " A top-up payer fails its preflight checks."] InvalidPayer = 24 , # [doc = " Accounts that must be distinct share an address."] DuplicateAccount = 25 , # [doc = " Initialization was requested for an initialized account."] AlreadyInitialized = 26 , # [doc = " The root or account is closed."] Closed = 27 , # [doc = " An interrupted edit left the backend poisoned."] # [doc = " Recover through a checked mutable reopen (`load_checked_mut` or"] # [doc = " `Store::load_checked`) after repairing invalid bytes. Only a successful"] # [doc = " complete scan clears poison; ordinary reopen and `verify` do not."] Poisoned = 28 , # [doc = " A plan is stale or does not match its buffer."] InvalidPlan = 29 , # [doc = " A descriptor violates the schema construction rules."] InvalidSchema = 30 , # [doc = " A mutable projection requested a different admitted enum variant."] WrongVariant = 31 , # [doc = " A floating-point encoding uses a non-canonical NaN payload."] InvalidFloat = 32 , # [doc = " Inactive zero-padding bytes in a fixed-width tagged value contain a nonzero byte."] InvalidPadding = 33 ,
 crates/blubber-core/src/error.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Error	variants	 # [doc = " A Blubber fault at a byte offset, or [`Error::NO_OFFSET`]."] Fault { # [doc = " The stable fault category."] kind : ErrorKind , # [doc = " The first offending byte relative to the supplied region."] offset : u32 , } , # [doc = " The full SDK representation, including native program errors."] Program { # [doc = " The SDK's lossless error representation."] code : u64 , } ,
 crates/blubber-core/src/error.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
 crates/blubber-core/src/error.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] # [repr (u16)] pub enum ErrorKind
@@ -477,9 +480,9 @@ crates/blubber-core/src/fixed_insert.rs	crate	verus	 pub closed spec fn insert_s
 crates/blubber-core/src/fixed_insert.rs	impl <'a , 'key > FixedInsert <'a , 'key >	verus	 # [inline (always)] pub fn destination (& mut self) -> (result : & mut [u8])
 crates/blubber-core/src/fixed_insert.rs	impl <'a , 'key > FixedInsert <'a , 'key >	verus	 # [inline (always)] pub fn finish (self)
 crates/blubber-core/src/fixed_insert.rs	impl <'a , 'key > FixedInsert <'a , 'key >	verus	 # [inline (always)] pub fn required_len (& self) -> (result : u32)
-crates/blubber-core/src/fixed_map.rs	# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum MapEdit	variants	 # [doc = " Inserts an absent key or replaces its existing value, returning old bytes."] Insert , # [doc = " Removes a matching entry; absence succeeds without change."] Remove , # [doc = " Replaces a matching value; absence returns `MissingKey`."] Replace , # [doc = " Removes every entry; requires an empty query key."] Clear ,
+crates/blubber-core/src/fixed_map.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum MapEdit	variants	 # [doc = " Inserts an absent key or replaces its existing value, returning old bytes."] Insert , # [doc = " Removes a matching entry; absence succeeds without change."] Remove , # [doc = " Replaces a matching value; absence returns `MissingKey`."] Replace , # [doc = " Removes every entry; requires an empty query key."] Clear , # [doc = " Removes entries in the half-open ordinal range `[first..last)`; requires an empty query key."] RemoveRange (u32 , u32) ,
 crates/blubber-core/src/fixed_map.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
-crates/blubber-core/src/fixed_map.rs	crate	verus	 # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum MapEdit
+crates/blubber-core/src/fixed_map.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum MapEdit
 crates/blubber-core/src/fixed_map.rs	crate	verus	 # [verifier :: spinoff_prover] # [allow (clippy :: too_many_arguments)] # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] pub fn plan_map_edit <'key > (bytes : & [u8] , used_len : u32 , layout : & Layout , path : & InlinePath , operation : MapEdit , key : &'key [u8] , input : u32 , storage_limit : u32) -> (result : Result < Plan <'key >>)
 crates/blubber-core/src/fixed_map.rs	crate	verus	 pub closed spec fn map_previous_exact (bytes : Seq < u8 >, plan : Plan) -> bool
 crates/blubber-core/src/fixed_map.rs	crate	verus	 pub closed spec fn planned_map_for (plan : Plan , operation : MapEdit , key : Seq < u8 >, input : u32) -> bool
@@ -554,7 +557,9 @@ crates/blubber-core/src/flat_layout.rs	crate	verus	 pub open spec fn unrestricte
 crates/blubber-core/src/flat_layout.rs	crate	verus	 pub open spec fn variant_depth (words : Seq < u32 >, at : int) -> int
 crates/blubber-core/src/flat_layout.rs	crate	verus	 pub open spec fn variant_index (words : Seq < u32 >, root : int , tag : u8 , i : int) -> int
 crates/blubber-core/src/flat_layout.rs	crate	verus	 pub open spec fn variant_valid (words : Seq < u32 >, at : int) -> bool
+crates/blubber-core/src/flat_layout.rs	crate	verus	 pub open spec fn variant_width (words : Seq < u32 >, at : int) -> int
 crates/blubber-core/src/flat_layout.rs	crate	verus	 pub proof fn enum_descriptor_certified (checked : CheckedLayout <'static >, index : int)
+crates/blubber-core/src/flat_layout.rs	crate	verus	 pub proof fn fixed_option_descriptor_certified (checked : CheckedLayout <'static >)
 crates/blubber-core/src/flat_layout.rs	crate	verus	 pub proof fn float_descriptor_certified (checked : CheckedLayout <'static >)
 crates/blubber-core/src/flat_layout.rs	impl <'a > CheckedLayout <'a >	verus	 # [doc (hidden)] # [inline (always)] pub fn is_fixed (self) -> (result : bool)
 crates/blubber-core/src/flat_layout.rs	impl <'a > CheckedLayout <'a >	verus	 # [inline (always)] pub const fn budget (self) -> (result : usize)
@@ -593,8 +598,6 @@ crates/blubber-core/src/indexed_walk.rs	crate	verus	 # [doc (hidden)] # [inline 
 crates/blubber-core/src/indexed_walk.rs	crate	verus	 pub open spec fn scoped_error (closed : bool , poisoned : bool , selection : Option < Error >) -> Option < Error >
 crates/blubber-core/src/indexed_walk.rs	crate	verus	 pub open spec fn scoped_outcome (callback : Result < nat >, refresh : Result < () >) -> Result < nat >
 crates/blubber-core/src/indexed_walk.rs	crate	verus	 pub open spec fn scoped_usable (active : bool , dirty : bool , closed : bool , poisoned : bool) -> bool
-crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub enum KeyDomain	variants	 # [doc = " Big-endian unsigned integer."] Unsigned , # [doc = " Big-endian integer with its sign bit flipped."] Signed , # [doc = " Zero or one in a single byte."] Bool , # [doc = " Raw bytes ordered lexicographically."] Raw ,
-crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub enum Layout	variants	 # [doc = " Code-constructed view of an exact certified integer table."] Flat { # [doc = " Exact immutable table, root and admitted depth."] checked : crate :: CheckedLayout <'static >, } , # [doc = " A fixed scalar or raw byte array."] Leaf (Leaf) , # [doc = " Fixed prefix, elided-end directory, then variable payload."] Struct { # [doc = " Exact length of the packed fixed prefix."] fixed_bytes : u32 , # [doc = " Fixed fields, individually in declaration order."] fixed : &'static [FixedField] , # [doc = " Variable fields, individually in declaration order."] variable : &'static [VariableField] , } , # [doc = " Raw UTF-8 in an exact parent-delimited region."] Str , # [doc = " One tag followed by the active child's exact encoding."] Option { # [doc = " Schema of a present value."] value : &'static Layout , } , # [doc = " Counted fixed-stride or indexed elements."] List { # [doc = " Element schema."] element : &'static Layout , } , # [doc = " Sorted fixed-width keys with fixed-stride or indexed values."] Map { # [doc = " Key encoding and width."] key : KeyLayout , # [doc = " Value schema."] value : &'static Layout , } ,
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct FixedField	field	 pub declaration : u16
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct FixedField	field	 pub layout : &'static Layout
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct FixedField	field	 pub offset : u32
@@ -602,14 +605,16 @@ crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct K
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct KeyLayout	field	 pub width : u32
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct VariableField	field	 pub declaration : u16
 crates/blubber-core/src/layout.rs	# [derive (Clone , Copy , Debug)] pub struct VariableField	field	 pub layout : &'static Layout
+crates/blubber-core/src/layout.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum KeyDomain	variants	 # [doc = " Big-endian unsigned integer."] Unsigned , # [doc = " Big-endian integer with its sign bit flipped."] Signed , # [doc = " Zero or one in a single byte."] Bool , # [doc = " Raw bytes ordered lexicographically."] Raw ,
+crates/blubber-core/src/layout.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum Layout	variants	 # [doc = " Code-constructed view of an exact certified integer table."] Flat { # [doc = " Exact immutable table, root and admitted depth."] checked : crate :: CheckedLayout <'static >, } , # [doc = " A fixed scalar or raw byte array."] Leaf (Leaf) , # [doc = " Fixed prefix, elided-end directory, then variable payload."] Struct { # [doc = " Exact length of the packed fixed prefix."] fixed_bytes : u32 , # [doc = " Fixed fields, individually in declaration order."] fixed : &'static [FixedField] , # [doc = " Variable fields, individually in declaration order."] variable : &'static [VariableField] , } , # [doc = " Raw UTF-8 in an exact parent-delimited region."] Str , # [doc = " One tag followed by the active child's exact encoding."] Option { # [doc = " Schema of a present value."] value : &'static Layout , } , # [doc = " Fixed-width optional: tag zero with zero-padded bytes, or tag one with child."] FixedOption { # [doc = " Exact total fixed width (`1 + child_width`)."] width : u32 , # [doc = " Schema of a present fixed-width value."] value : &'static Layout , } , # [doc = " Counted fixed-stride or indexed elements."] List { # [doc = " Element schema."] element : &'static Layout , } , # [doc = " Sorted fixed-width keys with fixed-stride or indexed values."] Map { # [doc = " Key encoding and width."] key : KeyLayout , # [doc = " Value schema."] value : &'static Layout , } ,
 crates/blubber-core/src/layout.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum Leaf	variants	 # [doc = " Unsigned little-endian integer, width 1, 2, 4, 8, or 16."] Unsigned (u8) , # [doc = " Signed two's-complement little-endian integer of a supported width."] Signed (u8) , # [doc = " One byte whose value must be zero or one."] Bool , # [doc = " An arbitrary, positive number of raw bytes."] Raw (u32) , # [doc = " Four-byte IEEE 754 binary32 little-endian value with canonical NaN."] F32 , # [doc = " Eight-byte IEEE 754 binary64 little-endian value with canonical NaN."] F64 ,
 crates/blubber-core/src/layout.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
-crates/blubber-core/src/layout.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub enum KeyDomain
-crates/blubber-core/src/layout.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub enum Layout
 crates/blubber-core/src/layout.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub struct FixedField
 crates/blubber-core/src/layout.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub struct KeyLayout
 crates/blubber-core/src/layout.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub struct VariableField
 crates/blubber-core/src/layout.rs	crate	verus	 # [inline (always)] pub fn check_layout (layout : & Layout , max_depth : usize) -> (result : Result < () >)
+crates/blubber-core/src/layout.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum KeyDomain
+crates/blubber-core/src/layout.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum Layout
 crates/blubber-core/src/layout.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum Leaf
 crates/blubber-core/src/layout.rs	crate	verus	 # [verifier :: opaque] pub open spec fn enum_certificate (checked : crate :: CheckedLayout) -> bool
 crates/blubber-core/src/layout.rs	crate	verus	 pub open spec fn descriptor_fields (fixed : Seq < crate :: Field >, variable : Seq < crate :: Field >, fixed_bytes : u32 , i : int , j : int , offset : int , budget : nat ,) -> bool
@@ -617,14 +622,14 @@ crates/blubber-core/src/layout.rs	crate	verus	 pub open spec fn descriptor_valid
 crates/blubber-core/src/layout.rs	crate	verus	 pub open spec fn numeric_width (width : int) -> bool
 crates/blubber-core/src/layout.rs	crate	verus	 pub open spec fn width_spec (layout : Layout) -> Option < u32 >
 crates/blubber-core/src/layout_head.rs	# [derive (Clone , Copy , Debug)] pub enum Fields <'a >	variants	 # [doc = " Native fixed field descriptors."] Fixed (&'static [FixedField]) , # [doc = " Native variable field descriptors."] Variable (&'static [VariableField]) , # [doc = " Fields inherited from a certified integer table."] Flat { # [doc = " Parent witness."] layout : &'a CheckedLayout <'static >, # [doc = " Selects the variable field span when true."] variable : bool , } ,
-crates/blubber-core/src/layout_head.rs	# [derive (Clone , Copy , Debug)] pub enum LayoutHead <'a >	variants	 # [doc = " Fixed scalar or raw byte leaf."] Leaf (Leaf) , # [doc = " Variable-length UTF-8 bytes."] Str , # [doc = " Packed fixed prefix followed by variable fields."] Struct { # [doc = " Packed prefix width."] fixed_bytes : u32 , # [doc = " Fixed fields in wire order."] fixed : Fields <'a >, # [doc = " Variable fields in wire order."] variable : Fields <'a >, } , # [doc = " Tagged optional child."] Option { # [doc = " Present value descriptor."] value : Layout , } , # [doc = " Count-prefixed sequence."] List { # [doc = " Element descriptor."] element : Layout , } , # [doc = " Sorted key/value collection."] Map { # [doc = " Fixed key encoding."] key : KeyLayout , # [doc = " Value descriptor."] value : Layout , } , # [doc = " Tagged enum with variants in the certified flat table."] Enum { # [doc = " Node and variant records."] layout : &'a CheckedLayout <'static >, } ,
 crates/blubber-core/src/layout_head.rs	# [derive (Clone , Copy , Debug)] pub struct Field	field	 pub declaration : u16
 crates/blubber-core/src/layout_head.rs	# [derive (Clone , Copy , Debug)] pub struct Field	field	 pub layout : Layout
 crates/blubber-core/src/layout_head.rs	# [derive (Clone , Copy , Debug)] pub struct Field	field	 pub offset : u32
+crates/blubber-core/src/layout_head.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum LayoutHead <'a >	variants	 # [doc = " Fixed scalar or raw byte leaf."] Leaf (Leaf) , # [doc = " Variable-length UTF-8 bytes."] Str , # [doc = " Packed fixed prefix followed by variable fields."] Struct { # [doc = " Packed prefix width."] fixed_bytes : u32 , # [doc = " Fixed fields in wire order."] fixed : Fields <'a >, # [doc = " Variable fields in wire order."] variable : Fields <'a >, } , # [doc = " Tagged optional child."] Option { # [doc = " Present value descriptor."] value : Layout , } , # [doc = " Fixed-width tagged optional child."] FixedOption { # [doc = " Exact total fixed width (`1 + child_width`)."] width : u32 , # [doc = " Present fixed-width value descriptor."] value : Layout , } , # [doc = " Count-prefixed sequence."] List { # [doc = " Element descriptor."] element : Layout , } , # [doc = " Sorted key/value collection."] Map { # [doc = " Fixed key encoding."] key : KeyLayout , # [doc = " Value descriptor."] value : Layout , } , # [doc = " Tagged enum with variants in the certified flat table."] Enum { # [doc = " Node and variant records."] layout : &'a CheckedLayout <'static >, } ,
 crates/blubber-core/src/layout_head.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
 crates/blubber-core/src/layout_head.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub enum Fields <'a >
-crates/blubber-core/src/layout_head.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub enum LayoutHead <'a >
 crates/blubber-core/src/layout_head.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub struct Field
+crates/blubber-core/src/layout_head.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug)] pub enum LayoutHead <'a >
 crates/blubber-core/src/layout_head.rs	crate	verus	 # [verifier :: opaque] pub open spec fn head_spec <'a > (layout : &'a Layout) -> LayoutHead <'a >
 crates/blubber-core/src/layout_head.rs	impl Fields <'_ >	verus	 # [inline (always)] pub fn declaration (self , index : usize) -> (result : u16)
 crates/blubber-core/src/layout_head.rs	impl Fields <'_ >	verus	 # [verifier :: when_used_as_spec (get_spec)] # [inline (always)] pub fn get (self , index : usize) -> (result : Field)
@@ -648,13 +653,22 @@ crates/blubber-core/src/leaves.rs	crate	verus	 # [derive (Clone , Copy , Debug)]
 crates/blubber-core/src/leaves.rs	crate	verus	 # [doc (hidden)] # [inline (never)] pub fn project_enum_payload (bytes : & [u8] , layout : & Layout , expected : u8) -> (result : Result < (Span , Layout) >)
 crates/blubber-core/src/leaves.rs	crate	verus	 # [inline (always)] pub fn is_valid_f32_bytes (bytes : & [u8]) -> (result : bool)
 crates/blubber-core/src/leaves.rs	crate	verus	 # [inline (always)] pub fn is_valid_f64_bytes (bytes : & [u8]) -> (result : bool)
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn enum_child_span (bytes : Seq < u8 >, layout : Layout) -> Span
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn enum_padding_fault (bytes : Seq < u8 >, layout : Layout , error : Error) -> bool
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn enum_padding_valid (bytes : Seq < u8 >, layout : Layout) -> bool
 crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn enum_partition (bytes : Seq < u8 >, layout : Layout) -> Result < EnumPartition >
 crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn f32_bytes_valid (bytes : Seq < u8 >) -> bool
 crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn f64_bytes_valid (bytes : Seq < u8 >) -> bool
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn fixed_option_padding_valid (bytes : Seq < u8 >) -> bool
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn fixed_option_shape (bytes : Seq < u8 >) -> bool
+crates/blubber-core/src/leaves.rs	crate	verus	 # [verifier :: opaque] pub open spec fn zero_bytes_valid (bytes : Seq < u8 >) -> bool
+crates/blubber-core/src/leaves.rs	crate	verus	 pub fn check_zero_padding (bytes : & [u8]) -> (result : Result < () >)
 crates/blubber-core/src/leaves.rs	crate	verus	 pub fn partition_option (bytes : & [u8] , layout : & Layout) -> (result : Result < Option < Span >>)
 crates/blubber-core/src/leaves.rs	crate	verus	 pub fn validate_fixed (bytes : & [u8] , layout : & Layout) -> (result : Result < () >)
+crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn enum_padding_start (partition : EnumPartition) -> u32
 crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn enum_projection (bytes : Seq < u8 >, layout : Layout , expected : u8) -> Result < (Span , Layout) >
 crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn enum_variant_child (checked : crate :: CheckedLayout <'static >, i : int) -> Option < Layout >
+crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn fixed_enum_extent (len : int , total_width : u32 , child_width : Option < u32 >) -> Result < Option < Span >>
 crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn fixed_fields_valid (bytes : Seq < u8 >, fixed : Seq < crate :: Field >, i : int , budget : nat ,) -> bool
 crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn fixed_valid_iff (result : Result < () >, bytes : Seq < u8 >, layout : Layout) -> bool
 crates/blubber-core/src/leaves.rs	crate	verus	 pub open spec fn fixed_value_valid (bytes : Seq < u8 >, layout : Layout , budget : nat) -> bool
@@ -709,7 +723,7 @@ crates/blubber-core/src/lib.rs	crate	module-scope	# [cfg (verus_only)] fixed_map
 crates/blubber-core/src/lib.rs	crate	module-scope	# [cfg (verus_only)] lease_budget
 crates/blubber-core/src/lib.rs	crate	module-scope	# [cfg (verus_only)] preservation
 crates/blubber-core/src/lib.rs	crate	use	 # [doc (hidden)] pub use flat_layout :: fixed_leaf_tag ;
-crates/blubber-core/src/lib.rs	crate	use	 # [doc (hidden)] pub use leaves :: { is_valid_f32_bytes , is_valid_f64_bytes , project_enum_payload } ;
+crates/blubber-core/src/lib.rs	crate	use	 # [doc (hidden)] pub use leaves :: { check_zero_padding , is_valid_f32_bytes , is_valid_f64_bytes , project_enum_payload , } ;
 crates/blubber-core/src/lib.rs	crate	use	 # [doc (hidden)] pub use search :: search_map_local ;
 crates/blubber-core/src/lib.rs	crate	use	 pub use arithmetic :: { checked_add , checked_delta , checked_mul , checked_u32 } ;
 crates/blubber-core/src/lib.rs	crate	use	 pub use error :: { Error , ErrorKind , Result } ;
@@ -829,6 +843,7 @@ crates/blubber-core/src/map_values.rs	crate	verus	 pub proof fn progress_witness
 crates/blubber-core/src/map_values.rs	crate	verus	 pub proof fn values_admission_frame (left : Seq < u8 >, right : Seq < u8 >, layout : crate :: Layout , key : int , value : int , index : int)
 crates/blubber-core/src/map_values.rs	crate	verus	 pub proof fn values_offsets (bytes : Seq < u8 >, key : int , value : int , base : int , index : int)
 crates/blubber-core/src/map_values.rs	crate	verus	 pub proof fn values_progress (bytes : Seq < u8 >, key : int , value : int , index : int , cloned : int)
+crates/blubber-core/src/moves.rs	crate	module-scope	# [cfg (test)] # [path = "../tests/support/prefer_large_unit.rs"] prefer_large_tests
 crates/blubber-core/src/moves.rs	crate	verus	 pub fn move_bytes (bytes : & mut [u8] , src : Span , dst : u32) -> (result : Result < () >)
 crates/blubber-core/src/moves.rs	crate	verus	 pub open spec fn move_error (len : int , src : Span , dst : u32) -> Error
 crates/blubber-core/src/moves.rs	crate	verus	 pub open spec fn move_fits (len : int , src : Span , dst : u32) -> bool
@@ -855,11 +870,14 @@ crates/blubber-core/src/point_read.rs	crate	verus	 pub proof fn scalar_containme
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [allow (clippy :: too_many_arguments , non_shorthand_field_patterns)] # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (not (all (target_os = "solana" , feature = "max-depth-16")) , inline (always))] pub fn prepare_map_checked <'key > (self , operation : MapEdit , key : &'key [u8] , input : u32 , limit : u32 , hint : Option < crate :: Search >, poisoned : & mut bool) -> (result : Result < CheckedListPrepared <'a , 'key >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [allow (non_shorthand_field_patterns)] # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (all (target_os = "solana" , not (feature = "max-depth-16")) , inline (always))] pub fn prepare_subtree (self , input : u32) -> (result : Result < SubtreeWrite <'a >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [allow (non_shorthand_field_patterns)] # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (not (all (target_os = "solana" , feature = "max-depth-16")) , inline (always))] pub fn prepare_list_checked (self , operation : ListEdit , input : u32 , limit : u32 , poisoned : & mut bool) -> (result : Result < CheckedListPrepared <'a , 'static >>)
+crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [allow (non_shorthand_field_patterns)] # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_list_remove_range_checked (self , start : u32 , end : u32 , limit : u32 , poisoned : & mut bool) -> (result : Result < CheckedListPrepared <'a , 'static >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (all (target_os = "solana" , not (feature = "max-depth-16")) , inline (always))] pub fn prepare_entry <'key > (self , operation : MapEdit , key : &'key [u8] , input : u32 , limit : u32 , hint : crate :: Search) -> (result : Result < Prepared <'a , 'key >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (all (target_os = "solana" , not (feature = "max-depth-16")) , inline (always))] pub fn prepare_list (self , operation : ListEdit , input : u32 , limit : u32) -> (result : Result < Prepared <'a , 'static >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (all (target_os = "solana" , not (feature = "max-depth-16")) , inline (always))] pub fn prepare_map <'key > (self , operation : MapEdit , key : &'key [u8] , input : u32 , limit : u32) -> (result : Result < Prepared <'a , 'key >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] # [cfg_attr (all (target_os = "solana" , not (feature = "max-depth-16")) , inline (always))] pub fn prepare_replace (self , input : u32 , limit : u32) -> (result : Result < Prepared <'a , 'static >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_list_ancestors (self , operation : ListEdit , input : u32 , limit : u32) -> (result : Result < AncestorPrepared <'a ,'static >>)
+crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_list_remove_range (self , start : u32 , end : u32 , limit : u32) -> (result : Result < Prepared <'a , 'static >>)
+crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_list_remove_range_ancestors (self , start : u32 , end : u32 , limit : u32) -> (result : Result < AncestorPrepared <'a ,'static >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_map_ancestors <'key > (self , operation : MapEdit , key :&'key [u8] , input : u32 , limit : u32 , hint : Option < crate :: Search >) -> (result : Result < AncestorPrepared <'a ,'key >>)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [inline (always)] pub fn has_ancestor_run (& self , minimum : u32) -> (result : bool)
 crates/blubber-core/src/prepared.rs	# [allow (non_shorthand_field_patterns)] impl <'a > Resolved <'a >	verus	 # [inline (always)] pub fn has_ancestor_words (& self) -> (result : bool)
@@ -905,14 +923,14 @@ crates/blubber-core/src/prepared.rs	impl <'a , 'key > Prepared <'a , 'key >	veru
 crates/blubber-core/src/program_error.rs	 impl From < Error > for ProgramError	fn	 fn from (error : Error) -> Self
 crates/blubber-core/src/program_error.rs	 impl From < ProgramError > for Error	fn	 fn from (error : ProgramError) -> Self
 crates/blubber-core/src/raw.rs	crate	use	 # [doc (hidden)] pub use crate :: fixed_edit :: fixed_destination ;
-crates/blubber-core/src/raw.rs	crate	use	 # [doc (hidden)] pub use crate :: replace_plan :: { account_used , adjust_directory , fixed_chunk_base , fixed_chunk_end , fixed_list_payload , fixed_read_payload , fixed_slot_region , indexed_coordinate , indexed_map_key , indexed_next_end , indexed_read_word , indexed_slot_region , indexed_string_window , mark_source_error , prepare_byte_replacement , prepare_checked_byte_replacement , prepare_direct_write , prepare_fixed_insert , prepare_string_write , prepare_tail_append , prepare_tail_remove , resolve_account_edit , resolve_edit , resolve_local , resolve_rewrite_tail , resolve_variant , split_fixed_chunk , split_fixed_map_entry , split_fixed_slot , AncestorApply , AncestorMoved , AncestorPlan , AncestorPrepared , AncestorReady , BulkLayout , BulkListPlan , BulkListSource , BulkSlots , CheckedListApply , CheckedListMoved , CheckedListPlan , CheckedListPrepared , CheckedListReady , CheckedSubtreeMoved , CheckedSubtreePlan , CheckedSubtreeReady , CheckedSubtreeWrite , FixedInsert , HeaderBulkLayout , HeaderBulkPlan , HeaderBulkSlots , HeaderBulkSource , Prepared , Resolved , RewritePlan , RewriteStream , RewriteTail , StringWrite , SubtreeWrite , TailAppend , TailRemove , } ;
+crates/blubber-core/src/raw.rs	crate	use	 # [doc (hidden)] pub use crate :: replace_plan :: { account_used , adjust_directory , fixed_chunk_base , fixed_chunk_end , fixed_list_payload , fixed_read_payload , fixed_slot_region , indexed_coordinate , indexed_map_key , indexed_next_end , indexed_read_word , indexed_slot_region , indexed_string_window , mark_source_error , prepare_byte_replacement , prepare_checked_byte_replacement , prepare_direct_write , prepare_fixed_insert , prepare_retain , prepare_string_write , prepare_tail_append , prepare_tail_remove , resolve_account_edit , resolve_edit , resolve_local , resolve_rewrite_tail , resolve_variant , split_fixed_chunk , split_fixed_map_entry , split_fixed_slot , AncestorApply , AncestorMoved , AncestorPlan , AncestorPrepared , AncestorReady , BulkLayout , BulkListPlan , BulkListSource , BulkSlots , CheckedListApply , CheckedListMoved , CheckedListPlan , CheckedListPrepared , CheckedListReady , CheckedSubtreeMoved , CheckedSubtreePlan , CheckedSubtreeReady , CheckedSubtreeWrite , FixedInsert , HeaderBulkLayout , HeaderBulkPlan , HeaderBulkSlots , HeaderBulkSource , Prepared , Resolved , RetainItem , RetainSession , RewritePlan , RewriteStream , RewriteTail , StringWrite , SubtreeWrite , TailAppend , TailRemove , } ;
 crates/blubber-core/src/raw.rs	crate	use	 pub use crate :: moves :: move_bytes ;
-crates/blubber-core/src/raw.rs	crate	use	 pub use crate :: replace_plan :: { begin_apply , plan_list_edit , plan_map_edit , plan_replace , resolve , Apply , InlinePath , ListEdit , MapEdit , Plan , Step , } ;
+crates/blubber-core/src/raw.rs	crate	use	 pub use crate :: replace_plan :: { begin_apply , plan_list_edit , plan_list_remove_range , plan_map_edit , plan_replace , resolve , Apply , InlinePath , ListEdit , MapEdit , Plan , Step , } ;
 crates/blubber-core/src/raw.rs	crate	use	 pub use crate :: words :: write_u32 ;
 crates/blubber-core/src/raw.rs	crate	use	# [cfg (kani)] # [cfg (kani)] # [doc (hidden)] pub use crate :: replace_plan :: patch_directory_suffix as kani_patch_suffix ;
 crates/blubber-core/src/raw.rs	crate	use	# [cfg (kani)] # [cfg (kani)] # [doc (hidden)] pub use crate :: replace_plan :: { __list_insert_model , __list_splice_model , __map_patch_model } ;
 crates/blubber-core/src/raw.rs	crate	use	# [cfg (kani)] # [cfg (kani)] pub use crate :: replace_plan :: __ancestor_pass_model ;
-crates/blubber-core/src/replace_plan.rs	# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListEdit	variants	 # [doc = " Inserts before an ordinal in `0..=count`; `count` appends."] Insert (u32) , # [doc = " Removes one existing element; its old bytes are exposed by the plan."] Remove (u32) , # [doc = " Replaces one existing element without changing the count."] Replace (u32) , # [doc = " Removes the last element, or does nothing for an empty list."] Pop , # [doc = " Keeps at most this many elements. Larger lengths leave the list unchanged."] Truncate (u32) , # [doc = " Removes all elements in one splice."] Clear ,
+crates/blubber-core/src/replace_plan.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListEdit	variants	 # [doc = " Inserts before an ordinal in `0..=count`; `count` appends."] Insert (u32) , # [doc = " Removes one existing element; its old bytes are exposed by the plan."] Remove (u32) , # [doc = " Replaces one existing element without changing the count."] Replace (u32) , # [doc = " Removes the last element, or does nothing for an empty list."] Pop , # [doc = " Keeps at most this many elements. Larger lengths leave the list unchanged."] Truncate (u32) , # [doc = " Removes all elements in one splice."] Clear ,
 crates/blubber-core/src/replace_plan.rs	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Step	variants	 # [doc = " A struct field's declaration ordinal, before fixed-field packing."] Field (u16) , # [doc = " A list element or map value in physical order; never a map key."] Index (u32) , # [doc = " The payload of the expected tag in an Option or variable enum."] Variant (u8) ,
 crates/blubber-core/src/replace_plan.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [cfg (any (kani , verus_only))] # [path = "indexed_map_models.rs"] indexed_map_models
@@ -933,6 +951,7 @@ crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "indexed_re
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "indexed_walk.rs"] indexed_walk
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "list_patch.rs"] list_patch
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "prepared.rs"] prepared
+crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "retain.rs"] retain
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "rewrite.rs"] rewrite
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "string_edit.rs"] string_edit
 crates/blubber-core/src/replace_plan.rs	crate	module-scope	# [path = "subtree_checked.rs"] subtree_checked
@@ -949,6 +968,7 @@ crates/blubber-core/src/replace_plan.rs	crate	use	 pub use indexed_walk :: { ind
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use list_patch :: source_error as mark_source_error ;
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use list_patch :: { CheckedListApply , CheckedListMoved , CheckedListPlan , CheckedListPrepared , CheckedListReady , } ;
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use prepared :: { resolve_account_edit , resolve_edit , Prepared , Resolved } ;
+crates/blubber-core/src/replace_plan.rs	crate	use	 pub use retain :: { prepare_retain , RetainItem , RetainSession } ;
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use rewrite :: { resolve_rewrite_tail , RewritePlan , RewriteStream , RewriteTail } ;
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use string_edit :: { prepare_direct_write , prepare_string_write , StringWrite } ;
 crates/blubber-core/src/replace_plan.rs	crate	use	 pub use subtree_checked :: { prepare_checked_byte_replacement , CheckedSubtreeMoved , CheckedSubtreePlan , CheckedSubtreeReady , CheckedSubtreeWrite , } ;
@@ -960,14 +980,15 @@ crates/blubber-core/src/replace_plan.rs	crate	use	# [cfg (kani)] # [cfg (kani)] 
 crates/blubber-core/src/replace_plan.rs	crate	use	# [cfg (kani)] # [cfg (kani)] pub use subtree_checked :: __ancestor_pass_model ;
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [allow (clippy :: too_many_arguments)] # [verifier :: spinoff_prover] # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] pub fn plan_map_edit <'key > (bytes : & [u8] , used_len : u32 , layout : & Layout , path : & InlinePath , operation : MapEdit , key : &'key [u8] , input : u32 , storage_limit : u32) -> (result : Result < Plan <'key >>)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] pub fn plan_list_edit (bytes : & [u8] , used_len : u32 , layout : & Layout , path : & InlinePath , operation : ListEdit , input_len : u32 , storage_limit : u32) -> (result : Result < Plan <'static >>)
+crates/blubber-core/src/replace_plan.rs	crate	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] pub fn plan_list_remove_range (bytes : & [u8] , used_len : u32 , layout : & Layout , path : & InlinePath , start : u32 , end : u32 , storage_limit : u32) -> (result : Result < Plan <'static >>)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [cfg_attr (all (target_os = "solana" , feature = "max-depth-16") , inline (never))] pub fn plan_replace (bytes : & [u8] , used_len : u32 , layout : & Layout , path : & InlinePath , replacement_len : u32 , storage_limit : u32) -> (result : Result < Plan <'static >>)
-crates/blubber-core/src/replace_plan.rs	crate	verus	 # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListEdit
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [derive (Clone , Copy , Debug)] pub struct InlinePath
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [derive (Debug)] pub struct Plan <'key >
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [doc (hidden)] # [verifier :: spinoff_prover] pub fn adjust_directory (bytes : & mut [u8] , first : u32 , stride : u32 , count : u32 , delta : i64 , payload_len : u32) -> (result : Result < () >)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [doc (hidden)] pub fn resolve_local (bytes : & [u8] , layout : & Layout , path : & InlinePath) -> (result : Result < Span >)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [doc (hidden)] pub fn resolve_variant (bytes : & [u8] , layout : & Layout , tag : u8) -> (result : Result < (Span , Layout) >)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [must_use = "complete the replacement before clearing storage poison"] pub struct Apply <'a , 'key >
+crates/blubber-core/src/replace_plan.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListEdit
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Step
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [verifier :: spinoff_prover] # [inline (always)] # [verifier :: rlimit (120)] pub fn patch_directory_suffix (bytes : & mut [u8] , key : usize , stride : usize , delta : i64 , _count : usize)
 crates/blubber-core/src/replace_plan.rs	crate	verus	 # [verifier :: spinoff_prover] pub proof fn directory_suffix_induction (before : Seq < u8 >, prefix : Seq < u8 >, entry : Seq < u8 >, key : int , stride : int , delta : int , done : int)
@@ -981,11 +1002,13 @@ crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn indexed_
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn indexed_splice_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_clear_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_insert_refines (apply : Apply , after : Seq < u8 >) -> bool
+crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_remove_range_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_remove_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_replace_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn list_truncate_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn map_clear_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn map_insert_refines (apply : Apply , after : Seq < u8 >) -> bool
+crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn map_remove_range_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn map_remove_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn map_replace_refines (apply : Apply , after : Seq < u8 >) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn path_capacity (result : bool , path : InlinePath) -> bool
@@ -995,6 +1018,7 @@ crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn path_pus
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn path_step (result : Result < Option < Step >>, path : InlinePath , index : usize) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn planned_for (plan : Plan , used : u32 , layout : Layout , path : InlinePath , replacement_len : u32 , storage_limit : u32) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn planned_list_for (plan : Plan , operation : ListEdit) -> bool
+crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn planned_list_remove_range_for (plan : Plan , start : u32 , end : u32) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn planned_map (plan : Plan , operation : MapEdit , key : Seq < u8 >, input : u32) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn previous_map_exact (bytes : Seq < u8 >, plan : Plan) -> bool
 crates/blubber-core/src/replace_plan.rs	crate	verus	 pub closed spec fn readiness (result : Result < () >, bytes : Seq < u8 >, plan : Plan) -> bool
@@ -1027,6 +1051,34 @@ crates/blubber-core/src/replace_plan.rs	impl InlinePath	verus	 # [doc (hidden)] 
 crates/blubber-core/src/replace_plan.rs	impl InlinePath	verus	 # [doc (hidden)] pub const fn root_field (declaration : u16) -> (result : Self)
 crates/blubber-core/src/replace_plan.rs	impl InlinePath	verus	 # [inline (always)] pub fn push (& mut self , step : Step) -> (result : Result < () >)
 crates/blubber-core/src/replace_plan.rs	impl InlinePath	verus	 pub fn new () -> (result : Self)
+crates/blubber-core/src/retain.rs	# [doc (hidden)] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub struct RetainItem	field	 pub key : Span
+crates/blubber-core/src/retain.rs	# [doc (hidden)] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub struct RetainItem	field	 pub value : Span
+crates/blubber-core/src/retain.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
+crates/blubber-core/src/retain.rs	crate	verus	 # [doc (hidden)] # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub struct RetainItem
+crates/blubber-core/src/retain.rs	crate	verus	 # [doc (hidden)] # [verifier :: spinoff_prover] # [verifier :: rlimit (180)] # [cfg_attr (target_os = "solana" , inline (never))] pub fn prepare_retain <'a > (bytes : &'a mut [u8] , discriminator : [u8 ; 8] , minimum : u32 , layout : & Layout , path : & InlinePath , lazy : bool , poisoned : & mut bool ,) -> (result : Result < RetainSession <'a >>)
+crates/blubber-core/src/retain.rs	crate	verus	 # [doc (hidden)] pub struct RetainSession <'a >
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_count (s : RetainSession) -> u32
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_finished (before : Seq < u8 >, after : Seq < u8 >, root : Layout , selected : Layout , path : InlinePath , old_used : u32 , new_used : u32 , region : Span , kept : u32 , kept_indices : Seq < int >,) -> bool
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_kept (s : RetainSession) -> u32
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_kept_indices (s : RetainSession) -> Seq < int >
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_mutated (s : RetainSession) -> bool
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_original (s : RetainSession) -> Seq < u8 >
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_path (s : RetainSession) -> InlinePath
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_peeked (s : RetainSession) -> bool
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_read (s : RetainSession) -> u32
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_region (s : RetainSession) -> Span
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_root (s : RetainSession) -> Layout
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_selected (s : RetainSession) -> Layout
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_storage <'a > (s : RetainSession <'a >) -> &'a mut [u8]
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn retain_used (s : RetainSession) -> u32
+crates/blubber-core/src/retain.rs	crate	verus	 pub closed spec fn session_finished (s : RetainSession , after : Seq < u8 >, removed : u32) -> bool
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [inline (always)] pub fn count (& self) -> (result : u32)
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [inline (always)] pub fn inspect (& self) -> (result : & [u8])
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [inline (always)] pub fn kept (& self) -> (result : u32)
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [inline (always)] pub fn mutated (& self) -> (result : bool)
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [verifier :: spinoff_prover] # [verifier :: rlimit (180)] pub fn peek (& mut self , poisoned : & mut bool) -> (result : Result < Option < RetainItem >>)
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [verifier :: spinoff_prover] # [verifier :: rlimit (240)] # [cfg_attr (target_os = "solana" , inline (never))] pub fn finish (self , poisoned : & mut bool) -> (result : Result < u32 >)
+crates/blubber-core/src/retain.rs	impl <'a > RetainSession <'a >	verus	 # [verifier :: spinoff_prover] # [verifier :: rlimit (240)] pub fn step (& mut self , keep : bool , poisoned : & mut bool) -> (result : Result < () >)
 crates/blubber-core/src/rewrite.rs	crate	file-scope	# ! [cfg_attr (verus_only , allow (missing_docs))]
 crates/blubber-core/src/rewrite.rs	crate	verus	 # [doc (hidden)] # [derive (Clone , Copy)] pub struct RewritePlan
 crates/blubber-core/src/rewrite.rs	crate	verus	 # [doc (hidden)] # [inline (always)] pub fn resolve_rewrite_tail (bytes :& [u8] , discriminator : [u8 ; 8] , minimum : u32 , layout :& Layout , path :& InlinePath) -> (result : Result < Option < RewriteTail >>)
@@ -1243,6 +1295,7 @@ crates/blubber-core/src/validation.rs	crate	verus	 pub open spec fn validate_lay
 crates/blubber-core/src/validation.rs	crate	verus	 pub open spec fn validate_schema_iff (result : Result < () >, bytes : Seq < u8 >, layout : Layout , budget : usize ,) -> bool
 crates/blubber-core/src/validation.rs	crate	verus	 pub open spec fn validate_schema_total (result : Result < () >, bytes : Seq < u8 >, layout : Layout , budget : usize ,) -> bool
 crates/blubber-core/src/validation.rs	crate	verus	 pub proof fn enum_validation_iff (bytes : Seq < u8 >, layout : Layout , budget : nat , semantic : bool)
+crates/blubber-core/src/validation.rs	crate	verus	 pub proof fn fixed_option_validation_iff (bytes : Seq < u8 >, layout : Layout , budget : nat , semantic : bool)
 crates/blubber-core/src/validation.rs	crate	verus	 pub proof fn float_validation_iff (bytes : Seq < u8 >, layout : Layout , budget : nat)
 crates/blubber-core/src/words.rs	# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub struct Span	field	 pub end : u32
 crates/blubber-core/src/words.rs	# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub struct Span	field	 pub start : u32
@@ -1304,7 +1357,7 @@ crates/blubber-derive/src/schema.rs	impl # name	verus	 pub const WIRE_DESCRIPTOR
 crates/blubber-derive/src/schema.rs	impl # name	verus	 pub const fn space (reserve : :: core :: primitive :: usize) -> # library :: Result <:: core :: primitive :: usize >
 crates/blubber-derive/src/schema.rs	impl # name	verus	 pub fn encoded_len_of (init : &# init_name <'_ >) -> # library :: Result <:: core :: primitive :: u32 >
 crates/blubber-derive/src/schema.rs	impl # name	verus	 pub fn initialize <# lifetime > (store : &# lifetime mut dyn # library :: Resize , init : # init_name <'_ >) -> # library :: Result <# mut_name <# lifetime >>
-crates/blubber-derive/src/schema.rs	template	verus	 pub fn # method (state : & mut # library :: pinocchio_sdk :: AccountView , payer : &# library :: pinocchio_sdk :: AccountView , system_program : &# library :: pinocchio_sdk :: AccountView , program_id : &# library :: pinocchio_sdk :: Address , # seeds_arg init : # init_name <'_ >,) -> # library :: Result <# library :: CommitInfo >
+crates/blubber-derive/src/schema.rs	template	verus	 # deprecate pub fn # method (state : & mut # library :: pinocchio_sdk :: AccountView , payer : &# library :: pinocchio_sdk :: AccountView , system_program : &# library :: pinocchio_sdk :: AccountView , program_id : &# library :: pinocchio_sdk :: Address , # seeds_arg init : # init_name <'_ >,) -> # library :: Result <# library :: CommitInfo >
 crates/blubber-derive/src/schema_read.rs	# (# attributes) * # [forbid (unsafe_code)] impl <# lifetime > # mut_name <# lifetime >	verus	 # (# mutable_reads) * # (# projections) * # [allow (dead_code)] pub fn reborrow (& mut self) -> # mut_name <'_ >
 crates/blubber-derive/src/schema_read.rs	# (# attributes) * # [forbid (unsafe_code)] impl <# lifetime > # mut_name <# lifetime >	verus	 # [allow (dead_code)] pub fn validate (& self) -> # library :: Result < () >
 crates/blubber-derive/src/schema_read.rs	# (# attributes) * # [forbid (unsafe_code)] impl <# lifetime > # ref_name <# lifetime >	verus	 # (# reads) * pub fn validate (# receiver) -> # library :: Result < () >
@@ -1326,6 +1379,8 @@ crates/blubber/src/__private.rs	crate	fn	 const fn assert_schema < S : crate :: 
 crates/blubber/src/__private.rs	crate	fn	 const fn encoder_route < S : crate :: Schema > () -> EncoderRoute
 crates/blubber/src/__private.rs	crate	fn	 const fn enum_minimum (sizes : & [u32]) -> u32
 crates/blubber/src/__private.rs	crate	fn	 fn encode_enum (tag : u8 , destination : & mut [u8] , encode : impl FnOnce (& mut [u8]))
+crates/blubber/src/__private.rs	crate	fn	 fn encode_padded_fixed < T : crate :: Fixed > (tag : u8 , value : T , destination : & mut [u8])
+crates/blubber/src/__private.rs	crate	fn	 fn encode_padded_unit (tag : u8 , destination : & mut [u8])
 crates/blubber/src/__private.rs	crate	fn	# [track_caller] fn infallible_read < T > (read : crate :: Result < T >) -> T
 crates/blubber/src/__private.rs	crate	macro	# [cfg (feature = "alloc")] # [macro_export] # [doc (hidden)] # [cfg (feature = "alloc")] # [macro_export] macro_rules ! __with_alloc { ($ ($ item : tt) *) => { $ ($ item) * } ; }
 crates/blubber/src/__private.rs	crate	macro	# [cfg (feature = "pinocchio")] # [macro_export] # [doc (hidden)] # [cfg (feature = "pinocchio")] # [macro_export] macro_rules ! __with_pinocchio { ($ ($ item : tt) *) => { $ ($ item) * } ; }
@@ -1333,6 +1388,7 @@ crates/blubber/src/__private.rs	crate	macro	# [cfg (not (feature = "alloc"))] # 
 crates/blubber/src/__private.rs	crate	macro	# [cfg (not (feature = "pinocchio"))] # [macro_export] # [doc (hidden)] # [cfg (not (feature = "pinocchio"))] # [macro_export] macro_rules ! __with_pinocchio { ($ ($ item : tt) *) => { } ; }
 crates/blubber/src/__private.rs	crate	mod	 product
 crates/blubber/src/__private.rs	crate	trait	 trait SchemaField < const INDEX : usize > :
+crates/blubber/src/__private.rs	crate	use	 # [doc = " Checks that every inactive padding byte is zero."] pub use blubber_core :: check_zero_padding ;
 crates/blubber/src/__private.rs	crate	use	 pub use blubber_core :: encoding_product :: Pair ;
 crates/blubber/src/__private.rs	crate	use	 pub use blubber_core :: { FixedField , Layout , VariableField , MAX_DEPTH } ;
 crates/blubber/src/__private.rs	crate	use	 pub use blubber_core :: { certify , CheckedLayout } ;
@@ -1344,7 +1400,7 @@ crates/blubber/src/__private.rs	crate	use	 pub use crate :: schema :: check_dept
 crates/blubber/src/__private.rs	crate	use	 pub use crate :: schema :: checked_add ;
 crates/blubber/src/__private.rs	crate	use	 pub use crate :: schema_table :: { flatten , schema_layout , Cons , Nil , SchemaList , Split } ;
 crates/blubber/src/__private.rs	crate	use	 pub use crate :: storage :: Writer ;
-crates/blubber/src/__private.rs	crate	use	# [cfg (feature = "pinocchio")] # [doc = " Creates a system account for a generated initializer."] # [cfg (feature = "pinocchio")] pub use crate :: pinocchio :: creation :: create ;
+crates/blubber/src/__private.rs	crate	use	# [cfg (feature = "pinocchio")] # [doc = " Creates a system account for a generated initializer."] # [cfg (feature = "pinocchio")] pub use crate :: pinocchio :: creation :: { create , create_with_options } ;
 crates/blubber/src/__private.rs	crate	use	# [cfg (kani)] # [cfg (kani)] # [doc (hidden)] pub use crate :: readers :: kani_batched_text ;
 crates/blubber/src/__private.rs	crate	use	# [cfg (kani)] # [cfg (kani)] # [doc (hidden)] pub use crate :: readers :: { kani_batched_list_state , kani_batched_map_state } ;
 crates/blubber/src/__private.rs	crate::EncoderRoute	variant	 Checked () =
@@ -1360,11 +1416,23 @@ crates/blubber/src/account.rs	crate::AccountSchema	const	 # [doc = " The eight w
 crates/blubber/src/account.rs	crate::AccountSchema	const	 # [doc = " Version-one canonical descriptor bytes, computed at compile time."] const WIRE_DESCRIPTOR_BYTES : & 'static [u8] ;
 crates/blubber/src/account.rs	crate::AccountSchema	fn	 fn __read_account (bytes : & [u8] , checked : bool) -> Result < Self :: Read < '_ > >
 crates/blubber/src/account.rs	crate::AccountSchema	fn	 fn space (reserve : usize) -> Result < usize >
+crates/blubber/src/codecs.rs	 impl < T : Fixed > Fixed for FixedOption < T >	const	 const SIZE : u32 = { assert ! (T :: SIZE > 0 , "fixed option child must have positive width") ; match T :: SIZE . checked_add (1) { Some (size) => size , None => panic ! ("fixed option width exceeds u32") , } } ;
+crates/blubber/src/codecs.rs	 impl < T : Fixed > Fixed for FixedOption < T >	const	 const __ENCODER_AUDITED : bool = < T as Fixed > :: __ENCODER_AUDITED ;
+crates/blubber/src/codecs.rs	 impl < T : Fixed > Fixed for FixedOption < T >	fn	 fn decode (bytes : & [u8]) -> Result < Self >
+crates/blubber/src/codecs.rs	 impl < T : Fixed > Fixed for FixedOption < T >	fn	 fn encode_into (self , destination : & mut [u8])
+crates/blubber/src/codecs.rs	 impl < T > Default for FixedOption < T >	fn	 fn default () -> Self
+crates/blubber/src/codecs.rs	 impl < T > FixedOption < T >	fn	 const fn none () -> Self
+crates/blubber/src/codecs.rs	 impl < T > FixedOption < T >	fn	 const fn some (value : T) -> Self
+crates/blubber/src/codecs.rs	 impl < T > FixedOption < T >	fn	 fn into_inner (self) -> Option < T >
+crates/blubber/src/codecs.rs	 impl < T > From < FixedOption < T > > for Option < T >	fn	 fn from (value : FixedOption < T >) -> Self
+crates/blubber/src/codecs.rs	 impl < T > From < Option < T > > for FixedOption < T >	fn	 fn from (value : Option < T >) -> Self
+crates/blubber/src/codecs.rs	 impl < T > core :: ops :: Deref for FixedOption < T >	fn	 fn deref (& self) -> & Self :: Target
+crates/blubber/src/codecs.rs	 impl < T > core :: ops :: Deref for FixedOption < T >	type	 type Target = Option < T > ;
+crates/blubber/src/codecs.rs	 impl < T > core :: ops :: DerefMut for FixedOption < T >	fn	 fn deref_mut (& mut self) -> & mut Self :: Target
 crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	const	 const SIZE : u32 = { assert ! (N > 0 , "fixed arrays must have positive width") ; assert ! (N <= u32 :: MAX as usize , "fixed array width exceeds u32") ; N as u32 } ;
 crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	const	 const __ENCODER_AUDITED : bool = true ;
 crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	type	 type Encoded = Self ;
+crates/blubber/src/codecs.rs	 impl < const N : usize > Fixed for [u8 ; N]	fn	 fn encode_into (self , destination : & mut [u8])
 crates/blubber/src/codecs.rs	 impl < const N : usize > MapKey for [u8 ; N]	const	 const KEY_DESCRIPTOR : Option < crate :: identity :: WireKey > = Some (crate :: identity :: WireKey { layout : Self :: KEY_LAYOUT , codec : None , }) ;
 crates/blubber/src/codecs.rs	 impl < const N : usize > MapKey for [u8 ; N]	const	 const KEY_LAYOUT : KeyLayout = KeyLayout { width : Self :: SIZE , domain : KeyDomain :: Raw , } ;
 crates/blubber/src/codecs.rs	 impl < const N : usize > MapKey for [u8 ; N]	const	 const __KEY_ENCODER_AUDITED : bool = true ;
@@ -1375,23 +1443,19 @@ crates/blubber/src/codecs.rs	 impl < const N : usize > MapKey for [u8 ; N]	type	
 crates/blubber/src/codecs.rs	 impl Fixed for bool	const	 const SIZE : u32 = 1 ;
 crates/blubber/src/codecs.rs	 impl Fixed for bool	const	 const __ENCODER_AUDITED : bool = true ;
 crates/blubber/src/codecs.rs	 impl Fixed for bool	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	 impl Fixed for bool	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	 impl Fixed for bool	type	 type Encoded = [u8 ; 1] ;
+crates/blubber/src/codecs.rs	 impl Fixed for bool	fn	 fn encode_into (self , destination : & mut [u8])
 crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	const	 const SIZE : u32 = < [u8 ; 32] as Fixed > :: SIZE ;
 crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	const	 const __ENCODER_AUDITED : bool = true ;
 crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	type	 type Encoded = [u8 ; 32] ;
+crates/blubber/src/codecs.rs	 impl Fixed for crate :: Address	fn	 fn encode_into (self , destination : & mut [u8])
 crates/blubber/src/codecs.rs	 impl Fixed for f32	const	 const SIZE : u32 = 4 ;
 crates/blubber/src/codecs.rs	 impl Fixed for f32	const	 const __ENCODER_AUDITED : bool = true ;
 crates/blubber/src/codecs.rs	 impl Fixed for f32	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	 impl Fixed for f32	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	 impl Fixed for f32	type	 type Encoded = [u8 ; 4] ;
+crates/blubber/src/codecs.rs	 impl Fixed for f32	fn	 fn encode_into (self , destination : & mut [u8])
 crates/blubber/src/codecs.rs	 impl Fixed for f64	const	 const SIZE : u32 = 8 ;
 crates/blubber/src/codecs.rs	 impl Fixed for f64	const	 const __ENCODER_AUDITED : bool = true ;
 crates/blubber/src/codecs.rs	 impl Fixed for f64	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	 impl Fixed for f64	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	 impl Fixed for f64	type	 type Encoded = [u8 ; 8] ;
+crates/blubber/src/codecs.rs	 impl Fixed for f64	fn	 fn encode_into (self , destination : & mut [u8])
 crates/blubber/src/codecs.rs	 impl MapKey for bool	const	 const KEY_DESCRIPTOR : Option < crate :: identity :: WireKey > = Some (crate :: identity :: WireKey { layout : Self :: KEY_LAYOUT , codec : None , }) ;
 crates/blubber/src/codecs.rs	 impl MapKey for bool	const	 const KEY_LAYOUT : KeyLayout = KeyLayout { width : Self :: SIZE , domain : KeyDomain :: Bool , } ;
 crates/blubber/src/codecs.rs	 impl MapKey for bool	const	 const __KEY_ENCODER_AUDITED : bool = true ;
@@ -1406,14 +1470,15 @@ crates/blubber/src/codecs.rs	 impl MapKey for crate :: Address	const	 const __OR
 crates/blubber/src/codecs.rs	 impl MapKey for crate :: Address	fn	 fn decode_key (bytes : & [u8]) -> Result < Self >
 crates/blubber/src/codecs.rs	 impl MapKey for crate :: Address	fn	 fn encode_key (self) -> Self :: KeyBytes
 crates/blubber/src/codecs.rs	 impl MapKey for crate :: Address	type	 type KeyBytes = [u8 ; 32] ;
+crates/blubber/src/codecs.rs	crate	struct	# [derive (Clone , Copy , Debug , PartialEq , Eq , Hash)] struct FixedOption < T >
 crates/blubber/src/codecs.rs	crate	trait	 trait Fixed : Sized + Copy + 'static
 crates/blubber/src/codecs.rs	crate	trait	 trait MapKey : Fixed + Ord
 crates/blubber/src/codecs.rs	crate::Fixed	const	 # [doc = " Exact encoded width, in bytes."] const SIZE : u32 ;
 crates/blubber/src/codecs.rs	crate::Fixed	const	 # [doc = " Selects the exact fixed encoder contract, including every nested field."] # [doc = ""] # [doc = " A handwritten true value is a trusted implementer contract, in the same"] # [doc = " class as derive projection glue: pure deterministic measurement, exact"] # [doc = " encoding into the measured destination, schema-valid output and replay."] # [doc = " It is not a proof about that implementation. A violation may cause"] # [doc = " errors, poison or wrong data in that program's own accounts, never"] # [doc = " undefined behavior: all library paths remain safe Rust."] # [doc = " Encoded widths and domains agree with Schema metadata. Built-ins are"] # [doc = " true; fixed derives AND all child markers. Default false stays checked."] # [doc (hidden)] const __ENCODER_AUDITED : bool = false ;
 crates/blubber/src/codecs.rs	crate::Fixed	fn	 fn __decode_region (bytes : & [u8]) -> Result < Self >
 crates/blubber/src/codecs.rs	crate::Fixed	fn	 fn decode (bytes : & [u8]) -> Result < Self >
-crates/blubber/src/codecs.rs	crate::Fixed	fn	 fn encode (self) -> Self :: Encoded
-crates/blubber/src/codecs.rs	crate::Fixed	type	 # [doc = " Owned bytes returned without allocating."] type Encoded : AsRef < [u8] > ;
+crates/blubber/src/codecs.rs	crate::Fixed	fn	 fn encode_into (self , destination : & mut [u8])
+crates/blubber/src/codecs.rs	crate::FixedOption	fields	 0 : Option < T > ,
 crates/blubber/src/codecs.rs	crate::MapKey	const	 # [doc = " Permits replay of pure deterministic Rust key ordering comparisons."] # [doc = ""] # [doc = " A handwritten true value is a trusted implementer contract, in the same"] # [doc = " class as derive projection glue: pure deterministic measurement, exact"] # [doc = " encoding into the measured destination, schema-valid output and replay."] # [doc = " It is not a proof about that implementation. A violation may cause"] # [doc = " errors, poison or wrong data in that program's own accounts, never"] # [doc = " undefined behavior: all library paths remain safe Rust."] # [doc = " `Ord` must agree with canonical key bytes. Built-ins are true; default"] # [doc = " false propagates to containing maps before any new key hook runs."] # [doc (hidden)] const __ORDER_REUSABLE : bool = false ;
 crates/blubber/src/codecs.rs	crate::MapKey	const	 # [doc = " Selects the canonical key encoder contract for the complete key graph."] # [doc = ""] # [doc = " A handwritten true value is a trusted implementer contract, in the same"] # [doc = " class as derive projection glue: pure deterministic measurement, exact"] # [doc = " encoding into the measured destination, schema-valid output and replay."] # [doc = " It is not a proof about that implementation. A violation may cause"] # [doc = " errors, poison or wrong data in that program's own accounts, never"] # [doc = " undefined behavior: all library paths remain safe Rust."] # [doc = " Key bytes also have exact width, canonical domains and injective order"] # [doc = " agreement. Built-ins are true; default false keeps containing maps checked."] # [doc (hidden)] const __KEY_ENCODER_AUDITED : bool = false ;
 crates/blubber/src/codecs.rs	crate::MapKey	const	 # [doc = " Stable key codec contract for automatic account identities."] # [doc = ""] # [doc = " Handwritten keys must supply a `WireKey` with an explicit codec namespace"] # [doc = " and epoch. The default rejects automatic account identity generation."] const KEY_DESCRIPTOR : Option < crate :: identity :: WireKey > = None ;
@@ -1447,50 +1512,19 @@ crates/blubber/src/edit.rs	 impl < 'a > AccountEdit < 'a >	fn	 fn view (& self) 
 crates/blubber/src/edit.rs	 impl < 'i , S : Schema > MeasuredInit < 'i , S >	fn	 fn check_minimum (& self) -> Result < () >
 crates/blubber/src/edit.rs	 impl < 'i , S : Schema > MeasuredInit < 'i , S >	fn	 fn new (init : S :: Init < 'i >) -> Result < Self >
 crates/blubber/src/edit.rs	 impl < 'i , S : Schema > MeasuredInit < 'i , S >	fn	 fn used (& self) -> Result < u32 >
-crates/blubber/src/edit.rs	 impl < S : Resize > ReadStorage for LimitedStore < S >	fn	 fn bytes (& self) -> & [u8]
-crates/blubber/src/edit.rs	 impl < S : Resize > ReadStorage for LimitedStore < S >	fn	 fn is_closed (& self) -> bool
-crates/blubber/src/edit.rs	 impl < S : Resize > Resize for LimitedStore < S >	fn	 fn bytes_mut (& mut self) -> & mut [u8]
-crates/blubber/src/edit.rs	 impl < S : Resize > Resize for LimitedStore < S >	fn	 fn commit (& mut self , used : u32) -> Result < CommitInfo >
-crates/blubber/src/edit.rs	 impl < S : Resize > Resize for LimitedStore < S >	fn	 fn resize (& mut self , new_len : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl < S : Resize > Resize for LimitedStore < S >	fn	 fn set_poisoned (& mut self , value : bool)
-crates/blubber/src/edit.rs	 impl < S : Resize > Write for LimitedStore < S >	fn	 fn check_initialize_resize (& self , needed : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl < S : Resize > Write for LimitedStore < S >	fn	 fn edit_access (& mut self) -> private :: EditAccess < '_ >
-crates/blubber/src/edit.rs	 impl < S : Resize > Write for LimitedStore < S >	fn	 fn fixed_access (& mut self) -> Result < private :: FixedAccess < '_ > >
-crates/blubber/src/edit.rs	 impl < S : Resize > crate :: Resize for LimitedStore < S >	fn	 fn __backend (& mut self , _ : crate :: storage :: Writer) -> & mut dyn crate :: storage :: Backend
-crates/blubber/src/edit.rs	 impl < S : Resize > crate :: Resize for LimitedStore < S >	fn	 fn check_resize (& self , new_len : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl < S : Resize > crate :: Resize for LimitedStore < S >	fn	 fn growth_limit (& self) -> usize
-crates/blubber/src/edit.rs	 impl < S : Resize > crate :: Resize for LimitedStore < S >	fn	 fn is_poisoned (& self) -> bool
-crates/blubber/src/edit.rs	 impl < S : Resize > crate :: Resize for LimitedStore < S >	fn	 fn storage_len (& self) -> usize
 crates/blubber/src/edit.rs	 impl < S : Schema > blubber_core :: encoding_replay :: Input for InitSource < '_ , S >	fn	 fn encode (& self , destination : & mut [u8])
 crates/blubber/src/edit.rs	 impl < S : Schema > blubber_core :: encoding_replay :: Input for InitSource < '_ , S >	fn	 fn measure (& self) -> Result < u32 >
 crates/blubber/src/edit.rs	 impl From < Error > for PreparationError	fn	 fn from (error : Error) -> Self
 crates/blubber/src/edit.rs	 impl From < ErrorKind > for PreparationError	fn	 fn from (kind : ErrorKind) -> Self
-crates/blubber/src/edit.rs	 impl crate :: ReadStorage for SpeculativeStore < '_ >	fn	 fn bytes (& self) -> & [u8]
-crates/blubber/src/edit.rs	 impl crate :: ReadStorage for SpeculativeStore < '_ >	fn	 fn is_closed (& self) -> bool
-crates/blubber/src/edit.rs	 impl crate :: Resize for SpeculativeStore < '_ >	fn	 fn __backend (& mut self , _ : crate :: storage :: Writer) -> & mut dyn crate :: storage :: Backend
-crates/blubber/src/edit.rs	 impl crate :: Resize for SpeculativeStore < '_ >	fn	 fn check_resize (& self , new_len : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl crate :: Resize for SpeculativeStore < '_ >	fn	 fn growth_limit (& self) -> usize
-crates/blubber/src/edit.rs	 impl crate :: Resize for SpeculativeStore < '_ >	fn	 fn is_poisoned (& self) -> bool
-crates/blubber/src/edit.rs	 impl crate :: Resize for SpeculativeStore < '_ >	fn	 fn storage_len (& self) -> usize
-crates/blubber/src/edit.rs	 impl crate :: storage :: Backend for SpeculativeStore < '_ >	fn	 fn bytes_mut (& mut self) -> & mut [u8]
-crates/blubber/src/edit.rs	 impl crate :: storage :: Backend for SpeculativeStore < '_ >	fn	 fn commit (& mut self , used_len : u32) -> Result < crate :: CommitInfo >
-crates/blubber/src/edit.rs	 impl crate :: storage :: Backend for SpeculativeStore < '_ >	fn	 fn resize (& mut self , new_len : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl crate :: storage :: Backend for SpeculativeStore < '_ >	fn	 fn set_poisoned (& mut self , poisoned : bool)
-crates/blubber/src/edit.rs	 impl crate :: storage :: private :: Write for SpeculativeStore < '_ >	fn	 fn admission_len (& self) -> Option < usize >
-crates/blubber/src/edit.rs	 impl crate :: storage :: private :: Write for SpeculativeStore < '_ >	fn	 fn check_initialize_resize (& self , needed : usize) -> Result < () >
-crates/blubber/src/edit.rs	 impl crate :: storage :: private :: Write for SpeculativeStore < '_ >	fn	 fn edit_access (& mut self) -> crate :: storage :: private :: EditAccess < '_ >
-crates/blubber/src/edit.rs	 impl crate :: storage :: private :: Write for SpeculativeStore < '_ >	fn	 fn fixed_access (& mut self) -> Result < crate :: storage :: private :: FixedAccess < '_ > >
-crates/blubber/src/edit.rs	 impl crate :: storage :: private :: Write for SpeculativeStore < '_ >	fn	# [cfg (feature = "pinocchio")] fn admit_envelope (& mut self , _ : crate :: storage :: Writer)
 crates/blubber/src/edit.rs	crate	module-scope	# [cfg (all (test , feature = "derive" , feature = "alloc" , feature = "pinocchio"))] # [path = "edit/tests.rs"] funding_tests
 crates/blubber/src/edit.rs	crate	module-scope	# [cfg (all (test , feature = "derive"))] map_ingress_controls
-crates/blubber/src/edit.rs	crate	module-scope	# [cfg (test)] tests
+crates/blubber/src/edit.rs	crate	module-scope	# [cfg (test)] # [path = "edit/unit/tests.rs"] tests
 crates/blubber/src/edit.rs	crate	module-scope	# [path = "edit/bulk_pass.rs"] bulk_pass
 crates/blubber/src/edit.rs	crate	module-scope	# [path = "edit/list_pass.rs"] list_pass
+crates/blubber/src/edit.rs	crate	module-scope	# [path = "edit/retain_pass.rs"] retain_pass
 crates/blubber/src/edit.rs	crate	module-scope	# [path = "indexed_walk.rs"] indexed_walk
 crates/blubber/src/edit.rs	crate	struct	 struct MeasuredInit < 'i , S : Schema >
 crates/blubber/src/edit.rs	crate::MeasuredInit	fields
-crates/blubber/src/edit.rs	crate::tests	module-scope	# [cfg (feature = "derive")] fast_limits
-crates/blubber/src/edit.rs	crate::tests	module-scope	# [cfg (feature = "derive")] verification_tests
 crates/blubber/src/edit/bulk_pass.rs	crate	module-scope	# [cfg (all (test , feature = "derive"))] tests
 crates/blubber/src/edit_handle.rs	 impl < 'a > Edit < 'a >	fn	 fn commit (mut self) -> Result < CommitInfo >
 crates/blubber/src/edit_handle.rs	 impl < 'a > Edit < 'a >	fn	 fn field (self , declaration : u16) -> Self
@@ -1512,13 +1546,18 @@ crates/blubber/src/edit_handle.rs	 impl < 'a > Edit < 'a >	fn	 fn view (& self) 
 crates/blubber/src/edit_handle.rs	crate	struct	 struct Edit < 'a >
 crates/blubber/src/edit_handle.rs	crate::Edit	fields
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > Entry < 'a , K , V >	fn	 fn and_modify < F > (mut self , modify : F) -> Result < Self > where F : for < 's > FnOnce (& mut V :: Mut < 's >) -> Result < () > ,
+crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > Entry < 'a , K , V >	fn	 fn key (& self) -> K
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > Entry < 'a , K , V >	fn	 fn or_default < 'i > (self) -> Result < V :: Mut < 'a > > where V :: Init < 'i > : Default ,
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > Entry < 'a , K , V >	fn	 fn or_insert (self , value : V :: Init < '_ >) -> Result < V :: Mut < 'a > >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > Entry < 'a , K , V >	fn	 fn or_insert_with < 'i , F > (self , make : F) -> Result < V :: Mut < 'a > > where F : FnOnce () -> V :: Init < 'i > ,
+crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	 fn get (& self) -> V :: Read < '_ >
+crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	 fn get_mut (& mut self) -> V :: Mut < '_ >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	 fn into_mut (self) -> V :: Mut < 'a >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	 fn key (& self) -> K
+crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	 fn remove_entry (self) -> Result < (K , V :: Removed) >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn insert (mut self , value : V :: Init < '_ >) -> Result < V :: Removed >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn remove (mut self) -> Result < V :: Removed >
+crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > OccupiedEntry < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn try_get (& self) -> Result < V :: Read < '_ > >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > VacantEntry < 'a , K , V >	fn	 fn insert (mut self , value : V :: Init < '_ >) -> Result < V :: Mut < 'a > >
 crates/blubber/src/entry.rs	 impl < 'a , K : MapKey , V : Schema > VacantEntry < 'a , K , V >	fn	 fn key (& self) -> K
 crates/blubber/src/entry.rs	 impl < K : MapKey , V : Schema > core :: fmt :: Debug for Entry < '_ , K , V >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
@@ -1545,9 +1584,11 @@ crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Custom (codec : Co
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Enum (kind : Kind , variants : & 'static [WireVariant] ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 F32 () =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 F64 () =
+crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 FixedOption (0 : & 'static WireDescriptor ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 List (0 : & 'static WireDescriptor ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Map (key : Option < WireKey > , value : & 'static WireDescriptor ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Option (0 : & 'static WireDescriptor ,) =
+crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 PaddedEnum (variants : & 'static [WireVariant] ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Raw (0 : u32 ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Signed (0 : u32 ,) =
 crates/blubber/src/identity.rs	crate::WireDescriptor	variant	 Str () =
@@ -1583,7 +1624,7 @@ crates/blubber/src/lib.rs	crate	module-scope	# [cfg (feature = "pinocchio")] pin
 crates/blubber/src/lib.rs	crate	use	 # [doc = " A 32-byte Solana account address, usable as a scalar or a map key."] pub use solana_address :: Address ;
 crates/blubber/src/lib.rs	crate	use	 pub use account :: AccountSchema ;
 crates/blubber/src/lib.rs	crate	use	 pub use blubber_core :: { Error , ErrorKind , Result } ;
-crates/blubber/src/lib.rs	crate	use	 pub use codecs :: { Fixed , MapKey } ;
+crates/blubber/src/lib.rs	crate	use	 pub use codecs :: { Fixed , FixedOption , MapKey } ;
 crates/blubber/src/lib.rs	crate	use	 pub use cursor :: { ListCursorMut , MapCursorMut } ;
 crates/blubber/src/lib.rs	crate	use	 pub use entry :: { Entry , OccupiedEntry , VacantEntry } ;
 crates/blubber/src/lib.rs	crate	use	 pub use mutable :: { ListMut , MapMut , OptionMut , ScalarMut , StrMut } ;
@@ -1591,6 +1632,7 @@ crates/blubber/src/lib.rs	crate	use	 pub use readers :: { ListIter , ListRef , M
 crates/blubber/src/lib.rs	crate	use	 pub use schema :: { Kind , List , Map , RootSchema , Schema , Str } ;
 crates/blubber/src/lib.rs	crate	use	 pub use storage :: { CommitInfo , ReadStorage , Resize , SliceStore } ;
 crates/blubber/src/lib.rs	crate	use	 pub use view :: View ;
+crates/blubber/src/lib.rs	crate	use	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] pub use schema :: OwnedSchema ;
 crates/blubber/src/lib.rs	crate	use	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] pub use storage :: VecStore ;
 crates/blubber/src/lib.rs	crate	use	# [cfg (feature = "derive")] # [cfg (feature = "derive")] pub use blubber_derive :: { schema , Fixed } ;
 crates/blubber/src/lib.rs	crate	use	# [cfg (feature = "pinocchio")] # [doc = " The SDK used by the account runtime adapter, including the entrypoint macros."] # [cfg (feature = "pinocchio")] pub use :: pinocchio as pinocchio_sdk ;
@@ -1607,16 +1649,19 @@ crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn cursor_mut (self) -> Result < MapCursorMut < 'a , K , V > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn entry (& mut self , key : K) -> Result < Entry < '_ , K , V > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn fill_values (& mut self , value : V :: Init < '_ >) -> Result < () >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn first_entry (& mut self) -> Result < Option < OccupiedEntry < '_ , K , V > > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn get (& self , key : & K) -> Option < V :: Read < '_ > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn get_mut (& mut self , key : & K) -> Result < Option < V :: Mut < '_ > > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn into_entry (mut self , key : K) -> Result < Entry < 'a , K , V > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn into_get_mut (mut self , key : & K) -> Result < Option < V :: Mut < 'a > > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn is_empty (& self) -> bool
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn iter (& self) -> MapIter < '_ , K , V >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn last_entry (& mut self) -> Result < Option < OccupiedEntry < '_ , K , V > > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn len (& self) -> usize
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn reborrow (& mut self) -> MapMut < '_ , K , V >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn remove (& mut self , key : & K) -> Result < Option < V :: Removed > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn remove_into (& mut self , key : & K , destination : & mut [u8]) -> Result < Option < u32 > >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn remove_range (& mut self , range : impl core :: ops :: RangeBounds < K >) -> Result < usize >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn rewrite_values (& mut self , values : & [V :: Init < '_ >]) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn rewrite_values_from (& mut self , entries : & [(K , V :: Init < '_ >)]) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn try_contains_key (& self , key : & K) -> Result < bool >
@@ -1625,11 +1670,14 @@ crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn try_is_empty (& self) -> Result < bool >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn try_iter (& self) -> Result < TryMapIter < '_ , K , V > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn try_len (& self) -> Result < usize >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn try_read (& self) -> Result < MapRef < '_ , K , V > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	 fn validate (& self) -> Result < () >
-crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg (feature = "alloc")] fn insert_owned (& mut self , key : K , value : & V :: Owned) -> Result < Option < V :: Removed > >
-crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg (feature = "alloc")] fn remove_owned (& mut self , key : & K) -> Result < Option < V :: Owned > >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn clear (& mut self) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn insert (& mut self , key : K , value : V :: Init < '_ >) -> Result < Option < V :: Removed > >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn pop_first (& mut self) -> Result < Option < (K , V :: Removed) > >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn pop_last (& mut self) -> Result < Option < (K , V :: Removed) > >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn retain (& mut self , mut keep : impl FnMut (K , V :: Read < '_ >) -> bool) -> Result < usize >
+crates/blubber/src/mutable.rs	 impl < 'a , K : MapKey , V : Schema > MapMut < 'a , K , V >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn try_retain (& mut self , keep : impl FnMut (K , V :: Read < '_ >) -> Result < bool > ,) -> Result < usize >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Fixed > ScalarMut < 'a , T >	fn	 fn from_edit (edit : crate :: __private :: Projection < 'a , T >) -> Self where T : Schema ,
 crates/blubber/src/mutable.rs	 impl < 'a , T : Fixed > ScalarMut < 'a , T >	fn	 fn get (& self) -> T
 crates/blubber/src/mutable.rs	 impl < 'a , T : Fixed > ScalarMut < 'a , T >	fn	 fn reborrow (& mut self) -> ScalarMut < '_ , T >
@@ -1651,6 +1699,7 @@ crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 f
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn reborrow (& mut self) -> ListMut < '_ , T >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn remove (& mut self , index : usize) -> Result < T :: Removed >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn remove_into (& mut self , index : usize , destination : & mut [u8]) -> Result < u32 >
+crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn remove_range (& mut self , range : impl core :: ops :: RangeBounds < usize >) -> Result < usize >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn replace (& mut self , index : usize , value : T :: Init < '_ >) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn rewrite_from (& mut self , values : & [T :: Init < '_ >]) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn try_for_each_mut (& mut self , mut f : impl for < 's > FnMut (& mut T :: Mut < 's >) -> Result < () > ,) -> Result < () >
@@ -1658,15 +1707,13 @@ crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 f
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn try_is_empty (& self) -> Result < bool >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn try_iter (& self) -> Result < TryListIter < '_ , T > >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn try_len (& self) -> Result < usize >
+crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn try_read (& self) -> Result < ListRef < '_ , T > >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn validate (& self) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	 fn with_mut < R > (& mut self , index : usize , callback : impl for < 's > FnOnce (& mut T :: Mut < 's >) -> Result < R > ,) -> Result < Option < R > >
-crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg (feature = "alloc")] fn insert_owned (& mut self , index : usize , value : & T :: Owned) -> Result < () >
-crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg (feature = "alloc")] fn pop_owned (& mut self) -> Result < Option < T :: Owned > >
-crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg (feature = "alloc")] fn push_owned (& mut self , value : & T :: Owned) -> Result < () >
-crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg (feature = "alloc")] fn remove_owned (& mut self , index : usize) -> Result < T :: Owned >
-crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg (feature = "alloc")] fn replace_owned (& mut self , index : usize , value : & T :: Owned) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg_attr (target_feature = "static-syscalls" , inline (always))] fn clear (& mut self) -> Result < () >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg_attr (target_feature = "static-syscalls" , inline (always))] fn truncate (& mut self , len : usize) -> Result < () >
+crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn retain (& mut self , mut keep : impl FnMut (T :: Read < '_ >) -> bool) -> Result < usize >
+crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > ListMut < 'a , T >	fn	# [cfg_attr (target_os = "solana" , inline (never))] fn try_retain (& mut self , keep : impl FnMut (T :: Read < '_ >) -> Result < bool >) -> Result < usize >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > OptionMut < 'a , T >	fn	 fn get (& self) -> Option < T :: Read < '_ > >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > OptionMut < 'a , T >	fn	 fn get_mut (mut self) -> Result < Option < T :: Mut < 'a > > >
 crates/blubber/src/mutable.rs	 impl < 'a , T : Schema > OptionMut < 'a , T >	fn	 fn reborrow (& mut self) -> OptionMut < '_ , T >
@@ -1691,7 +1738,16 @@ crates/blubber/src/mutable.rs	 impl < T : Fixed > core :: fmt :: Debug for Scala
 crates/blubber/src/mutable.rs	 impl < T : Schema > core :: fmt :: Debug for ListMut < '_ , T >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
 crates/blubber/src/mutable.rs	 impl < T : Schema > core :: fmt :: Debug for OptionMut < '_ , T >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
 crates/blubber/src/mutable.rs	 impl core :: fmt :: Debug for StrMut < '_ >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > MapMut < '_ , K , V >	fn	 fn insert_owned (& mut self , key : K , value : & V :: Owned) -> Result < Option < V :: Removed > >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > MapMut < '_ , K , V >	fn	 fn pop_first_owned (& mut self) -> Result < Option < (K , V :: Owned) > >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > MapMut < '_ , K , V >	fn	 fn pop_last_owned (& mut self) -> Result < Option < (K , V :: Owned) > >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > MapMut < '_ , K , V >	fn	 fn remove_owned (& mut self , key : & K) -> Result < Option < V :: Owned > >
 crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < K : MapKey > MapMut < '_ , K , Str >	fn	 fn rewrite_values_with (& mut self , output_capacity : usize , transform : impl FnMut (& str , & mut [u8]) -> Result < usize > ,) -> Result < () >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListMut < '_ , T >	fn	 fn insert_owned (& mut self , index : usize , value : & T :: Owned) -> Result < () >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListMut < '_ , T >	fn	 fn pop_owned (& mut self) -> Result < Option < T :: Owned > >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListMut < '_ , T >	fn	 fn push_owned (& mut self , value : & T :: Owned) -> Result < () >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListMut < '_ , T >	fn	 fn remove_owned (& mut self , index : usize) -> Result < T :: Owned >
+crates/blubber/src/mutable.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListMut < '_ , T >	fn	 fn replace_owned (& mut self , index : usize , value : & T :: Owned) -> Result < () >
 crates/blubber/src/mutable.rs	crate	module-scope	# [cfg (all (test , feature = "derive"))] tests
 crates/blubber/src/mutable.rs	crate	struct	 struct ListMut < 'a , T : Schema >
 crates/blubber/src/mutable.rs	crate	struct	 struct MapMut < 'a , K : MapKey , V : Schema >
@@ -1704,12 +1760,16 @@ crates/blubber/src/mutable.rs	crate::OptionMut	fields
 crates/blubber/src/mutable.rs	crate::ScalarMut	fields
 crates/blubber/src/mutable.rs	crate::StrMut	fields
 crates/blubber/src/owned.rs	crate	module-scope	# [cfg (test)] tests
+crates/blubber/src/pinocchio.rs	 impl < 'a > CreateOptions < 'a >	fn	 const fn new (funding : Funding < 'a >) -> Self
+crates/blubber/src/pinocchio.rs	 impl < 'a > CreateOptions < 'a >	fn	 const fn with_pda_seeds (mut self , seeds : & 'a [& 'a [u8]]) -> Self
+crates/blubber/src/pinocchio.rs	 impl < 'a > CreateOptions < 'a >	fn	 const fn with_reserve (mut self , bytes : u32) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn __open (self , account : & 'a mut AccountView , owner : & Address) -> Result < Store < 'a > >
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn __open_account < T : crate :: AccountSchema > (self , account : & 'a mut AccountView , owner : & Address ,) -> Result < Store < 'a > >
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn new (funding : Funding < 'a >) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn with_funding (mut self , funding : Funding < 'a >) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn with_headroom (mut self , headroom : Headroom) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn with_refund (mut self , refund : & 'a mut AccountView) -> Self
+crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn with_spare (self , bytes : usize) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > EditOptions < 'a >	fn	 fn with_sweep_surplus (mut self , sweep_surplus : bool) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > From < Funding < 'a > > for EditOptions < 'a >	fn	 fn from (funding : Funding < 'a >) -> Self
 crates/blubber/src/pinocchio.rs	 impl < 'a > ReadStore < 'a >	fn	 fn bytes (& self) -> & [u8]
@@ -1749,21 +1809,31 @@ crates/blubber/src/pinocchio.rs	 impl private :: Write for Store < '_ >	fn	 fn e
 crates/blubber/src/pinocchio.rs	 impl private :: Write for Store < '_ >	fn	 fn fixed_access (& mut self) -> Result < private :: FixedAccess < '_ > >
 crates/blubber/src/pinocchio.rs	 impl private :: Write for Store < '_ >	fn	 fn mark_initialized (& mut self , _ : crate :: storage :: Writer)
 crates/blubber/src/pinocchio.rs	 impl private :: Write for Store < '_ >	fn	 fn read_open (& self , allow_poison : bool) -> Result < & [u8] >
+crates/blubber/src/pinocchio.rs	crate	const	 # [doc = " Maximum Solana account data length in bytes (10 MiB)."] pub const MAX_STORAGE : usize = 10_485_760 ;
 crates/blubber/src/pinocchio.rs	crate	enum	# [non_exhaustive] # [derive (Clone , Copy , Debug , Default , PartialEq , Eq)] enum Funding < 'a >
 crates/blubber/src/pinocchio.rs	crate	enum	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] enum Headroom
+crates/blubber/src/pinocchio.rs	crate	fn	 fn close_account < T : crate :: AccountSchema > (account : & mut AccountView , program_id : & Address , destination : & mut AccountView ,) -> Result < u64 >
+crates/blubber/src/pinocchio.rs	crate	fn	 fn with_close_account < T : crate :: AccountSchema , R > (account : & mut AccountView , program_id : & Address , destination : & mut AccountView , authorize : impl FnOnce (T :: Read < '_ >) -> Result < R > ,) -> Result < (R , u64) >
 crates/blubber/src/pinocchio.rs	crate	module-scope	# [cfg (test)] tests
 crates/blubber/src/pinocchio.rs	crate	struct	 struct ReadStore < 'a >
 crates/blubber/src/pinocchio.rs	crate	struct	 struct Store < 'a >
+crates/blubber/src/pinocchio.rs	crate	struct	# [derive (Clone , Copy , Debug , PartialEq , Eq)] struct PdaPayer < 'a >
+crates/blubber/src/pinocchio.rs	crate	struct	# [non_exhaustive] # [derive (Clone , Copy , Debug , PartialEq , Eq)] struct CreateOptions < 'a >
 crates/blubber/src/pinocchio.rs	crate	struct	# [non_exhaustive] # [derive (Default)] struct EditOptions < 'a >
+crates/blubber/src/pinocchio.rs	crate::CreateOptions	fields	 funding : Funding < 'a > , reserve : u32 , state_seeds : Option < & 'a [& 'a [u8]] > ,
 crates/blubber/src/pinocchio.rs	crate::EditOptions	fields	 funding : Funding < 'a > , headroom : Headroom , refund : Option < & 'a mut AccountView > , sweep_surplus : bool ,
 crates/blubber/src/pinocchio.rs	crate::Funding	variant	 TopUp (payer : & 'a AccountView , system_program : & 'a AccountView ,) =
+crates/blubber/src/pinocchio.rs	crate::Funding	variant	 TopUpSigned (0 : & 'a PdaPayer < 'a > ,) =
 crates/blubber/src/pinocchio.rs	crate::Funding	variant	# [default] Prepaid () =
+crates/blubber/src/pinocchio.rs	crate::Headroom	variant	 EnsureSpare (0 : usize ,) =
 crates/blubber/src/pinocchio.rs	crate::Headroom	variant	 Max () =
 crates/blubber/src/pinocchio.rs	crate::Headroom	variant	 OnDemand () =
 crates/blubber/src/pinocchio.rs	crate::Headroom	variant	 UpTo (0 : usize ,) =
+crates/blubber/src/pinocchio.rs	crate::PdaPayer	fields	 payer : & 'a AccountView , system_program : & 'a AccountView , seeds : & 'a [& 'a [u8]] ,
 crates/blubber/src/pinocchio.rs	crate::ReadStore	fields
 crates/blubber/src/pinocchio.rs	crate::Store	fields
-crates/blubber/src/pinocchio/creation.rs	crate	fn	 fn create (state : & AccountView , payer : & AccountView , system_program : & AccountView , owner : & Address , space : u32 , prefunded : bool , seeds_with_bump : Option < & [& [u8]] > ,) -> Result < () >
+crates/blubber/src/pinocchio/creation.rs	crate	fn	 fn create (state : & AccountView , payer : & AccountView , system_program : & AccountView , owner : & Address , space : u32 , _prefunded : bool , seeds_with_bump : Option < & [& [u8]] > ,) -> Result < () >
+crates/blubber/src/pinocchio/creation.rs	crate	fn	 fn create_with_options (state : & AccountView , owner : & Address , space : u32 , options : CreateOptions < '_ > ,) -> Result < () >
 crates/blubber/src/pinocchio/creation.rs	crate	module-scope	# [cfg (test)] tests
 crates/blubber/src/product.rs	 impl < 'v , 'i , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for BorrowedMap < 'v , 'i , K , S >	fn	 fn compare (& self , index : usize) -> core :: cmp :: Ordering
 crates/blubber/src/product.rs	 impl < 'v , 'i , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for BorrowedMap < 'v , 'i , K , S >	fn	 fn count (& self) -> usize
@@ -1778,7 +1848,6 @@ crates/blubber/src/product.rs	 impl < L : NativeTypes , R : NativeTypes > Native
 crates/blubber/src/product.rs	 impl < L : NativeTypes , R : NativeTypes > NativeTypes for Pair < L , R >	type	 type Native < 'v > = Pair < L :: Native < 'v > , R :: Native < 'v > > ;
 crates/blubber/src/product.rs	 impl < L : Types , R : Types > Types for Pair < L , R >	const	 const META : Metadata = blubber_core :: encoding_metadata :: pair (& L :: META , & R :: META) ;
 crates/blubber/src/product.rs	 impl < L : Types , R : Types > Types for Pair < L , R >	type	 type Input < 'v , 'i > = Pair < L :: Input < 'v , 'i > , R :: Input < 'v , 'i > > where 'i : 'v ;
-crates/blubber/src/product.rs	 impl < L : Types , R : Types > Types for Pair < L , R >	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned < 'v > = Pair < L :: Owned < 'v > , R :: Owned < 'v > > ;
 crates/blubber/src/product.rs	 impl < S : Fixed > Source for Native < '_ , S >	fn	 fn encode (& self , destination : & mut [u8])
 crates/blubber/src/product.rs	 impl < S : Fixed > Source for Native < '_ , S >	fn	 fn is_fixed (& self) -> bool
 crates/blubber/src/product.rs	 impl < S : Fixed > Source for Native < '_ , S >	fn	 fn measure (& self) -> Result < u32 >
@@ -1790,18 +1859,19 @@ crates/blubber/src/product.rs	 impl < S : Schema > Source for Borrowed < '_ , '_
 crates/blubber/src/product.rs	 impl < S : Schema > Source for Borrowed < '_ , '_ , S >	fn	 fn measure (& self) -> Result < u32 >
 crates/blubber/src/product.rs	 impl < S : Schema > Types for Field < S >	const	 const META : Metadata = blubber_core :: encoding_metadata :: leaf (S :: LAYOUT , S :: WIRE_DESCRIPTOR , matches ! (S :: KIND , Kind :: Fixed) , blubber_core :: encoding_metadata :: field_width (matches ! (S :: KIND , Kind :: Fixed) , S :: FIXED_SIZE) , S :: MIN_SIZE , markers :: < S > () ,) ;
 crates/blubber/src/product.rs	 impl < S : Schema > Types for Field < S >	type	 type Input < 'v , 'i > = kernel :: Field < Borrowed < 'v , 'i , S > > where 'i : 'v ;
-crates/blubber/src/product.rs	 impl < S : Schema > Types for Field < S >	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned < 'v > = kernel :: Field < Owned < 'v , S > > ;
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn compare (& self , index : usize) -> core :: cmp :: Ordering
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn count (& self) -> usize
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn value (& self , index : usize) -> Self :: Child
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn write_key (& self , index : usize , destination : & mut [u8])
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : Schema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	type	 type Child = Owned < 'v , S > ;
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : Schema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	fn	 fn at (& self , index : usize) -> Self :: Child
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : Schema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	fn	 fn count (& self) -> usize
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : Schema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	type	 type Child = Owned < 'v , S > ;
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : Schema > Source for Owned < '_ , S >	fn	 fn encode (& self , destination : & mut [u8])
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : Schema > Source for Owned < '_ , S >	fn	 fn is_fixed (& self) -> bool
-crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : Schema > Source for Owned < '_ , S >	fn	 fn measure (& self) -> Result < u32 >
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : OwnedSchema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn compare (& self , index : usize) -> core :: cmp :: Ordering
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : OwnedSchema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn count (& self) -> usize
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : OwnedSchema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn value (& self , index : usize) -> Self :: Child
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : OwnedSchema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	fn	 fn write_key (& self , index : usize , destination : & mut [u8])
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , K : crate :: MapKey , S : OwnedSchema > blubber_core :: encoding_map :: Entries for OwnedMap < 'v , K , S >	type	 type Child = Owned < 'v , S > ;
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : OwnedSchema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	fn	 fn at (& self , index : usize) -> Self :: Child
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : OwnedSchema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	fn	 fn count (& self) -> usize
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < 'v , S : OwnedSchema > blubber_core :: encoding_list :: Elements for OwnedList < 'v , S >	type	 type Child = Owned < 'v , S > ;
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < L : OwnedTypes , R : OwnedTypes > OwnedTypes for Pair < L , R >	type	 type Owned < 'v > = Pair < L :: Owned < 'v > , R :: Owned < 'v > > ;
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : OwnedSchema > OwnedTypes for Field < S >	type	 type Owned < 'v > = kernel :: Field < Owned < 'v , S > > ;
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : OwnedSchema > Source for Owned < '_ , S >	fn	 fn encode (& self , destination : & mut [u8])
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : OwnedSchema > Source for Owned < '_ , S >	fn	 fn is_fixed (& self) -> bool
+crates/blubber/src/product.rs	# [cfg (feature = "alloc")] impl < S : OwnedSchema > Source for Owned < '_ , S >	fn	 fn measure (& self) -> Result < u32 >
 crates/blubber/src/product.rs	crate	fn	 const fn directory < R : Types > () -> u32
 crates/blubber/src/product.rs	crate	fn	 const fn fixed < R : Types , const N : usize > () -> [FixedField ; N]
 crates/blubber/src/product.rs	crate	fn	 const fn fixed_bytes < R : Types > () -> u32
@@ -1818,22 +1888,24 @@ crates/blubber/src/product.rs	crate	fn	 fn borrowed_map < 'v , 'i , K : crate ::
 crates/blubber/src/product.rs	crate	fn	 fn encode < 'v , 'i : 'v , R : Types > (input : & R :: Input < 'v , 'i > , destination : & mut [u8])
 crates/blubber/src/product.rs	crate	fn	 fn measure < 'v , 'i : 'v , R : Types > (input : & R :: Input < 'v , 'i >) -> Result < u32 >
 crates/blubber/src/product.rs	crate	fn	 fn native < S : Fixed > (value : & S) -> kernel :: Field < Native < '_ , S > >
+crates/blubber/src/product.rs	crate	fn	 fn native_source < S : Fixed > (value : & S) -> Native < '_ , S >
 crates/blubber/src/product.rs	crate	fn	 fn pack < R : NativeTypes > (input : & R :: Native < '_ > , destination : & mut [u8])
-crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn encode_owned < R : Types > (input : & R :: Owned < '_ > , destination : & mut [u8])
-crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn measure_owned < R : Types > (input : & R :: Owned < '_ >) -> Result < u32 >
-crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned < S : Schema > (value : & S :: Owned) -> kernel :: Field < Owned < '_ , S > >
-crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned_list < S : Schema > (values : & [S :: Owned]) -> OwnedList < '_ , S >
-crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned_map < K : crate :: MapKey , S : Schema > (values : & [(K , S :: Owned)]) -> OwnedMap < '_ , K , S >
+crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn encode_owned < R : OwnedTypes > (input : & R :: Owned < '_ > , destination : & mut [u8])
+crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn measure_owned < R : OwnedTypes > (input : & R :: Owned < '_ >) -> Result < u32 >
+crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned < S : OwnedSchema > (value : & S :: Owned) -> kernel :: Field < Owned < '_ , S > >
+crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned_list < S : OwnedSchema > (values : & [S :: Owned]) -> OwnedList < '_ , S >
+crates/blubber/src/product.rs	crate	fn	# [cfg (feature = "alloc")] fn owned_map < K : crate :: MapKey , S : OwnedSchema > (values : & [(K , S :: Owned)]) -> OwnedMap < '_ , K , S >
 crates/blubber/src/product.rs	crate	struct	 struct Borrowed < 'v , 'i , S : Schema >
 crates/blubber/src/product.rs	crate	struct	 struct BorrowedList < 'v , 'i , S : Schema >
 crates/blubber/src/product.rs	crate	struct	 struct BorrowedMap < 'v , 'i , K : crate :: MapKey , S : Schema >
 crates/blubber/src/product.rs	crate	struct	 struct Field < S >
 crates/blubber/src/product.rs	crate	struct	 struct Native < 'v , S : Fixed >
-crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct Owned < 'v , S : Schema >
-crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct OwnedList < 'v , S : Schema >
-crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct OwnedMap < 'v , K : crate :: MapKey , S : Schema >
+crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct Owned < 'v , S : OwnedSchema >
+crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct OwnedList < 'v , S : OwnedSchema >
+crates/blubber/src/product.rs	crate	struct	# [cfg (feature = "alloc")] struct OwnedMap < 'v , K : crate :: MapKey , S : OwnedSchema >
 crates/blubber/src/product.rs	crate	trait	 trait NativeTypes : Types
 crates/blubber/src/product.rs	crate	trait	 trait Types :
+crates/blubber/src/product.rs	crate	trait	# [cfg (feature = "alloc")] trait OwnedTypes : Types
 crates/blubber/src/product.rs	crate	type	 # [doc = " Shared field metadata with the public identity descriptor as its wire view."] pub type Metadata = FieldMetadata < WireDescriptor > ;
 crates/blubber/src/product.rs	crate::Borrowed	fields
 crates/blubber/src/product.rs	crate::BorrowedList	fields
@@ -1846,9 +1918,9 @@ crates/blubber/src/product.rs	crate::NativeTypes	type	 # [doc = " Native fixed p
 crates/blubber/src/product.rs	crate::Owned	fields
 crates/blubber/src/product.rs	crate::OwnedList	fields
 crates/blubber/src/product.rs	crate::OwnedMap	fields
+crates/blubber/src/product.rs	crate::OwnedTypes	type	 # [doc = " Owned projections in exactly this type order."] type Owned < 'v > : Fields ;
 crates/blubber/src/product.rs	crate::Types	const	 # [doc = " Field metadata; grouping does not add wire nodes."] const META : Metadata ;
 crates/blubber/src/product.rs	crate::Types	type	 # [doc = " Borrowed projections in exactly this type order."] type Input < 'v , 'i > : Fields where 'i : 'v ;
-crates/blubber/src/product.rs	crate::Types	type	# [cfg (feature = "alloc")] # [doc = " Owned projections in exactly this type order."] # [cfg (feature = "alloc")] type Owned < 'v > : Fields ;
 crates/blubber/src/projection.rs	 impl < 'a , S : AccountSchema > Projection < 'a , S >	fn	 fn initialize (store : & 'a mut dyn Resize , init : S :: Init < '_ >) -> Result < Self >
 crates/blubber/src/projection.rs	 impl < 'a , S : AccountSchema > Projection < 'a , S >	fn	 fn initialize_measured (store : & 'a mut dyn Resize , measured : crate :: __private :: MeasuredInit < '_ , S > ,) -> Result < Self >
 crates/blubber/src/projection.rs	 impl < 'a , S : AccountSchema > Projection < 'a , S >	fn	 fn load (store : & 'a mut dyn Resize) -> Result < Self >
@@ -1889,6 +1961,10 @@ crates/blubber/src/raw.rs	crate	use	 pub use crate :: edit_handle :: Edit ;
 crates/blubber/src/raw.rs	crate	use	 pub use crate :: rewrite :: { encode_rewrite_slot , prepare_fill , prepare_list , prepare_map , prepare_map_values , rewrite_collection , } ;
 crates/blubber/src/raw.rs	crate	use	 pub use crate :: storage :: Backend as Resize ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Fixed + Schema > MapRef < 'a , K , V >	fn	 fn try_values (self) -> TryMapValues < 'a , K , V >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > DoubleEndedIterator for MapIter < 'a , K , V >	fn	 fn next_back (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > DoubleEndedIterator for MapIter < 'a , K , V >	fn	 fn nth_back (& mut self , n : usize) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > DoubleEndedIterator for TryMapIter < 'a , K , V >	fn	 fn next_back (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > DoubleEndedIterator for TryMapIter < 'a , K , V >	fn	 fn nth_back (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > IntoIterator for & MapRef < 'a , K , V >	fn	 fn into_iter (self) -> Self :: IntoIter
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > IntoIterator for & MapRef < 'a , K , V >	type	 type IntoIter = MapIter < 'a , K , V > ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > IntoIterator for & MapRef < 'a , K , V >	type	 type Item = (K , V :: Read < 'a >) ;
@@ -1897,28 +1973,39 @@ crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > IntoIterato
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > IntoIterator for MapRef < 'a , K , V >	type	 type Item = (K , V :: Read < 'a >) ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for MapIter < 'a , K , V >	fn	 fn fold < B , F > (mut self , initial : B , mut f : F) -> B where F : FnMut (B , Self :: Item) -> B ,
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for MapIter < 'a , K , V >	fn	 fn next (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for MapIter < 'a , K , V >	fn	 fn nth (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for MapIter < 'a , K , V >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for MapIter < 'a , K , V >	type	 type Item = (K , V :: Read < 'a >) ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for TryMapIter < 'a , K , V >	fn	 fn next (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for TryMapIter < 'a , K , V >	fn	 fn nth (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for TryMapIter < 'a , K , V >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > Iterator for TryMapIter < 'a , K , V >	type	 type Item = Result < (K , V :: Read < 'a >) > ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn contains_key (self , key : & K) -> bool
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn first_key_value (self) -> Option < (K , V :: Read < 'a >) >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn from_view (view : View < 'a >) -> Result < Self >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn get (self , key : & K) -> Option < V :: Read < 'a > >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn is_empty (self) -> bool
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn iter (self) -> MapIter < 'a , K , V >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn last_key_value (self) -> Option < (K , V :: Read < 'a >) >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn len (self) -> usize
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn range < R : core :: ops :: RangeBounds < K > > (self , range : R) -> MapIter < 'a , K , V >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_contains_key (self , key : & K) -> Result < bool >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_first_key_value (self) -> Result < Option < (K , V :: Read < 'a >) > >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_get (self , key : & K) -> Result < Option < V :: Read < 'a > > >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_is_empty (self) -> Result < bool >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_iter (self) -> TryMapIter < 'a , K , V >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_last_key_value (self) -> Result < Option < (K , V :: Read < 'a >) > >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_len (self) -> Result < usize >
+crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn try_range < R : core :: ops :: RangeBounds < K > > (self , range : R) -> Result < TryMapIter < 'a , K , V > >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	 fn validate (self) -> Result < () >
-crates/blubber/src/readers.rs	 impl < 'a , K : MapKey , V : Schema > MapRef < 'a , K , V >	fn	# [cfg (feature = "alloc")] fn to_owned (& self) -> Result < < Map < K , V > as Schema > :: Owned >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey > Iterator for TryBatchedMapIter < 'a , K >	fn	 fn next (& mut self) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey > Iterator for TryBatchedMapIter < 'a , K >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey > Iterator for TryBatchedMapIter < 'a , K >	type	 type Item = Result < (K , & 'a str) > ;
 crates/blubber/src/readers.rs	 impl < 'a , K : MapKey > MapRef < 'a , K , Str >	fn	 fn try_iter_batched (self) -> TryBatchedMapIter < 'a , K >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > DoubleEndedIterator for ListIter < 'a , T >	fn	 fn next_back (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > DoubleEndedIterator for ListIter < 'a , T >	fn	 fn nth_back (& mut self , n : usize) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > DoubleEndedIterator for TryListIter < 'a , T >	fn	 fn next_back (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > DoubleEndedIterator for TryListIter < 'a , T >	fn	 fn nth_back (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > IntoIterator for & ListRef < 'a , T >	fn	 fn into_iter (self) -> Self :: IntoIter
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > IntoIterator for & ListRef < 'a , T >	type	 type IntoIter = ListIter < 'a , T > ;
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > IntoIterator for & ListRef < 'a , T >	type	 type Item = T :: Read < 'a > ;
@@ -1927,28 +2014,36 @@ crates/blubber/src/readers.rs	 impl < 'a , T : Schema > IntoIterator for ListRef
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > IntoIterator for ListRef < 'a , T >	type	 type Item = T :: Read < 'a > ;
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for ListIter < 'a , T >	fn	 fn fold < B , F > (self , mut accumulator : B , mut f : F) -> B where F : FnMut (B , Self :: Item) -> B ,
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for ListIter < 'a , T >	fn	 fn next (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for ListIter < 'a , T >	fn	 fn nth (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for ListIter < 'a , T >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for ListIter < 'a , T >	type	 type Item = T :: Read < 'a > ;
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for TryListIter < 'a , T >	fn	 fn next (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for TryListIter < 'a , T >	fn	 fn nth (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for TryListIter < 'a , T >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > Iterator for TryListIter < 'a , T >	type	 type Item = Result < T :: Read < 'a > > ;
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn first (self) -> Option < T :: Read < 'a > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn from_view (view : View < 'a >) -> Result < Self >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn get (self , index : usize) -> Option < T :: Read < 'a > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn is_empty (self) -> bool
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn iter (self) -> ListIter < 'a , T >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn last (self) -> Option < T :: Read < 'a > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn len (self) -> usize
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_first (self) -> Result < Option < T :: Read < 'a > > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_get (self , index : usize) -> Result < Option < T :: Read < 'a > > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_is_empty (self) -> Result < bool >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_iter (self) -> TryListIter < 'a , T >
+crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_last (self) -> Result < Option < T :: Read < 'a > > >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn try_len (self) -> Result < usize >
 crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	 fn validate (self) -> Result < () >
-crates/blubber/src/readers.rs	 impl < 'a , T : Schema > ListRef < 'a , T >	fn	# [cfg (feature = "alloc")] fn to_owned (& self) -> Result < < List < T > as Schema > :: Owned >
 crates/blubber/src/readers.rs	 impl < 'a > Iterator for TryBatchedListIter < 'a >	fn	 fn next (& mut self) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < 'a > Iterator for TryBatchedListIter < 'a >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < 'a > Iterator for TryBatchedListIter < 'a >	type	 type Item = Result < & 'a str > ;
 crates/blubber/src/readers.rs	 impl < 'a > ListRef < 'a , Str >	fn	 fn try_concat_str (self) -> Result < & 'a str >
 crates/blubber/src/readers.rs	 impl < 'a > ListRef < 'a , Str >	fn	 fn try_iter_batched (self) -> TryBatchedListIter < 'a >
+crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > DoubleEndedIterator for TryMapValues < '_ , K , V >	fn	 fn next_back (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > DoubleEndedIterator for TryMapValues < '_ , K , V >	fn	 fn nth_back (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > Iterator for TryMapValues < '_ , K , V >	fn	 fn next (& mut self) -> Option < Self :: Item >
+crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > Iterator for TryMapValues < '_ , K , V >	fn	 fn nth (& mut self , n : usize) -> Option < Self :: Item >
 crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > Iterator for TryMapValues < '_ , K , V >	fn	 fn size_hint (& self) -> (usize , Option < usize >)
 crates/blubber/src/readers.rs	 impl < K : MapKey , V : Fixed > Iterator for TryMapValues < '_ , K , V >	type	 type Item = Result < V > ;
 crates/blubber/src/readers.rs	 impl < K : MapKey , V : Schema > Clone for MapIter < '_ , K , V >	fn	 fn clone (& self) -> Self
@@ -1960,6 +2055,8 @@ crates/blubber/src/readers.rs	 impl < T : Schema > Clone for ListIter < '_ , T >
 crates/blubber/src/readers.rs	 impl < T : Schema > Clone for ListRef < '_ , T >	fn	 fn clone (& self) -> Self
 crates/blubber/src/readers.rs	 impl < T : Schema > Clone for TryListIter < '_ , T >	fn	 fn clone (& self) -> Self
 crates/blubber/src/readers.rs	 impl < T : Schema > core :: fmt :: Debug for ListRef < '_ , T >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
+crates/blubber/src/readers.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > MapRef < '_ , K , V >	fn	 fn to_owned (& self) -> Result < < Map < K , V > as OwnedSchema > :: Owned >
+crates/blubber/src/readers.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > ListRef < '_ , T >	fn	 fn to_owned (& self) -> Result < < List < T > as OwnedSchema > :: Owned >
 crates/blubber/src/readers.rs	crate	module-scope	# [cfg (any (test , blubber_progress_guards))] # [path = "reader_work.rs"] work
 crates/blubber/src/readers.rs	crate	module-scope	# [cfg (kani)] # [path = "readers_kani.rs"] kani_support
 crates/blubber/src/readers.rs	crate	module-scope	# [cfg (test)] batched_tests
@@ -2007,7 +2104,7 @@ crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < 
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const MIN_SIZE : u32 = 4 ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const WIRE_DESCRIPTOR : & 'static crate :: identity :: WireDescriptor = & crate :: identity :: WireDescriptor :: Map { key : K :: KEY_DESCRIPTOR , value : V :: WIRE_DESCRIPTOR , } ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const __ENCODER_AUDITED : bool = K :: __KEY_ENCODER_AUDITED && V :: __ENCODER_AUDITED ;
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const __HEADER : & 'static [u32] = & [8 , 0 , 0 , 0 , 1 , 0 , K :: KEY_LAYOUT . width , match K :: KEY_LAYOUT . domain { blubber_core :: KeyDomain :: Unsigned => 1 , blubber_core :: KeyDomain :: Signed => 2 , blubber_core :: KeyDomain :: Bool => 3 , blubber_core :: KeyDomain :: Raw => 4 , } , 0 , 0 ,] ;
+crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const __HEADER : & 'static [u32] = & [8 , 0 , 0 , 0 , 1 , 0 , K :: KEY_LAYOUT . width , match K :: KEY_LAYOUT . domain { blubber_core :: KeyDomain :: Unsigned => 1 , blubber_core :: KeyDomain :: Signed => 2 , blubber_core :: KeyDomain :: Bool => 3 , blubber_core :: KeyDomain :: Raw => 4 , _ => 0 , } , 0 , 0 ,] ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const __LEN : usize = V :: __LEN + 16 ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	const	 const __MEASURE_REUSABLE : bool = K :: __ORDER_REUSABLE && V :: __MEASURE_REUSABLE ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	 fn encode (init : & Self :: Init < '_ > , destination : & mut [u8])
@@ -2015,17 +2112,33 @@ crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < 
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	 fn project < 'a > (edit : crate :: __private :: Projection < 'a , Self >) -> Self :: Mut < 'a >
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	# [cfg (feature = "alloc")] fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self :: Owned) -> Result < u32 >
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	 type Init < 'a > = & 'a [(K , V :: Init < 'a >)] ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	 type Mut < 'a > = crate :: MapMut < 'a , K , V > ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	 type Read < 'a > = crate :: MapRef < 'a , K , V > ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	 type Removed = () ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	 type __Children = crate :: __private :: Cons < V , crate :: __private :: Nil > ;
-crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > Schema for Map < K , V >	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = alloc :: vec :: Vec < (K , V :: Owned) > ;
 crates/blubber/src/schema.rs	 impl < K : MapKey , V : Schema > core :: fmt :: Debug for Map < K , V >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const FIXED_SIZE : Option < u32 > = Some (Self :: SIZE) ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const KIND : Kind = Kind :: Fixed ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const LAYOUT : & 'static Layout = & Layout :: FixedOption { width : Self :: SIZE , value : T :: LAYOUT , } ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const MIN_SIZE : u32 = Self :: SIZE ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const WIRE_DESCRIPTOR : & 'static crate :: identity :: WireDescriptor = & crate :: identity :: WireDescriptor :: FixedOption (T :: WIRE_DESCRIPTOR) ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const __ENCODER_AUDITED : bool = < T as Fixed > :: __ENCODER_AUDITED && < T as Schema > :: __ENCODER_AUDITED ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const __HEADER : & 'static [u32] = & [15 , Self :: SIZE , 0 , 0 , 1 , 0 , 0 , 0 , 0 , 0] ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const __LEN : usize = T :: __LEN + 16 ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const __MEASURE_REUSABLE : bool = T :: __MEASURE_REUSABLE ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	const	 const __READ_REGION_NEEDS_LAYOUT : bool = false ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn encode (init : & Self :: Init < '_ > , destination : & mut [u8])
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn measure (_ : & Self :: Init < '_ >) -> Result < u32 >
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn project < 'a > (edit : crate :: __private :: Projection < 'a , Self >) -> Self :: Mut < 'a >
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn read_region < 'a > (bytes : & 'a [u8] , _layout : Layout , base : u32) -> Result < Self :: Read < 'a > >
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	type	 type Init < 'a > = Self ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	type	 type Mut < 'a > = crate :: ScalarMut < 'a , Self > ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	type	 type Read < 'a > = Self ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	type	 type Removed = Self ;
+crates/blubber/src/schema.rs	 impl < T : Fixed + Schema > Schema for FixedOption < T >	type	 type __Children = crate :: __private :: Cons < T , crate :: __private :: Nil > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Clone for List < T >	fn	 fn clone (& self) -> Self
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	const	 const FIXED_SIZE : Option < u32 > = None ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	const	 const KIND : Kind = Kind :: Variable ;
@@ -2041,16 +2154,11 @@ crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	 fn m
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	 fn project < 'a > (edit : crate :: __private :: Projection < 'a , Self >) -> Self :: Mut < 'a >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	# [cfg (feature = "alloc")] fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self :: Owned) -> Result < u32 >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	 type Init < 'a > = & 'a [T :: Init < 'a >] ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	 type Mut < 'a > = crate :: ListMut < 'a , T > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	 type Read < 'a > = crate :: ListRef < 'a , T > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	 type Removed = () ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	 type __Children = crate :: __private :: Cons < T , crate :: __private :: Nil > ;
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for List < T >	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = alloc :: vec :: Vec < T :: Owned > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	const	 const FIXED_SIZE : Option < u32 > = None ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	const	 const KIND : Kind = Kind :: Variable ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	const	 const LAYOUT : & 'static Layout = & Layout :: Option { value : T :: LAYOUT } ;
@@ -2065,16 +2173,11 @@ crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	 fn
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	 fn project < 'a > (edit : crate :: __private :: Projection < 'a , Self >) -> Self :: Mut < 'a >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	# [cfg (feature = "alloc")] fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self :: Owned) -> Result < u32 >
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	 type Init < 'a > = Option < T :: Init < 'a > > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	 type Mut < 'a > = crate :: OptionMut < 'a , T > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	 type Read < 'a > = Option < T :: Read < 'a > > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	 type Removed = () ;
 crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	 type __Children = crate :: __private :: Cons < T , crate :: __private :: Nil > ;
-crates/blubber/src/schema.rs	 impl < T : Schema > Schema for Option < T >	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = Option < T :: Owned > ;
 crates/blubber/src/schema.rs	 impl < T : Schema > core :: fmt :: Debug for List < T >	fn	 fn fmt (& self , f : & mut core :: fmt :: Formatter < '_ >) -> core :: fmt :: Result
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	const	 const FIXED_SIZE : Option < u32 > = Some (Self :: SIZE) ;
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	const	 const KIND : Kind = Kind :: Fixed ;
@@ -2092,16 +2195,11 @@ crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	 f
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	 fn read_region < 'a > (bytes : & 'a [u8] , _layout : Layout , base : u32) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	# [cfg (feature = "alloc")] fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self >
-crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self , destination : & mut [u8])
-crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self) -> Result < u32 >
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	 type Init < 'a > = Self ;
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	 type Mut < 'a > = crate :: ScalarMut < 'a , Self > ;
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	 type Read < 'a > = Self ;
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	 type Removed = Self ;
 crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	 type __Children = crate :: __private :: Nil ;
-crates/blubber/src/schema.rs	 impl < const N : usize > Schema for [u8 ; N]	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = Self ;
 crates/blubber/src/schema.rs	 impl Schema for Str	const	 const FIXED_SIZE : Option < u32 > = None ;
 crates/blubber/src/schema.rs	 impl Schema for Str	const	 const KIND : Kind = Kind :: Variable ;
 crates/blubber/src/schema.rs	 impl Schema for Str	const	 const LAYOUT : & 'static Layout = & Layout :: Str ;
@@ -2118,16 +2216,41 @@ crates/blubber/src/schema.rs	 impl Schema for Str	fn	 fn project < 'a > (edit : 
 crates/blubber/src/schema.rs	 impl Schema for Str	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl Schema for Str	fn	 fn read_region < 'a > (bytes : & 'a [u8] , _layout : Layout , base : u32) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	 impl Schema for Str	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	 impl Schema for Str	fn	# [cfg (feature = "alloc")] fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl Schema for Str	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	 impl Schema for Str	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
-crates/blubber/src/schema.rs	 impl Schema for Str	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self :: Owned) -> Result < u32 >
 crates/blubber/src/schema.rs	 impl Schema for Str	type	 type Init < 'a > = & 'a str ;
 crates/blubber/src/schema.rs	 impl Schema for Str	type	 type Mut < 'a > = crate :: StrMut < 'a > ;
 crates/blubber/src/schema.rs	 impl Schema for Str	type	 type Read < 'a > = & 'a str ;
 crates/blubber/src/schema.rs	 impl Schema for Str	type	 type Removed = () ;
 crates/blubber/src/schema.rs	 impl Schema for Str	type	 type __Children = crate :: __private :: Nil ;
-crates/blubber/src/schema.rs	 impl Schema for Str	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = alloc :: string :: String ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > OwnedSchema for Map < K , V >	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > OwnedSchema for Map < K , V >	fn	 fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > OwnedSchema for Map < K , V >	fn	 fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > OwnedSchema for Map < K , V >	fn	 fn measure_owned (value : & Self :: Owned) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < K : MapKey , V : OwnedSchema > OwnedSchema for Map < K , V >	type	 type Owned = alloc :: vec :: Vec < (K , V :: Owned) > ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : Fixed + Schema > OwnedSchema for FixedOption < T >	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : Fixed + Schema > OwnedSchema for FixedOption < T >	fn	 fn decode_owned (view : View < '_ >) -> Result < Self >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : Fixed + Schema > OwnedSchema for FixedOption < T >	fn	 fn encode_owned (value : & Self , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : Fixed + Schema > OwnedSchema for FixedOption < T >	fn	 fn measure_owned (value : & Self) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : Fixed + Schema > OwnedSchema for FixedOption < T >	type	 type Owned = Self ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for List < T >	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for List < T >	fn	 fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for List < T >	fn	 fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for List < T >	fn	 fn measure_owned (value : & Self :: Owned) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for List < T >	type	 type Owned = alloc :: vec :: Vec < T :: Owned > ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for Option < T >	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for Option < T >	fn	 fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for Option < T >	fn	 fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for Option < T >	fn	 fn measure_owned (value : & Self :: Owned) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < T : OwnedSchema > OwnedSchema for Option < T >	type	 type Owned = Option < T :: Owned > ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < const N : usize > OwnedSchema for [u8 ; N]	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < const N : usize > OwnedSchema for [u8 ; N]	fn	 fn decode_owned (view : View < '_ >) -> Result < Self >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < const N : usize > OwnedSchema for [u8 ; N]	fn	 fn encode_owned (value : & Self , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < const N : usize > OwnedSchema for [u8 ; N]	fn	 fn measure_owned (value : & Self) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl < const N : usize > OwnedSchema for [u8 ; N]	type	 type Owned = Self ;
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl OwnedSchema for Str	fn	 fn __read_to_owned (read : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl OwnedSchema for Str	fn	 fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl OwnedSchema for Str	fn	 fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl OwnedSchema for Str	fn	 fn measure_owned (value : & Self :: Owned) -> Result < u32 >
+crates/blubber/src/schema.rs	# [cfg (feature = "alloc")] impl OwnedSchema for Str	type	 type Owned = alloc :: string :: String ;
 crates/blubber/src/schema.rs	crate	enum	# [derive (Clone , Copy , Debug , PartialEq , Eq)] enum Kind
 crates/blubber/src/schema.rs	crate	fn	 fn check_depth < S : Schema > () -> Result < () >
 crates/blubber/src/schema.rs	crate	fn	 fn checked_add (left : u32 , right : u32) -> Result < u32 >
@@ -2137,10 +2260,16 @@ crates/blubber/src/schema.rs	crate	struct	 struct Map < K : MapKey , V : Schema 
 crates/blubber/src/schema.rs	crate	struct	# [derive (Clone , Copy , Debug)] struct Str
 crates/blubber/src/schema.rs	crate	trait	 trait RootSchema : Schema
 crates/blubber/src/schema.rs	crate	trait	 trait Schema : Sized + 'static
+crates/blubber/src/schema.rs	crate	trait	# [cfg (feature = "alloc")] trait OwnedSchema : Schema
 crates/blubber/src/schema.rs	crate::Kind	variant	 Fixed () =
 crates/blubber/src/schema.rs	crate::Kind	variant	 Variable () =
 crates/blubber/src/schema.rs	crate::List	fields
 crates/blubber/src/schema.rs	crate::Map	fields
+crates/blubber/src/schema.rs	crate::OwnedSchema	fn	 fn __read_to_owned (_ : & Self :: Read < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	crate::OwnedSchema	fn	 fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
+crates/blubber/src/schema.rs	crate::OwnedSchema	fn	 fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
+crates/blubber/src/schema.rs	crate::OwnedSchema	fn	 fn measure_owned (value : & Self :: Owned) -> Result < u32 >
+crates/blubber/src/schema.rs	crate::OwnedSchema	type	 # [doc = " Independent native mirror, with no account borrow."] type Owned ;
 crates/blubber/src/schema.rs	crate::RootSchema	fn	 fn __layout () -> blubber_core :: CheckedLayout < 'static >
 crates/blubber/src/schema.rs	crate::Schema	const	 # [doc = " CTFE-only node header followed by field ordinal/offset or enum tag/presence pairs."] # [doc (hidden)] const __HEADER : & 'static [u32] ;
 crates/blubber/src/schema.rs	crate::Schema	const	 # [doc = " Exact positive width for fixed kinds; `None` for variable kinds."] const FIXED_SIZE : Option < u32 > ;
@@ -2161,16 +2290,11 @@ crates/blubber/src/schema.rs	crate::Schema	fn	 fn project < 'a > (edit : crate :
 crates/blubber/src/schema.rs	crate::Schema	fn	 fn read < 'a > (view : View < 'a >) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	crate::Schema	fn	 fn read_region < 'a > (bytes : & 'a [u8] , layout : Layout , base : u32) -> Result < Self :: Read < 'a > >
 crates/blubber/src/schema.rs	crate::Schema	fn	 fn read_removed (view : View < '_ >) -> Result < Self :: Removed >
-crates/blubber/src/schema.rs	crate::Schema	fn	# [cfg (feature = "alloc")] fn __read_to_owned (_ : & Self :: Read < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	crate::Schema	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < Self :: Owned >
-crates/blubber/src/schema.rs	crate::Schema	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self :: Owned , destination : & mut [u8])
-crates/blubber/src/schema.rs	crate::Schema	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self :: Owned) -> Result < u32 >
 crates/blubber/src/schema.rs	crate::Schema	type	 # [doc = " Borrowed input accepted by the encoder."] type Init < 'a > ;
 crates/blubber/src/schema.rs	crate::Schema	type	 # [doc = " CTFE-only child schema sequence. For enums, contains only payload arms in tag order."] # [doc (hidden)] type __Children : crate :: __private :: SchemaList ;
 crates/blubber/src/schema.rs	crate::Schema	type	 # [doc = " Copied old value, or `()` when removal discards its bytes."] type Removed ;
 crates/blubber/src/schema.rs	crate::Schema	type	 # [doc = " Copied value or immutable view returned by checked reads."] type Read < 'a > ;
 crates/blubber/src/schema.rs	crate::Schema	type	 # [doc = " Exclusive editor produced by consuming an account or exact-region selection."] type Mut < 'a > ;
-crates/blubber/src/schema.rs	crate::Schema	type	# [cfg (feature = "alloc")] # [doc = " Independent native mirror, available with the `alloc` feature."] # [cfg (feature = "alloc")] type Owned ;
 crates/blubber/src/schema.rs	crate::Str	fields
 crates/blubber/src/schema_table.rs	 impl < H : Schema , L : SchemaList , R : SchemaList > SchemaList for Split < H , L , R >	const	 const COUNT : usize = 1 + L :: COUNT + R :: COUNT ;
 crates/blubber/src/schema_table.rs	 impl < H : Schema , L : SchemaList , R : SchemaList > SchemaList for Split < H , L , R >	const	 const DEPTH : usize = { let tail = if L :: DEPTH > R :: DEPTH { L :: DEPTH } else { R :: DEPTH } ; if H :: __DEPTH > tail { H :: __DEPTH } else { tail } } ;
@@ -2201,15 +2325,11 @@ crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	 fn measure (init :
 crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	 fn project (_ : crate :: __private :: Projection < '_ , Self >)
 crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	 fn read < 'a > (_ : View < 'a >) -> Result < Self >
 crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	 fn read_removed (_ : View < '_ >) -> Result < Self >
-crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	# [cfg (feature = "alloc")] fn decode_owned (_ : View < '_ >) -> Result < Self >
-crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & Self , _ : & mut [u8])
-crates/blubber/src/schema_table.rs	 impl Schema for Never	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & Self) -> Result < u32 >
 crates/blubber/src/schema_table.rs	 impl Schema for Never	type	 type Init < 'a > = Self ;
 crates/blubber/src/schema_table.rs	 impl Schema for Never	type	 type Mut < 'a > = () ;
 crates/blubber/src/schema_table.rs	 impl Schema for Never	type	 type Read < 'a > = Self ;
 crates/blubber/src/schema_table.rs	 impl Schema for Never	type	 type Removed = Self ;
 crates/blubber/src/schema_table.rs	 impl Schema for Never	type	 type __Children = Nil ;
-crates/blubber/src/schema_table.rs	 impl Schema for Never	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = Self ;
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	const	 const COUNT : usize = 0 ;
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	const	 const DEPTH : usize = 0 ;
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	const	 const ENCODER_AUDITED : bool = true ;
@@ -2219,11 +2339,15 @@ crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	const	 const MEASURE
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	type	 type Head = Never ;
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	type	 type Rest = Nil ;
 crates/blubber/src/schema_table.rs	 impl SchemaList for Nil	type	 type Tail = Nil ;
+crates/blubber/src/schema_table.rs	# [cfg (feature = "alloc")] impl crate :: OwnedSchema for Never	fn	 fn decode_owned (_ : View < '_ >) -> Result < Self >
+crates/blubber/src/schema_table.rs	# [cfg (feature = "alloc")] impl crate :: OwnedSchema for Never	fn	 fn encode_owned (value : & Self , _ : & mut [u8])
+crates/blubber/src/schema_table.rs	# [cfg (feature = "alloc")] impl crate :: OwnedSchema for Never	fn	 fn measure_owned (value : & Self) -> Result < u32 >
+crates/blubber/src/schema_table.rs	# [cfg (feature = "alloc")] impl crate :: OwnedSchema for Never	type	 type Owned = Self ;
 crates/blubber/src/schema_table.rs	crate	enum	 enum Never
 crates/blubber/src/schema_table.rs	crate	enum	 enum Nil
 crates/blubber/src/schema_table.rs	crate	fn	 const fn flatten < S : Schema , const N : usize > () -> [u32 ; N]
 crates/blubber/src/schema_table.rs	crate	fn	 const fn schema_layout (words : & 'static [u32]) -> blubber_core :: CheckedLayout < 'static >
-crates/blubber/src/schema_table.rs	crate	macro	# [macro_export] # [doc = " Gives an internal test a concrete root marker for an otherwise nested schema."] # [doc (hidden)] # [macro_export] macro_rules ! __root_schema { ($ name : ident , $ ty : ty) => { # [doc (hidden)] struct $ name ; impl $ crate :: Schema for $ name { const WIRE_DESCRIPTOR : &'static $ crate :: identity :: WireDescriptor = <$ ty as $ crate :: Schema >:: WIRE_DESCRIPTOR ; const KIND : $ crate :: Kind = <$ ty as $ crate :: Schema >:: KIND ; const FIXED_SIZE : :: core :: option :: Option <:: core :: primitive :: u32 > = <$ ty as $ crate :: Schema >:: FIXED_SIZE ; const MIN_SIZE : :: core :: primitive :: u32 = <$ ty as $ crate :: Schema >:: MIN_SIZE ; const LAYOUT : &'static $ crate :: __private :: Layout = <$ ty as $ crate :: Schema >:: LAYOUT ; const __LEN : :: core :: primitive :: usize = <$ ty as $ crate :: Schema >:: __LEN ; const __HEADER : &'static [:: core :: primitive :: u32] = <$ ty as $ crate :: Schema >:: __HEADER ; type __Children = <$ ty as $ crate :: Schema >:: __Children ; type Read <'a > = <$ ty as $ crate :: Schema >:: Read <'a >; type Mut <'a > = <$ ty as $ crate :: Schema >:: Mut <'a >; type Init <'a > = <$ ty as $ crate :: Schema >:: Init <'a >; type Removed = <$ ty as $ crate :: Schema >:: Removed ; fn read <'a > (view : $ crate :: View <'a >) -> $ crate :: Result < Self :: Read <'a >> { <$ ty as $ crate :: Schema >:: read (view) } fn read_removed (view : $ crate :: View <'_ >) -> $ crate :: Result < Self :: Removed > { <$ ty as $ crate :: Schema >:: read_removed (view) } fn project <'a > (edit : $ crate :: __private :: Projection <'a , Self >) -> Self :: Mut <'a > { $ crate :: raw :: project ::<$ ty > ($ crate :: raw :: into_edit (edit)) } fn measure (init : & Self :: Init <'_ >) -> $ crate :: Result <:: core :: primitive :: u32 > { <$ ty as $ crate :: Schema >:: measure (init) } fn encode (init : & Self :: Init <'_ >, out : & mut [:: core :: primitive :: u8]) { <$ ty as $ crate :: Schema >:: encode (init , out) ; } $ crate :: __with_alloc ! { type Owned = <$ ty as $ crate :: Schema >:: Owned ; fn measure_owned (value : & Self :: Owned) -> $ crate :: Result <:: core :: primitive :: u32 > { <$ ty as $ crate :: Schema >:: measure_owned (value) } fn encode_owned (value : & Self :: Owned , out : & mut [:: core :: primitive :: u8]) { <$ ty as $ crate :: Schema >:: encode_owned (value , out) ; } fn decode_owned (view : $ crate :: View <'_ >) -> $ crate :: Result < Self :: Owned > { <$ ty as $ crate :: Schema >:: decode_owned (view) } } } impl $ crate :: RootSchema for $ name { fn __layout () -> $ crate :: __private :: CheckedLayout <'static > { $ crate :: __layout_of ! ($ ty) } } } ; }
+crates/blubber/src/schema_table.rs	crate	macro	# [macro_export] # [doc = " Gives an internal test a concrete root marker for an otherwise nested schema."] # [doc (hidden)] # [macro_export] macro_rules ! __root_schema { ($ name : ident , $ ty : ty) => { # [doc (hidden)] struct $ name ; impl $ crate :: Schema for $ name { const WIRE_DESCRIPTOR : &'static $ crate :: identity :: WireDescriptor = <$ ty as $ crate :: Schema >:: WIRE_DESCRIPTOR ; const KIND : $ crate :: Kind = <$ ty as $ crate :: Schema >:: KIND ; const FIXED_SIZE : :: core :: option :: Option <:: core :: primitive :: u32 > = <$ ty as $ crate :: Schema >:: FIXED_SIZE ; const MIN_SIZE : :: core :: primitive :: u32 = <$ ty as $ crate :: Schema >:: MIN_SIZE ; const LAYOUT : &'static $ crate :: __private :: Layout = <$ ty as $ crate :: Schema >:: LAYOUT ; const __LEN : :: core :: primitive :: usize = <$ ty as $ crate :: Schema >:: __LEN ; const __HEADER : &'static [:: core :: primitive :: u32] = <$ ty as $ crate :: Schema >:: __HEADER ; type __Children = <$ ty as $ crate :: Schema >:: __Children ; type Read <'a > = <$ ty as $ crate :: Schema >:: Read <'a >; type Mut <'a > = <$ ty as $ crate :: Schema >:: Mut <'a >; type Init <'a > = <$ ty as $ crate :: Schema >:: Init <'a >; type Removed = <$ ty as $ crate :: Schema >:: Removed ; fn read <'a > (view : $ crate :: View <'a >) -> $ crate :: Result < Self :: Read <'a >> { <$ ty as $ crate :: Schema >:: read (view) } fn read_removed (view : $ crate :: View <'_ >) -> $ crate :: Result < Self :: Removed > { <$ ty as $ crate :: Schema >:: read_removed (view) } fn project <'a > (edit : $ crate :: __private :: Projection <'a , Self >) -> Self :: Mut <'a > { $ crate :: raw :: project ::<$ ty > ($ crate :: raw :: into_edit (edit)) } fn measure (init : & Self :: Init <'_ >) -> $ crate :: Result <:: core :: primitive :: u32 > { <$ ty as $ crate :: Schema >:: measure (init) } fn encode (init : & Self :: Init <'_ >, out : & mut [:: core :: primitive :: u8]) { <$ ty as $ crate :: Schema >:: encode (init , out) ; } } $ crate :: __with_alloc ! { impl $ crate :: OwnedSchema for $ name { type Owned = <$ ty as $ crate :: OwnedSchema >:: Owned ; fn measure_owned (value : & Self :: Owned) -> $ crate :: Result <:: core :: primitive :: u32 > { <$ ty as $ crate :: OwnedSchema >:: measure_owned (value) } fn encode_owned (value : & Self :: Owned , out : & mut [:: core :: primitive :: u8]) { <$ ty as $ crate :: OwnedSchema >:: encode_owned (value , out) ; } fn decode_owned (view : $ crate :: View <'_ >) -> $ crate :: Result < Self :: Owned > { <$ ty as $ crate :: OwnedSchema >:: decode_owned (view) } } } impl $ crate :: RootSchema for $ name { fn __layout () -> $ crate :: __private :: CheckedLayout <'static > { $ crate :: __layout_of ! ($ ty) } } } ; }
 crates/blubber/src/schema_table.rs	crate	macro	# [macro_export] # [doc = " Materializes a schema table in a concrete test context and certifies it at CTFE."] # [doc (hidden)] # [macro_export] macro_rules ! __layout_of { ($ ty : ty) => { { const { $ crate :: __private :: schema_layout (& const { $ crate :: __private :: flatten ::<$ ty , { <$ ty as $ crate :: Schema >:: __LEN } > () } ,) } } } ; }
 crates/blubber/src/schema_table.rs	crate	struct	 struct Cons < H , T >
 crates/blubber/src/schema_table.rs	crate	struct	 struct Split < H , L , R >
@@ -2250,15 +2374,11 @@ crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	 fn project (_ : crate :: __private :: Projection < '_ , Self >)
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	 fn read (view : View < '_ >) -> Result < bool >
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	 fn read_removed (view : View < '_ >) -> Result < bool >
-crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	# [cfg (feature = "alloc")] fn decode_owned (view : View < '_ >) -> Result < u8 >
-crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	# [cfg (feature = "alloc")] fn encode_owned (value : & u8 , destination : & mut [u8])
-crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	fn	# [cfg (feature = "alloc")] fn measure_owned (value : & u8) -> Result < u32 >
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	 type Init < 'a > = u8 ;
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	 type Mut < 'a > = () ;
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	 type Read < 'a > = bool ;
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	 type Removed = bool ;
 crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	 type __Children = crate :: __private :: Nil ;
-crates/blubber/src/schema_work.rs	# [cfg (test)] impl Schema for MeasuredBool	type	# [cfg (feature = "alloc")] # [cfg (feature = "alloc")] type Owned = u8 ;
 crates/blubber/src/storage.rs	 impl < 'a > SliceStore < 'a >	fn	 fn new (room : & 'a mut [u8]) -> Self
 crates/blubber/src/storage.rs	 impl Backend for SliceStore < '_ >	fn	 fn bytes_mut (& mut self) -> & mut [u8]
 crates/blubber/src/storage.rs	 impl Backend for SliceStore < '_ >	fn	 fn commit (& mut self , used_len : u32) -> Result < CommitInfo >

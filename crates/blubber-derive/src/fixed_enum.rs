@@ -1,9 +1,10 @@
-//! Native fixed enum codecs with equal active payload widths.
+//! Native fixed enum codecs with equal or explicitly zero-padded payload widths.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Result<TokenStream> {
+    let padded = crate::enums::parse_padded(input)?;
     let variants = crate::enums::variants(input, true)?;
     let name = &input.ident;
     let visibility = &input.vis;
@@ -27,8 +28,17 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
         let tag = variant.tag;
         let Some(payload) = variant.payload(input) else {
             widths.push(quote!(0u32));
-            decode_arms.push(quote!(#tag => ::core::result::Result::Ok(Self::#ident)));
-            encode_arms.push(quote!(Self::#ident => #library::__private::encode_enum(#tag, &mut destination, |_| {})));
+            if padded {
+                decode_arms.push(quote!(#tag => {
+                    #library::__private::check_zero_padding(payload).map_err(|error| error.rebase(1))?;
+                    ::core::result::Result::Ok(Self::#ident)
+                }));
+            } else {
+                decode_arms.push(quote!(#tag => ::core::result::Result::Ok(Self::#ident)));
+            }
+            encode_arms.push(
+                quote!(Self::#ident => #library::__private::encode_padded_unit(#tag, destination)),
+            );
             continue;
         };
         let representation = crate::product::types(&[&payload], library);
@@ -83,35 +93,84 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
                 quote!(#backing { #(#fields: #bindings),* }),
             )
         };
+        let decode_body = if padded {
+            quote! {
+                let active = <#payload as #library::Fixed>::SIZE as ::core::primitive::usize;
+                let (head, tail) = bytes.split_at(active);
+                let value = <#payload as #library::Fixed>::decode(head).map_err(|error| error.rebase(1))?;
+                #library::__private::check_zero_padding(tail)
+                    .map_err(|error| error.rebase(1 + <#payload as #library::Fixed>::SIZE))?;
+                ::core::result::Result::Ok(#decoded)
+            }
+        } else {
+            quote! {
+                let value = <#payload as #library::Fixed>::decode(bytes).map_err(|error| error.rebase(1))?;
+                ::core::result::Result::Ok(#decoded)
+            }
+        };
         // Keep each payload codec in its own frame, even when dispatch has many arms.
         helpers.extend(quote! {
             #[inline(never)]
             fn #decode_helper(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
-                let value = <#payload as #library::Fixed>::decode(bytes).map_err(|error| error.rebase(1))?;
-                ::core::result::Result::Ok(#decoded)
+                #decode_body
             }
 
             #[inline(never)]
             fn #encode_helper(destination: &mut [::core::primitive::u8], #(#bindings: #field_types),*) {
-                let encoded = <#payload as #library::Fixed>::encode(#encoded);
-                #library::__private::encode_enum(#tag, destination, |payload| {
-                    payload.copy_from_slice(::core::convert::AsRef::<[::core::primitive::u8]>::as_ref(&encoded));
-                });
+                #library::__private::encode_padded_fixed(#tag, #encoded, destination);
             }
         });
         decode_arms.push(quote!(#tag => Self::#decode_helper(payload)));
-        encode_arms
-            .push(quote!(#pattern => Self::#encode_helper(&mut destination, #(#bindings),*)));
+        encode_arms.push(quote!(#pattern => Self::#encode_helper(destination, #(#bindings),*)));
     }
 
-    let metadata = crate::enums::metadata(input, &variants, library, true);
+    let metadata = crate::enums::metadata(input, &variants, library, true, padded);
     let root = crate::schema::root(name, library);
     let schema = crate::fixed::scalar_schema(&lifetime, library);
+    let owned_schema = crate::fixed::scalar_owned_schema(name, library);
     let check_width = crate::fixed::check_width(library);
-    let payload_binding = if audited.is_empty() {
+    let payload_binding = if !padded && audited.is_empty() {
         quote!(_)
     } else {
         quote!(payload)
+    };
+    let width_body = if padded {
+        quote! {
+            #checks
+            let widths = [#(#widths),*];
+            let mut min_width = widths[0];
+            let mut max_width = widths[0];
+            let mut index = 1;
+            while index < widths.len() {
+                if widths[index] < min_width {
+                    min_width = widths[index];
+                }
+                if widths[index] > max_width {
+                    max_width = widths[index];
+                }
+                index += 1;
+            }
+            ::core::assert!(
+                min_width < max_width,
+                "#[blubber(padded)] requires variants with unequal payload widths; remove #[blubber(padded)] for equal-width fixed enums",
+            );
+            max_width
+        }
+    } else {
+        quote! {
+            #checks
+            let widths = [#(#widths),*];
+            let first = widths[0];
+            let mut index = 1;
+            while index < widths.len() {
+                ::core::assert!(
+                    widths[index] == first,
+                    "Fixed enum variants must have identical payload widths; add #[blubber(padded)] to zero-pad shorter variants",
+                );
+                index += 1;
+            }
+            first
+        }
     };
     Ok(quote! {
         #payloads
@@ -120,16 +179,9 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
         #[forbid(unsafe_code)]
         const _: () = {
             const #width: ::core::primitive::u32 = {
-                #checks
-                let widths = [#(#widths),*];
-                let first = widths[0];
-                let mut index = 1;
-                while index < widths.len() {
-                    ::core::assert!(widths[index] == first, "Fixed enum variants must have identical payload widths");
-                    index += 1;
-                }
-                ::core::assert!(first < 128, "Fixed enum encoded size must be at most 128 bytes");
-                1 + first
+                let payload_width = { #width_body };
+                ::core::assert!(payload_width < 128, "Fixed enum encoded size must be at most 128 bytes");
+                1 + payload_width
             };
             const _: () = #library::__private::assert_schema::<#name>(#library::__private::MAX_DEPTH);
             #root
@@ -138,7 +190,6 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
             impl #library::Fixed for #name {
                 const __ENCODER_AUDITED: ::core::primitive::bool = true #(&& #audited)*;
                 const SIZE: ::core::primitive::u32 = #width;
-                type Encoded = [::core::primitive::u8; #width as ::core::primitive::usize];
 
                 fn decode(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
                     #check_width
@@ -149,10 +200,11 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
                     }
                 }
 
-                fn encode(self) -> Self::Encoded {
-                    let mut destination = [0u8; #width as ::core::primitive::usize];
+                fn encode_into(self, destination: &mut [::core::primitive::u8]) {
+                    if destination.len() != #width as ::core::primitive::usize {
+                        ::core::panic!("Fixed destination length mismatch");
+                    }
                     match self { #(#encode_arms),* }
-                    destination
                 }
             }
 
@@ -162,6 +214,8 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
                 const __MEASURE_REUSABLE: ::core::primitive::bool = true;
                 #schema
             }
+
+            #owned_schema
         };
     })
 }

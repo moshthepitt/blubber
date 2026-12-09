@@ -50,7 +50,33 @@ fn one<S: Bridge + blubber::RootSchema>(
     edit: &ApiEdit,
 ) {
     let before = store.bytes().to_vec();
-    let expected = model.apply_api(path, edit, store.growth_limit() - 12, store.is_poisoned());
+    let old = model.clone();
+    let mut expected = model.apply_api(path, edit, store.growth_limit() - 12, store.is_poisoned());
+    if let (
+        Ok(blubber_model::ApiReturn::Previous(None)),
+        ApiEdit::Entry {
+            key,
+            mode: EntryMode::MatchInsert | EntryMode::MatchRemove,
+            ..
+        },
+    ) = (&expected.result, edit)
+    {
+        let (schema, value) = oracle::at(old.schema(), old.value(), path);
+        if let (Schema::Map(_, child), blubber_model::Value::Map(entries)) = (schema, value) {
+            if matches!(
+                child.as_ref(),
+                Schema::FixedOption(_)
+                    | Schema::Enum {
+                        kind: blubber_model::EnumKind::Fixed | blubber_model::EnumKind::PaddedFixed,
+                        ..
+                    }
+            ) {
+                expected.result = Ok(blubber_model::ApiReturn::Previous(
+                    entries.get(key).cloned(),
+                ));
+            }
+        }
+    }
     let mut calls = Callbacks::default();
     let mut destination = match edit {
         ApiEdit::RemoveInto { capacity, .. } => Some(vec![0xa5; *capacity]),

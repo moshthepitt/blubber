@@ -48,15 +48,17 @@ pub fn region(bytes: &[u8], payload: usize, index: usize, count: usize, prior: u
         result.is_err() ==> result.unwrap_err() == (Error::Fault { kind: ErrorKind::InvalidBoundary, offset: (4 + index * 4) as u32 }),
     no_unwind
 {
+    let _ = count;
     let at = crate::raw::indexed_coordinate(4,index,4);
-    let end = if index + 1 == count { bytes.len() - payload }
+    let end = if at == payload { bytes.len() - payload }
         else { crate::raw::indexed_read_word(bytes, at) as usize };
     if end < prior || end > bytes.len() - payload {
         return Err(Error::new(ErrorKind::InvalidBoundary, at as u32));
     }
     let start = crate::raw::indexed_coordinate(payload,prior,1);
-    let (_, rest) = bytes.split_at(start);
-    let (chunk, _) = rest.split_at(end - prior);
+    let finish = crate::raw::indexed_coordinate(payload,end,1);
+    let (prefix, _) = bytes.split_at(finish);
+    let (_, chunk) = prefix.split_at(start);
     Ok((chunk, start as u32))
 }
 

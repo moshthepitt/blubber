@@ -67,6 +67,107 @@ pub fn is_valid_f64_bytes(bytes: &[u8]) -> (result: bool)
         && bytes[3] == 0 && bytes[2] == 0 && bytes[1] == 0 && bytes[0] == 0)
 }
 
+/// Every byte in an inactive padding slice is zero.
+#[verifier::opaque]
+pub open spec fn zero_bytes_valid(bytes: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < bytes.len() ==> bytes[i] == 0u8
+}
+
+/// Structural tag/extent shape of a fixed-width optional.
+#[verifier::opaque]
+pub open spec fn fixed_option_shape(bytes: Seq<u8>) -> bool {
+    bytes.len() >= 1 && (bytes[0] == 0 || bytes[0] == 1)
+}
+
+/// Every inactive padding byte of an absent fixed-width optional is zero.
+#[verifier::opaque]
+pub open spec fn fixed_option_padding_valid(bytes: Seq<u8>) -> bool {
+    bytes.len() >= 1 && (bytes[0] == 1 || zero_bytes_valid(bytes.subrange(1, bytes.len() as int)))
+}
+
+/// Checks that every inactive padding byte is zero.
+///
+/// Returns `InvalidPadding` at the first nonzero byte offset relative to `bytes`.
+pub fn check_zero_padding(bytes: &[u8]) -> (result: Result<()>)
+    ensures
+        bytes@.len() <= u32::MAX ==> result.is_ok() == zero_bytes_valid(bytes@),
+        result.is_ok() ==> bytes@.len() <= u32::MAX && zero_bytes_valid(bytes@),
+        result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
+        result.is_err() && bytes@.len() <= u32::MAX ==> exists|j: int|
+            0 <= j < bytes@.len()
+            && bytes@[j] != 0u8
+            && (forall|k: int| 0 <= k < j ==> bytes@[k] == 0u8)
+            && result == Err(Error::Fault { kind: ErrorKind::InvalidPadding, offset: j as u32 }),
+    no_unwind
+{
+    proof { reveal(zero_bytes_valid); }
+    if bytes.len() > u32::MAX as usize {
+        return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
+    }
+    let mut i = 0usize;
+    while i < bytes.len()
+        invariant
+            i <= bytes.len() <= u32::MAX,
+            forall|k: int| 0 <= k < i ==> bytes@[k] == 0u8,
+        decreases bytes.len() - i,
+    {
+        if bytes[i] != 0 {
+            proof {
+                reveal(zero_bytes_valid);
+                assert(bytes@[i as int] != 0u8);
+            }
+            return Err(Error::new(ErrorKind::InvalidPadding, i as u32));
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Starting byte of trailing zero padding after the tag and any active payload.
+pub open spec fn enum_padding_start(partition: EnumPartition) -> u32 {
+    match partition.payload {
+        Some((span, _)) => span.end,
+        None => 1u32,
+    }
+}
+
+/// Active payload span of an enum, falling back to the full suffix when unpartitioned.
+#[verifier::opaque]
+pub open spec fn enum_child_span(bytes: Seq<u8>, layout: Layout) -> Span {
+    match enum_partition(bytes, layout) {
+        Ok(p) if p.payload.is_some() => p.payload.unwrap().0,
+        _ => Span { start: 1, end: bytes.len() as u32 },
+    }
+}
+
+/// Every inactive trailing byte of an admitted enum value is zero.
+#[verifier::opaque]
+pub open spec fn enum_padding_valid(bytes: Seq<u8>, layout: Layout) -> bool {
+    match enum_partition(bytes, layout) {
+        Ok(partition) => {
+            let start = enum_padding_start(partition) as int;
+            start <= bytes.len() && zero_bytes_valid(bytes.subrange(start, bytes.len() as int))
+        },
+        Err(_) => false,
+    }
+}
+
+/// Exact first-nonzero-byte fault for invalid trailing enum padding.
+#[verifier::opaque]
+pub open spec fn enum_padding_fault(bytes: Seq<u8>, layout: Layout, error: Error) -> bool {
+    match enum_partition(bytes, layout) {
+        Ok(partition) => {
+            let start = enum_padding_start(partition) as int;
+            exists|j: int|
+                start <= j < bytes.len()
+                && bytes[j] != 0u8
+                && (forall|k: int| start <= k < j ==> bytes[k] == 0u8)
+                && error == (Error::Fault { kind: ErrorKind::InvalidPadding, offset: j as u32 })
+        },
+        Err(_) => false,
+    }
+}
+
 /// Domain validity of an exact fixed value, independently of metadata checking.
 pub open spec fn fixed_value_valid(bytes: Seq<u8>, layout: Layout, budget: nat) -> bool
     decreases budget, 1int, 0int,
@@ -81,12 +182,25 @@ pub open spec fn fixed_value_valid(bytes: Seq<u8>, layout: Layout, budget: nat) 
             LayoutHead::Struct { fixed_bytes: _, fixed, variable } => variable.len() == 0
                 && fixed_fields_valid(bytes, fixed.view(), 0, budget),
             LayoutHead::Enum { .. } => match enum_partition(bytes, layout) {
-                Ok(partition) => if let Some((span, child)) = partition.payload {
-                    fixed_value_valid(bytes.subrange(span.start as int, span.end as int),
-                        child, (budget - 1) as nat)
-                } else { true },
+                Ok(partition) => {
+                    let pad_start = enum_padding_start(partition) as int;
+                    pad_start <= bytes.len()
+                        && zero_bytes_valid(bytes.subrange(pad_start, bytes.len() as int))
+                        && if let Some((span, child)) = partition.payload {
+                            fixed_value_valid(bytes.subrange(span.start as int, span.end as int),
+                                child, (budget - 1) as nat)
+                        } else { true }
+                },
                 Err(_) => false,
             },
+            LayoutHead::FixedOption { width: _, value } =>
+                bytes.len() >= 1 && if bytes[0] == 0 {
+                    zero_bytes_valid(bytes.subrange(1, bytes.len() as int))
+                } else if bytes[0] == 1 {
+                    fixed_value_valid(bytes.subrange(1, bytes.len() as int), value, (budget - 1) as nat)
+                } else {
+                    false
+                },
             _ => false,
         }
 }
@@ -126,6 +240,8 @@ spec fn fixed_domain_fault(error: Error, bytes: Seq<u8>) -> bool {
             (offset + 4 <= bytes.len() && !f32_bytes_valid(bytes.subrange(offset as int, offset + 4)))
             || (offset + 8 <= bytes.len() && !f64_bytes_valid(bytes.subrange(offset as int, offset + 8))),
         Error::Fault { kind: ErrorKind::InvalidTag, offset } => offset < bytes.len(),
+        Error::Fault { kind: ErrorKind::InvalidPadding, offset } =>
+            offset < bytes.len() && bytes[offset as int] != 0,
         _ => false,
     }
 }
@@ -187,7 +303,7 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
         result.is_err() && *layout == Layout::Leaf(Leaf::F64) && bytes@.len() == 8
             ==> result == Err(Error::Fault { kind: ErrorKind::InvalidFloat, offset: 0 }),
         result.is_err() ==> fixed_domain_fault(result.unwrap_err(), bytes@),
-    decreases _budget,
+    decreases _budget, 2int,
 {
     proof { reveal(crate::layout_head::head_spec); }
     if let Layout::Flat {checked}=layout {
@@ -261,9 +377,54 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
                 i += 1;
             }
         },
+        LayoutHead::FixedOption { width: _, value } => {
+            proof {
+                reveal_with_fuel(descriptor_valid, 2);
+                assert(descriptor_valid(value, (_budget - 1) as nat));
+            }
+            return validate_fixed_option_unflat(bytes, &value, _budget);
+        },
         _ => { assert(false); return Err(ErrorKind::InvalidSchema.into()); },
     }
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn validate_fixed_option_unflat(bytes: &[u8], child: &Layout, budget: usize) -> (result: Result<()>)
+    requires
+        budget > 1,
+        descriptor_valid(*child, (budget - 1) as nat),
+        1 < bytes.len() <= u32::MAX,
+        width_spec(*child) == Some((bytes.len() - 1) as u32),
+    ensures
+        result.is_ok() == (if bytes@[0] == 0 {
+            zero_bytes_valid(bytes@.subrange(1, bytes@.len() as int))
+        } else if bytes@[0] == 1 {
+            fixed_value_valid(bytes@.subrange(1, bytes@.len() as int), *child, (budget - 1) as nat)
+        } else { false }),
+        result.is_err() ==> fixed_domain_fault(result.unwrap_err(), bytes@),
+    decreases budget, 1int,
+{
+    let tail = &bytes[1..];
+    proof { assert(tail@ =~= bytes@.subrange(1, bytes@.len() as int)); }
+    match bytes[0] {
+        0 => {
+            if let Err(error) = check_zero_padding(tail) {
+                proof { fixed_fault_rebase(error, bytes@, 1, bytes.len() as u32); }
+                return Err(error.rebase(1));
+            }
+            Ok(())
+        },
+        1 => {
+            if let Err(error) = validate_fixed_inner(tail, child, budget - 1) {
+                proof { fixed_fault_rebase(error, bytes@, 1, bytes.len() as u32); }
+                return Err(error.rebase(1));
+            }
+            Ok(())
+        },
+        _ => Err(Error::new(ErrorKind::InvalidTag, 0)),
+    }
 }
 
 // Flat roots carry only integer metadata through the recursive byte walk.
@@ -286,6 +447,9 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
     if tag > 9 {
         if tag == 11 {
             return validate_fixed_enum(bytes, checked, _budget);
+        }
+        if tag == 15 {
+            return validate_fixed_option_flat(bytes, checked, _budget);
         }
         proof {
             crate::layout::certified_width(checked);
@@ -358,6 +522,47 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
 
 #[cold]
 #[inline(never)]
+fn validate_fixed_option_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, budget: usize)
+    -> (result: Result<()>)
+    requires checked.view()[checked.root_index()] == 15,
+        descriptor_valid(Layout::Flat { checked }, budget as nat),
+        bytes.len() <= u32::MAX,
+        width_spec(Layout::Flat { checked }) == Some(bytes.len() as u32),
+    ensures
+        result.is_ok() == fixed_value_valid(bytes@, Layout::Flat { checked }, budget as nat),
+        result.is_err() ==> fixed_domain_fault(result.unwrap_err(), bytes@),
+    decreases budget, 0int,
+{
+    checked.witness();
+    proof {
+        reveal(crate::layout_head::head_spec);
+        crate::layout::certified_width(checked);
+    }
+    let tail = &bytes[1..];
+    proof { assert(tail@ =~= bytes@.subrange(1, bytes@.len() as int)); }
+    match bytes[0] {
+        0 => {
+            if let Err(error) = check_zero_padding(tail) {
+                proof { fixed_fault_rebase(error, bytes@, 1, bytes.len() as u32); }
+                return Err(error.rebase(1));
+            }
+            Ok(())
+        },
+        1 => {
+            let child = checked.only_child();
+            proof { crate::layout::certified_width(child); }
+            if let Err(error) = validate_fixed_flat(tail, child, budget - 1) {
+                proof { fixed_fault_rebase(error, bytes@, 1, bytes.len() as u32); }
+                return Err(error.rebase(1));
+            }
+            Ok(())
+        },
+        _ => Err(Error::new(ErrorKind::InvalidTag, 0)),
+    }
+}
+
+#[cold]
+#[inline(never)]
 fn validate_fixed_enum(bytes: &[u8], checked: crate::CheckedLayout<'static>, budget: usize)
     -> (result: Result<()>)
     requires checked.view()[checked.root_index()] == 11,
@@ -376,7 +581,7 @@ fn validate_fixed_enum(bytes: &[u8], checked: crate::CheckedLayout<'static>, bud
         enum_partition_metadata(bytes@,layout,budget as nat);
     }
     let partition = partition_enum(bytes, &layout)?;
-    if let Some((span, child)) = partition.payload {
+    let pad_start = if let Some((span, child)) = partition.payload {
         let Layout::Flat { checked: child } = child else {
             proof { assert(false); }
             return Err(ErrorKind::InvalidSchema.into());
@@ -386,6 +591,20 @@ fn validate_fixed_enum(bytes: &[u8], checked: crate::CheckedLayout<'static>, bud
             proof { fixed_fault_rebase(error, bytes@, span.start, span.end); }
             return Err(error.rebase(span.start));
         }
+        span.end
+    } else {
+        1u32
+    };
+    let padding = &bytes[pad_start as usize..];
+    if let Err(error) = check_zero_padding(padding) {
+        proof {
+            assert(padding@ =~= bytes@.subrange(pad_start as int, bytes@.len() as int));
+            fixed_fault_rebase(error, bytes@, pad_start, bytes.len() as u32);
+        }
+        return Err(error.rebase(pad_start));
+    }
+    proof {
+        assert(padding@ =~= bytes@.subrange(pad_start as int, bytes@.len() as int));
     }
     Ok(())
 }
@@ -591,6 +810,39 @@ pub open spec fn enum_variant_child(checked: crate::CheckedLayout<'static>, i: i
     else { None }
 }
 
+/// Exact extent check for a fixed-width enum slot, admitting trailing zero padding.
+pub open spec fn fixed_enum_extent(len: int, total_width: u32, child_width: Option<u32>) -> Result<Option<Span>> {
+    if len < total_width {
+        Err(Error::Fault { kind: ErrorKind::Truncated, offset: 1 })
+    } else if len != total_width {
+        Err(Error::Fault { kind: ErrorKind::InvalidBoundary, offset: total_width })
+    } else {
+        match child_width {
+            Some(width) => Ok(Some(Span { start: 1, end: (1 + width) as u32 })),
+            None => Ok(None),
+        }
+    }
+}
+
+#[inline(always)]
+fn fixed_enum_payload(len: usize, total_width: u32, child_width: Option<u32>) -> (result: Result<Option<Span>>)
+    requires 1 <= len <= u32::MAX, total_width >= 1,
+        child_width.is_some() ==> 1 + child_width.unwrap() <= total_width,
+    ensures result == fixed_enum_extent(len as int, total_width, child_width),
+        result.is_err() ==> crate::error::fault_within(result.unwrap_err(), len as nat),
+{
+    if len < total_width as usize {
+        return Err(Error::new(ErrorKind::Truncated, 1));
+    }
+    if len != total_width as usize {
+        return Err(Error::new(ErrorKind::InvalidBoundary, total_width));
+    }
+    match child_width {
+        Some(width) => Ok(Some(Span { start: 1, end: 1 + width })),
+        None => Ok(None),
+    }
+}
+
 /// Enum admission with exact diagnostics in their evaluation order.
 #[verifier::opaque]
 pub open spec fn enum_partition(bytes: Seq<u8>, layout: Layout) -> Result<EnumPartition> {
@@ -608,7 +860,13 @@ pub open spec fn enum_partition(bytes: Seq<u8>, layout: Layout) -> Result<EnumPa
             } else {
                 let child = enum_variant_child(*checked, i);
                 let width = if child.is_some() { width_spec(child.unwrap()) } else { None };
-                match tagged_extent(bytes.len() as int, child.is_some(), width) {
+                let total_width = checked.view()[checked.root_index()+1];
+                let extent = if total_width > 0 {
+                    fixed_enum_extent(bytes.len() as int, total_width, width)
+                } else {
+                    tagged_extent(bytes.len() as int, child.is_some(), width)
+                };
+                match extent {
                     Ok(span) => Ok(EnumPartition { tag: bytes[0], payload: if child.is_some() {
                         Some((span.unwrap(), child.unwrap()))
                     } else { None }}),
@@ -631,12 +889,16 @@ pub proof fn enum_partition_metadata(bytes: Seq<u8>, layout: Layout, budget: nat
                 &&& partition.tag == bytes[0]
                 &&& (width_spec(layout).is_some() ==> width_spec(layout).unwrap() == bytes.len())
                 &&& if let Some((span, child)) = partition.payload {
-                    &&& span.start == 1 && span.end == bytes.len()
+                    &&& span.start == 1
+                    &&& span.start <= span.end <= bytes.len()
+                    &&& (width_spec(layout).is_none() ==> span.end == bytes.len())
                     &&& budget > 1 && matches!(child, Layout::Flat { .. })
                     &&& descriptor_valid(child, (budget-1) as nat)
                     &&& (width_spec(layout).is_some()
                         ==> width_spec(child) == Some((span.end - span.start) as u32))
-                } else { bytes.len() == 1 }
+                } else {
+                    width_spec(layout).is_none() ==> bytes.len() == 1
+                }
             },
             Err(error) => width_spec(layout).is_some() && width_spec(layout).unwrap() == bytes.len()
                 ==> error == (Error::Fault { kind: ErrorKind::InvalidTag, offset: 0 }),
@@ -664,7 +926,9 @@ pub proof fn enum_partition_metadata(bytes: Seq<u8>, layout: Layout, budget: nat
                 crate::layout::certified_width(child);
                 width_spec(Layout::Flat { checked: child })
             } else { None };
-            tagged_value_extent(bytes.len() as int, child.is_some(), width);
+            if w[r+1] == 0 {
+                tagged_value_extent(bytes.len() as int, child.is_some(), width);
+            }
         }
     }
 }
@@ -756,8 +1020,19 @@ pub(crate) fn partition_enum_indexed(bytes: &[u8], layout: &Layout)
         Some(child) => crate::layout::flat_fixed_width(child),
         None => None,
     };
-    proof { tagged_value_extent(bytes@.len() as int, child.is_some(), width); }
-    let span = tagged_payload(bytes.len(), child.is_some(), width)?;
+    let total_width = checked.header(1);
+    let span = if total_width > 0 {
+        proof {
+            checked.variant_metadata(i);
+            if let Some(child) = child {
+                crate::layout::certified_width(child);
+            }
+        }
+        fixed_enum_payload(bytes.len(), total_width, width)?
+    } else {
+        proof { tagged_value_extent(bytes@.len() as int, child.is_some(), width); }
+        tagged_payload(bytes.len(), child.is_some(), width)?
+    };
     let payload = match (span, child) {
         (Some(span), Some(checked)) => Some((span, Layout::Flat { checked })),
         _ => None,
@@ -785,8 +1060,13 @@ pub open spec fn enum_projection(bytes: Seq<u8>, layout: Layout, expected: u8) -
 #[inline(never)]
 pub fn project_enum_payload(bytes: &[u8], layout: &Layout, expected: u8) -> (result: Result<(Span, Layout)>)
     ensures result == enum_projection(bytes@, *layout, expected),
-        result.is_ok() ==> result.unwrap().0 == (Span { start: 1, end: bytes@.len() as u32 })
-            && bytes@.len() <= u32::MAX && bytes@[0] == expected,
+        result.is_ok() ==> {
+            let span = result.unwrap().0;
+            &&& span.start == 1
+            &&& span.start <= span.end <= bytes@.len()
+            &&& (width_spec(*layout).is_none() ==> span.end == bytes@.len())
+            &&& bytes@.len() <= u32::MAX && bytes@[0] == expected
+        },
 {
     let partition = partition_enum(bytes, layout)?;
     if partition.tag != expected { return Err(ErrorKind::WrongVariant.into()); }
@@ -802,9 +1082,16 @@ pub(crate) proof fn enum_payload_replacement(before: Seq<u8>, after: Seq<u8>,
         enum_partition(before, layout).unwrap().payload.is_some(),
         enum_partition(before, layout).unwrap().payload.unwrap().1 == child,
         1 <= after.len() <= u32::MAX, after[0] == before[0],
-        width_spec(child).is_some() ==> after.len() == 1 + width_spec(child).unwrap(),
+        width_spec(layout).is_some() ==> after.len() == width_spec(layout).unwrap(),
+        width_spec(layout).is_none() && width_spec(child).is_some()
+            ==> after.len() == 1 + width_spec(child).unwrap(),
     ensures enum_partition(after, layout) == Ok(EnumPartition {
-        tag: before[0], payload: Some((Span { start: 1, end: after.len() as u32 }, child)),
+        tag: before[0], payload: Some((Span {
+            start: 1,
+            end: if width_spec(layout).is_some() {
+                (1 + width_spec(child).unwrap()) as u32
+            } else { after.len() as u32 },
+        }, child)),
     }),
         width_spec(layout).is_some() ==> width_spec(layout).unwrap() == after.len(),
 {
@@ -823,7 +1110,9 @@ proof fn enum_projection_contract(bytes: Seq<u8>, layout: Layout, tag: u8)
         Ok(p) => p.payload.is_some() ==> {
             let (span, child) = p.payload.unwrap();
             &&& enum_projection(bytes, layout, tag) == Ok((span, child))
-            &&& span.start == 1 && span.end == bytes.len()
+            &&& span.start == 1
+            &&& span.start <= span.end <= bytes.len()
+            &&& (width_spec(layout).is_none() ==> span.end == bytes.len())
             &&& bytes[0] == tag
         },
     },

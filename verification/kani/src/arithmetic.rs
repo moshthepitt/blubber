@@ -13,6 +13,8 @@ fn arithmetic_add() {
         Err(ErrorKind::ArithmeticOverflow.into())
     };
     assert_eq!(checked_add(a, b), expected);
+    kani::cover!(expected.is_ok(), "non-overflowing add");
+    kani::cover!(expected.is_err(), "overflowing add");
 }
 
 #[kani::proof]
@@ -26,6 +28,8 @@ fn arithmetic_mul() {
         Err(ErrorKind::ArithmeticOverflow.into())
     };
     assert_eq!(checked_mul(a, b), expected);
+    kani::cover!(expected.is_ok(), "non-overflowing mul");
+    kani::cover!(expected.is_err(), "overflowing mul");
 }
 
 #[kani::proof]
@@ -38,6 +42,8 @@ fn arithmetic_u32() {
     if let Err(error) = checked_u32(value) {
         assert_eq!(error, ErrorKind::ArithmeticOverflow.into());
     }
+    kani::cover!(value <= u32::MAX as usize, "in-range u32");
+    kani::cover!(value > u32::MAX as usize, "overflowing u32");
 }
 
 #[kani::proof]
@@ -51,6 +57,9 @@ fn arithmetic_delta() {
         Err(ErrorKind::ArithmeticOverflow.into())
     };
     assert_eq!(checked_delta(value, delta), expected);
+    kani::cover!(expected.is_ok() && delta < 0, "valid negative delta");
+    kani::cover!(expected.is_ok() && delta > 0, "valid positive delta");
+    kani::cover!(expected.is_err(), "overflowing delta");
 }
 
 #[kani::proof]
@@ -82,6 +91,12 @@ fn arithmetic_span() {
             })
         );
     }
+    kani::cover!(end > u32::MAX as u64, "span end overflow");
+    kani::cover!(
+        end <= u32::MAX as u64 && end > limit as u64,
+        "span exceeds limit"
+    );
+    kani::cover!(end <= limit as u64, "valid span");
 }
 
 #[kani::proof]
@@ -116,4 +131,13 @@ fn arithmetic_directory_delta() {
         assert_eq!(u64::from_le_bytes(actual), u64::from_le_bytes(reference));
         at += 8;
     }
+    kani::cover!(
+        result.is_ok() && delta > 0 && count >= 2,
+        "multi-word directory grow"
+    );
+    kani::cover!(
+        result.is_ok() && delta < 0 && count >= 2,
+        "multi-word directory shrink"
+    );
+    kani::cover!(result.is_err(), "rejected directory delta");
 }

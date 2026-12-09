@@ -13,6 +13,8 @@ pub enum PathSegment {
     Key(Key),
     /// Present option payload.
     Some,
+    /// Active enum variant payload matching the given tag byte.
+    Variant(u8),
 }
 
 /// A logical operation on the selected node.
@@ -143,6 +145,27 @@ pub(crate) fn select<'a>(
             (PathSegment::Some, Schema::Option(child), Value::Option(value)) => {
                 (child.as_ref(), value.as_deref_mut().ok_or(Error::Missing)?)
             }
+            (PathSegment::Some, Schema::FixedOption(child), Value::FixedOption(value)) => {
+                (child.as_ref(), value.as_deref_mut().ok_or(Error::Missing)?)
+            }
+            (
+                PathSegment::Variant(tag),
+                Schema::Enum { variants, .. },
+                Value::Enum {
+                    tag: current,
+                    payload,
+                },
+            ) => {
+                let variant = variants
+                    .iter()
+                    .find(|v| v.tag == *tag)
+                    .ok_or(Error::InvalidPath)?;
+                let child_schema = variant.payload.as_ref().ok_or(Error::InvalidPath)?;
+                if current != tag {
+                    return Err(Error::Missing);
+                }
+                (child_schema, payload.as_deref_mut().ok_or(Error::Missing)?)
+            }
             _ => return Err(Error::InvalidPath),
         };
     }
@@ -187,6 +210,7 @@ fn apply(schema: &Schema, selected: &mut Value, edit: Edit) -> Result<Option<Val
         (Schema::Map(_, _), Value::Map(entries), Edit::Clear) => entries.clear(),
         (Schema::Str, Value::Str(value), Edit::Clear) => value.clear(),
         (Schema::Option(_), Value::Option(value), Edit::Clear) => *value = None,
+        (Schema::FixedOption(_), Value::FixedOption(value), Edit::Clear) => *value = None,
         (Schema::Str, Value::Str(value), Edit::StringPush(suffix)) => value.push_str(&suffix),
         _ => return Err(Error::TypeMismatch),
     }

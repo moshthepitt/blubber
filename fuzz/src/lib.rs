@@ -21,12 +21,14 @@ mod keyless_differential;
 mod oracle;
 mod validation;
 
-use blubber::{Address, List, Map, Str};
-use blubber_model::{Edit as ModelEdit, PathSegment as Segment, Schema as ModelSchema, Value};
-use bridge::{Bridge, Observed};
+use blubber::{Address, FixedOption, List, Map, Str};
+use blubber_model::{
+    Edit as ModelEdit, EnumKind, EnumVariant, PathSegment as Segment, Schema as ModelSchema, Value,
+};
+use bridge::{v4, Bridge, Observed};
 
 const ID: [u8; 8] = *b"fuzz0034";
-const SCHEMAS: usize = 32;
+const SCHEMAS: usize = 43;
 const MAX_INPUT: usize = 65_536;
 
 #[blubber::schema]
@@ -73,6 +75,21 @@ impl Bridge for Record {
             2 => <List<u16> as Bridge>::api(handle.tags_mut(), rest, edit, calls, destination),
             3 => <Option<Str> as Bridge>::api(handle.memo_mut(), rest, edit, calls, destination),
             _ => panic!("field ordinal"),
+        }
+    }
+    fn v4(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &v4::V4Edit,
+        trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        let (Segment::Field(field), rest) = path.split_first().unwrap() else {
+            panic!("field selection")
+        };
+        match field {
+            2 => <List<u16> as Bridge>::v4(handle.tags_mut(), rest, edit, trace),
+            3 => <Option<Str> as Bridge>::v4(handle.memo_mut(), rest, edit, trace),
+            _ => panic!("v4 field ordinal"),
         }
     }
 
@@ -206,6 +223,253 @@ impl Bridge for Packed {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, blubber::Fixed)]
+#[blubber(padded)]
+#[repr(u8)]
+enum FuzzPadded {
+    Empty = 0,
+    Flag(bool) = 1,
+    Price(f32) = 2,
+    Opt(FixedOption<u32>) = 5,
+}
+
+impl Bridge for FuzzPadded {
+    fn loan<'s>(handle: &'s mut Self::Mut<'_>) -> Self::Mut<'s> {
+        handle.reborrow()
+    }
+    fn value_from_read(value: Self::Read<'_>) -> Value {
+        Self::value(value)
+    }
+    fn snapshot(handle: &Self::Mut<'_>) -> blubber::Result<Value> {
+        handle.try_get().map(Self::value)
+    }
+    fn schema() -> ModelSchema {
+        ModelSchema::Enum {
+            kind: EnumKind::PaddedFixed,
+            variants: vec![
+                EnumVariant {
+                    tag: 0,
+                    payload: None,
+                },
+                EnumVariant {
+                    tag: 1,
+                    payload: Some(ModelSchema::Bool),
+                },
+                EnumVariant {
+                    tag: 2,
+                    payload: Some(ModelSchema::F32),
+                },
+                EnumVariant {
+                    tag: 5,
+                    payload: Some(FixedOption::<u32>::schema()),
+                },
+            ],
+        }
+    }
+    fn owned(value: &Value) -> Self {
+        match value {
+            Value::Enum {
+                tag: 0,
+                payload: None,
+            } => Self::Empty,
+            Value::Enum {
+                tag: 1,
+                payload: Some(p),
+            } => Self::Flag(bool::owned(p)),
+            Value::Enum {
+                tag: 2,
+                payload: Some(p),
+            } => Self::Price(f32::owned(p)),
+            Value::Enum {
+                tag: 5,
+                payload: Some(p),
+            } => Self::Opt(FixedOption::<u32>::owned(p)),
+            _ => panic!("FuzzPadded value"),
+        }
+    }
+    fn value(value: Self) -> Value {
+        match value {
+            Self::Empty => Value::Enum {
+                tag: 0,
+                payload: None,
+            },
+            Self::Flag(b) => Value::Enum {
+                tag: 1,
+                payload: Some(Box::new(Value::Bool(b))),
+            },
+            Self::Price(p) => Value::Enum {
+                tag: 2,
+                payload: Some(Box::new(Value::F32(p))),
+            },
+            Self::Opt(o) => Value::Enum {
+                tag: 5,
+                payload: Some(Box::new(FixedOption::<u32>::value(o))),
+            },
+        }
+    }
+    fn removed(value: Option<Self::Removed>) -> Observed {
+        Observed::Old(value.map(Self::value))
+    }
+    fn borrowed<'a>(value: &'a Value, _arena: &'a bumpalo::Bump) -> Self::Init<'a> {
+        Self::owned(value)
+    }
+    fn apply(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &ModelEdit,
+    ) -> blubber::Result<Observed> {
+        assert!(path.is_empty());
+        let ModelEdit::Set(replacement) = edit else {
+            panic!("FuzzPadded edit")
+        };
+        handle.set(Self::owned(replacement))?;
+        Ok(Observed::Unit)
+    }
+}
+
+#[blubber::schema]
+struct PaddedFloatRecord {
+    price: f32,
+    total: f64,
+    opt: FixedOption<bool>,
+    event: FuzzPadded,
+    items: List<FuzzPadded>,
+    scores: Map<u8, f64>,
+    tail: Str,
+}
+
+impl Bridge for PaddedFloatRecord {
+    fn loan<'s>(handle: &'s mut Self::Mut<'_>) -> Self::Mut<'s> {
+        handle.reborrow()
+    }
+    fn value_from_read(value: Self::Read<'_>) -> Value {
+        Value::Struct(vec![
+            f32::value_from_read(value.try_price().unwrap()),
+            f64::value_from_read(value.try_total().unwrap()),
+            FixedOption::<bool>::value_from_read(value.try_opt().unwrap()),
+            FuzzPadded::value_from_read(value.try_event().unwrap()),
+            List::<FuzzPadded>::value_from_read(value.try_items().unwrap()),
+            Map::<u8, f64>::value_from_read(value.try_scores().unwrap()),
+            Str::value_from_read(value.try_tail().unwrap()),
+        ])
+    }
+    fn snapshot(handle: &Self::Mut<'_>) -> blubber::Result<Value> {
+        Ok(Value::Struct(vec![
+            f32::value_from_read(handle.try_price()?),
+            f64::value_from_read(handle.try_total()?),
+            FixedOption::<bool>::value_from_read(handle.try_opt()?),
+            FuzzPadded::value_from_read(handle.try_event()?),
+            List::<FuzzPadded>::value_from_read(handle.try_items()?),
+            Map::<u8, f64>::value_from_read(handle.try_scores()?),
+            Str::value_from_read(handle.try_tail()?),
+        ]))
+    }
+    fn api(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &blubber_model::ApiEdit,
+        calls: &mut blubber_model::Callbacks,
+        destination: &mut Option<Vec<u8>>,
+    ) -> blubber::Result<blubber_model::ApiReturn> {
+        let (Segment::Field(field), rest) = path.split_first().unwrap() else {
+            panic!("field selection")
+        };
+        match field {
+            4 => List::<FuzzPadded>::api(handle.items_mut(), rest, edit, calls, destination),
+            5 => Map::<u8, f64>::api(handle.scores_mut(), rest, edit, calls, destination),
+            _ => panic!("PaddedFloatRecord api field {field}"),
+        }
+    }
+    fn v4(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &v4::V4Edit,
+        trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        let (Segment::Field(field), rest) = path.split_first().unwrap() else {
+            panic!("field selection")
+        };
+        match field {
+            4 => List::<FuzzPadded>::v4(handle.items_mut(), rest, edit, trace),
+            5 => Map::<u8, f64>::v4(handle.scores_mut(), rest, edit, trace),
+            _ => panic!("PaddedFloatRecord v4 field {field}"),
+        }
+    }
+    fn schema() -> ModelSchema {
+        ModelSchema::Struct(vec![
+            f32::schema(),
+            f64::schema(),
+            FixedOption::<bool>::schema(),
+            FuzzPadded::schema(),
+            List::<FuzzPadded>::schema(),
+            Map::<u8, f64>::schema(),
+            Str::schema(),
+        ])
+    }
+    fn owned(value: &Value) -> Self::Owned {
+        let Value::Struct(f) = value else {
+            panic!("PaddedFloatRecord value")
+        };
+        PaddedFloatRecordOwned {
+            price: f32::owned(&f[0]),
+            total: f64::owned(&f[1]),
+            opt: FixedOption::<bool>::owned(&f[2]),
+            event: FuzzPadded::owned(&f[3]),
+            items: List::<FuzzPadded>::owned(&f[4]),
+            scores: Map::<u8, f64>::owned(&f[5]),
+            tail: Str::owned(&f[6]),
+        }
+    }
+    fn value(value: Self::Owned) -> Value {
+        Value::Struct(vec![
+            f32::value(value.price),
+            f64::value(value.total),
+            FixedOption::<bool>::value(value.opt),
+            FuzzPadded::value(value.event),
+            List::<FuzzPadded>::value(value.items),
+            Map::<u8, f64>::value(value.scores),
+            Str::value(value.tail),
+        ])
+    }
+    fn removed(value: Option<Self::Removed>) -> Observed {
+        Observed::Present(value.is_some())
+    }
+    fn borrowed<'a>(value: &'a Value, arena: &'a bumpalo::Bump) -> Self::Init<'a> {
+        let Value::Struct(f) = value else {
+            panic!("PaddedFloatRecord input")
+        };
+        PaddedFloatRecordInit {
+            price: f32::borrowed(&f[0], arena),
+            total: f64::borrowed(&f[1], arena),
+            opt: FixedOption::<bool>::borrowed(&f[2], arena),
+            event: FuzzPadded::borrowed(&f[3], arena),
+            items: List::<FuzzPadded>::borrowed(&f[4], arena),
+            scores: Map::<u8, f64>::borrowed(&f[5], arena),
+            tail: Str::borrowed(&f[6], arena),
+        }
+    }
+    fn apply(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &ModelEdit,
+    ) -> blubber::Result<Observed> {
+        let (Segment::Field(field), rest) = path.split_first().expect("PaddedFloatRecord path")
+        else {
+            panic!("PaddedFloatRecord field")
+        };
+        match field {
+            0 => f32::apply(handle.price_mut(), rest, edit),
+            1 => f64::apply(handle.total_mut(), rest, edit),
+            2 => FixedOption::<bool>::apply(handle.opt_mut(), rest, edit),
+            3 => FuzzPadded::apply(handle.event_mut(), rest, edit),
+            4 => List::<FuzzPadded>::apply(handle.items_mut(), rest, edit),
+            5 => Map::<u8, f64>::apply(handle.scores_mut(), rest, edit),
+            6 => Str::apply(handle.tail_mut(), rest, edit),
+            _ => unreachable!("PaddedFloatRecord field"),
+        }
+    }
+}
+
 // Direct root fields exercise compact string/list/map loans in valid histories
 // and the same bounded corrupt recovery lane as every existing fixture.
 macro_rules! tail_fixture {
@@ -241,6 +505,20 @@ macro_rules! tail_fixture {
                 match field {
                     0 => <$ty as Bridge>::api(handle.value_mut(), rest, edit, calls, destination),
                     _ => panic!("field ordinal"),
+                }
+            }
+            fn v4(
+                mut handle: Self::Mut<'_>,
+                path: &[Segment],
+                edit: &v4::V4Edit,
+                trace: &mut v4::V4Trace,
+            ) -> blubber::Result<usize> {
+                let (Segment::Field(field), rest) = path.split_first().unwrap() else {
+                    panic!("field selection")
+                };
+                match field {
+                    0 => <$ty as Bridge>::v4(handle.value_mut(), rest, edit, trace),
+                    _ => panic!("v4 field ordinal"),
                 }
             }
 
@@ -319,6 +597,14 @@ macro_rules! concrete_bridge {
             ) -> blubber::Result<blubber_model::ApiReturn> {
                 <$ty as Bridge>::api(handle, path, edit, calls, destination)
             }
+            fn v4(
+                handle: Self::Mut<'_>,
+                path: &[Segment],
+                edit: &v4::V4Edit,
+                trace: &mut v4::V4Trace,
+            ) -> blubber::Result<usize> {
+                <$ty as Bridge>::v4(handle, path, edit, trace)
+            }
 
             fn schema() -> blubber_model::Schema {
                 <$ty as bridge::Bridge>::schema()
@@ -386,6 +672,17 @@ concrete_bridge!(__Root28, List<Map<bool, Option<Str>>>);
 concrete_bridge!(__Root29, TailText);
 concrete_bridge!(__Root30, TailList);
 concrete_bridge!(__Root31, TailMap);
+concrete_bridge!(__Root32, f32);
+concrete_bridge!(__Root33, f64);
+concrete_bridge!(__Root34, List<f32>);
+concrete_bridge!(__Root35, Map<u16, f64>);
+concrete_bridge!(__Root36, Option<f64>);
+concrete_bridge!(__Root37, FixedOption<f32>);
+concrete_bridge!(__Root38, FixedOption<bool>);
+concrete_bridge!(__Root39, FuzzPadded);
+concrete_bridge!(__Root40, List<FuzzPadded>);
+concrete_bridge!(__Root41, Map<u16, FixedOption<f32>>);
+concrete_bridge!(__Root42, PaddedFloatRecord);
 
 macro_rules! dispatch {
     ($selector:expr, $function:ident $(, $arg:expr)*) => {
@@ -422,6 +719,17 @@ macro_rules! dispatch {
             29 => $function::<__Root29>($($arg),*),
             30 => $function::<__Root30>($($arg),*),
             31 => $function::<__Root31>($($arg),*),
+            32 => $function::<__Root32>($($arg),*),
+            33 => $function::<__Root33>($($arg),*),
+            34 => $function::<__Root34>($($arg),*),
+            35 => $function::<__Root35>($($arg),*),
+            36 => $function::<__Root36>($($arg),*),
+            37 => $function::<__Root37>($($arg),*),
+            38 => $function::<__Root38>($($arg),*),
+            39 => $function::<__Root39>($($arg),*),
+            40 => $function::<__Root40>($($arg),*),
+            41 => $function::<__Root41>($($arg),*),
+            42 => $function::<__Root42>($($arg),*),
             _ => unreachable!(),
         }
     };
@@ -517,6 +825,46 @@ pub fn validation_seeds() -> Vec<(String, Vec<u8>)> {
             0,
             enum_oracle::sample_account().encode_root(),
         ),
+        ("f32-neg-zero", 32, (-0.0f32).to_le_bytes().to_vec()),
+        ("f32-canon-nan", 32, 0x7fc0_0000u32.to_le_bytes().to_vec()),
+        ("f32-neg-nan", 32, 0xffc0_0000u32.to_le_bytes().to_vec()),
+        ("f32-snan", 32, 0x7f80_0001u32.to_le_bytes().to_vec()),
+        ("f32-payload-nan", 32, 0x7fc0_0001u32.to_le_bytes().to_vec()),
+        ("f64-neg-zero", 33, (-0.0f64).to_le_bytes().to_vec()),
+        (
+            "f64-canon-nan",
+            33,
+            0x7ff8_0000_0000_0000u64.to_le_bytes().to_vec(),
+        ),
+        (
+            "f64-neg-nan",
+            33,
+            0xfff8_0000_0000_0000u64.to_le_bytes().to_vec(),
+        ),
+        (
+            "f64-snan",
+            33,
+            0x7ff0_0000_0000_0001u64.to_le_bytes().to_vec(),
+        ),
+        ("fixed-opt-none-valid", 37, vec![0, 0, 0, 0, 0]),
+        ("fixed-opt-none-bad-pad", 37, vec![0, 0, 0, 1, 0]),
+        ("fixed-opt-some-valid", 37, vec![1, 0, 0, 0, 0x80]),
+        ("fixed-opt-some-bad-nan", 37, vec![1, 1, 0, 0xc0, 0xff]),
+        ("fixed-opt-bad-tag", 37, vec![2, 0, 0, 0, 0]),
+        ("padded-empty-valid", 39, vec![0, 0, 0, 0, 0, 0]),
+        ("padded-empty-bad-pad", 39, vec![0, 0, 0, 0, 0, 1]),
+        (
+            "padded-flag-active-before-pad",
+            39,
+            vec![1, 2, 0xff, 0, 0, 0],
+        ),
+        (
+            "padded-price-active-before-pad",
+            39,
+            vec![2, 1, 0, 0xc0, 0xff, 0x99],
+        ),
+        ("padded-opt-none-bad-pad", 39, vec![5, 0, 0, 0, 7, 0]),
+        ("padded-bad-tag", 39, vec![99, 0, 0, 0, 0, 0]),
     ] {
         let mut seed = vec![selector, 0];
         seed.extend(bytes);
@@ -584,6 +932,24 @@ pub fn edit_seeds() -> Vec<(String, Vec<u8>)> {
         seed.extend_from_slice(&initial);
         for i in 0..16u8 {
             seed.extend_from_slice(&[i % 8, i, i.wrapping_mul(3), i % 6]);
+        }
+        seeds.push((name.into(), seed));
+    }
+    // Directed V4 remove_range + retain/try_retain seeds across fixed/indexed lists and maps.
+    for (name, selector) in [
+        ("v4-fixed-list-f32", 34u8),
+        ("v4-indexed-list-str", 16u8),
+        ("v4-fixed-map-f64", 35u8),
+        ("v4-indexed-map-str", 18u8),
+        ("v4-padded-record", 42u8),
+    ] {
+        let initial = 34u64.to_le_bytes().to_vec();
+        let mut seed = vec![selector, 2, 255, 1];
+        seed.extend_from_slice(&(initial.len() as u16).to_le_bytes());
+        seed.extend_from_slice(&initial);
+        // Commands with kind in 0x40..0x7f exercise V4 remove_range, retain, and try_retain.
+        for i in 0..24u8 {
+            seed.extend_from_slice(&[i, 0, 0x40 + (i % 6), i, 0, i, i.wrapping_mul(5), i % 4]);
         }
         seeds.push((name.into(), seed));
     }

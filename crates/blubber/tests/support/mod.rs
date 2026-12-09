@@ -89,25 +89,6 @@ impl Schema for Record {
     }
     type Init<'a> = (&'a str, bool, &'a [u16]);
     type Removed = ();
-    #[cfg(feature = "alloc")]
-    type Owned = (String, bool, Vec<u16>);
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        Self::measure(&(value.0.as_str(), value.1, &value.2))
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        Self::encode(&(value.0.as_str(), value.1, &value.2), destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        view.validate()?;
-        Ok((
-            Str::decode_owned(view.field(0)?)?,
-            bool::decode_owned(view.field(1)?)?,
-            List::<u16>::decode_owned(view.field(2)?)?,
-        ))
-    }
 
     fn read<'a>(view: View<'a>) -> Result<Self::Read<'a>> {
         Ok(RecordRef(view))
@@ -130,6 +111,25 @@ impl Schema for Record {
         let (name, tags) = destination[5..].split_at_mut(init.0.len());
         Str::encode(&init.0, name);
         List::<u16>::encode(&init.2, tags);
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Record {
+    type Owned = (String, bool, Vec<u16>);
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        Self::measure(&(value.0.as_str(), value.1, &value.2))
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        Self::encode(&(value.0.as_str(), value.1, &value.2), destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        view.validate()?;
+        Ok((
+            <Str as blubber::OwnedSchema>::decode_owned(view.field(0)?)?,
+            <bool as blubber::OwnedSchema>::decode_owned(view.field(1)?)?,
+            <List<u16> as blubber::OwnedSchema>::decode_owned(view.field(2)?)?,
+        ))
     }
 }
 
@@ -169,24 +169,6 @@ impl Schema for Pair {
     }
     type Init<'a> = (u16, bool);
     type Removed = ();
-    #[cfg(feature = "alloc")]
-    type Owned = (u16, bool);
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
-        view.validate()?;
-        Ok((
-            view.field(0)?.read::<u16>()?,
-            view.field(1)?.read::<bool>()?,
-        ))
-    }
 
     fn read<'a>(view: View<'a>) -> Result<View<'a>> {
         Ok(view)
@@ -200,6 +182,24 @@ impl Schema for Pair {
     fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
         destination[..2].copy_from_slice(&init.0.to_le_bytes());
         destination[2] = u8::from(init.1);
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Pair {
+    type Owned = (u16, bool);
+    fn measure_owned(value: &Self::Owned) -> Result<u32> {
+        Self::measure(value)
+    }
+    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
+        Self::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
+        view.validate()?;
+        Ok((
+            view.field(0)?.read::<u16>()?,
+            view.field(1)?.read::<bool>()?,
+        ))
     }
 }
 

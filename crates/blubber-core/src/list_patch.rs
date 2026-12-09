@@ -37,11 +37,11 @@ impl<'key> CheckedListPlan<'key> {
     {
         proof { use_type_invariant(self); }
         let p = &self.inner;
-        let (operation, input) = if let Some(c) = p.indexed { (ListEdit::Insert(c.index), c.input_len) }
-            else if let Some(c) = p.splice { (c.operation, c.input_len) }
-            else if let Some(c) = p.variable_map { (ListEdit::Clear, c.input_len) }
+        let (operation, range_end, input) = if let Some(c) = p.indexed { (ListOp::Insert(c.index), 0u32, c.input_len) }
+            else if let Some(c) = p.splice { (c.operation, c.last, c.input_len) }
+            else if let Some(c) = p.variable_map { (ListOp::Clear, 0u32, c.input_len) }
             else { return Err(ErrorKind::InvalidPlan.into()); };
-        let fresh = recheck_plan(bytes, p, operation, input, poisoned)?;
+        let fresh = recheck_plan(bytes, p, operation, range_end, input, poisoned)?;
         if !same_geometry(p, &fresh.inner) { return Err(ErrorKind::InvalidPlan.into()); }
         if fresh.inner.required as usize > bytes.len() { return Err(ErrorKind::Capacity.into()); }
         let original = Ghost(bytes@);
@@ -52,7 +52,7 @@ impl<'key> CheckedListPlan<'key> {
 /// Rechecks numeric geometry in a separate frame for the sixteen-level build.
 #[cfg_attr(target_os = "solana", inline(never))]
 #[cfg_attr(not(target_os = "solana"), inline(always))]
-fn recheck_plan<'key>(bytes: &[u8], p: &Plan<'key>, operation: ListEdit, input: u32,
+fn recheck_plan<'key>(bytes: &[u8], p: &Plan<'key>, operation: ListOp, range_end: u32, input: u32,
     poisoned: &mut bool) -> (result: Result<CheckedListPlan<'key>>)
     requires p.trail.depth < MAX_DEPTH,
     ensures result.is_ok() ==> admitted(bytes@, result.unwrap()),
@@ -62,9 +62,14 @@ fn recheck_plan<'key>(bytes: &[u8], p: &Plan<'key>, operation: ListEdit, input: 
         Ok(trail) => trail, Err(error) => { source_error(error, poisoned); return Err(error); },
     };
     if let Some(c) = p.variable_map {
+        let hint = if matches!(c.change.operation, MapEdit::Clear | MapEdit::RemoveRange(_, _)) {
+            None
+        } else {
+            Some(crate::Search { index: c.change.index, found: c.change.found })
+        };
         plan_checked_map(bytes, p.old_used, &p.path, trail, c.change.operation, p.key,
-            input, p.storage_limit, Some(crate::Search { index: c.change.index, found: c.change.found }), poisoned)
-    } else { plan_checked(bytes, p.old_used, &p.path, trail, operation, input, p.storage_limit, poisoned) }
+            input, p.storage_limit, hint, poisoned)
+    } else { plan_checked(bytes, p.old_used, &p.path, trail, operation, range_end, input, p.storage_limit, poisoned) }
 }
 
 /// Checked header, selected interval, movement extents and ancestor admission.
@@ -99,7 +104,7 @@ pub closed spec fn prepared_plan<'a, 'key>(p: CheckedListPrepared<'a, 'key>) -> 
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 #[allow(clippy::too_many_arguments)]
 fn plan_checked(bytes: &[u8], used: u32, path: &InlinePath, trail: Trail,
-    operation: ListEdit, input: u32, limit: u32, poisoned: &mut bool) -> (result: Result<CheckedListPlan<'static>>)
+    operation: ListOp, range_end: u32, input: u32, limit: u32, poisoned: &mut bool) -> (result: Result<CheckedListPlan<'static>>)
     requires trail_valid(bytes@, trail.root, *path, trail, used),
         12 <= used <= bytes.len() <= u32::MAX, words::le_word(bytes@, 8) == used,
     ensures result.is_ok() ==> admitted(bytes@, result.unwrap()),
@@ -107,7 +112,7 @@ fn plan_checked(bytes: &[u8], used: u32, path: &InlinePath, trail: Trail,
     reveal(admitted);
     let region = trail.nodes[trail.depth].region;
     if bytes.len() > limit as usize { return Err(ErrorKind::Capacity.into()); }
-    if let ListEdit::Insert(_) = operation {
+    if let ListOp::Insert(_) = operation {
         let c = match indexed_insert::checked::prepare(bytes, region, &trail.selected, operation, input) {
             Ok(c) => c, Err(error) => { source_error(error, poisoned); return Err(error); },
         };
@@ -126,8 +131,8 @@ fn plan_checked(bytes: &[u8], used: u32, path: &InlinePath, trail: Trail,
         plan.indexed = Some(c);
         Ok(CheckedListPlan { inner: plan })
     } else {
-        if !matches!(operation, ListEdit::Replace(_)) && input != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
-        let mut c = match indexed_remove::checked::prepare(bytes, region, &trail.selected, operation, 0) {
+        if !matches!(operation, ListOp::Replace(_)) && input != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
+        let mut c = match indexed_remove::checked::prepare(bytes, region, &trail.selected, operation, range_end, 0) {
             Ok(c) => c, Err(error) => { source_error(error, poisoned); return Err(error); },
         };
         c.input_len = input;
@@ -155,14 +160,14 @@ fn plan_checked(bytes: &[u8], used: u32, path: &InlinePath, trail: Trail,
 #[cfg_attr(not(all(target_os = "solana", feature = "max-depth-16")), inline(always))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_in_resolved<'a>(bytes: &'a mut [u8], used: u32, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input: u32, limit: u32, poisoned: &mut bool) -> (result: Result<CheckedListPrepared<'a, 'static>>)
+    trail: Trail, operation: ListOp, range_end: u32, input: u32, limit: u32, poisoned: &mut bool) -> (result: Result<CheckedListPrepared<'a, 'static>>)
     requires trail_valid(old(bytes)@, trail.root, *path, trail, used),
         12 <= used <= old(bytes).len() <= u32::MAX, words::le_word(old(bytes)@, 8) == used,
     ensures result.is_err() ==> final(bytes)@ == old(bytes)@,
         result.is_ok() ==> admitted(old(bytes)@, prepared_plan(result.unwrap()))
             && prepared_original(result.unwrap()) == old(bytes)@,
 {
-    let plan = plan_checked(bytes, used, path, trail, operation, input, limit, poisoned)?;
+    let plan = plan_checked(bytes, used, path, trail, operation, range_end, input, limit, poisoned)?;
     let original = Ghost(bytes@);
     Ok(CheckedListPrepared { bytes, plan, original })
 }
@@ -261,12 +266,14 @@ pub fn source_error(error: Error, poisoned: &mut bool)
     ensures *final(poisoned) == (*old(poisoned) || matches!(error, Error::Fault {
         kind: ErrorKind::Truncated | ErrorKind::ArithmeticOverflow | ErrorKind::InvalidBoundary
             | ErrorKind::Discriminator | ErrorKind::UsedLength | ErrorKind::InvalidBool
-            | ErrorKind::InvalidFloat | ErrorKind::InvalidTag | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys | ErrorKind::DuplicateKey, .. })),
+            | ErrorKind::InvalidFloat | ErrorKind::InvalidPadding | ErrorKind::InvalidTag
+            | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys | ErrorKind::DuplicateKey, .. })),
     no_unwind
 {
     if matches!(error, Error::Fault { kind: ErrorKind::Truncated | ErrorKind::ArithmeticOverflow
         | ErrorKind::InvalidBoundary | ErrorKind::Discriminator | ErrorKind::UsedLength
-        | ErrorKind::InvalidBool | ErrorKind::InvalidFloat | ErrorKind::InvalidTag | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys
+        | ErrorKind::InvalidBool | ErrorKind::InvalidFloat | ErrorKind::InvalidPadding
+        | ErrorKind::InvalidTag | ErrorKind::InvalidUtf8 | ErrorKind::UnsortedKeys
         | ErrorKind::DuplicateKey, .. }) {
         *poisoned = true;
     }
@@ -304,7 +311,7 @@ impl<'a, 'key> CheckedListPrepared<'a, 'key> {
     {
         proof { use_type_invariant(self); reveal(admitted); }
         match self.plan.inner.splice {
-            Some(c) => if matches!(c.operation, ListEdit::Remove(_) | ListEdit::Replace(_) | ListEdit::Pop) && c.first < c.last {
+            Some(c) => if matches!(c.operation, ListOp::Remove(_) | ListOp::Replace(_) | ListOp::Pop) && c.first < c.last {
                 Some(Span { start: c.payload + c.offset, end: c.payload + c.end_offset })
             } else { None },
             None => match self.plan.inner.variable_map {
@@ -341,7 +348,7 @@ impl<'a, 'key> CheckedListPrepared<'a, 'key> {
 /// Removed span interpreted only from admitted numeric coordinates.
 pub closed spec fn removed_span(plan: CheckedListPlan) -> Option<Span> {
     match plan.inner.splice {
-        Some(c) => if matches!(c.operation, ListEdit::Remove(_) | ListEdit::Replace(_) | ListEdit::Pop) && c.first < c.last {
+        Some(c) => if matches!(c.operation, ListOp::Remove(_) | ListOp::Replace(_) | ListOp::Pop) && c.first < c.last {
             Some(Span { start: (c.payload + c.offset) as u32, end: (c.payload + c.end_offset) as u32 })
         } else { None },
         None => match plan.inner.variable_map {
@@ -797,7 +804,7 @@ proof fn checked_pass_witness()
     let p = CheckedListPlan { inner: Plan { indexed: Some(c), ..witnesses::replacement(before, witnesses::INDEXED_LIST, 20) } };
     insert_containment(before, p, c);
     insert_transport_refinement(before, p, c, 2);
-    let c = IndexedSplice { operation: ListEdit::Remove(0), count: 3, new_count: 2,
+    let c = IndexedSplice { operation: ListOp::Remove(0), count: 3, new_count: 2,
         first: 0, last: 1, payload: 24, offset: 0, end_offset: 1, table_shrink: 4, input_len: 0 };
     let p = CheckedListPlan { inner: Plan { splice: Some(c), ..witnesses::replacement(before, witnesses::INDEXED_LIST, 10) } };
     splice_containment(before, p, c);

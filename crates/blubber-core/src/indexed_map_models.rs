@@ -13,6 +13,9 @@ pub fn __map_patch_model(bytes: &mut [u8], operation: MapEdit, poisoned: &mut bo
         forall|i: int| 0 <= i < 16 ==> final(bytes)@[i] == old(bytes)@[i],
 {
     *poisoned = true;
+    if matches!(operation, MapEdit::RemoveRange(_, _)) {
+        return Err(ErrorKind::InvalidSchema.into());
+    }
     let end = if matches!(operation, MapEdit::Insert) { 0u32 }
         else if matches!(operation, MapEdit::Clear) { 3u32 }
         else {
@@ -27,8 +30,8 @@ pub fn __map_patch_model(bytes: &mut [u8], operation: MapEdit, poisoned: &mut bo
     let key = if matches!(operation, MapEdit::Insert) { &first[..] }
         else if matches!(operation, MapEdit::Clear) { &empty[..] } else { &existing[..] };
     let input = if matches!(operation, MapEdit::Insert | MapEdit::Replace) { 1u32 } else { 0u32 };
-    let count = match operation { MapEdit::Insert => 4u32, MapEdit::Remove => 2u32, MapEdit::Clear => 0u32, MapEdit::Replace => 3u32 };
-    let table_delta = match operation { MapEdit::Insert => 5i64, MapEdit::Remove => -5i64, MapEdit::Clear => -15i64, MapEdit::Replace => 0i64 };
+    let count = match operation { MapEdit::Insert => 4u32, MapEdit::Remove => 2u32, MapEdit::Clear => 0u32, MapEdit::Replace => 3u32, MapEdit::RemoveRange(_, _) => 3u32 };
+    let table_delta = match operation { MapEdit::Insert => 5i64, MapEdit::Remove => -5i64, MapEdit::Clear => -15i64, MapEdit::Replace => 0i64, MapEdit::RemoveRange(_, _) => 0i64 };
     let delta = table_delta + input as i64 - end as i64;
     let new_used = match checked_delta(34, delta) { Ok(n) => n, Err(error) => return Err(error) };
     let region = Span { start: 12, end: 34 };

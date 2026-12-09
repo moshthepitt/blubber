@@ -62,6 +62,15 @@ pub open spec fn trace(graph: Graph, budget: nat) -> bool
             graph.bytes == seq![0u8]
         } else { graph.children.len() == 1 && graph.children[0].layout == value
             && graph.bytes == seq![1u8] + graph.children[0].bytes }),
+        LayoutHead::FixedOption { width, value } => budget > 1 && graph.bytes.len() == width && (
+            if graph.children.len() == 0 {
+                graph.bytes[0] == 0u8
+                    && crate::leaves::zero_bytes_valid(graph.bytes.subrange(1, width as int))
+            } else {
+                graph.children.len() == 1 && graph.children[0].layout == value
+                    && graph.bytes == seq![1u8] + graph.children[0].bytes
+            }
+        ),
         LayoutHead::Struct { .. } => budget > 1 && structure::agrees(items(graph), graph.layout)
             && graph.before.len() == structure::size(items(graph)) <= u32::MAX
             && graph.bytes == product::paint_all(graph.before, structure::initial(items(graph)), items(graph)),
@@ -271,6 +280,25 @@ pub proof fn encoder_graph_valid(graph: Graph, budget: nat)
             reveal(crate::validation::local_valid);
             reveal(crate::leaves::fixed_value_valid);
             reveal(crate::layout::width_spec);
+            reveal_with_fuel(crate::validation::children_valid, 2);
+            reveal_with_fuel(crate::validation::schema_valid, 1);
+            assert(crate::validation::schema_valid(graph.bytes, graph.layout, budget, true));
+        },
+        LayoutHead::FixedOption { width, value: _ } => {
+            reveal_with_fuel(crate::layout::descriptor_valid, 1);
+            reveal(crate::layout::width_spec);
+            reveal(crate::leaves::fixed_option_shape);
+            reveal(crate::leaves::fixed_option_padding_valid);
+            if graph.children.len() == 0 {
+                assert(crate::validation::child_count(graph.bytes, graph.layout) == 0);
+            } else {
+                assert(graph.bytes.subrange(1, graph.bytes.len() as int) =~= graph.children[0].bytes);
+                crate::validation::child_definition(graph.bytes, graph.layout, 0, (budget - 1) as nat, true);
+            }
+            assert(crate::validation::local_valid(graph.bytes, graph.layout, true)) by {
+                reveal(crate::validation::local_valid);
+                assert(width >= 2);
+            }
             reveal_with_fuel(crate::validation::children_valid, 2);
             reveal_with_fuel(crate::validation::schema_valid, 1);
             assert(crate::validation::schema_valid(graph.bytes, graph.layout, budget, true));

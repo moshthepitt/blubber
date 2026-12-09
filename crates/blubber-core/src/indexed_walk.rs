@@ -494,6 +494,7 @@ proof fn indexed_list_witness()
     indexed_relocation_transport(before, before + seq![0u8], layout, 10, 1);
 }
 
+#[verifier::spinoff_prover]
 proof fn indexed_map_witness()
 {
     broadcast use vstd::array::group_array_axioms;

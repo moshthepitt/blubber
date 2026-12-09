@@ -1,10 +1,10 @@
 {
-  "lanes_passed": 57,
-  "run_id": "20261203T030839Z-26a80fcde7f9",
+  "lanes_passed": 58,
+  "run_id": "20261208T160319Z-5188bd88254a",
   "sha256": {
-    "blubber": "2fb065251d20f7f805256543d72f014959c14979c63cb620fe4d56124567d6b3",
-    "blubber-core": "2af025d7992b8aa8926553b05779aebe84e5123fd6d88feac4697497a37ea5e6",
-    "blubber-derive": "3283c36f1b1ba074218cd2d5bb8297da49ad2f6d4091db9cc28c1c0015e8f212"
+    "blubber": "e1936d69d2b1247b6843d3ac97708921edf2fe195f99fdb9575322cc5bc59255",
+    "blubber-core": "c7519d5e57be80f077af3632a4d7326dbf1332c2f22bd7029549a98fbfbd1396",
+    "blubber-derive": "2152a5c156f9f4dd6f2f1e7e03b93de4192c7f4e4fe3d32a2c520fa62e68f7f4"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

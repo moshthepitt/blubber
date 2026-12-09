@@ -193,9 +193,10 @@ where
     T: Fixed + Schema<Removed = T> + core::fmt::Debug + PartialEq,
     for<'a> T: Schema<Read<'a> = T>,
 {
-    let bytes = value.encode();
-    assert_eq!(read::<T>(bytes.as_ref()).unwrap(), value);
-    let view = View::new(bytes.as_ref(), T::LAYOUT, 41).unwrap();
+    let mut bytes = vec![0u8; T::SIZE as usize];
+    value.encode_into(&mut bytes);
+    assert_eq!(read::<T>(&bytes).unwrap(), value);
+    let view = View::new(&bytes, T::LAYOUT, 41).unwrap();
     assert_eq!(T::read_removed(view).unwrap(), value);
 }
 
@@ -745,24 +746,6 @@ impl Schema for PanickingStr {
     fn encode(value: &&str, bytes: &mut [u8]) {
         <Str as Schema>::encode(value, bytes);
     }
-
-    #[cfg(feature = "alloc")]
-    type Owned = <Str as Schema>::Owned;
-
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> blubber::Result<u32> {
-        <Str as Schema>::measure_owned(value)
-    }
-
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        <Str as Schema>::encode_owned(value, destination);
-    }
-
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<Self::Owned> {
-        <Str as Schema>::decode_owned(view)
-    }
 }
 
 #[test]
@@ -1129,20 +1112,6 @@ impl Schema for RegionCountedStr {
     }
     fn encode(value: &&str, bytes: &mut [u8]) {
         Str::encode(value, bytes)
-    }
-    #[cfg(feature = "alloc")]
-    type Owned = <Str as Schema>::Owned;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &Self::Owned) -> blubber::Result<u32> {
-        Str::measure_owned(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &Self::Owned, bytes: &mut [u8]) {
-        Str::encode_owned(value, bytes)
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<Self::Owned> {
-        Str::decode_owned(view)
     }
 }
 

@@ -3,7 +3,7 @@
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
 
-const KINDS: [ErrorKind; 32] = [
+const KINDS: [ErrorKind; 33] = [
     ErrorKind::Truncated,
     ErrorKind::Discriminator,
     ErrorKind::UsedLength,
@@ -36,6 +36,7 @@ const KINDS: [ErrorKind; 32] = [
     ErrorKind::InvalidSchema,
     ErrorKind::WrongVariant,
     ErrorKind::InvalidFloat,
+    ErrorKind::InvalidPadding,
 ];
 
 #[kani::proof]
@@ -65,7 +66,7 @@ fn error_codes_faults() {
         Error::from(KINDS[a]),
         Error::new(KINDS[a], Error::NO_OFFSET)
     );
-    kani::cover!(a == 31, "last stable fault included");
+    kani::cover!(a == 32, "last stable fault included");
 }
 
 #[kani::proof]
@@ -101,6 +102,9 @@ fn error_codes_program() {
         Error::Program { code }.rebase(base),
         Error::Program { code }
     );
+    kani::cover!(custom == 0, "custom zero sentinel");
+    kani::cover!(custom != 0, "nonzero custom error");
+    kani::cover!(native == 26, "upper native ProgramError bound");
 }
 
 #[kani::proof]
@@ -117,4 +121,13 @@ fn error_codes_rebase() {
         Error::new(ErrorKind::InvalidBoundary, sum as u32)
     };
     assert_eq!(error.rebase(base), expected);
+    kani::cover!(offset == Error::NO_OFFSET, "no-offset preserved");
+    kani::cover!(
+        offset != Error::NO_OFFSET && sum >= u32::MAX as u64,
+        "rebase overflow"
+    );
+    kani::cover!(
+        offset != Error::NO_OFFSET && sum < u32::MAX as u64,
+        "normal rebase"
+    );
 }

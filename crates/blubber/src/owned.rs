@@ -2,7 +2,7 @@
 
 use alloc::{string::String, vec::Vec};
 
-use crate::{ErrorKind, Kind, List, Map, MapKey, Result, Schema, View};
+use crate::{ErrorKind, Kind, List, Map, MapKey, OwnedSchema, Result, View};
 
 // Every growing allocation in owned decoding passes this point. Tests inject
 // failures here without replacing the allocator or using unsafe code.
@@ -35,7 +35,7 @@ pub(crate) fn string(value: &str) -> Result<String> {
     Ok(owned)
 }
 
-pub(crate) fn measure_list<T: Schema>(values: &[T::Owned]) -> Result<u32> {
+pub(crate) fn measure_list<T: OwnedSchema>(values: &[T::Owned]) -> Result<u32> {
     crate::schema::check_depth::<List<T>>()?;
     blubber_core::encoding_list::measure(
         &crate::product::owned_list::<T>(values),
@@ -44,7 +44,7 @@ pub(crate) fn measure_list<T: Schema>(values: &[T::Owned]) -> Result<u32> {
     )
 }
 
-pub(crate) fn encode_list<T: Schema>(values: &[T::Owned], destination: &mut [u8]) {
+pub(crate) fn encode_list<T: OwnedSchema>(values: &[T::Owned], destination: &mut [u8]) {
     let width = if T::KIND == Kind::Fixed {
         Some(T::FIXED_SIZE.expect("fixed schema width"))
     } else {
@@ -61,7 +61,7 @@ pub(crate) fn encode_list<T: Schema>(values: &[T::Owned], destination: &mut [u8]
 // Keep wide element temporaries in their own SBF frame. Separate view parts
 // also keep this boundary distinct from the always-inlined small-value loop.
 #[inline(always)]
-pub(crate) fn decode_list<T: Schema>(view: View<'_>) -> Result<Vec<T::Owned>> {
+pub(crate) fn decode_list<T: OwnedSchema>(view: View<'_>) -> Result<Vec<T::Owned>> {
     if core::mem::size_of::<T::Owned>() > 128 {
         return decode_list_wide::<T>(view.bytes(), view.layout(), view.base());
     }
@@ -75,7 +75,7 @@ pub(crate) fn decode_list<T: Schema>(view: View<'_>) -> Result<Vec<T::Owned>> {
 }
 
 #[inline(never)]
-fn decode_list_wide<T: Schema>(
+fn decode_list_wide<T: OwnedSchema>(
     bytes: &[u8],
     layout: blubber_core::Layout,
     base: u32,
@@ -90,7 +90,7 @@ fn decode_list_wide<T: Schema>(
     Ok(values)
 }
 
-pub(crate) fn measure_map<K: MapKey, V: Schema>(values: &[(K, V::Owned)]) -> Result<u32> {
+pub(crate) fn measure_map<K: MapKey, V: OwnedSchema>(values: &[(K, V::Owned)]) -> Result<u32> {
     crate::schema::check_depth::<Map<K, V>>()?;
     blubber_core::encoding_map::measure(
         &crate::product::owned_map::<K, V>(values),
@@ -100,7 +100,10 @@ pub(crate) fn measure_map<K: MapKey, V: Schema>(values: &[(K, V::Owned)]) -> Res
     )
 }
 
-pub(crate) fn encode_map<K: MapKey, V: Schema>(values: &[(K, V::Owned)], destination: &mut [u8]) {
+pub(crate) fn encode_map<K: MapKey, V: OwnedSchema>(
+    values: &[(K, V::Owned)],
+    destination: &mut [u8],
+) {
     let width = if V::KIND == Kind::Fixed {
         Some(V::FIXED_SIZE.unwrap_or(0))
     } else {
@@ -115,7 +118,7 @@ pub(crate) fn encode_map<K: MapKey, V: Schema>(values: &[(K, V::Owned)], destina
     );
 }
 
-pub(crate) fn decode_map<K: MapKey, V: Schema>(view: View<'_>) -> Result<Vec<(K, V::Owned)>> {
+pub(crate) fn decode_map<K: MapKey, V: OwnedSchema>(view: View<'_>) -> Result<Vec<(K, V::Owned)>> {
     view.validate()?;
     let header = view.map_header()?;
     let mut values = vector(header.count as usize)?;

@@ -805,7 +805,7 @@ fn fill_directory<const UNIFORM: bool>(
     let mut next = 0u32;
     let mut idx = 0usize;
     let ghost mut dir_prefix = Seq::<u8>::empty();
-    while dir_rest.len() >= stride
+    while dir_rest.len() >= stride && (UNIFORM || idx < ends.len())
         invariant
             0 < count,
             map == (key > 0),
@@ -890,7 +890,9 @@ fn fill_directory<const UNIFORM: bool>(
     }
     proof {
         assert(idx == loop_stores) by(nonlinear_arith)
-            requires dir_rest.len() < stride, dir_rest.len() == (loop_stores - idx) * stride,
+            requires !(dir_rest.len() >= stride && (UNIFORM || idx < ends.len())),
+                !UNIFORM ==> loop_stores == ends.len(),
+                dir_rest.len() == (loop_stores - idx) * stride,
                 stride > 0, 0 <= idx <= loop_stores;
         assert(dir_rest.len() == 0);
     }
@@ -930,6 +932,8 @@ impl<'a> RewriteStream<'a> {
 
     /// Writes a staged contiguous payload and fills directory ends in one pass.
     /// Rejects mismatched geometry or invalid ends before writing any byte.
+    /// Child domain validity (such as UTF-8 validity and UTF-8 character
+    /// boundaries at each stored end for `Str` values) remains the caller's obligation.
     #[doc(hidden)]
     #[inline(always)]
     #[verifier::spinoff_prover]
@@ -947,7 +951,10 @@ impl<'a> RewriteStream<'a> {
     {
         hide(words::le_word);
         let c = self.plan;
-        if c.width.is_some() || key != c.key || self.done != 0 || self.pending.is_some() {
+        if c.width.is_some() || key != c.key {
+            return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+        }
+        if self.done != 0 || self.pending.is_some() {
             return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
         }
         if payload.len() != c.total as usize {
@@ -1449,6 +1456,7 @@ proof fn rewrite_slots_partition(c: RewritePlan, ends: Seq<int>, i: int)
 
 /// The final directory selects exactly the slots issued by the stream.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 proof fn rewrite_projection(before: Seq<u8>, after: Seq<u8>, c: RewritePlan, ends: Seq<int>,layout:Layout,i:int)
     requires rewrite_result(before,after,c,ends), corresponds(c,layout),
         words::le_word(before,0)==c.count, 0<=i<c.count,
@@ -2170,6 +2178,7 @@ proof fn rewrite_fixed_header_frame(before: Seq<u8>, after: Seq<u8>, c: RewriteP
 
 /// Fixed value loans establish the same conditional collection preservation.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(120)]
 proof fn rewrite_fixed_fill_preserves(before:Seq<u8>,after:Seq<u8>,c:RewritePlan,layout:Layout,budget:nat)
     requires coordinates(c),corresponds(c,layout),c.width.is_some(),c.width.unwrap()>0,
         before.len()==c.len,after.len()==c.len,words::le_word(before,0)==c.count,
@@ -2512,13 +2521,39 @@ fn contiguous_completion_witness()
     proof { assert(stream_checked(stream)); }
     let payload = [99u8, 100];
     let ends = [0u32];
-    let bad = [2u32, 1];
-    let err = stream.write_contiguous(&payload, &bad, None, 1);
-    proof { assert(err.is_err()); }
+    let bad_len = [2u32, 1];
+    let err_len = stream.write_contiguous(&payload, &bad_len, None, 1);
+    proof { assert(err_len.is_err()); }
+    let bad_oob = [3u32];
+    let err_oob = stream.write_contiguous(&payload, &bad_oob, None, 1);
+    proof { assert(err_oob.is_err()); }
     let ok = stream.write_contiguous(&payload, &ends, None, 1);
     proof { assert(ok.is_ok()); }
     let finished = stream.finish();
     proof { assert(finished.is_ok()); }
+
+    // Non-monotonic ends (valid length `count - 1 == 2`, but `2 > 1`) also reject cleanly.
+    let mut three = [3u8, 0, 0, 0, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 3, 2, 0, 0, 0, 97, 98];
+    let c3 = RewritePlan { count: 3, payload: 19, total: 2, len: 21, key: 1, stride: 5, width: None, map: true };
+    proof {
+        broadcast use vstd::array::group_array_axioms;
+        assert(three@ == seq![3u8, 0, 0, 0, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 3, 2, 0, 0, 0, 97, 98]);
+    }
+    let ghost before3 = three@;
+    let mut stream3 = RewriteStream {
+        bytes: &mut three,
+        plan: c3,
+        done: 0,
+        end: 0,
+        pending: None,
+        issued: false,
+        original: Ghost(before3),
+        ends: Ghost(empty),
+    };
+    proof { assert(stream_checked(stream3)); }
+    let bad_order = [2u32, 1];
+    let err_order = stream3.write_contiguous(&payload, &bad_order, None, 1);
+    proof { assert(err_order.is_err()); }
 }
 
 }

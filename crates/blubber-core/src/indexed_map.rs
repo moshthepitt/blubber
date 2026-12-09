@@ -26,11 +26,18 @@ pub(super) struct IndexedMap {
 
 pub(super) open spec fn inserts(c: IndexedMap) -> bool { matches!(c.change.operation, MapEdit::Insert) && !c.change.found }
 pub(super) open spec fn deletes(c: IndexedMap) -> bool { matches!(c.change.operation, MapEdit::Remove) && c.change.found }
+pub(super) open spec fn removes_range(c: IndexedMap) -> bool { matches!(c.change.operation, MapEdit::RemoveRange(_, _)) }
+pub(super) open spec fn removed_count(c: IndexedMap) -> int { fixed_map::removed_count(c.change) }
+pub(super) open spec fn span_end_index(c: IndexedMap) -> int {
+    if clears(c) { c.count as int }
+    else if c.change.found { c.change.index + 1 }
+    else { c.change.index + removed_count(c) }
+}
 pub(super) open spec fn writes(c: IndexedMap) -> bool { matches!(c.change.operation, MapEdit::Insert | MapEdit::Replace) }
 pub(super) open spec fn clears(c: IndexedMap) -> bool { matches!(c.change.operation, MapEdit::Clear) }
 pub(super) open spec fn source(c: IndexedMap, i: int) -> int {
     if inserts(c) && i > c.change.index { i - 1 }
-    else if deletes(c) && i >= c.change.index { i + 1 } else { i }
+    else if i >= c.change.index { i + removed_count(c) } else { i }
 }
 pub(super) open spec fn boundary(bytes: Seq<u8>, b: int, c: IndexedMap, k: int) -> int {
     if k == 0 { 0 } else { words::le_word(bytes, b + 4 + (k - 1) * c.stride + c.change.key_width) as int }
@@ -69,11 +76,19 @@ pub(super) open spec fn header_parameters(bytes: Seq<u8>, region: Span, layout: 
     &&& (c.change.found ==> c.change.index < c.count)
     &&& (clears(c) ==> !c.change.found && c.change.index == 0)
     &&& c.new_count == if clears(c) { 0int }
-        else { c.count + (if inserts(c) { 1int } else { 0int }) - (if deletes(c) { 1int } else { 0int }) }
+        else { c.count + (if inserts(c) { 1int } else { 0int }) - removed_count(c) }
     &&& c.input_len == c.change.value_width
     &&& (!writes(c) ==> c.input_len == 0)
-    &&& if clears(c) { key.len() == 0 && c.offset == 0 && c.end_offset == region.end - c.payload }
-        else {
+    &&& match c.change.operation {
+        MapEdit::Clear => key.len() == 0 && c.offset == 0 && c.end_offset == region.end - c.payload,
+        MapEdit::RemoveRange(first, last) => {
+            &&& key.len() == 0
+            &&& first <= last <= c.count
+            &&& c.change.index == first && !c.change.found
+            &&& c.offset == boundary(bytes, region.start as int, c, first as int)
+            &&& c.end_offset == boundary(bytes, region.start as int, c, last as int)
+        },
+        _ => {
             &&& key.len() == c.change.key_width
             &&& (!search::bool_keys(layout) || key[0] <= 1)
             &&& search::search_found(crate::Search { index: c.change.index, found: c.change.found }, local, layout, key)
@@ -82,12 +97,13 @@ pub(super) open spec fn header_parameters(bytes: Seq<u8>, region: Span, layout: 
             &&& c.offset == boundary(bytes, region.start as int, c, c.change.index as int)
             &&& c.end_offset == boundary(bytes, region.start as int, c,
                 c.change.index + if c.change.found { 1int } else { 0int })
-        }
+        },
+    }
     &&& -(u32::MAX as int) <= c.table_delta <= u32::MAX
     &&& c.table_delta == (c.new_count as int - c.count) * c.stride
     &&& (inserts(c) ==> c.table_delta == c.stride && c.end_offset == c.offset)
     &&& (deletes(c) ==> c.table_delta == -(c.stride as int) && c.input_len == 0)
-    &&& (!inserts(c) && !deletes(c) && !clears(c) ==> c.table_delta == 0)
+    &&& (!inserts(c) && !deletes(c) && !clears(c) && !removes_range(c) ==> c.table_delta == 0)
     &&& (!inserts(c) ==> c.table_delta <= 0)
     &&& boundary(bytes, region.start as int, c, c.count as int) == region.end - c.payload
 }
@@ -414,13 +430,21 @@ fn prepare_mode(bytes: &[u8], region: Span, layout: &Layout, operation: MapEdit,
         assert(map_layout::header_shape(local@, *layout)) by { reveal(map_layout::header_shape); reveal(map_layout::map_shape); }
         assert(map_layout::payload_start(local@, *layout) <= local.len()) by { reveal(map_layout::map_shape); reveal(map_layout::header_shape); }
     }
-    let lookup = if matches!(operation, MapEdit::Clear) {
-        if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
-        crate::Search { index: 0, found: false }
-    } else { match hint {
-        Some(hint) => crate::search::search_selected(local, layout, key, hint).map_err(|e: Error| e.rebase(region.start))?,
-        None => if local_edit { crate::search::search_map_local(local, layout, key).map_err(|e: Error| e.rebase(region.start))? } else { crate::search_map(local, layout, key)? },
-    } };
+    let lookup = match operation {
+        MapEdit::Clear => {
+            if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
+            crate::Search { index: 0, found: false }
+        },
+        MapEdit::RemoveRange(first, last) => {
+            if !key.is_empty() { return Err(ErrorKind::InvalidBoundary.into()); }
+            if first > last || last > parts.count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            crate::Search { index: first, found: false }
+        },
+        _ => match hint {
+            Some(hint) => crate::search::search_selected(local, layout, key, hint).map_err(|e: Error| e.rebase(region.start))?,
+            None => if local_edit { crate::search::search_map_local(local, layout, key).map_err(|e: Error| e.rebase(region.start))? } else { crate::search_map(local, layout, key)? },
+        },
+    };
     proof {
         assert(lookup.index <= parts.count && (lookup.found ==> lookup.index < parts.count)) by {
             reveal(search::search_found);
@@ -430,10 +454,13 @@ fn prepare_mode(bytes: &[u8], region: Span, layout: &Layout, operation: MapEdit,
     if !matches!(operation, MapEdit::Insert | MapEdit::Replace) && input != 0 {
         return Err(ErrorKind::InvalidBoundary.into());
     }
-    let new_count = if matches!(operation, MapEdit::Clear) { 0u32 }
-        else if matches!(operation, MapEdit::Insert) && !lookup.found { checked_delta(parts.count, 1)? }
-        else if matches!(operation, MapEdit::Remove) && lookup.found { parts.count - 1 }
-        else { parts.count };
+    let new_count = match operation {
+        MapEdit::Clear => 0u32,
+        MapEdit::Insert if !lookup.found => checked_delta(parts.count, 1)?,
+        MapEdit::Remove if lookup.found => parts.count - 1,
+        MapEdit::RemoveRange(first, last) => parts.count - (last - first),
+        _ => parts.count,
+    };
     // Empty remove/clear need neither a representable stride nor key allocation.
     let stride = if parts.count == 0 && new_count == 0 { 0u32 }
         else { checked_u32(checked_add(kw as usize, 4)?)? };
@@ -444,23 +471,41 @@ fn prepare_mode(bytes: &[u8], region: Span, layout: &Layout, operation: MapEdit,
                 parts.payload.start == 4 + parts.count * map_layout::entry_stride(*layout),
                 parts.count == 0 || stride == map_layout::entry_stride(*layout);
     }
-    let (offset, end_offset) = if matches!(operation, MapEdit::Clear) { (0u32, region.end - payload) }
-        else {
+    let (offset, end_offset) = match operation {
+        MapEdit::Clear => (0u32, region.end - payload),
+        MapEdit::RemoveRange(first, last) => {
+            let offset = if first == 0 { 0u32 }
+                else { read_u32(local, checked_u32(checked_add(checked_add(4, checked_mul((first - 1) as usize, stride as usize)?)?, kw as usize)?)?)? };
+            let end = if last == first { offset }
+                else { read_u32(local, checked_u32(checked_add(checked_add(4, checked_mul((last - 1) as usize, stride as usize)?)?, kw as usize)?)?)? };
+            (offset, end)
+        },
+        _ => {
             let offset = if lookup.index == 0 { 0u32 }
                 else { read_u32(local, checked_u32(checked_add(checked_add(4, checked_mul((lookup.index - 1) as usize, stride as usize)?)?, kw as usize)?)?)? };
             let end = if lookup.found {
                 read_u32(local, checked_u32(checked_add(checked_add(4, checked_mul(lookup.index as usize, stride as usize)?)?, kw as usize)?)?)?
             } else { offset };
             (offset, end)
-        };
+        },
+    };
     if offset > end_offset || end_offset > region.end - payload {
         return Err(Error::new(ErrorKind::InvalidBoundary, region.start));
     }
     let _new_table = checked_u32(checked_mul(new_count as usize, stride as usize)?)?;
-    let table_delta = if matches!(operation, MapEdit::Clear) { -((payload - region.start - 4) as i64) }
-        else if matches!(operation, MapEdit::Insert) && !lookup.found { stride as i64 }
-        else if matches!(operation, MapEdit::Remove) && lookup.found { -(stride as i64) }
-        else { 0i64 };
+    proof {
+        if let MapEdit::RemoveRange(first, last) = operation {
+            assert((last - first) as int * stride as int <= parts.count as int * stride as int) by(nonlinear_arith)
+                requires 0 <= first <= last <= parts.count, stride >= 0;
+        }
+    }
+    let table_delta = match operation {
+        MapEdit::Clear => -((payload - region.start - 4) as i64),
+        MapEdit::Insert if !lookup.found => stride as i64,
+        MapEdit::Remove if lookup.found => -(stride as i64),
+        MapEdit::RemoveRange(first, last) => -(((last - first) as i64) * (stride as i64)),
+        _ => 0i64,
+    };
     let c = IndexedMap { change: MapChange { operation, key_width: kw, value_width: input,
         index: lookup.index, found: lookup.found }, count: parts.count, new_count, stride, payload,
         offset, end_offset, input_len: input, table_delta };
@@ -473,14 +518,27 @@ fn prepare_mode(bytes: &[u8], region: Span, layout: &Layout, operation: MapEdit,
         if c.change.found {
             word_in_slice(bytes@, region.start as int, region.end as int, 4 + c.change.index * c.stride + kw);
         }
+        if let MapEdit::RemoveRange(first, last) = c.change.operation {
+            if last > first {
+                word_in_slice(bytes@, region.start as int, region.end as int, 4 + (last - 1) * c.stride + kw);
+            }
+            assert(c.table_delta >= -(u32::MAX as int)) by(nonlinear_arith)
+                requires c.table_delta == -((last - first) as int * c.stride),
+                    c.payload == region.start + 4 + c.count * c.stride,
+                    0 <= first <= last <= c.count, c.stride >= 0,
+                    c.payload - region.start - 4 <= u32::MAX;
+        }
         assert(c.count == words::le_word(bytes@, region.start as int));
         assert(c.table_delta == (c.new_count as int - c.count) * c.stride) by(nonlinear_arith)
             requires c.payload == region.start + 4 + c.count * c.stride,
-                c.new_count == if clears(c) { 0int } else { c.count + (if inserts(c) { 1int } else { 0int }) - (if deletes(c) { 1int } else { 0int }) },
-                c.table_delta == if clears(c) { -(c.payload - region.start - 4) } else if inserts(c) { c.stride as int } else if deletes(c) { -(c.stride as int) } else { 0int };
+                c.new_count == if clears(c) { 0int } else { c.count + (if inserts(c) { 1int } else { 0int }) - removed_count(c) },
+                c.table_delta == if clears(c) { -(c.payload - region.start - 4) }
+                    else if inserts(c) { c.stride as int }
+                    else if deletes(c) || removes_range(c) { -(removed_count(c) * c.stride) }
+                    else { 0int };
         if !clears(c) {
             let start = c.change.index as int;
-            let end = start + if c.change.found { 1int } else { 0int };
+            let end = span_end_index(c);
             assert(0 <= start <= end <= c.count);
             assert(c.offset == boundary(bytes@, region.start as int, c, start)) by { reveal(boundary); }
             assert(c.end_offset == boundary(bytes@, region.start as int, c, end)) by { reveal(boundary); }
@@ -627,10 +685,37 @@ fn shift_directory(bytes: &mut [u8], plan: &Plan)
     proof {  }
 
     let c = match plan.variable_map { Some(c) => c, None => panic!("checked edit plan") };
-    proof { table_index(plan.region.start + 4, c.stride, c.count, c.change.index as int); }
-    let at = (plan.region.start as u64 + 4 + c.change.index as u64 * c.stride as u64) as u32;
-    if matches!(c.change.operation, MapEdit::Remove) && c.change.found && c.change.index < c.new_count {
-        match crate::move_bytes(bytes, Span { start: at + c.stride, end: c.payload }, at) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+    let removed = match c.change.operation {
+        MapEdit::Remove if c.change.found => 1u32,
+        MapEdit::RemoveRange(first, last) => last - first,
+        _ => 0u32,
+    };
+    let ghost at: int = plan.region.start + 4 + c.change.index * c.stride;
+    let ghost shift: int = removed * c.stride;
+    proof {
+        table_index(plan.region.start + 4, c.stride, c.count, c.change.index as int);
+        assert(removed == removed_count(c));
+        assert(removed <= c.count);
+        assert(removed as int * c.stride as int <= c.count as int * c.stride as int) by(nonlinear_arith)
+            requires 0 <= removed <= c.count, c.stride >= 0;
+    }
+    if removed > 0 && c.change.index < c.new_count {
+        let at_u32 = (plan.region.start as u64 + 4 + c.change.index as u64 * c.stride as u64) as u32;
+        let shift_u32 = (removed as u64 * c.stride as u64) as u32;
+        proof {
+            assert(at_u32 == at);
+            assert(shift_u32 == shift);
+            assert(c.change.index + removed <= c.count);
+            table_index(plan.region.start + 4, c.stride, c.count, c.change.index as int + removed as int);
+            assert(at_u32 + shift_u32 == plan.region.start + 4 + (c.change.index + removed) * c.stride) by(nonlinear_arith)
+                requires at_u32 == plan.region.start + 4 + c.change.index * c.stride,
+                    shift_u32 == removed * c.stride;
+            assert(c.table_delta == -(shift_u32 as int)) by(nonlinear_arith)
+                requires c.table_delta == (c.new_count as int - c.count) * c.stride,
+                    c.new_count == c.count - removed,
+                    shift_u32 == removed * c.stride;
+        }
+        match crate::move_bytes(bytes, Span { start: at_u32 + shift_u32, end: c.payload }, at_u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     proof {
         assert forall|i: int| #![trigger bytes@.subrange(plan.region.start + 4 + i * c.stride, plan.region.start + 4 + i * c.stride + c.stride)]
@@ -645,11 +730,13 @@ fn shift_directory(bytes: &mut [u8], plan: &Plan)
                 requires a == plan.region.start + 4 + i * c.stride, 0 <= i < c.new_count, 0 <= c.stride,
                     c.payload + c.table_delta == plan.region.start + 4 + c.new_count * c.stride;
             table_index(plan.region.start + 4, c.stride, c.count, source(c, i));
-            assert(s == if deletes(c) && i >= c.change.index { a + c.stride }
+            assert(s == if removed > 0 && i >= c.change.index { a + shift }
                 else if inserts(c) && i > c.change.index { a - c.stride } else { a }) by(nonlinear_arith)
                 requires a == plan.region.start + 4 + i * c.stride,
-                    s == plan.region.start + 4 + source(c, i) * c.stride;
-            assert(if deletes(c) && i >= c.change.index { at <= a } else { a + c.stride <= at || !deletes(c) }) by(nonlinear_arith)
+                    s == plan.region.start + 4 + source(c, i) * c.stride,
+                    shift == removed * c.stride,
+                    removed == removed_count(c);
+            assert(if removed > 0 && i >= c.change.index { at <= a } else { a + c.stride <= at || removed == 0 }) by(nonlinear_arith)
                 requires a == plan.region.start + 4 + i * c.stride,
                     at == plan.region.start + 4 + c.change.index * c.stride,
                     c.stride > 0;
@@ -985,7 +1072,7 @@ pub(super) proof fn terminal_end(original: Seq<u8>, plan: Plan)
         else if i < c.change.index { assert(c.end_offset == plan.region.end-c.payload); }
         else { assert(source(c,i)+1 == c.count); }
     } else if !clears(c) {
-        assert(c.count == 0 || deletes(c) && c.count == 1);
+        assert(c.count == 0 || deletes(c) && c.count == 1 || removes_range(c) && c.change.index == 0 && removed_count(c) == c.count);
         assert(c.offset == 0 && c.end_offset == plan.region.end-c.payload);
     }
 }
@@ -1023,6 +1110,42 @@ pub(super) fn move_map(bytes: &mut [u8], plan: &Plan)
         proof {
             assert(payload_preserved(original, bytes@, *plan));
             assert(payload_frame(original, bytes@, *plan));
+        }
+    } else if plan.delta == 0 && c.table_delta == 0 {
+        proof {
+            if c.count > 0 || c.new_count > 0 {
+                assert(c.stride > 0);
+                assert(c.new_count == c.count) by(nonlinear_arith)
+                    requires c.table_delta == (c.new_count as int - c.count) * c.stride,
+                        c.table_delta == 0, c.stride > 0;
+            }
+            assert(c.new_count == c.count);
+            assert(!clears(c) || c.count == 0);
+            assert(removed_count(c) == 0);
+            assert(c.offset + c.input_len == c.end_offset);
+            assert forall|i: int| #![trigger bytes@.subrange(plan.region.start + 4 + i * c.stride, plan.region.start + 4 + i * c.stride + c.change.key_width)]
+                #![trigger words::le_word(bytes@, plan.region.start + 4 + i * c.stride + c.change.key_width)]
+                0 <= i < c.new_count implies {
+                let a = plan.region.start + 4 + i * c.stride;
+                &&& bytes@.subrange(a, a + c.change.key_width) == new_key(original, *plan, i)
+                &&& words::le_word(bytes@, a + c.change.key_width) == new_end(original, *plan, i)
+            } by {
+                let a = plan.region.start + 4 + i * c.stride;
+                table_index(plan.region.start + 4, c.stride, c.count, i);
+                word_in_slice(original, plan.region.start as int, plan.region.end as int, 4 + i * c.stride + c.change.key_width);
+                if writes(c) && i == c.change.index {
+                    assert(c.change.found);
+                    assert(c.end_offset == boundary(original, plan.region.start as int, c, i + 1));
+                    assert(boundary(original, plan.region.start as int, c, i + 1)
+                        == words::le_word(original, a + c.change.key_width)) by { reveal(boundary); }
+                } else {
+                    assert(source(c, i) == i);
+                    assert(boundary(original, plan.region.start as int, c, i + 1)
+                        == words::le_word(original, a + c.change.key_width)) by { reveal(boundary); }
+                }
+            }
+            assert(directory_done(original, bytes@, *plan, c.new_count as int));
+            assert(payload_preserved(original, bytes@, *plan));
         }
     } else {
         // Consume old trailing key/end records before A can overwrite them.
@@ -1180,7 +1303,7 @@ pub(super) open spec fn map_result(original: Seq<u8>, encoded: Seq<u8>, after: S
     let before = node_bytes(original, n);
     let live = after.subrange(n.region.start as int, n.region.end + plan.delta);
     let value = encoded.subrange(destination(plan) as int, destination(plan) + c.input_len);
-    search::rep_map(before, n.layout, search::map_model(before, n.layout)) ==> search::rep_map(live, n.layout, fixed_map::edited_map(search::map_model(before, n.layout), c.change, plan.key@, value))
+    search::rep_map(before, n.layout, search::map_model(before, n.layout)) ==> search::rep_map(live, n.layout, fixed_map::edited_map_on(before, n.layout, c.change, plan.key@, value))
 }
 
 #[verifier::spinoff_prover]

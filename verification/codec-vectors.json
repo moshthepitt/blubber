@@ -1,0 +1,595 @@
+{
+  "format_version": 1,
+  "invalid": [
+    {
+      "bytes_hex": "fc0bcdcd36c7d5",
+      "error_code": 45313,
+      "error_kind": "Truncated",
+      "name": "envelope_truncated",
+      "offset": 0,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fd0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45314,
+      "error_kind": "Discriminator",
+      "name": "envelope_discriminator",
+      "offset": 0,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5440b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45315,
+      "error_kind": "UsedLength",
+      "name": "envelope_used_len_lt_12",
+      "offset": 8,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447a000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45315,
+      "error_kind": "UsedLength",
+      "name": "envelope_used_len_under_min",
+      "offset": 8,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447c000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45315,
+      "error_kind": "UsedLength",
+      "name": "envelope_used_len_gt_storage",
+      "offset": 8,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f020000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45318,
+      "error_kind": "InvalidBool",
+      "name": "scalars_invalid_bool",
+      "offset": 74,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000100c07f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45344,
+      "error_kind": "InvalidFloat",
+      "name": "scalars_noncanonical_f32_nan",
+      "offset": 75,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000c0ff000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45344,
+      "error_kind": "InvalidFloat",
+      "name": "scalars_negative_f32_nan",
+      "offset": 75,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f010000000000f87f222222222222222222222222222222222222222222222222222222222222222200010203",
+      "error_code": 45344,
+      "error_kind": "InvalidFloat",
+      "name": "scalars_noncanonical_f64_nan",
+      "offset": 79,
+      "schema": "scalars"
+    },
+    {
+      "bytes_hex": "5309b4050573848a3200000004000000080000000c00000010000000110000006f6bff620000000000000000000000000000",
+      "error_code": 45319,
+      "error_kind": "InvalidUtf8",
+      "name": "tlo_invalid_utf8_mid",
+      "offset": 34,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a3200000004000000080000000c000000100000001100000061eda0800000000000000000000000000000",
+      "error_code": 45319,
+      "error_kind": "InvalidUtf8",
+      "name": "tlo_invalid_utf8_surrogate",
+      "offset": 33,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a3000000002000000060000000a0000000e0000000f000000c0af0000000000000000000000000000",
+      "error_code": 45319,
+      "error_kind": "InvalidUtf8",
+      "name": "tlo_invalid_utf8_overlong",
+      "offset": 32,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a3300000005000000090000000d0000001100000012000000c3a9f09f980000000000000000000000000000",
+      "error_code": 45319,
+      "error_kind": "InvalidUtf8",
+      "name": "tlo_invalid_utf8_truncated_4byte",
+      "offset": 34,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a2e0000000000000004000000080000000c0000000d0000000000000000000000000000000200",
+      "error_code": 45320,
+      "error_kind": "InvalidTag",
+      "name": "tlo_opt_invalid_tag",
+      "offset": 44,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a2f0000000000000004000000080000000c0000000e000000000000000000000000000000007800",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "tlo_opt_none_trailing",
+      "offset": 45,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a300000000000000004000000080000000c0000000d00000000000000000000000000000000010700",
+      "error_code": 45313,
+      "error_kind": "Truncated",
+      "name": "tlo_opt_fixed_short",
+      "offset": 46,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a330000000000000004000000080000000c0000000d00000000000000000000000000000000010700000000",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "tlo_opt_fixed_long",
+      "offset": 50,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a2e0000000000000004000000080000000c0000000d0000000000000002000000000000000000",
+      "error_code": 45313,
+      "error_kind": "Truncated",
+      "name": "tlo_list_fixed_truncated",
+      "offset": 40,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a3c0000000000000004000000080000001a0000001b00000000000000000000000300000002000000010000006162636465660000",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "tlo_list_var_descending_end",
+      "offset": 48,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "5309b4050573848a2e0000000500000004000000080000000c0000000d0000000000000000000000000000000000",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "tlo_struct_dir_descending",
+      "offset": 16,
+      "schema": "text_list_opt"
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022fff000000160000004000000068000000780000008b000000030000000100640000000001c8000000ffff2c010000040000000000030000007fff0700000080000b000000ffff0e0000006d696e6e6567317a65726f6d6178040000000000000000000000017fffffffffffffff02800000000000000003ffffffffffffffff0402000000000100000001020000006674030000000000010b000001001600ff00002100020000001111111111111111111111111111111111111111111111111111111111111111370000000000000022222222222222222222222222222222222222222222222222222222222222224200000000000000",
+      "error_code": 45321,
+      "error_kind": "UnsortedKeys",
+      "name": "maps_unsorted_u16",
+      "offset": 42,
+      "schema": "maps"
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022fff000000160000004000000068000000780000008b000000030000000001640000000001c8000000ffff2c010000040000000000030000007fff0700000080000b000000ffff0e0000006d696e6e6567317a65726f6d6178040000000000000000000000017fffffffffffffff02800000000000000003ffffffffffffffff0402000000000100000001020000006674030000000000010b000001001600ff00002100020000001111111111111111111111111111111111111111111111111111111111111111370000000000000022222222222222222222222222222222222222222222222222222222222222224200000000000000",
+      "error_code": 45322,
+      "error_kind": "DuplicateKey",
+      "name": "maps_duplicate_u16",
+      "offset": 42,
+      "schema": "maps"
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022f4400000004000000080000000c0000001c00000020000000000000000000000000000000020000000001000000020200000066740000000000000000",
+      "error_code": 45318,
+      "error_kind": "InvalidBool",
+      "name": "maps_invalid_bool_key",
+      "offset": 53,
+      "schema": "maps"
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022f40000000040000001000000014000000180000001c0000000000000001000000800101000000616200000000000000000000000000000000",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "maps_var_terminal_end_mismatch",
+      "offset": 42,
+      "schema": "maps"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000030a0000000000000000000000000000000063",
+      "error_code": 45320,
+      "error_kind": "InvalidTag",
+      "name": "efo_var_enum_invalid_tag",
+      "offset": 30,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c20000000030a000000000000000000000000000000000000",
+      "error_code": 45317,
+      "error_kind": "InvalidBoundary",
+      "name": "efo_var_enum_unit_trailing",
+      "offset": 31,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000040a0000000000000000000000000000000000",
+      "error_code": 45320,
+      "error_kind": "InvalidTag",
+      "name": "efo_eq_enum_invalid_tag",
+      "offset": 12,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000030a0000000077000000000000000000000000",
+      "error_code": 45345,
+      "error_kind": "InvalidPadding",
+      "name": "efo_pad_enum_unit_bad_pad",
+      "offset": 18,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2100000009fbff01020000ff01630000000100010000076869",
+      "error_code": 45318,
+      "error_kind": "InvalidBool",
+      "name": "efo_pad_enum_flag_child_before_pad",
+      "offset": 16,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2100000009fbff0101aa000001630000000100010000076869",
+      "error_code": 45345,
+      "error_kind": "InvalidPadding",
+      "name": "efo_pad_enum_flag_bad_pad",
+      "offset": 17,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000030a0000000000000200000000000000000000",
+      "error_code": 45320,
+      "error_kind": "InvalidTag",
+      "name": "efo_fopt_bad_tag",
+      "offset": 20,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000030a0000000000000000000900000000000000",
+      "error_code": 45345,
+      "error_kind": "InvalidPadding",
+      "name": "efo_fopt_none_bad_pad",
+      "offset": 23,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2100000009fbff010100000001630000000102010000076869",
+      "error_code": 45318,
+      "error_kind": "InvalidBool",
+      "name": "efo_fopt_some_bad_bool",
+      "offset": 26,
+      "schema": "enums_fopt"
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2100000009fbff010100000001630000000100010001076869",
+      "error_code": 45345,
+      "error_kind": "InvalidPadding",
+      "name": "efo_fopt_nested_bad_pad",
+      "offset": 29,
+      "schema": "enums_fopt"
+    }
+  ],
+  "schemas": {
+    "enums_fopt": {
+      "discriminator_hex": "2423bb7d13c6f10c",
+      "min_account_len": 31,
+      "namespace": "vec:enums_fopt"
+    },
+    "maps": {
+      "discriminator_hex": "64d7dcd8d5b0022f",
+      "min_account_len": 56,
+      "namespace": "vec:maps"
+    },
+    "scalars": {
+      "discriminator_hex": "fc0bcdcd36c7d544",
+      "min_account_len": 123,
+      "namespace": "vec:scalars"
+    },
+    "text_list_opt": {
+      "discriminator_hex": "5309b4050573848a",
+      "min_account_len": 46,
+      "namespace": "vec:text_list_opt"
+    }
+  },
+  "valid": [
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000ffefbeefbeaddeffffffffffffffffffffffffffffffffffffffffffffffff800080000000800000000000000080000000000000000000000000000000800100000080000000000000f87f1111111111111111111111111111111111111111111111111111111111111111deadbeef000000000000",
+      "expected": {
+        "addr_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+        "f32_v": "-0",
+        "f64_v": "NaN",
+        "flag": true,
+        "i128_v": "-170141183460469231731687303715884105728",
+        "i16_v": -32768,
+        "i32_v": -2147483648,
+        "i64_v": "-9223372036854775808",
+        "i8_v": -128,
+        "raw4_hex": "deadbeef",
+        "u128_v": "340282366920938463463374607431768211455",
+        "u16_v": 48879,
+        "u32_v": 3735928559,
+        "u64_v": "18446744073709551615",
+        "u8_v": 255
+      },
+      "name": "scalars_extremes_and_spare",
+      "schema": "scalars",
+      "used_len": 123
+    },
+    {
+      "bytes_hex": "fc0bcdcd36c7d5447b000000000000000000000000000000000000000000000000000000000000000000007fff7fffffff7fffffffffffffff7fffffffffffffffffffffffffffffff7f000000807f000000000000f0ff222222222222222222222222222222222222222222222222222222222222222200010203",
+      "expected": {
+        "addr_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+        "f32_v": "Infinity",
+        "f64_v": "-Infinity",
+        "flag": false,
+        "i128_v": "170141183460469231731687303715884105727",
+        "i16_v": 32767,
+        "i32_v": 2147483647,
+        "i64_v": "9223372036854775807",
+        "i8_v": 127,
+        "raw4_hex": "00010203",
+        "u128_v": "0",
+        "u16_v": 0,
+        "u32_v": 0,
+        "u64_v": "0",
+        "u8_v": 0
+      },
+      "name": "scalars_max_signed_infs",
+      "schema": "scalars",
+      "used_len": 123
+    },
+    {
+      "bytes_hex": "5309b4050573848a560000000b000000120000001a0000002a00000031000000efbbbf6100c3a9f09fa680030000000001ff020000000a00ffff0300000000000000020000006869cebb01efbbbf626f6d012a00000000000000",
+      "expected": {
+        "bytes_hex": "0001ff",
+        "nums": [
+          10,
+          65535
+        ],
+        "opt_str": "﻿bom",
+        "opt_u32": 42,
+        "text": "﻿a\u0000é🦀",
+        "words": [
+          "",
+          "hi",
+          "λ"
+        ]
+      },
+      "name": "tlo_bom_nul_utf8_and_lists",
+      "schema": "text_list_opt",
+      "used_len": 86
+    },
+    {
+      "bytes_hex": "5309b4050573848a2e0000000000000004000000080000000c0000000d0000000000000000000000000000000000",
+      "expected": {
+        "bytes_hex": "",
+        "nums": [],
+        "opt_str": null,
+        "opt_u32": null,
+        "text": "",
+        "words": []
+      },
+      "name": "tlo_empty_and_nones",
+      "schema": "text_list_opt",
+      "used_len": 46
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022fff000000160000004000000068000000780000008b000000030000000001640000000100c8000000ffff2c010000040000000000030000007fff0700000080000b000000ffff0e0000006d696e6e6567317a65726f6d6178040000000000000000000000017fffffffffffffff02800000000000000003ffffffffffffffff0402000000000100000001020000006674030000000000010b000001001600ff00002100020000001111111111111111111111111111111111111111111111111111111111111111370000000000000022222222222222222222222222222222222222222222222222222222222222224200000000000000",
+      "expected": {
+        "m_addr": [
+          [
+            "1111111111111111111111111111111111111111111111111111111111111111",
+            "55"
+          ],
+          [
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            "66"
+          ]
+        ],
+        "m_bool": [
+          [
+            false,
+            "f"
+          ],
+          [
+            true,
+            "t"
+          ]
+        ],
+        "m_i16": [
+          [
+            -32768,
+            "min"
+          ],
+          [
+            -1,
+            "neg1"
+          ],
+          [
+            0,
+            "zero"
+          ],
+          [
+            32767,
+            "max"
+          ]
+        ],
+        "m_i64": [
+          [
+            "-9223372036854775808",
+            1
+          ],
+          [
+            "-1",
+            2
+          ],
+          [
+            "0",
+            3
+          ],
+          [
+            "9223372036854775807",
+            4
+          ]
+        ],
+        "m_raw": [
+          [
+            "000001",
+            11
+          ],
+          [
+            "000100",
+            22
+          ],
+          [
+            "ff0000",
+            33
+          ]
+        ],
+        "m_u16": [
+          [
+            1,
+            100
+          ],
+          [
+            256,
+            200
+          ],
+          [
+            65535,
+            300
+          ]
+        ]
+      },
+      "name": "maps_all_key_domains",
+      "schema": "maps",
+      "used_len": 255
+    },
+    {
+      "bytes_hex": "64d7dcd8d5b0022f3800000004000000080000000c0000001000000014000000000000000000000000000000000000000000000000000000",
+      "expected": {
+        "m_addr": [],
+        "m_bool": [],
+        "m_i16": [],
+        "m_i64": [],
+        "m_raw": [],
+        "m_u16": []
+      },
+      "name": "maps_all_empty",
+      "schema": "maps",
+      "used_len": 56
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c1f000000030a0000000000000000000000000000000000",
+      "expected": {
+        "eq_e": {
+          "__kind": "A",
+          "value": 10
+        },
+        "fopt_bool": null,
+        "fopt_nested": {
+          "__option": "None"
+        },
+        "fopt_u32": null,
+        "pad_e": {
+          "__kind": "Empty"
+        },
+        "var_e": {
+          "__kind": "Unit"
+        }
+      },
+      "name": "efo_unit_and_nones",
+      "schema": "enums_fopt",
+      "used_len": 31
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2100000009fbff010100000001630000000100010000076869",
+      "expected": {
+        "eq_e": {
+          "__kind": "B",
+          "val": -5
+        },
+        "fopt_bool": false,
+        "fopt_nested": {
+          "__option": "Some",
+          "value": {
+            "__option": "None"
+          }
+        },
+        "fopt_u32": 99,
+        "pad_e": {
+          "__kind": "Flag",
+          "value": true
+        },
+        "var_e": {
+          "__kind": "OneNamed",
+          "msg": "hi"
+        }
+      },
+      "name": "efo_named1_and_somes",
+      "schema": "enums_fopt",
+      "used_len": 33
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c2400000003ffff05443322110100000000010101010114070001796f",
+      "expected": {
+        "eq_e": {
+          "__kind": "A",
+          "value": 65535
+        },
+        "fopt_bool": true,
+        "fopt_nested": {
+          "__option": "Some",
+          "value": {
+            "__option": "Some",
+            "value": true
+          }
+        },
+        "fopt_u32": 0,
+        "pad_e": {
+          "__kind": "Num",
+          "value": 287454020
+        },
+        "var_e": {
+          "__kind": "MultiNamed",
+          "a": 7,
+          "b": "yo",
+          "c": true
+        }
+      },
+      "name": "efo_multi_and_max",
+      "schema": "enums_fopt",
+      "used_len": 36
+    },
+    {
+      "bytes_hex": "2423bb7d13c6f10c230000000900000100000000000000000001000000000140e20100",
+      "expected": {
+        "eq_e": {
+          "__kind": "B",
+          "val": 0
+        },
+        "fopt_bool": false,
+        "fopt_nested": {
+          "__option": "None"
+        },
+        "fopt_u32": null,
+        "pad_e": {
+          "__kind": "Flag",
+          "value": false
+        },
+        "var_e": {
+          "__kind": "OneTuple",
+          "value": 123456
+        }
+      },
+      "name": "efo_tuple",
+      "schema": "enums_fopt",
+      "used_len": 35
+    }
+  ]
+}

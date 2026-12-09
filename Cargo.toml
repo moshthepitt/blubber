@@ -34,14 +34,14 @@ exclude = [
 [workspace.package]
 repository = "https://github.com/moshthepitt/blubber"
 license = "Apache-2.0"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.89.0"
 
 [workspace.dependencies]
-blubber-core = { path = "crates/blubber-core", version = "=0.2.0", default-features = false }
-blubber = { path = "crates/blubber", version = "=0.2.0", default-features = false }
-blubber-derive = { path = "crates/blubber-derive", version = "=0.2.0" }
+blubber-core = { path = "crates/blubber-core", version = "=0.3.0", default-features = false }
+blubber = { path = "crates/blubber", version = "=0.3.0", default-features = false }
+blubber-derive = { path = "crates/blubber-derive", version = "=0.3.0" }
 blubber-model = { path = "crates/blubber-model" }
 vstd = { version = "=0.0.0-2026-10-18-0147", default-features = false }
 pinocchio = { version = "0.12.0", default-features = false, features = ["account-resize", "copy", "cpi"] }

@@ -16,6 +16,33 @@ pub(crate) struct IndexedWalk<'a, const MAP: bool> {
     state: State,
 }
 
+#[derive(Clone, Copy)]
+enum ParentOffset {
+    Fixed(u32),
+    Tail(u32),
+    Unknown,
+}
+
+impl ParentOffset {
+    #[inline(always)]
+    fn from_offset(offset: Offset) -> Self {
+        match offset {
+            Offset::Fixed(x) => Self::Fixed(x),
+            Offset::Tail(x) => Self::Tail(x),
+            Offset::Exact(_) | Offset::Unknown => Self::Unknown,
+        }
+    }
+
+    #[inline(always)]
+    fn into_offset(self) -> Offset {
+        match self {
+            Self::Fixed(x) => Offset::Fixed(x),
+            Self::Tail(x) => Offset::Tail(x),
+            Self::Unknown => Offset::Unknown,
+        }
+    }
+}
+
 struct Meta {
     layout: CheckedLayout<'static>,
     selected: CheckedLayout<'static>,
@@ -24,7 +51,7 @@ struct Meta {
     discriminator: [u8; 8],
     minimum: u32,
     // Parent prefix stays fixed while only the selected child can resize.
-    fixed_offset: Offset,
+    fixed_offset: ParentOffset,
     base: usize,
     payload: usize,
     directory: usize,
@@ -99,7 +126,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 path: edit.path,
                 discriminator: edit.discriminator,
                 minimum: edit.minimum,
-                fixed_offset: edit.fixed_offset,
+                fixed_offset: ParentOffset::from_offset(edit.fixed_offset),
                 base,
                 payload,
                 directory: base + 4,
@@ -196,7 +223,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 path: edit.path,
                 discriminator: edit.discriminator,
                 minimum: edit.minimum,
-                fixed_offset: edit.fixed_offset,
+                fixed_offset: ParentOffset::from_offset(edit.fixed_offset),
                 lazy: edit.lazy,
                 base,
                 payload,
@@ -709,10 +736,11 @@ fn advance_bytes<const MAP: bool>(
         return Err(ErrorKind::DepthExceeded.into());
     }
     let index = state.next;
-    let at = blubber_core::raw::indexed_coordinate(meta.directory, index, meta.stride);
+    let stride = if MAP { meta.stride } else { 4 };
+    let at = blubber_core::raw::indexed_coordinate(meta.directory, index, stride);
     let previous = state.span.end.wrapping_sub(meta.payload);
     let extent = state.end.wrapping_sub(meta.payload);
-    let current = if !MAP && index.wrapping_add(1) == meta.count {
+    let current = if !MAP && at == meta.payload {
         extent
     } else {
         blubber_core::raw::indexed_read_word(bytes, at) as usize
@@ -750,7 +778,8 @@ impl Meta {
             root: false,
             ingress: None,
             lazy: self.lazy,
-            fixed_offset: self.fixed_offset,
+            fixed_offset: self.fixed_offset.into_offset(),
+            exact_end: 0,
         }
     }
 }

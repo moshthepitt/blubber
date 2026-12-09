@@ -87,10 +87,10 @@ pub(super) fn same_indexed(a: Option<IndexedInsert>, b: Option<IndexedInsert>) -
 }
 
 #[verifier::spinoff_prover]
-fn prepare_insert(bytes: &[u8], region: Span, layout: &Layout, operation: ListEdit, input_len: u32) -> (result: Result<IndexedInsert>)
+fn prepare_insert(bytes: &[u8], region: Span, layout: &Layout, operation: ListOp, input_len: u32) -> (result: Result<IndexedInsert>)
     requires region.start <= region.end <= bytes.len() <= u32::MAX,
     ensures result.is_ok() ==> parameters(bytes@, region, result.unwrap())
-        && result.unwrap().input_len == input_len && operation == ListEdit::Insert(result.unwrap().index),
+        && result.unwrap().input_len == input_len && operation == ListOp::Insert(result.unwrap().index),
 {
     hide(words::le_word);
     match layout.head() {
@@ -100,7 +100,7 @@ fn prepare_insert(bytes: &[u8], region: Span, layout: &Layout, operation: ListEd
     let local = &bytes[region.start as usize..region.end as usize];
     let parts = crate::partition_list(local, layout).map_err(|e: Error| e.rebase(region.start))?;
     proof { word_in_slice(bytes@, region.start as int, region.end as int, 0); }
-    let index = match operation { ListEdit::Insert(i) => i, _ => return Err(ErrorKind::InvalidSchema.into()) };
+    let index = match operation { ListOp::Insert(i) => i, _ => return Err(ErrorKind::InvalidSchema.into()) };
     if index > parts.count { return Err(ErrorKind::IndexOutOfBounds.into()); }
     let _new_count = checked_delta(parts.count, 1)?;
     let table_growth = if parts.count == 0 { 0u32 } else { 4u32 };
@@ -139,14 +139,14 @@ fn prepare_insert(bytes: &[u8], region: Span, layout: &Layout, operation: ListEd
 #[verifier::spinoff_prover]
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 pub(super) fn plan_insert(bytes: &[u8], used: u32, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input_len: u32, limit: u32) -> (result: Result<Plan<'static>>)
+    trail: Trail, operation: ListOp, input_len: u32, limit: u32) -> (result: Result<Plan<'static>>)
     requires trail_valid(bytes@, trail.root, *path, trail, used), bytes.len() <= u32::MAX,
         12 <= used <= bytes.len() <= limit, words::le_word(bytes@, 8) == used,
     ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
         && planned_for(result.unwrap(), used, trail.root, *path, input_len, limit)
-        && planned_list_for(result.unwrap(), operation),
+        && planned_list_op_for(result.unwrap(), operation, 0),
 {
-    proof { reveal(subtree_plan); reveal(planned_for); reveal(planned_list_for); reveal(input_size); }
+    proof { reveal(subtree_plan); reveal(planned_for); reveal(planned_list_op_for); reveal(input_size); }
     let _layout = trail.root;
     let node = trail.nodes[trail.depth];
     let change = prepare_insert(bytes, node.region, &trail.selected, operation, input_len)?;
@@ -633,7 +633,7 @@ pub(super) proof fn selected_preserves(original: Seq<u8>, encoded: Seq<u8>, afte
     sequence_refinement(original, encoded, after, plan);
     let old = items(original, b, p, e, c.count as int);
     let input = encoded.subrange(destination_start(plan) as int, destination_start(plan) + c.input_len);
-    edited_items_valid(old, input, ListEdit::Insert(c.index), validation::child_layout(layout, 0),
+    edited_items_valid(old, input, ListOp::Insert(c.index), 0, validation::child_layout(layout, 0),
         (budget - 1) as nat, semantic);
     assert forall|k: int| 0 <= k <= c.count + 1 implies
         #[trigger] boundary(after, b, q, e + plan.delta, c.count + 1, k)

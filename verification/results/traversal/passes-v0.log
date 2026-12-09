@@ -1,17 +1,17 @@
 Q7 v0: PASS 12 budgets / 60 samples; FAIL 0; sizes=(0, 1, 10, 100, 1000)
 Tools: SBF v1.53 / Rust 1.89.0-dev; Mollusk 0.17.1 / Agave 4.4.1;
-source-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
-raw-sha256=b7fc70708b626786b6188e2b7437f49bd3d660e8984c2bb3952ddcb895795ca1
-elf-sha256=13dbf094b35f84a09413725249be3f21d7e6316c25ffd202795bff140b57df06
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1702.5, "row": "list_indexed_cursor_get_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1401, 1777, 3630, 20791, 194266]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1783.5, "row": "list_indexed_cursor_set_plain", "slope_100_1000": 119.75, "slope_10_100": 117.67777777777778, "totals": [1468, 1809, 2981, 13572, 121347]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1737.5, "row": "list_indexed_callback_get_plain", "slope_100_1000": 194.75, "slope_10_100": 192.67777777777778, "totals": [1418, 1814, 3685, 21026, 196301]}
-{"enforced": true, "limit": [200, 2500], "max_intercept": 1785.5, "row": "list_indexed_callback_equal_set_plain", "slope_100_1000": 97.75, "slope_10_100": 95.67777777777778, "totals": [1411, 1789, 2763, 11374, 99349]}
-{"enforced": true, "limit": [300, 2800], "max_intercept": 2380.5, "row": "map_indexed_cursor_get_plain", "slope_100_1000": 285.75, "slope_10_100": 283.6777777777778, "totals": [1503, 2392, 5238, 30769, 287944]}
-{"enforced": true, "limit": [205, 2800], "max_intercept": 2332.5, "row": "map_indexed_cursor_set_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1504, 2227, 4260, 21421, 194896]}
-{"enforced": true, "limit": [275, 2600], "max_intercept": 2333.5, "row": "map_indexed_callback_get_plain", "slope_100_1000": 265.75, "slope_10_100": 263.6777777777778, "totals": [1407, 2324, 4991, 28722, 267897]}
-{"enforced": true, "limit": [195, 2700], "max_intercept": 2282.5, "row": "map_indexed_callback_equal_set_plain", "slope_100_1000": 179.75, "slope_10_100": 177.67777777777778, "totals": [1405, 2163, 4080, 20071, 181846]}
-{"enforced": true, "limit": [305, 2700], "max_intercept": 2373.5, "row": "map_indexed_cursor_get_common31_adjacent", "slope_100_1000": 294.75, "slope_10_100": 292.6777777777778, "totals": [1505, 2394, 5321, 31662, 296937]}
-{"enforced": true, "limit": [210, 2800], "max_intercept": 2325.5, "row": "map_indexed_cursor_set_common31_adjacent", "slope_100_1000": 201.75, "slope_10_100": 199.67777777777778, "totals": [1506, 2229, 4343, 22314, 203889]}
-{"enforced": true, "limit": [280, 2600], "max_intercept": 2326.5, "row": "map_indexed_callback_get_common31_adjacent", "slope_100_1000": 274.75, "slope_10_100": 272.6777777777778, "totals": [1409, 2326, 5074, 29615, 276890]}
-{"enforced": true, "limit": [195, 2800], "max_intercept": 2275.5, "row": "map_indexed_callback_equal_set_common31_adjacent", "slope_100_1000": 188.75, "slope_10_100": 186.67777777777778, "totals": [1407, 2165, 4163, 20964, 190839]}
+source-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
+raw-sha256=dbd96c20d7b5c241de5618d256fc35f3475e4d6f52a4fd721697c25debb5d2a9
+elf-sha256=9bf22f1a09446161689802d5d123e6408301f7d08b5ee7c5fdd6761c740f1fcd
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1669.5, "row": "list_indexed_cursor_get_plain", "slope_100_1000": 198.75, "slope_10_100": 196.67777777777778, "totals": [1325, 1750, 3657, 21358, 200233]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1748.5, "row": "list_indexed_cursor_set_plain", "slope_100_1000": 118.75, "slope_10_100": 116.67777777777778, "totals": [1391, 1773, 2936, 13437, 120312]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1739.5, "row": "list_indexed_callback_get_plain", "slope_100_1000": 192.75, "slope_10_100": 190.67777777777778, "totals": [1347, 1814, 3667, 20828, 194303]}
+{"enforced": true, "limit": [200, 2500], "max_intercept": 1762.5, "row": "list_indexed_callback_equal_set_plain", "slope_100_1000": 96.75, "slope_10_100": 94.67777777777778, "totals": [1340, 1765, 2730, 11251, 98326]}
+{"enforced": true, "limit": [300, 2800], "max_intercept": 2388.5, "row": "map_indexed_cursor_get_plain", "slope_100_1000": 269.75, "slope_10_100": 267.6777777777778, "totals": [1489, 2383, 5086, 29177, 271952]}
+{"enforced": true, "limit": [205, 2800], "max_intercept": 2340.5, "row": "map_indexed_cursor_set_plain", "slope_100_1000": 174.75, "slope_10_100": 172.67777777777778, "totals": [1490, 2216, 4088, 19629, 176904]}
+{"enforced": true, "limit": [275, 2600], "max_intercept": 2336.5, "row": "map_indexed_callback_get_plain", "slope_100_1000": 249.75, "slope_10_100": 247.67777777777778, "totals": [1391, 2311, 4834, 27125, 251900]}
+{"enforced": true, "limit": [195, 2700], "max_intercept": 2285.5, "row": "map_indexed_callback_equal_set_plain", "slope_100_1000": 162.75, "slope_10_100": 160.67777777777778, "totals": [1389, 2149, 3913, 18374, 164849]}
+{"enforced": true, "limit": [305, 2700], "max_intercept": 2381.5, "row": "map_indexed_cursor_get_common31_adjacent", "slope_100_1000": 278.75, "slope_10_100": 276.6777777777778, "totals": [1491, 2385, 5169, 30070, 280945]}
+{"enforced": true, "limit": [210, 2800], "max_intercept": 2333.5, "row": "map_indexed_cursor_set_common31_adjacent", "slope_100_1000": 183.75, "slope_10_100": 181.67777777777778, "totals": [1492, 2218, 4171, 20522, 185897]}
+{"enforced": true, "limit": [280, 2600], "max_intercept": 2329.5, "row": "map_indexed_callback_get_common31_adjacent", "slope_100_1000": 258.75, "slope_10_100": 256.6777777777778, "totals": [1393, 2313, 4917, 28018, 260893]}
+{"enforced": true, "limit": [195, 2800], "max_intercept": 2278.5, "row": "map_indexed_callback_equal_set_common31_adjacent", "slope_100_1000": 171.75, "slope_10_100": 169.67777777777778, "totals": [1391, 2151, 3996, 19267, 173842]}

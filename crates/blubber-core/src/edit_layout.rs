@@ -27,6 +27,7 @@ pub(crate) open spec fn header_valid(bytes: Seq<u8>, layout: Layout) -> bool {
         LayoutHead::List { .. } => crate::list_layout::header_shape(bytes, layout),
         LayoutHead::Map { .. } => crate::map_layout::header_shape(bytes, layout),
         LayoutHead::Option { .. } => leaves::option_shape(bytes, layout),
+        LayoutHead::FixedOption { .. } => bytes.len() <= u32::MAX && width_spec(layout) == Some(bytes.len() as u32),
         LayoutHead::Enum { .. } => leaves::enum_partition(bytes, layout).is_ok(),
     }
 }
@@ -92,7 +93,7 @@ pub(crate) fn enter_local(bytes: &[u8], layout: &Layout, _semantic: bool) -> (re
         },
         9 => Parts::Struct(partition_struct_header(bytes, layout)?),
         _ => {
-            if tag == 11 { return Err(ErrorKind::InvalidSchema.into()); }
+            if tag == 11 || tag == 15 { return Err(ErrorKind::InvalidSchema.into()); }
             fixed_region(bytes, layout)?;
             Parts::Done
         },

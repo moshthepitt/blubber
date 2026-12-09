@@ -12,8 +12,8 @@ Read runs fold decoded values and any copied map keys into a checksum so the com
 
 <!-- traversal-keyless:start -->
 
-At n=1000, `rewrite_values` costs 127,738 / 127,744 CU for plain keys and
-136,727 / 136,733 CU for common-prefix keys.
+At n=1000, `rewrite_values` costs 125,726 / 125,729 CU for plain keys and
+134,715 / 134,718 CU for common-prefix keys.
 
 <!-- traversal-keyless:end -->
 
@@ -21,21 +21,21 @@ At n=1000, `rewrite_values` costs 127,738 / 127,744 CU for plain keys and
 
 | Ordinary operation | Primary slope, v0 / v3 | Alternate slope, v0 / v3 | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Policy |
 |---|---|---|---|---|---|
-| List cursor read | 13 / 13 | 13 / 13 | 13,809 / 13,805 | 13,803 / 13,801 | enforced |
-| List cursor set | 7 / 7 | 7 / 7 | 7,807 / 7,803 | 7,801 / 7,799 | enforced |
-| Map plain cursor read | 90 / 90 | 90 / 90 | 91,675 / 91,668 | 91,666 / 91,661 | enforced |
-| Map plain cursor set | 111 / 111 | 111 / 111 | 112,678 / 112,671 | 112,670 / 112,665 | tracked, not enforced (user decision 2026-10-30) |
-| Map common31 cursor read | 99 / 99 | 99 / 99 | 100,666 / 100,659 | 100,657 / 100,652 | enforced |
-| Map common31 cursor set | 120 / 120 | 120 / 120 | 121,669 / 121,662 | 121,661 / 121,656 | tracked, not enforced (user decision 2026-10-29) |
-| List empty callback | 24 / 24 | 24 / 24 | 24,961 / 24,957 | 24,955 / 24,953 | enforced |
-| List read callback | 15 / 15 | 15 / 15 | 15,965 / 15,961 | 15,959 / 15,957 | enforced |
-| List set callback | 7 / 7 | 7 / 7 | 7,959 / 7,955 | 7,953 / 7,951 | enforced |
-| Map plain empty callback | 81 / 81 | 81 / 81 | 82,738 / 82,734 | 82,770 / 82,763 | enforced |
-| Map plain read callback | 71 / 71 | 71 / 71 | 72,731 / 72,727 | 72,724 / 72,722 | enforced |
-| Map plain set callback | 64 / 64 | 64 / 64 | 65,735 / 65,731 | 65,728 / 65,726 | enforced |
-| Map common31 empty callback | 90 / 90 | 90 / 90 | 91,729 / 91,725 | 91,761 / 91,754 | enforced |
-| Map common31 read callback | 80 / 80 | 80 / 80 | 81,722 / 81,718 | 81,715 / 81,713 | enforced |
-| Map common31 set callback | 73 / 73 | 73 / 73 | 74,726 / 74,722 | 74,719 / 74,717 | enforced |
+| List cursor read | 12 / 12 | 12 / 12 | 12,808 / 12,807 | 12,805 / 12,803 | enforced |
+| List cursor set | 5 / 5 | 5 / 5 | 5,818 / 5,817 | 5,815 / 5,813 | enforced |
+| Map plain cursor read | 87 / 87 | 87 / 87 | 88,631 / 88,627 | 88,625 / 88,620 | enforced |
+| Map plain cursor set | 103 / 103 | 103 / 103 | 104,635 / 104,631 | 104,630 / 104,625 | tracked, not enforced (user decision 2026-10-30) |
+| Map common31 cursor read | 96 / 96 | 96 / 96 | 97,622 / 97,618 | 97,616 / 97,611 | enforced |
+| Map common31 cursor set | 112 / 112 | 112 / 112 | 113,626 / 113,622 | 113,621 / 113,616 | tracked, not enforced (user decision 2026-10-29) |
+| List empty callback | 18 / 18 | 18 / 18 | 18,964 / 18,963 | 18,961 / 18,959 | enforced |
+| List read callback | 14 / 14 | 14 / 14 | 14,965 / 14,964 | 14,962 / 14,960 | enforced |
+| List set callback | 6 / 6 | 6 / 6 | 6,968 / 6,967 | 6,965 / 6,963 | enforced |
+| Map plain empty callback | 73 / 73 | 73 / 73 | 74,702 / 74,701 | 74,734 / 74,730 | enforced |
+| Map plain read callback | 68 / 68 | 68 / 68 | 69,699 / 69,698 | 69,695 / 69,693 | enforced |
+| Map plain set callback | 61 / 61 | 61 / 61 | 62,701 / 62,700 | 62,697 / 62,695 | enforced |
+| Map common31 empty callback | 82 / 82 | 82 / 82 | 83,693 / 83,692 | 83,725 / 83,721 | enforced |
+| Map common31 read callback | 77 / 77 | 77 / 77 | 78,690 / 78,689 | 78,686 / 78,684 | enforced |
+| Map common31 set callback | 70 / 70 | 70 / 70 | 71,692 / 71,691 | 71,688 / 71,686 | enforced |
 
 <!-- traversal-ordinary:end -->
 
@@ -43,14 +43,14 @@ At n=1000, `rewrite_values` costs 127,738 / 127,744 CU for plain keys and
 
 | Tracked ordinary row | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Primary / alternate slope, v0 / v3 | Original limit: slope; whole CU n=1000 | Policy |
 |---|---|---|---|---|---|
-| Fixed map `cursor_set`, common31 | 121,669 / 121,662 | 121,661 / 121,656 | 120 / 120 / 120 / 120 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `cursor_set`, plain | 112,678 / 112,671 | 112,670 / 112,665 | 111 / 111 / 111 / 111 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-30) |
-| Fixed map `mut_iter`, common31 | 140,366 / 140,362 | 140,398 / 140,391 | 139 / 139 / 139 / 139 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_iter`, plain | 131,375 / 131,371 | 131,407 / 131,400 | 130 / 130 / 130 / 130 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_try_iter`, common31 | 145,445 / 145,441 | 145,477 / 145,470 | 144 / 144 / 144 / 144 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Fixed map `mut_try_iter`, plain | 136,454 / 136,450 | 136,486 / 136,479 | 135 / 135 / 135 / 135 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
-| Indexed map `cursor_set`, common31 | 246,896 / 246,892 | 246,925 / 246,918 | 244.75 / 244.75 / 244.75 / 244.75 | ≤210; ≤212,800 | tracked, not enforced (user decision 2026-10-29) |
-| Indexed map `cursor_set`, plain | 237,905 / 237,901 | 237,936 / 237,929 | 235.75 / 235.75 / 235.75 / 235.75 | ≤205; ≤207,800 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `cursor_set`, common31 | 113,626 / 113,622 | 113,621 / 113,616 | 112 / 112 / 112 / 112 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `cursor_set`, plain | 104,635 / 104,631 | 104,630 / 104,625 | 103 / 103 / 103 / 103 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-30) |
+| Fixed map `mut_iter`, common31 | 119,304 / 119,303 | 119,336 / 119,332 | 118 / 118 / 118 / 118 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `mut_iter`, plain | 110,313 / 110,312 | 110,345 / 110,341 | 109 / 109 / 109 / 109 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `mut_try_iter`, common31 | 115,334 / 115,333 | 115,366 / 115,362 | 114 / 114 / 114 / 114 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
+| Fixed map `mut_try_iter`, plain | 106,343 / 106,342 | 106,375 / 106,371 | 105 / 105 / 105 / 105 | ≤120; ≤122,500 | tracked, not enforced (user decision 2026-10-29) |
+| Indexed map `cursor_set`, common31 | 226,907 / 228,906 | 226,936 / 228,932 | 224.75 / 226.75 / 224.75 / 226.75 | ≤210; ≤212,800 | tracked, not enforced (user decision 2026-10-29) |
+| Indexed map `cursor_set`, plain | 217,916 / 219,915 | 217,947 / 219,943 | 215.75 / 217.75 / 215.75 / 217.75 | ≤205; ≤207,800 | tracked, not enforced (user decision 2026-10-29) |
 
 <!-- traversal-tracked:end -->
 
@@ -62,17 +62,17 @@ A bulk fill repeats one replacement across a collection. A rewrite supplies a re
 
 In the primary checked v0 plain-key caller at 1,000 entries, the manual recipe that stages replacements in one `String` and an ends table (`try_for_each_mut` with `rewrite_values`) uses 41,008<!-- num:traversal.v0.n1000.map_rewrite.string_ends.heap_bytes --> bytes of diagnostic heap. The manual fixed-width-slice recipe in that same caller uses 33,008<!-- num:traversal.v0.n1000.map_rewrite.fixed_width.heap_bytes --> bytes. Both diagnostic watermarks exceed the default 32<!-- num:runtime.default.heap_kib --> KiB SDK heap.
 
-`MapMut<K, Str>::rewrite_values_with` writes replacements straight into one packed output buffer and allocates an ends table only when string lengths differ. In the checked traversal caller in `programs/cu-fixture/src/mixed_operations.rs`, on SBF v0 at 1,000 items with plain keys, `rewrite_values_with` takes 183,810<!-- num:traversal.v0.n1000.map_rewrite.with.whole --> CU and 17,008<!-- num:traversal.v0.n1000.map_rewrite.with.heap_bytes --> bytes of heap, while manual batching takes 272,879<!-- num:traversal.v0.n1000.map_rewrite.batched.whole --> CU and 33,008<!-- num:traversal.v0.n1000.map_rewrite.batched.heap_bytes --> bytes of heap, saving 89,069<!-- num:traversal.v0.n1000.map_rewrite.transform_saving --> CU. The comparison caller in `benchmarks/compare/program/src/blubber_adapter.rs` also uses `rewrite_values_with`; see [`benchmarks/COMPARE.md`](COMPARE.md). For handler code, see [`docs/recipes.md#replace-a-collection`](../docs/recipes.md#replace-a-collection) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values).
+`MapMut<K, Str>::rewrite_values_with` writes replacements straight into one packed output buffer and allocates an ends table only when string lengths differ. In the checked traversal caller in `programs/cu-fixture/src/mixed_operations.rs`, on SBF v0 at 1,000 items with plain keys, `rewrite_values_with` takes 182,778<!-- num:traversal.v0.n1000.map_rewrite.with.whole --> CU and 17,008<!-- num:traversal.v0.n1000.map_rewrite.with.heap_bytes --> bytes of heap, while manual batching takes 264,856<!-- num:traversal.v0.n1000.map_rewrite.batched.whole --> CU and 33,008<!-- num:traversal.v0.n1000.map_rewrite.batched.heap_bytes --> bytes of heap, saving 82,078<!-- num:traversal.v0.n1000.map_rewrite.transform_saving --> CU. The comparison caller in `benchmarks/compare/program/src/blubber_adapter.rs` also uses `rewrite_values_with`; see [`benchmarks/COMPARE.md`](COMPARE.md). For handler code, see [`docs/recipes.md#replace-a-collection`](../docs/recipes.md#replace-a-collection) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values).
 
 <!-- traversal-recipes:start -->
 
 | Same old-value recipe, plain keys, n=1000 | Primary CU, v0 / v3 | Alternate CU, v0 / v3 | Heap bytes |
 |---|---|---|---|
-| String + ends, keyless | 485,500 / 485,487 | 485,531 / 485,515 | 41,008 |
-| String + ends, keyed | 541,700 / 541,703 | 541,731 / 541,731 | 105,008 |
-| String + fixed-width slices, keyless | 530,476 / 530,463 | 530,507 / 530,491 | 33,008 |
-| Batched reads and staged UTF-8 | 272,879 / 272,884 | 272,910 / 272,912 | 33,008 |
-| Library transform | 183,810 / 185,811 | 183,841 / 185,839 | 17,008 |
+| String + ends, keyless | 481,457 / 481,453 | 481,488 / 481,481 | 41,008 |
+| String + ends, keyed | 535,608 / 535,601 | 535,639 / 535,629 | 105,008 |
+| String + fixed-width slices, keyless | 526,433 / 526,429 | 526,464 / 526,457 | 33,008 |
+| Batched reads and staged UTF-8 | 264,856 / 264,857 | 264,887 / 264,885 | 33,008 |
+| Library transform | 182,778 / 182,773 | 182,809 / 182,801 | 17,008 |
 
 <!-- traversal-recipes:end -->
 
@@ -80,11 +80,11 @@ In the primary checked v0 plain-key caller at 1,000 entries, the manual recipe t
 
 | Primary fixed-list operation | n=10, v0/v3 CU/item | n=100, v0/v3 CU/item | n=1000, v0/v3 CU/item |
 |---|---|---|---|
-| Manual get_mut + set | 984.900 / 982.500 | 916.590 / 914.550 | 909.759 / 907.755 |
-| Scoped callback set | 102.900 / 102.500 | 16.590 / 16.550 | 7.959 / 7.955 |
-| Cursor set | 87.700 / 87.300 | 15.070 / 15.030 | 7.807 / 7.803 |
+| Manual get_mut + set | 966.800 / 965.600 | 898.580 / 897.560 | 891.758 / 890.756 |
+| Scoped callback set | 102.800 / 102.700 | 15.680 / 15.670 | 6.968 / 6.967 |
+| Cursor set | 86.800 / 86.700 | 13.180 / 13.170 | 5.818 / 5.817 |
 
-The manual loop has a constant 909 / 907 CU/item (v0 / v3) slope
+The manual loop has a constant 891 / 890 CU/item (v0 / v3) slope
 across both measured intervals.
 
 <!-- traversal-manual:end -->

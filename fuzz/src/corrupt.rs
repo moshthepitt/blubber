@@ -1,8 +1,12 @@
 //! SDK-backed policy-program histories. Model decoding/encoding shares no production codec.
 use blubber::{Error, ErrorKind, ReadStorage, Resize, SliceStore};
-use blubber_model::{Error as ModelError, IntWidth, Key, KeySchema, Schema, Value};
+use blubber_model::{
+    EnumKind, EnumVariant, Error as ModelError, IntWidth, Key, KeySchema, Schema, Value,
+};
 use blubber_policy::{
-    corrupt::{self, State, COMMANDS, RECORD, TRACE},
+    corrupt::{
+        self, RichOrder, RichPadded, RichSide, RichState, State, COMMANDS, RECORD, RICH_MODE, TRACE,
+    },
     Numbers,
 };
 use mollusk_svm::{result::ProgramResult, Mollusk};
@@ -393,6 +397,10 @@ pub struct Coverage {
     pub interrupted: u32,
     /// Reopens of a poisoned session.
     pub reopened: u32,
+    /// Valid-root lazy successes on the extended SBF [`RichState`] fixture (edits).
+    pub rich_edits: u32,
+    /// Valid-root lazy successes on the extended SBF [`RichState`] fixture (reads).
+    pub rich_reads: u32,
 }
 
 impl AddAssign for Coverage {
@@ -417,6 +425,8 @@ impl AddAssign for Coverage {
         self.recovered += other.recovered;
         self.interrupted += other.interrupted;
         self.reopened += other.reopened;
+        self.rich_edits += other.rich_edits;
+        self.rich_reads += other.rich_reads;
     }
 }
 
@@ -424,8 +434,8 @@ impl std::fmt::Display for Coverage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "valid-ok edits={:?} reads={:?} list-routes={:?} map-routes={:?}; rejected checked={} eager={}; poison lazy={} malformed-list={} malformed-map={} recovered={} interrupted={} reopened={}",
-            self.edits, self.reads, self.routes, self.map_routes, self.checked, self.eager, self.poisoned, self.lazy_poison, self.map_poison, self.recovered, self.interrupted, self.reopened
+            "valid-ok edits={:?} reads={:?} list-routes={:?} map-routes={:?} rich-edits={} rich-reads={}; rejected checked={} eager={}; poison lazy={} malformed-list={} malformed-map={} recovered={} interrupted={} reopened={}",
+            self.edits, self.reads, self.routes, self.map_routes, self.rich_edits, self.rich_reads, self.checked, self.eager, self.poisoned, self.lazy_poison, self.map_poison, self.recovered, self.interrupted, self.reopened
         )
     }
 }
@@ -467,6 +477,8 @@ impl Coverage {
         assert!(self.recovered > 0, "no checked poison recovery");
         assert!(self.interrupted > 0, "no interrupted encoder");
         assert!(self.reopened > 0, "no reopen after poison");
+        assert!(self.rich_edits > 0, "no rich SBF valid-root edits");
+        assert!(self.rich_reads > 0, "no rich SBF valid-root reads");
     }
 }
 
@@ -495,6 +507,17 @@ pub fn check(data: &[u8], edit: bool) -> Coverage {
     let [profile, flags, lo, hi, rest @ ..] = data else {
         return coverage;
     };
+    if *flags & RICH_MODE != 0 {
+        check_rich(
+            *profile,
+            *flags,
+            u16::from_le_bytes([*lo, *hi]),
+            rest,
+            edit,
+            &mut coverage,
+        );
+        return coverage;
+    }
     let count = usize::from(u16::from_le_bytes([*lo, *hi])).min(rest.len());
     let (bytes, commands) = rest.split_at(count);
     let mut bytes = if flags & 1 != 0 {
@@ -1199,6 +1222,16 @@ pub fn seeds() -> Vec<(String, Vec<u8>)> {
             }
         }
     }
+    for (name, bytes, commands) in rich_histories() {
+        for checked in [0, 2] {
+            for profile in 0..3 {
+                seeds.push((
+                    format!("{name}-p{profile}-c{checked}"),
+                    tape(profile, RICH_MODE | checked, &bytes, &commands),
+                ));
+            }
+        }
+    }
     seeds
 }
 
@@ -1206,7 +1239,7 @@ pub fn seeds() -> Vec<(String, Vec<u8>)> {
 /// histories, plus one directed command per damage family; profile 0, lazy.
 pub fn corpus(edit: bool) -> Vec<(String, Vec<u8>)> {
     let names: Vec<_> = families().iter().map(|family| family.name).collect();
-    histories()
+    let mut out: Vec<(String, Vec<u8>)> = histories()
         .into_iter()
         .map(|(name, bytes, commands)| {
             let tape = if names.contains(&name.as_str()) {
@@ -1216,7 +1249,11 @@ pub fn corpus(edit: bool) -> Vec<(String, Vec<u8>)> {
             };
             (name, tape)
         })
-        .collect()
+        .collect();
+    for (name, bytes, commands) in rich_histories() {
+        out.push((name, tape(0, RICH_MODE, &bytes, &commands)));
+    }
+    out
 }
 
 // Pins the valid start and every family's model error, checked faults and
@@ -1272,6 +1309,7 @@ fn check_families() {
         );
     }
     check_enum_families();
+    check_rich_families();
 }
 
 // Additive directed enum corruption families verified alongside the D21 State families.
@@ -1684,5 +1722,874 @@ fn smoke_read_malformed_enum_account(bytes: &[u8]) {
         let _ = root.try_orders().and_then(|m| m.try_get(&1));
         let _ = root.try_fixed_list().and_then(|l| l.try_get(0));
         let _ = root.try_sibling();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Extended SBF corrupt fixture (RichState): f32/f64, equal-width fixed enum,
+// #13 padded fixed enum, #13 FixedOption<T>, variable enum, and V4 remove_range/retain.
+// ---------------------------------------------------------------------------
+
+fn rich_order_schema() -> Schema {
+    Schema::Enum {
+        kind: EnumKind::Variable,
+        variants: vec![
+            EnumVariant {
+                tag: 0,
+                payload: None,
+            },
+            EnumVariant {
+                tag: 2,
+                payload: Some(Schema::F64),
+            },
+            EnumVariant {
+                tag: 255,
+                payload: Some(Schema::Struct(vec![
+                    Schema::Unsigned(IntWidth::W1),
+                    Schema::Str,
+                ])),
+            },
+        ],
+    }
+}
+
+fn rich_schema() -> Schema {
+    Schema::Struct(vec![
+        Schema::F32,
+        Schema::F64,
+        Schema::Enum {
+            kind: EnumKind::Fixed,
+            variants: vec![
+                EnumVariant {
+                    tag: 3,
+                    payload: Some(Schema::Bool),
+                },
+                EnumVariant {
+                    tag: 9,
+                    payload: Some(Schema::Bool),
+                },
+            ],
+        },
+        Schema::Enum {
+            kind: EnumKind::PaddedFixed,
+            variants: vec![
+                EnumVariant {
+                    tag: 0,
+                    payload: None,
+                },
+                EnumVariant {
+                    tag: 1,
+                    payload: Some(Schema::Bool),
+                },
+                EnumVariant {
+                    tag: 2,
+                    payload: Some(Schema::F32),
+                },
+                EnumVariant {
+                    tag: 5,
+                    payload: Some(Schema::FixedOption(Box::new(Schema::Unsigned(
+                        IntWidth::W4,
+                    )))),
+                },
+            ],
+        },
+        Schema::FixedOption(Box::new(Schema::F32)),
+        Schema::FixedOption(Box::new(Schema::Bool)),
+        rich_order_schema(),
+        Schema::List(Box::new(Schema::F32)),
+        Schema::Map(
+            KeySchema::Unsigned(IntWidth::W1),
+            Box::new(rich_order_schema()),
+        ),
+        Schema::Str,
+    ])
+}
+
+fn canon_f32(v: f32) -> f32 {
+    if v.is_nan() {
+        f32::from_bits(0x7fc0_0000)
+    } else {
+        v
+    }
+}
+
+fn canon_f64(v: f64) -> f64 {
+    if v.is_nan() {
+        f64::from_bits(0x7ff8_0000_0000_0000)
+    } else {
+        v
+    }
+}
+
+fn rich_account(root: &[u8]) -> Vec<u8> {
+    let mut bytes = RichState::DISCRIMINATOR.to_vec();
+    bytes.extend_from_slice(&((12 + root.len()) as u32).to_le_bytes());
+    bytes.extend_from_slice(root);
+    bytes.resize(bytes.len() + 64, 0xa5);
+    bytes
+}
+
+fn rich_initial() -> Vec<u8> {
+    let value = Value::Struct(vec![
+        Value::F32(-0.0),
+        Value::F64(f64::from_bits(0x7ff8_0000_0000_0000)),
+        Value::Enum {
+            tag: 3,
+            payload: Some(Box::new(Value::Bool(true))),
+        },
+        Value::Enum {
+            tag: 1,
+            payload: Some(Box::new(Value::Bool(true))),
+        },
+        Value::FixedOption(None),
+        Value::FixedOption(Some(Box::new(Value::Bool(true)))),
+        Value::Enum {
+            tag: 255,
+            payload: Some(Box::new(Value::Struct(vec![
+                Value::Unsigned(2),
+                Value::Str("ok".into()),
+            ]))),
+        },
+        Value::List(vec![
+            Value::F32(-0.0),
+            Value::F32(1.5),
+            Value::F32(f32::from_bits(0x7fc0_0000)),
+        ]),
+        Value::Map(BTreeMap::from([
+            (
+                Key::Unsigned(1),
+                Value::Enum {
+                    tag: 0,
+                    payload: None,
+                },
+            ),
+            (
+                Key::Unsigned(3),
+                Value::Enum {
+                    tag: 2,
+                    payload: Some(Box::new(Value::F64(-0.0))),
+                },
+            ),
+            (
+                Key::Unsigned(5),
+                Value::Enum {
+                    tag: 255,
+                    payload: Some(Box::new(Value::Struct(vec![
+                        Value::Unsigned(7),
+                        Value::Str("λ".into()),
+                    ]))),
+                },
+            ),
+        ])),
+        Value::Str("sentinel".into()),
+    ]);
+    rich_account(&rich_schema().encode(&value).unwrap())
+}
+
+fn rich_decode(bytes: &[u8]) -> Result<Value, ModelError> {
+    rich_schema()
+        .decode_account(RichState::DISCRIMINATOR, bytes)
+        .map(|acc| acc.value)
+}
+
+fn rich_model_bytes(before: &[u8], value: &Value) -> Option<Vec<u8>> {
+    let root = rich_schema().encode(value).unwrap();
+    if root.len() + 12 > before.len() {
+        return None;
+    }
+    let mut bytes = before.to_vec();
+    let end = root.len() + 12;
+    bytes[8..12].copy_from_slice(&(end as u32).to_le_bytes());
+    bytes[12..end].copy_from_slice(&root);
+    if let Some(old) = used(before).filter(|old| *old > end) {
+        bytes[end..old].fill(0);
+    }
+    Some(bytes)
+}
+
+fn model_rich_order(sel: u8, arg: u8, text_sel: u8) -> Value {
+    let note = ["", "x", "new", "λ"][text_sel as usize % 4];
+    match sel % 3 {
+        0 => Value::Enum {
+            tag: 0,
+            payload: None,
+        },
+        1 => Value::Enum {
+            tag: 2,
+            payload: Some(Box::new(Value::F64(canon_f64(corrupt::rich_f64(arg))))),
+        },
+        _ => Value::Enum {
+            tag: 255,
+            payload: Some(Box::new(Value::Struct(vec![
+                Value::Unsigned(u128::from(arg)),
+                Value::Str(note.into()),
+            ]))),
+        },
+    }
+}
+
+fn model_rich_padded(sel: u8, arg: u8) -> Value {
+    match sel % 5 {
+        0 => Value::Enum {
+            tag: 0,
+            payload: None,
+        },
+        1 => Value::Enum {
+            tag: 1,
+            payload: Some(Box::new(Value::Bool(arg & 1 != 0))),
+        },
+        2 => Value::Enum {
+            tag: 2,
+            payload: Some(Box::new(Value::F32(canon_f32(corrupt::rich_f32(arg))))),
+        },
+        3 => Value::Enum {
+            tag: 5,
+            payload: Some(Box::new(Value::FixedOption(None))),
+        },
+        _ => Value::Enum {
+            tag: 5,
+            payload: Some(Box::new(Value::FixedOption(Some(Box::new(
+                Value::Unsigned(u128::from(u32::from(arg).wrapping_mul(17))),
+            ))))),
+        },
+    }
+}
+
+fn rich_model_edit(before: &[u8], mut value: Value, command: &[u8; 8]) -> Outcome {
+    match command[0] % 12 {
+        0 => *field(&mut value, 0) = Value::F32(canon_f32(corrupt::rich_f32(command[1]))),
+        1 => *field(&mut value, 1) = Value::F64(canon_f64(corrupt::rich_f64(command[1]))),
+        2 => {
+            *field(&mut value, 2) = Value::Enum {
+                tag: if command[1] & 2 == 0 { 3 } else { 9 },
+                payload: Some(Box::new(Value::Bool(command[1] & 1 != 0))),
+            };
+        }
+        3 => *field(&mut value, 3) = model_rich_padded(command[1], command[2]),
+        4 => {
+            *field(&mut value, 4) = Value::FixedOption(if command[1] & 1 == 0 {
+                None
+            } else {
+                Some(Box::new(Value::F32(canon_f32(corrupt::rich_f32(
+                    command[2],
+                )))))
+            });
+        }
+        5 => {
+            *field(&mut value, 5) = Value::FixedOption(match command[1] % 3 {
+                0 => None,
+                1 => Some(Box::new(Value::Bool(false))),
+                _ => Some(Box::new(Value::Bool(true))),
+            });
+        }
+        6 => *field(&mut value, 6) = model_rich_order(command[1], command[2], command[3]),
+        7 => {
+            let Value::List(scores) = field(&mut value, 7) else {
+                unreachable!("scores")
+            };
+            match command[2] % 4 {
+                0 => scores.push(Value::F32(canon_f32(corrupt::rich_f32(command[1])))),
+                1 => {
+                    let start = usize::from(command[4]);
+                    let end = usize::from(command[5]);
+                    if start > end || end > scores.len() {
+                        return Outcome::rejected(before, ErrorKind::IndexOutOfBounds);
+                    }
+                    scores.drain(start..end);
+                }
+                2 => {
+                    let mask = command[1];
+                    let mut idx = 0u8;
+                    scores.retain(|_| {
+                        let keep = (mask >> (idx % 8)) & 1 != 0;
+                        idx = idx.wrapping_add(1);
+                        keep
+                    });
+                }
+                _ => scores.clear(),
+            }
+        }
+        8 => {
+            let Value::Map(orders) = field(&mut value, 8) else {
+                unreachable!("orders")
+            };
+            match command[2] % 4 {
+                0 => {
+                    orders.insert(
+                        Key::Unsigned(u128::from(command[1] % 8)),
+                        model_rich_order(command[3], command[4], command[5]),
+                    );
+                }
+                1 => {
+                    orders.remove(&Key::Unsigned(u128::from(command[1] % 8)));
+                }
+                2 => {
+                    let lo = command[4] % 8;
+                    let hi = command[5] % 8;
+                    if lo > hi {
+                        return Outcome::rejected(before, ErrorKind::InvalidBoundary);
+                    }
+                    orders.retain(|k, _| {
+                        let Key::Unsigned(n) = k else { unreachable!() };
+                        !(*n >= u128::from(lo) && *n <= u128::from(hi))
+                    });
+                }
+                _ => {
+                    let mask = command[1];
+                    orders.retain(|k, _| {
+                        let Key::Unsigned(n) = k else { unreachable!() };
+                        (mask >> (*n as u8 % 8)) & 1 != 0
+                    });
+                }
+            }
+        }
+        9 => {
+            let text = ["", "x", "new", "λ"][command[3] as usize % 4];
+            *field(&mut value, 9) = Value::Str(text.into());
+        }
+        _ => (),
+    }
+    rich_model_bytes(before, &value).map_or_else(
+        || Outcome::rejected(before, ErrorKind::Capacity),
+        Outcome::ok,
+    )
+}
+
+fn model_order_digest(value: &Value) -> u64 {
+    match value {
+        Value::Enum {
+            tag: 0,
+            payload: None,
+        } => corrupt::digest(&[0]),
+        Value::Enum {
+            tag: 2,
+            payload: Some(v),
+        } => {
+            let Value::F64(f) = v.as_ref() else {
+                unreachable!()
+            };
+            let mut buf = [0u8; 9];
+            buf[0] = 2;
+            buf[1..9].copy_from_slice(&f.to_bits().to_le_bytes());
+            corrupt::digest(&buf)
+        }
+        Value::Enum {
+            tag: 255,
+            payload: Some(v),
+        } => {
+            let Value::Struct(f) = v.as_ref() else {
+                unreachable!()
+            };
+            let Value::Unsigned(count) = f[0] else {
+                unreachable!()
+            };
+            let Value::Str(note) = &f[1] else {
+                unreachable!()
+            };
+            let mut buf = vec![255u8, count as u8];
+            buf.extend_from_slice(note.as_bytes());
+            corrupt::digest(&buf)
+        }
+        _ => unreachable!("rich order value"),
+    }
+}
+
+fn rich_model_read(mut value: Value, command: &[u8; 8]) -> u64 {
+    let index = u32::from_le_bytes(command[4..8].try_into().unwrap()) as usize;
+    match command[0] % 10 {
+        0 => {
+            let Value::F32(v) = *field(&mut value, 0) else {
+                unreachable!()
+            };
+            u64::from(v.to_bits())
+        }
+        1 => {
+            let Value::F64(v) = *field(&mut value, 1) else {
+                unreachable!()
+            };
+            v.to_bits()
+        }
+        2 => match field(&mut value, 2) {
+            Value::Enum {
+                tag: 3,
+                payload: Some(b),
+            } => {
+                let Value::Bool(b) = **b else { unreachable!() };
+                u64::from(b)
+            }
+            Value::Enum {
+                tag: 9,
+                payload: Some(b),
+            } => {
+                let Value::Bool(b) = **b else { unreachable!() };
+                2 + u64::from(b)
+            }
+            _ => unreachable!(),
+        },
+        3 => {
+            let encoded = rich_schema();
+            let Schema::Struct(fields) = &encoded else {
+                unreachable!()
+            };
+            let bytes = fields[3].encode(field(&mut value, 3)).unwrap();
+            corrupt::digest(&bytes)
+        }
+        4 => match field(&mut value, 4) {
+            Value::FixedOption(None) => corrupt::MISSING,
+            Value::FixedOption(Some(v)) => {
+                let Value::F32(f) = **v else { unreachable!() };
+                u64::from(f.to_bits())
+            }
+            _ => unreachable!(),
+        },
+        5 => match field(&mut value, 5) {
+            Value::FixedOption(None) => corrupt::MISSING,
+            Value::FixedOption(Some(v)) => {
+                let Value::Bool(b) = **v else { unreachable!() };
+                u64::from(b)
+            }
+            _ => unreachable!(),
+        },
+        6 => model_order_digest(field(&mut value, 6)),
+        7 => {
+            let Value::List(scores) = field(&mut value, 7) else {
+                unreachable!()
+            };
+            scores.get(index).map_or(corrupt::MISSING, |v| {
+                let Value::F32(f) = *v else { unreachable!() };
+                u64::from(f.to_bits())
+            })
+        }
+        8 => {
+            let Value::Map(orders) = field(&mut value, 8) else {
+                unreachable!()
+            };
+            orders
+                .get(&Key::Unsigned(u128::from(command[1])))
+                .map_or(corrupt::MISSING, model_order_digest)
+        }
+        _ => {
+            if command[1] & 1 == 0 {
+                0
+            } else {
+                let Value::Str(tail) = field(&mut value, 9) else {
+                    unreachable!()
+                };
+                corrupt::digest(tail.as_bytes())
+            }
+        }
+    }
+}
+
+fn check_rich(
+    profile: u8,
+    flags: u8,
+    count_u16: u16,
+    rest: &[u8],
+    edit: bool,
+    coverage: &mut Coverage,
+) {
+    let count = usize::from(count_u16).min(rest.len());
+    let (raw, commands) = rest.split_at(count);
+    let mut bytes = if flags & 1 != 0 {
+        rich_initial()
+    } else if flags & 4 != 0 {
+        rich_account(raw)
+    } else {
+        raw.to_vec()
+    };
+    let original = bytes.clone();
+    let commands = &commands[..commands.len().min(COMMANDS * 8) / 8 * 8];
+    let mut expected = vec![0; COMMANDS * RECORD];
+    let (records, _) = expected.as_chunks_mut::<RECORD>();
+    let eager = cfg!(feature = "verify-on-load");
+    let len = bytes.len();
+
+    if edit {
+        let mut store = SliceStore::new(&mut bytes);
+        for (command, out) in commands.as_chunks::<8>().0.iter().zip(records) {
+            let op = command[0] % 12;
+            if op == 11 && command[1] & 1 != 0 {
+                store = SliceStore::new(&mut bytes[..len]);
+            }
+            let poisoned = store.is_poisoned();
+            let before = store.bytes().to_vec();
+            let checked = (op == 11 && command[1] & 1 == 0) || (flags & 2 != 0);
+            let result = if op == 11 && command[1] & 1 == 0 {
+                RichState::load_checked_mut(&mut store).map(|_| ())
+            } else if checked {
+                RichState::load_checked_mut(&mut store)
+                    .and_then(|mut root| corrupt::rich_edit(&mut root, command))
+            } else {
+                RichState::load_trusted_mut(&mut store)
+                    .and_then(|mut root| corrupt::rich_edit(&mut root, command))
+            };
+            let after = store.bytes();
+            assert_eq!(after.len(), before.len(), "rich exposed length");
+            assert_eq!(after.get(..8), before.get(..8), "rich identity bytes");
+            let valid = rich_decode(&before);
+            if poisoned && !checked {
+                assert_eq!(
+                    kind(&result),
+                    Some(ErrorKind::Poisoned),
+                    "rich sticky poison"
+                );
+                assert_eq!(after, before, "rich poisoned access wrote");
+                assert!(store.is_poisoned(), "rich poison cleared without recovery");
+            } else if let Ok(value) = valid {
+                let outcome = rich_model_edit(&before, value, command);
+                assert_eq!(
+                    result.is_ok(),
+                    outcome.ok,
+                    "rich valid-root result: {result:?}"
+                );
+                if let Some(kind_expected) = outcome.kind {
+                    assert_eq!(kind(&result), Some(kind_expected), "rich valid-root error");
+                }
+                if let Ok(expected_bytes) = &outcome.bytes {
+                    assert_eq!(after, expected_bytes, "rich valid-root model bytes");
+                }
+                assert!(!store.is_poisoned(), "rich valid-root edit poisoned");
+                coverage.rich_edits += u32::from(result.is_ok() && !checked);
+            } else if poisoned {
+                assert!(
+                    result.is_err(),
+                    "rich checked recovery accepted invalid root"
+                );
+                assert_eq!(after, before);
+                assert!(store.is_poisoned());
+            } else if checked || eager {
+                assert!(result.is_err(), "rich ingress accepted invalid root");
+                assert_eq!(after, before);
+                assert!(!store.is_poisoned());
+            } else if !store.is_poisoned() {
+                if result.is_err() {
+                    assert_eq!(after, before, "rich pre-write failure wrote");
+                }
+                frame(&before, after, false);
+            } else {
+                assert!(result.is_err(), "rich lazy poison without error");
+                assert_eq!(
+                    after.get(..12),
+                    before.get(..12),
+                    "rich poisoned edit published"
+                );
+            }
+            out[..8].copy_from_slice(&corrupt::code(result).to_le_bytes());
+            out[16] = u8::from(store.is_poisoned());
+        }
+    } else {
+        let valid = rich_decode(&bytes).ok();
+        for (command, out) in commands.as_chunks::<8>().0.iter().zip(records) {
+            let checked = flags & 2 != 0;
+            let result = if checked {
+                RichState::load(&bytes)
+            } else {
+                RichState::load_trusted(&bytes)
+            }
+            .and_then(|root| corrupt::rich_read(root, command));
+            if let Some(value) = &valid {
+                let read = rich_model_read(value.clone(), command);
+                assert_eq!(result, Ok(read), "rich valid-root read");
+                coverage.rich_reads += u32::from(!checked);
+            } else if checked || eager {
+                assert!(result.is_err(), "rich read ingress accepted invalid root");
+            }
+            let value = result.as_ref().map_or(0, |v| *v);
+            out[..8].copy_from_slice(&corrupt::code(result.map(|_| ())).to_le_bytes());
+            out[8..16].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    let owner = Pubkey::new_from_array([7; 32]);
+    let key = Pubkey::new_from_array([8; 32]);
+    let trace = Pubkey::new_from_array([9; 32]);
+    let accounts = [
+        (
+            key,
+            Account {
+                lamports: 1_000_000_000,
+                data: original.clone(),
+                owner,
+                ..Account::default()
+            },
+        ),
+        (
+            trace,
+            Account {
+                lamports: 1_000_000_000,
+                data: vec![0; TRACE + original.len()],
+                owner,
+                ..Account::default()
+            },
+        ),
+    ];
+    let mut instruction = vec![0x77, RICH_MODE | u8::from(edit) | (flags & 2)];
+    instruction.extend_from_slice(commands);
+    let result = VMS.with(|vms| {
+        let vms = vms.borrow_mut();
+        vms[profile as usize % vms.len()].process_instruction(
+            &Instruction {
+                program_id: owner,
+                accounts: vec![AccountMeta::new(key, false), AccountMeta::new(trace, false)],
+                data: instruction,
+            },
+            &accounts,
+        )
+    });
+    assert_eq!(
+        result.program_result,
+        ProgramResult::Success,
+        "rich SBF VM fault/timeout is never an expected rejection"
+    );
+    let actual = &result.resulting_accounts[1].1.data;
+    assert_eq!(
+        &actual[..COMMANDS * RECORD],
+        expected,
+        "rich SDK/host policy, error, read value and poison trace"
+    );
+    let final_len = u32::from_le_bytes(actual[COMMANDS * RECORD..TRACE].try_into().unwrap());
+    assert_eq!(final_len as usize, len, "rich SDK/host reopen trim");
+    assert_eq!(
+        actual[TRACE..TRACE + len],
+        bytes[..len],
+        "rich SDK/host complete physical frame"
+    );
+    assert!(actual[TRACE + len..].iter().all(|byte| *byte == 0));
+    let output = &result.resulting_accounts[0].1;
+    assert_eq!(output.data, bytes[..len], "rich Drop length");
+    assert_eq!(output.lamports, accounts[0].1.lamports);
+    assert_eq!(output.owner, owner);
+}
+
+fn check_rich_families() {
+    let initial = rich_initial();
+    rich_decode(&initial).expect("valid rich seed decodes");
+    RichState::load(&initial).expect("valid rich seed passes checked reads");
+    let mut copy = initial.clone();
+    RichState::load_checked_mut(&mut SliceStore::new(&mut copy))
+        .expect("valid rich seed passes checked edits");
+
+    // Fixed prefix offsets of RichState:
+    // 12..16: single (f32)
+    // 16..24: double (f64)
+    // 24..26: side (RichSide: tag@24, bool@25)
+    // 26..32: padded (RichPadded::Flag(true): tag=1@26, bool=1@27, pad=0@28..32)
+    // 32..37: opt_f32 (FixedOption::None: tag=0@32, pad=0@33..37)
+    // 37..39: opt_bool (FixedOption::Some(true): tag=1@37, bool=1@38)
+    struct RichCase {
+        name: &'static str,
+        patches: &'static [(usize, u8)],
+        model_err: ModelError,
+        kind: ErrorKind,
+        offset: u32,
+        read_op: u8,
+    }
+    let cases = [
+        RichCase {
+            name: "rich-f32-nan",
+            patches: &[(12, 0x01), (13, 0x00), (14, 0xc0), (15, 0xff)],
+            model_err: ModelError::InvalidFloat,
+            kind: ErrorKind::InvalidFloat,
+            offset: 12,
+            read_op: 0,
+        },
+        RichCase {
+            name: "rich-f64-nan",
+            patches: &[
+                (16, 0x01),
+                (17, 0x00),
+                (18, 0x00),
+                (19, 0x00),
+                (20, 0x00),
+                (21, 0x00),
+                (22, 0xf8),
+                (23, 0xff),
+            ],
+            model_err: ModelError::InvalidFloat,
+            kind: ErrorKind::InvalidFloat,
+            offset: 16,
+            read_op: 1,
+        },
+        RichCase {
+            name: "rich-side-tag",
+            patches: &[(24, 99)],
+            model_err: ModelError::InvalidTag,
+            kind: ErrorKind::InvalidTag,
+            offset: 24,
+            read_op: 2,
+        },
+        RichCase {
+            name: "rich-side-bool",
+            patches: &[(25, 2)],
+            model_err: ModelError::InvalidBool,
+            kind: ErrorKind::InvalidBool,
+            offset: 25,
+            read_op: 2,
+        },
+        RichCase {
+            name: "rich-padded-tag",
+            patches: &[(26, 99)],
+            model_err: ModelError::InvalidTag,
+            kind: ErrorKind::InvalidTag,
+            offset: 26,
+            read_op: 3,
+        },
+        RichCase {
+            name: "rich-padded-pad",
+            patches: &[(28, 0x77)],
+            model_err: ModelError::InvalidPadding,
+            kind: ErrorKind::InvalidPadding,
+            offset: 28,
+            read_op: 3,
+        },
+        RichCase {
+            name: "rich-padded-active-before-pad",
+            patches: &[(27, 2), (28, 0xff)],
+            model_err: ModelError::InvalidBool,
+            kind: ErrorKind::InvalidBool,
+            offset: 27,
+            read_op: 3,
+        },
+        RichCase {
+            name: "rich-opt-f32-pad",
+            patches: &[(34, 0x01)],
+            model_err: ModelError::InvalidPadding,
+            kind: ErrorKind::InvalidPadding,
+            offset: 34,
+            read_op: 4,
+        },
+        RichCase {
+            name: "rich-opt-bool-val",
+            patches: &[(38, 2)],
+            model_err: ModelError::InvalidBool,
+            kind: ErrorKind::InvalidBool,
+            offset: 38,
+            read_op: 5,
+        },
+    ];
+
+    for RichCase {
+        name,
+        patches,
+        model_err,
+        kind: kind_expected,
+        offset,
+        read_op,
+    } in cases
+    {
+        let mut bytes = initial.clone();
+        for &(at, byte) in patches {
+            bytes[at] = byte;
+        }
+        assert_eq!(rich_decode(&bytes).err(), Some(model_err), "model: {name}");
+        let expected_err = Error::new(kind_expected, offset);
+        assert_eq!(
+            RichState::load(&bytes).err(),
+            Some(expected_err),
+            "checked read: {name}"
+        );
+        let mut store_bytes = bytes.clone();
+        assert_eq!(
+            RichState::load_checked_mut(&mut SliceStore::new(&mut store_bytes)).err(),
+            Some(expected_err),
+            "checked edit: {name}"
+        );
+        let lazy_read = RichState::load_trusted(&bytes)
+            .and_then(|root| corrupt::rich_read(root, &[read_op, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!(lazy_read, Err(expected_err), "lazy read: {name}");
+    }
+    // Verify production types compile cleanly with RichOrder / RichSide / RichPadded.
+    let _ = (
+        RichSide::Bid(false),
+        RichPadded::Empty,
+        core::any::TypeId::of::<RichOrder>(),
+    );
+}
+
+fn rich_histories() -> Vec<(String, Vec<u8>, Vec<[u8; 8]>)> {
+    let initial = rich_initial();
+    let mut valid_cmds = Vec::new();
+    // All 10 read ops + all 12 edit ops including V4 scores/orders remove_range & retain:
+    for op in 0..12u8 {
+        valid_cmds.push([op, 1, 0, 2, 0, 2, 0, 0]);
+    }
+    // V4 scores: push, retain, remove_range (valid & out-of-bounds), clear:
+    valid_cmds.push([7, 5, 0, 0, 0, 0, 0, 0]); // push non-canonical NaN (canonicalizes!)
+    valid_cmds.push([7, 0b101, 2, 0, 0, 0, 0, 0]); // retain alternating
+    valid_cmds.push([7, 0, 1, 0, 0, 1, 0, 0]); // remove_range 0..1
+    valid_cmds.push([7, 0, 1, 0, 5, 1, 0, 0]); // remove_range inverted -> IndexOutOfBounds
+    valid_cmds.push([7, 0, 3, 0, 0, 0, 0, 0]); // clear
+                                               // V4 orders: insert, retain, remove_range (valid & inverted), remove:
+    valid_cmds.push([8, 2, 0, 2, 7, 3, 0, 0]); // insert Filled
+    valid_cmds.push([8, 4, 0, 1, 5, 0, 0, 0]); // insert Quoted(NaN)
+    valid_cmds.push([8, 0b1010_1010, 3, 0, 0, 0, 0, 0]); // retain
+    valid_cmds.push([8, 0, 2, 0, 1, 3, 0, 0]); // remove_range 1..=3
+    valid_cmds.push([8, 0, 2, 0, 5, 2, 0, 0]); // remove_range inverted -> InvalidBoundary
+    valid_cmds.push([10, 0, 0, 0, 0, 0, 0, 0]); // verify
+
+    let mut out = vec![("rich-valid".to_string(), initial.clone(), valid_cmds)];
+
+    for (name, patches, cmd) in [
+        (
+            "rich-f32-nan",
+            vec![(12, 0x01), (13, 0x00), (14, 0xc0), (15, 0xff)],
+            [0u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "rich-f64-nan",
+            vec![
+                (16, 0x01),
+                (17, 0x00),
+                (18, 0x00),
+                (19, 0x00),
+                (20, 0x00),
+                (21, 0x00),
+                (22, 0xf8),
+                (23, 0xff),
+            ],
+            [1u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "rich-padded-pad",
+            vec![(28, 0x77)],
+            [3u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "rich-padded-active-before-pad",
+            vec![(27, 2), (28, 0xff)],
+            [3u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "rich-opt-f32-pad",
+            vec![(34, 0x01)],
+            [4u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "rich-opt-bool-val",
+            vec![(38, 2)],
+            [5u8, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let mut bytes = initial.clone();
+        for (at, b) in patches {
+            bytes[at] = b;
+        }
+        out.push((
+            name.to_string(),
+            bytes,
+            vec![cmd, [10, 0, 0, 0, 0, 0, 0, 0]],
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_corrupt_families_and_rich_targets_match_model() {
+        check_families();
     }
 }

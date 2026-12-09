@@ -15,8 +15,16 @@ fn pair<T: MapKey + Debug>(left: T, right: T) {
     assert_eq!(left == right, left_bytes.as_ref() == right_bytes.as_ref());
     assert_eq!(T::decode_key(left_bytes.as_ref()), Ok(left));
     assert_eq!(T::decode_key(right_bytes.as_ref()), Ok(right));
-    assert_eq!(T::decode(left.encode().as_ref()), Ok(left));
-    assert_eq!(T::decode(right.encode().as_ref()), Ok(right));
+    let mut left_fixed = [0u8; 64];
+    let mut right_fixed = [0u8; 64];
+    let size = T::SIZE as usize;
+    left.encode_into(&mut left_fixed[..size]);
+    right.encode_into(&mut right_fixed[..size]);
+    assert_eq!(T::decode(&left_fixed[..size]), Ok(left));
+    assert_eq!(T::decode(&right_fixed[..size]), Ok(right));
+    kani::cover!(left < right, "strictly ascending key pair");
+    kani::cover!(left == right, "equal key pair");
+    kani::cover!(left > right, "strictly descending key pair");
 }
 
 macro_rules! numeric {
@@ -27,7 +35,9 @@ macro_rules! numeric {
             let left: $ty = kani::any();
             let right: $ty = kani::any();
             pair(left, right);
-            assert_eq!(left.encode(), left.to_le_bytes());
+            let mut encoded = [0u8; core::mem::size_of::<$ty>()];
+            left.encode_into(&mut encoded);
+            assert_eq!(encoded, left.to_le_bytes());
         }
     };
 }
@@ -53,6 +63,7 @@ fn map_key_bool() {
     if let Ok(value) = decoded {
         assert_eq!(value.encode_key(), [byte]);
     }
+    kani::cover!(byte > 1, "invalid bool key rejected");
 }
 
 #[kani::proof]
@@ -77,7 +88,9 @@ fn map_key_address_projection() {
     assert_eq!(pinocchio::Address::new_from_array(*a.as_array()), a);
     assert_eq!(a.cmp(&b), a_bytes.cmp(&b_bytes));
     assert_eq!(a == b, a_bytes == b_bytes);
-    assert_eq!(a.encode(), a_bytes);
+    let mut encoded = [0u8; 32];
+    a.encode_into(&mut encoded);
+    assert_eq!(encoded, a_bytes);
     assert_eq!(a.encode_key(), a_bytes);
     let schema_key: Address = a;
     assert_eq!(schema_key.to_bytes(), a_bytes);
@@ -106,7 +119,9 @@ fn map_key_pubkey_projection() {
     assert_eq!(Address::new_from_array(a.to_bytes()), a);
     assert_eq!(a.cmp(&b), a_bytes.cmp(&b_bytes));
     assert_eq!(a == b, a_bytes == b_bytes);
-    assert_eq!(a.encode(), a_bytes);
+    let mut encoded = [0u8; 32];
+    a.encode_into(&mut encoded);
+    assert_eq!(encoded, a_bytes);
     assert_eq!(a.encode_key(), a_bytes);
     kani::cover!(a_bytes == b_bytes, "equal library keys");
     kani::cover!(

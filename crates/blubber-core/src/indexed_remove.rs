@@ -16,7 +16,7 @@ verus! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct IndexedSplice {
-    pub(super) operation: ListEdit,
+    pub(super) operation: ListOp,
     pub(super) count: u32,
     pub(super) new_count: u32,
     pub(super) first: u32,
@@ -29,14 +29,14 @@ pub(super) struct IndexedSplice {
 }
 
 pub(super) open spec fn words_for(count: int) -> int { if count == 0 { 0int } else { count - 1 } }
-pub(super) open spec fn inserted(c: IndexedSplice) -> int { if matches!(c.operation, ListEdit::Replace(_)) { 1int } else { 0int } }
+pub(super) open spec fn inserted(c: IndexedSplice) -> int { if matches!(c.operation, ListOp::Replace(_)) { 1int } else { 0int } }
 pub(super) open spec fn payload_delta(c: IndexedSplice) -> int { c.input_len as int - (c.end_offset - c.offset) }
 
 pub(super) open spec fn parameters(bytes: Seq<u8>, region: Span, c: IndexedSplice) -> bool {
     let b = region.start as int;
     let e = region.end as int;
-    let indices = list_indices(c.operation, c.count);
-    &&& !matches!(c.operation, ListEdit::Insert(_))
+    let indices = list_indices(c.operation, c.last, c.count);
+    &&& !matches!(c.operation, ListOp::Insert(_))
     &&& b + 4 <= c.payload <= e <= bytes.len() <= u32::MAX
     &&& c.count == words::le_word(bytes, b)
     &&& c.payload == b + 4 + 4 * words_for(c.count as int)
@@ -82,9 +82,10 @@ pub(super) fn same_splice(a: Option<IndexedSplice>, b: Option<IndexedSplice>) ->
         (None, None) => true,
         (Some(a), Some(b)) => {
             let operation = match (a.operation, b.operation) {
-                (ListEdit::Remove(i), ListEdit::Remove(j)) | (ListEdit::Replace(i), ListEdit::Replace(j))
-                | (ListEdit::Truncate(i), ListEdit::Truncate(j)) | (ListEdit::Insert(i), ListEdit::Insert(j)) => i == j,
-                (ListEdit::Pop, ListEdit::Pop) | (ListEdit::Clear, ListEdit::Clear) => true,
+                (ListOp::Remove(i), ListOp::Remove(j)) | (ListOp::Replace(i), ListOp::Replace(j))
+                | (ListOp::Truncate(i), ListOp::Truncate(j)) | (ListOp::Insert(i), ListOp::Insert(j))
+                | (ListOp::RemoveRange(i), ListOp::RemoveRange(j)) => i == j,
+                (ListOp::Pop, ListOp::Pop) | (ListOp::Clear, ListOp::Clear) => true,
                 _ => false,
             };
             operation && a.count == b.count && a.new_count == b.new_count && a.first == b.first && a.last == b.last
@@ -101,6 +102,18 @@ proof fn word_in_slice(bytes: Seq<u8>, start: int, end: int, at: int)
         0 <= words::le_word(bytes, start + at) <= u32::MAX,
 { }
 
+proof fn boundary_chain(bytes: Seq<u8>, b: int, payload: int, e: int, count: int, i: int, j: int)
+    requires 0 <= i <= j <= count,
+        forall|k: int| 0 <= k < count ==> #[trigger] boundary_step(bytes, b, payload, e, count, k),
+    ensures boundary(bytes, b, payload, e, count, i) <= boundary(bytes, b, payload, e, count, j),
+    decreases j - i,
+{
+    if i < j {
+        boundary_chain(bytes, b, payload, e, count, i, j - 1);
+        assert(boundary_step(bytes, b, payload, e, count, j - 1));
+    }
+}
+
 pub(super) proof fn boundary_order(bytes: Seq<u8>, region: Span, c: IndexedSplice, i: int, j: int)
     requires parameters(bytes, region, c), 0 <= i <= j <= c.count,
     ensures boundary(bytes, region.start as int, c.payload as int, region.end as int, c.count as int, i)
@@ -115,10 +128,11 @@ pub(super) proof fn boundary_order(bytes: Seq<u8>, region: Span, c: IndexedSplic
 
 #[verifier::spinoff_prover]
 #[verifier::rlimit(120)]
-fn prepare_splice(bytes: &[u8], region: Span, layout: &Layout, operation: ListEdit, input_len: u32) -> (result: Result<IndexedSplice>)
+fn prepare_splice(bytes: &[u8], region: Span, layout: &Layout, operation: ListOp, range_end: u32, input_len: u32) -> (result: Result<IndexedSplice>)
     requires region.start <= region.end <= bytes.len() <= u32::MAX,
     ensures result.is_ok() ==> parameters(bytes@, region, result.unwrap())
-        && result.unwrap().input_len == input_len && result.unwrap().operation == operation,
+        && result.unwrap().input_len == input_len && result.unwrap().operation == operation
+        && (matches!(operation, ListOp::RemoveRange(_)) ==> result.unwrap().last == range_end),
 {
     hide(words::le_word);
     match layout.head() {
@@ -130,16 +144,20 @@ fn prepare_splice(bytes: &[u8], region: Span, layout: &Layout, operation: ListEd
     proof { word_in_slice(bytes@, region.start as int, region.end as int, 0); }
     let count = parts.count;
     let (first, last, new_count) = match operation {
-        ListEdit::Insert(_) => return Err(ErrorKind::InvalidSchema.into()),
-        ListEdit::Remove(i) | ListEdit::Replace(i) => {
+        ListOp::Insert(_) => return Err(ErrorKind::InvalidSchema.into()),
+        ListOp::Remove(i) | ListOp::Replace(i) => {
             if i >= count { return Err(ErrorKind::IndexOutOfBounds.into()); }
-            (i, i + 1, if matches!(operation, ListEdit::Remove(_)) { count - 1 } else { count })
+            (i, i + 1, if matches!(operation, ListOp::Remove(_)) { count - 1 } else { count })
         },
-        ListEdit::Pop => (if count == 0 { 0u32 } else { count - 1 }, count, if count == 0 { 0u32 } else { count - 1 }),
-        ListEdit::Truncate(n) => { let kept = if n < count { n } else { count }; (kept, count, kept) },
-        ListEdit::Clear => (0u32, count, 0u32),
+        ListOp::Pop => (if count == 0 { 0u32 } else { count - 1 }, count, if count == 0 { 0u32 } else { count - 1 }),
+        ListOp::Truncate(n) => { let kept = if n < count { n } else { count }; (kept, count, kept) },
+        ListOp::Clear => (0u32, count, 0u32),
+        ListOp::RemoveRange(start) => {
+            if start > range_end || range_end > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            (start, range_end, count - (range_end - start))
+        },
     };
-    if !matches!(operation, ListEdit::Replace(_)) && input_len != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
+    if !matches!(operation, ListOp::Replace(_)) && input_len != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
     let payload = region.start + parts.payload.start;
     proof {
         assert forall|k: int| 0 <= k <= count implies
@@ -169,29 +187,26 @@ fn prepare_splice(bytes: &[u8], region: Span, layout: &Layout, operation: ListEd
     let c = IndexedSplice { operation, count, new_count, first, last, payload, offset, end_offset,
         table_shrink: 4 * (old_words - new_words), input_len };
     proof {
-        // The partition establishes adjacent order; this loop-free selection
-        // crosses at most one element unless it removes a terminal suffix.
-        if first + 1 == last && last < count {
-            assert(boundary_step(bytes@, region.start as int, payload as int, region.end as int, count as int, first as int));
-        }
+        boundary_chain(bytes@, region.start as int, payload as int, region.end as int, count as int, first as int, last as int);
     }
     Ok(c)
 }
 
 #[verifier::spinoff_prover]
+#[allow(clippy::too_many_arguments)]
 #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
 pub(super) fn plan_splice(bytes: &[u8], used: u32, path: &InlinePath,
-    trail: Trail, operation: ListEdit, input_len: u32, limit: u32) -> (result: Result<Plan<'static>>)
+    trail: Trail, operation: ListOp, range_end: u32, input_len: u32, limit: u32) -> (result: Result<Plan<'static>>)
     requires trail_valid(bytes@, trail.root, *path, trail, used), bytes.len() <= u32::MAX,
         12 <= used <= bytes.len() <= limit, words::le_word(bytes@, 8) == used,
     ensures result.is_ok() ==> replacement_checked(bytes@, result.unwrap())
         && planned_for(result.unwrap(), used, trail.root, *path, input_len, limit)
-        && planned_list_for(result.unwrap(), operation),
+        && planned_list_op_for(result.unwrap(), operation, range_end),
 {
-    proof { reveal(subtree_plan); reveal(planned_for); reveal(planned_list_for); reveal(input_size); }
+    proof { reveal(subtree_plan); reveal(planned_for); reveal(planned_list_op_for); reveal(input_size); }
     let _layout = trail.root;
     let node = trail.nodes[trail.depth];
-    let c = prepare_splice(bytes, node.region, &trail.selected, operation, input_len)?;
+    let c = prepare_splice(bytes, node.region, &trail.selected, operation, range_end, input_len)?;
     let delta = input_len as i64 - (c.end_offset - c.offset) as i64 - c.table_shrink as i64;
     let new_len = checked_delta(node.region.end - node.region.start, delta)?;
     let mut result = plan_in_trail(bytes, used, path, &trail, new_len, limit);
@@ -252,7 +267,7 @@ fn compact_directory(bytes: &mut [u8], plan: &Plan)
             forall|p: int| plan.region.start + 4 + 4 * j <= p < original.len() ==> bytes@[p] == original[p],
         decreases if j < stored { stored - j } else { 0int },
     {
-        let source = j + (c.last - c.first - if matches!(c.operation, ListEdit::Replace(_)) { 1u32 } else { 0u32 });
+        let source = j + (c.last - c.first - if matches!(c.operation, ListOp::Replace(_)) { 1u32 } else { 0u32 });
         let src = plan.region.start + 4 + 4 * source;
         let at = plan.region.start + 4 + 4 * j;
         let old_end = crate::words::read_contained_word(bytes, (src) as usize);
@@ -402,7 +417,7 @@ pub(super) open spec fn sequence_splice(original: Seq<u8>, encoded: Seq<u8>, aft
     let old = items(original, b, c.payload as int, plan.region.end as int, c.count as int);
     let input = encoded.subrange(destination_start(plan) as int, destination_start(plan) + c.input_len);
     items(after, b, c.payload - c.table_shrink, plan.region.end + plan.delta, c.new_count as int)
-        == edited_items(old, input, c.operation)
+        == edited_items(old, input, c.operation, c.last)
 }
 
 #[verifier::spinoff_prover]
@@ -455,7 +470,7 @@ pub(super) proof fn sequence_refinement(original: Seq<u8>, encoded: Seq<u8>, aft
     let old = items(original, b, p, e, c.count as int);
     let input = encoded.subrange(at, at + c.input_len);
     let actual = items(after, b, q, e + plan.delta, c.new_count as int);
-    let expected = edited_items(old, input, c.operation);
+    let expected = edited_items(old, input, c.operation, c.last);
     assert(expected.len() == c.new_count);
     assert forall|i: int| 0 <= i < c.new_count implies actual[i] == expected[i] by {
         let source = if i < c.first { i } else { i + c.last - c.first - inserted(c) };
@@ -513,7 +528,7 @@ pub(super) proof fn selected_preserves(original: Seq<u8>, encoded: Seq<u8>, afte
     sequence_refinement(original, encoded, after, plan);
     let old = items(original, b, p, e, c.count as int);
     let input = encoded.subrange(destination_start(plan) as int, destination_start(plan) + c.input_len);
-    edited_items_valid(old, input, c.operation, validation::child_layout(layout, 0), (budget - 1) as nat, semantic);
+    edited_items_valid(old, input, c.operation, c.last, validation::child_layout(layout, 0), (budget - 1) as nat, semantic);
     resulting_boundaries(original, after, plan);
     assert forall|k: int| 0 <= k <= c.new_count implies
         0 <= #[trigger] boundary(after, b, q, e + plan.delta, c.new_count as int, k) <= e + plan.delta - q by {

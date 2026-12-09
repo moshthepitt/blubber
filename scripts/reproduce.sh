@@ -202,6 +202,10 @@ case "${1:-}" in
             python3 scripts/check-docs.py
         fi
         ;;
+    inventories)
+        [[ $# == 1 ]]
+        python3 scripts/check-inventories.py
+        ;;
     install)
         [[ $# == 1 ]]
         python3 scripts/check-install.py --scratch "$scratch"
@@ -311,7 +315,7 @@ case "${1:-}" in
         esac
         ;;
     *)
-        echo 'Usage: reproduce.sh test|docs|install|verus|kani|miri|sbf [smoke]|fuzz [TARGET [smoke]]|cu [compare|compare-enums]' >&2
+        echo 'Usage: reproduce.sh test|docs|inventories|install|verus|kani|miri|sbf [smoke]|fuzz [TARGET [smoke]]|cu [compare|compare-enums]' >&2
         exit 2
         ;;
 esac

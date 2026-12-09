@@ -47,7 +47,30 @@ pub(in crate::replace_plan) fn move_checked(bytes: &mut [u8], plan: &Plan, poiso
         }
     } else {
         // Consume old trailing key/end records before A can overwrite them.
-        shift_directory(bytes, plan);
+        if c.table_delta != 0 {
+            shift_directory(bytes, plan);
+        } else {
+            proof {
+                if c.count > 0 || c.new_count > 0 {
+                    assert(c.stride > 0);
+                    assert(c.new_count == c.count) by(nonlinear_arith)
+                        requires c.table_delta == (c.new_count as int - c.count) * c.stride,
+                            c.table_delta == 0, c.stride > 0;
+                }
+                assert(c.new_count == c.count);
+                assert(!clears(c) || c.count == 0);
+                assert(removed_count(c) == 0);
+                assert forall|i: int| #![trigger bytes@.subrange(plan.region.start + 4 + i * c.stride, plan.region.start + 4 + i * c.stride + c.stride)]
+                    0 <= i < c.new_count && !(inserts(c) && i == c.change.index) implies {
+                    let a = plan.region.start + 4 + i * c.stride;
+                    let s = plan.region.start + 4 + source(c, i) * c.stride;
+                    bytes@.subrange(a, a + c.stride) == original.subrange(s, s + c.stride)
+                } by {
+                    assert(source(c, i) == i);
+                }
+                assert(directory_ready(original, bytes@, *plan));
+            }
+        }
         match fill_checked(bytes, plan, poisoned, Ghost(original)) { Ok(()) => (), Err(error) => return Err(error) };
         let ghost directory = bytes@;
         proof {
@@ -113,57 +136,73 @@ fn fill_checked(bytes: &mut [u8], plan: &Plan, poisoned: &mut bool, Ghost(origin
         table_index(plan.region.start + 4, c.stride, c.new_count, i as int);
     }
     if i < c.new_count && matches!(c.change.operation, MapEdit::Insert | MapEdit::Replace) {
-        let at = (plan.region.start as u64 + 4 + i as u64 * c.stride as u64) as u32;
-        proof {
-            table_index(plan.region.start + 4, c.stride, c.new_count, i as int);
-            assert(at + c.stride <= c.payload + c.table_delta) by(nonlinear_arith)
-                requires at == plan.region.start + 4 + i * c.stride, i < c.new_count,
-                    c.payload + c.table_delta == plan.region.start + 4 + c.new_count * c.stride;
-        }
-        let ghost iteration = bytes@;
-        if matches!(c.change.operation, MapEdit::Insert) && !c.change.found {
-            write_query(bytes, at, plan.key);
-        }
-        let end = match crate::patch_pass::checked_end(c.offset, 0, plan.region.end - c.payload, c.input_len as i64, at + c.change.key_width) { Ok(value) => value, Err(error) => return Err(error) };
-        proof { assert(end as int == new_end(original, *plan, i as int)); }
-        crate::words::write_contained_word(bytes, (at + c.change.key_width) as usize, end);
-        proof {
-            directory_reframe(original, iteration, bytes@, *plan, i as int);
-            assert forall|j: int| #![trigger bytes@.subrange(plan.region.start + 4 + j * c.stride, plan.region.start + 4 + j * c.stride + c.change.key_width)]
-                #![trigger words::le_word(bytes@, plan.region.start + 4 + j * c.stride + c.change.key_width)]
-                0 <= j < i + 1 implies {
-                let a = plan.region.start + 4 + j * c.stride;
-                &&& bytes@.subrange(a, a + c.change.key_width) == new_key(original, *plan, j)
-                &&& words::le_word(bytes@, a + c.change.key_width) == new_end(original, *plan, j)
-            } by {
-                let a = plan.region.start + 4 + j * c.stride;
-                if j < i {
-                    assert(directory_done(original, bytes@, *plan, i as int));
-                } else {
-                    if !inserts(c) || j != c.change.index {
-                        let s = plan.region.start + 4 + source(c, j) * c.stride;
-                        assert(iteration.subrange(a, a + c.stride) == original.subrange(s, s + c.stride));
-                        record_prefix(original, s, iteration, a, c.stride as int, c.change.key_width as int);
-                        assert(bytes@.subrange(a, a + c.change.key_width) =~= new_key(original, *plan, j));
+        if c.change.found && c.end_offset - c.offset == c.input_len {
+            proof {
+                let a = plan.region.start + 4 + i * c.stride;
+                table_index(plan.region.start + 4, c.stride, c.count, i as int);
+                table_index(plan.region.start + 4, c.stride, c.new_count, i as int);
+                word_in_slice(original, plan.region.start as int, plan.region.end as int, 4 + i * c.stride + c.change.key_width);
+                record_prefix(original, a, bytes@, a, c.stride as int, c.change.key_width as int);
+                record_word(original, a, bytes@, a, c.stride as int, c.change.key_width as int);
+                assert(c.end_offset == boundary(original, plan.region.start as int, c, i as int + 1));
+                assert(boundary(original, plan.region.start as int, c, i as int + 1)
+                    == words::le_word(original, a + c.change.key_width)) by { reveal(boundary); }
+                assert(c.offset + c.input_len == c.end_offset);
+                assert(directory_done(original, bytes@, *plan, i as int + 1));
+            }
+        } else {
+            let at = (plan.region.start as u64 + 4 + i as u64 * c.stride as u64) as u32;
+            proof {
+                table_index(plan.region.start + 4, c.stride, c.new_count, i as int);
+                assert(at + c.stride <= c.payload + c.table_delta) by(nonlinear_arith)
+                    requires at == plan.region.start + 4 + i * c.stride, i < c.new_count,
+                        c.payload + c.table_delta == plan.region.start + 4 + c.new_count * c.stride;
+            }
+            let ghost iteration = bytes@;
+            if matches!(c.change.operation, MapEdit::Insert) && !c.change.found {
+                write_query(bytes, at, plan.key);
+            }
+            let end = match crate::patch_pass::checked_end(c.offset, 0, plan.region.end - c.payload, c.input_len as i64, at + c.change.key_width) { Ok(value) => value, Err(error) => return Err(error) };
+            proof { assert(end as int == new_end(original, *plan, i as int)); }
+            crate::words::write_contained_word(bytes, (at + c.change.key_width) as usize, end);
+            proof {
+                directory_reframe(original, iteration, bytes@, *plan, i as int);
+                assert forall|j: int| #![trigger bytes@.subrange(plan.region.start + 4 + j * c.stride, plan.region.start + 4 + j * c.stride + c.change.key_width)]
+                    #![trigger words::le_word(bytes@, plan.region.start + 4 + j * c.stride + c.change.key_width)]
+                    0 <= j < i + 1 implies {
+                    let a = plan.region.start + 4 + j * c.stride;
+                    &&& bytes@.subrange(a, a + c.change.key_width) == new_key(original, *plan, j)
+                    &&& words::le_word(bytes@, a + c.change.key_width) == new_end(original, *plan, j)
+                } by {
+                    let a = plan.region.start + 4 + j * c.stride;
+                    if j < i {
+                        assert(directory_done(original, bytes@, *plan, i as int));
+                    } else {
+                        if !inserts(c) || j != c.change.index {
+                            let s = plan.region.start + 4 + source(c, j) * c.stride;
+                            assert(iteration.subrange(a, a + c.stride) == original.subrange(s, s + c.stride));
+                            record_prefix(original, s, iteration, a, c.stride as int, c.change.key_width as int);
+                            assert(bytes@.subrange(a, a + c.change.key_width) =~= new_key(original, *plan, j));
+                        }
                     }
                 }
             }
-        }
-        proof {
-            assert forall|j: int| #![trigger bytes@.subrange(plan.region.start + 4 + j*c.stride, plan.region.start + 4 + j*c.stride + c.stride)]
-                i + 1 <= j < c.new_count && !(inserts(c) && j == c.change.index) implies {
-                let a = plan.region.start + 4 + j*c.stride;
-                let s = plan.region.start + 4 + source(c,j)*c.stride;
-                bytes@.subrange(a,a+c.stride) == original.subrange(s,s+c.stride)
-            } by {
-                let a = plan.region.start + 4 + j*c.stride;
-                let source_at = plan.region.start + 4 + source(c,j)*c.stride;
-                table_index(plan.region.start + 4,c.stride,c.new_count,j);
-                assert(at+c.stride <= a) by(nonlinear_arith)
-                    requires at == plan.region.start + 4 + i*c.stride, a == plan.region.start + 4 + j*c.stride,
-                        i < j, c.stride > 0;
-                assert(bytes@.subrange(a,a+c.stride) =~= iteration.subrange(a,a+c.stride));
-                assert(iteration.subrange(a,a+c.stride) == original.subrange(source_at,source_at+c.stride));
+            proof {
+                assert forall|j: int| #![trigger bytes@.subrange(plan.region.start + 4 + j*c.stride, plan.region.start + 4 + j*c.stride + c.stride)]
+                    i + 1 <= j < c.new_count && !(inserts(c) && j == c.change.index) implies {
+                    let a = plan.region.start + 4 + j*c.stride;
+                    let s = plan.region.start + 4 + source(c,j)*c.stride;
+                    bytes@.subrange(a,a+c.stride) == original.subrange(s,s+c.stride)
+                } by {
+                    let a = plan.region.start + 4 + j*c.stride;
+                    let source_at = plan.region.start + 4 + source(c,j)*c.stride;
+                    table_index(plan.region.start + 4,c.stride,c.new_count,j);
+                    assert(at+c.stride <= a) by(nonlinear_arith)
+                        requires at == plan.region.start + 4 + i*c.stride, a == plan.region.start + 4 + j*c.stride,
+                            i < j, c.stride > 0;
+                    assert(bytes@.subrange(a,a+c.stride) =~= iteration.subrange(a,a+c.stride));
+                    assert(iteration.subrange(a,a+c.stride) == original.subrange(source_at,source_at+c.stride));
+                }
             }
         }
         i += 1;
@@ -235,8 +274,8 @@ proof fn patch_suffix_bounds(original: Seq<u8>, prior: Seq<u8>, plan: Plan, i: u
             record_word(original, source_at, prior, a, c.stride as int, c.change.key_width as int);
             word_in_slice(prior, at as int, at + length, k*c.stride+c.change.key_width);
             assert(words::le_word(suffix,k*c.stride+c.change.key_width) == boundary(original,plan.region.start as int,c,source(c,j)+1));
-            assert(c.change.index + (if c.change.found {1int} else {0int}) <= source(c,j)+1 <= c.count);
-            assert(c.end_offset == boundary(original,plan.region.start as int,c,c.change.index+(if c.change.found {1int} else {0int})));
+            assert(span_end_index(c) <= source(c,j)+1 <= c.count);
+            assert(c.end_offset == boundary(original,plan.region.start as int,c,span_end_index(c)));
             assert(c.end_offset <= words::le_word(suffix,k*c.stride+c.change.key_width) <= plan.region.end-c.payload);
             assert(plan.region.end-c.payload+delta == plan.region.end+plan.delta-(c.payload+c.table_delta));
             assert(0 <= words::le_word(suffix,k*c.stride+c.change.key_width)+delta <= u32::MAX);
@@ -633,5 +672,74 @@ proof fn clear_witness()
     assert(movement(before, before, plan));
     clear_containment(before, plan);
     clear_refinement(before, before, plan, Ok(()));
+}
+
+/// Arbitrary admitted bytes retain finite, contained range-removal movement coordinates.
+proof fn remove_range_containment(bytes: Seq<u8>, plan: Plan)
+    requires bounded(bytes, plan), plan.required <= bytes.len(),
+        matches!(plan.variable_map.unwrap().change.operation, MapEdit::RemoveRange(_, _)),
+    ensures 12 <= plan.region.start < plan.variable_map.unwrap().payload <= plan.old_used <= plan.required <= bytes.len() <= u32::MAX,
+        0 <= destination(plan) <= destination(plan) + plan.variable_map.unwrap().input_len <= plan.new_used,
+        forall|i: int| 0 <= i < plan.variable_map.unwrap().new_count ==>
+            #[trigger] slot_fits(plan, i),
+{
+    hide(words::le_word); hide(search::search_found); hide(search::search_partition); hide(map_layout::header_shape);
+    directory_containment(bytes, plan);
+}
+
+/// A ghost valid-partition premise makes the checked range-removal pass exact and successful.
+proof fn remove_range_refinement(before: Seq<u8>, after: Seq<u8>, plan: Plan, result: Result<()>)
+    requires bounded(before, plan), pass_result(before, after, plan, result),
+        matches!(plan.variable_map.unwrap().change.operation, MapEdit::RemoveRange(_, _)),
+        parameters(before, plan.region, fixed_map::node(plan).layout, plan.variable_map.unwrap(), plan.key@),
+    ensures result.is_ok(), movement(before, after, plan),
+{
+    hide(bounded); hide(parameters); hide(movement); hide(pass_result);
+    reveal(pass_result);
+}
+
+/// Nonempty admission and a concrete successful outcome witness the range-removal route.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(600)]
+proof fn remove_range_witness()
+{
+    reveal(crate::layout_head::head_spec);
+    broadcast use vstd::array::group_array_axioms;
+    let before = witnesses::account(seq![1u8,0,0,0,2,0,0,0,0]);
+    let c = IndexedMap { change: MapChange { operation: MapEdit::RemoveRange(0, 1), key_width: 1, value_width: 0, index: 0, found: false },
+        count: 1, new_count: 0, stride: 5, payload: 21, offset: 0, end_offset: 0,
+        input_len: 0, table_delta: -5i64 };
+    let plan = Plan { key: &[], map: None, variable_map: Some(c), indexed: None,
+        splice: None, list: None, region: Span { start: 12, end: 21 },
+        trail: witnesses::root_trail(witnesses::INDEXED_MAP, 21), path: witnesses::path(),
+        discriminator: [1u8,0,0,0,0,0,0,0], old_used: 21, replacement_len: 4, delta: -5i64,
+        new_used: 16, required: 21, storage_limit: before.len() as u32 };
+    witnesses::single_map_shape(before.subrange(12,21));
+    let local=before.subrange(12,21);
+    assert(local =~= seq![1u8,0,0,0,2,0,0,0,0]);
+    assert(words::le_word(before,12)==1);
+    assert(words::le_word(before,17)==0);
+    assert(map_layout::value_width(witnesses::INDEXED_MAP).is_none());
+    assert(map_layout::entry_stride(witnesses::INDEXED_MAP)==5);
+    assert(map_layout::header_shape(local,witnesses::INDEXED_MAP));
+    assert(plan.key@.len()==0);
+    assert(match witnesses::INDEXED_MAP.head() { LayoutHead::Map{key,value}=>key.width==1 && width_spec(value).is_none(),_=>false });
+    assert(boundary(before,12,c,0)==0);
+    assert(boundary(before,12,c,1)==0);
+    assert(c.table_delta==(c.new_count as int-c.count)*c.stride);
+    assert(header_parameters(before, plan.region, witnesses::INDEXED_MAP, c, plan.key@));
+    assert forall|k:int| 0<=k<=c.count implies
+        0<=#[trigger] boundary(before,plan.region.start as int,c,k)<=plan.region.end-c.payload by {
+        assert(k==0 || k==1);
+    }
+    assert forall|i:int,j:int| 0<=i<=j<=c.count implies
+        #[trigger] boundary(before,plan.region.start as int,c,i)<=#[trigger] boundary(before,plan.region.start as int,c,j) by {
+        assert(i==0 || i==1);assert(j==0 || j==1);
+    }
+    assert(parameters(before, plan.region, witnesses::INDEXED_MAP, c, plan.key@));
+    assert(bounded(before, plan));
+    assert(movement(before, before, plan));
+    remove_range_containment(before, plan);
+    remove_range_refinement(before, before, plan, Ok(()));
 }
 }

@@ -14,7 +14,7 @@ Use a lazy load when your program created or migrated the account under the curr
 
 | Account history and entry point | What to call | What it checks |
 | --- | --- | --- |
-| Known valid initialisation or migration under this schema, followed only by approved writers | `with_read`, `with_edit`, `with_edit_options` | Runtime owner, non-executable state, write permission for edits, identity header, and borrow exclusion up front. Checks fields as you touch them. |
+| Known valid initialisation or migration under this schema, followed only by approved writers | `with_read`, `with_edit`, `with_edit_options` | Runtime owner, non-executable state, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), write permission for edits, identity header, and borrow exclusion up front. Checks fields as you touch them. |
 | Unknown writer, raw write, recovery after corruption, or CPI handoff that could write outside that history | `with_read_checked`, `with_edit_checked`, `with_edit_checked_options`, `ReadStore::load_checked`, `Store::load_checked` | Everything above, plus a full scan of the complete used encoding before your code runs. |
 | Raw byte slice or host store (`&[u8]` or `&mut dyn Resize`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of the active root before returning. |
 | Explicit trusted byte slice or host store where you vouch for writer history | `T::load_trusted`, `T::load_trusted_mut` | Header only by default. You carry the obligation that the bytes match the schema and come from approved writers. |
@@ -73,15 +73,19 @@ When you change an account's schema or bump its semantic epoch:
 
 If a migration spans multiple instructions or transactions, write into a new account or mark the account non-ready until conversion and validation finish, or a normal handler could lazy-load half-migrated bytes. For a test that swaps equal-layout `debit` and `credit` fields across epochs, see [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs). See [Migrate a Borsh account](recipes.md#migrate-a-borsh-account).
 
+Adding a new variant to an existing enum changes `AccountSchema::WIRE_DESCRIPTOR_BYTES` and therefore changes the automatic account discriminator; there is no automatic in-place upgrade path without a migration. If your account uses an explicit discriminator override and a variable `#[blubber::schema]` enum, appending a new variant with a fresh, non-colliding tag byte keeps previously stored bytes wire-compatible without rewriting existing accounts, and you own the manual versioning obligation for that override. For a fixed `#[derive(Fixed)]` enum, adding a variant that widens the maximum payload or switching between equal-width and `#[blubber(padded)]` changes the fixed slot width or wire rule and always requires rewriting stored bytes.
+
+When closing an account, use `T::close` or `T::with_close` so Blubber zeroes the account header before draining lamports, and rely on authenticated loads rejecting zero-lamport accounts with `ErrorKind::Closed` to block same-transaction re-use of closed accounts.
+
 ## Use raw writes or custom codecs
 
 Verus checks that Blubber's byte-moving core preserves bytes outside the edited region and keeps layouts valid under its stated assumptions. SDK calls, compiler lowering, raw byte writes, custom codecs, and application authority checks sit outside those proofs and rely on their own contracts and tests. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
 
 If you use the raw gateways or low-level byte operations to write outside the typed editor, approved writer history ends. Restore a valid typed layout and reopen with a checked load before using lazy readers or editors again.
 
-If you implement `Schema`, `Fixed`, or `MapKey` by hand, you must uphold the wire contract:
+If you implement `Schema`, `OwnedSchema`, `Fixed`, or `MapKey` by hand, you must uphold the wire contract:
 
-- Measure the exact byte length, reject bad input before writing, fill the entire selected region with valid bytes, and replay deterministically.
+- Measure the exact byte length, reject bad input before writing, fill the entire selected region with valid bytes (writing directly into the supplied slice in `Fixed::encode_into`), and replay deterministically.
 - Select the exact child byte region in field projections.
 - Encode custom `MapKey` types injectively in canonical key order so binary search and uniqueness checks hold.
 - Leave the hidden completeness and replay markers at `false` unless your encoder meets those exact obligations. Setting them to `true` lets native lazy initialisation skip redundant replay and post-write scans, while checked loads and `verify-on-load` still scan in full.

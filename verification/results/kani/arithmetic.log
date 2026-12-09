@@ -1,10 +1,10 @@
 Kani Rust Verifier 0.68.0 (standalone); CBMC 6.11.0; rustc 1.100.0-nightly (8925ea358 2026-08-20)
-Kani: 6 passed; 0 failed; 1152 properties (5 unreachable); default checks enabled
+Kani: 6 passed; 0 failed; 1180 properties (5 unreachable); default checks enabled
 D14 arithmetic: real production bodies; jobs=1; per-harness timeout=600s; unwind=0 denotes loop-free
-source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
-kani-raw-sha256: 860ffa1247ebf9ae0eba506c94b77b7f7c877359bb4aeadc60abef4496eeda1c
-Coverage: 0 expected covers satisfied; all 6 per-harness counts matched
-cover-inventory-sha256 (sorted name:count lines): 568f107b88e20357735936ed436549b7a04d0f2e9377dffcc3eefb0bd18c4fcd
+public-source-sha256: 2513219c28b67ad949c69738b642e1ba352f59ce2530cbb57ab70b65a43e16f6
+kani-raw-sha256: 1784f3d1c7c1acd8791259cd59655a134f958e0f401d4b89229809532585d6f1
+Coverage: 15 expected covers satisfied; all 6 per-harness counts matched
+cover-inventory-sha256 (sorted name:count lines): ff5269e202d340b8c0a6f92d9fc3f1ab83ea9911ba349dff81ac5ff4f65b69e1
 arithmetic_add: PASS; width=0; unwind=0
 arithmetic_delta: PASS; width=0; unwind=0
 arithmetic_directory_delta: PASS; width=16; unwind=9

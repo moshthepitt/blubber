@@ -18,8 +18,8 @@ mod invalid_rent;
 const OWNER: Pubkey = Pubkey::new_from_array([7; 32]);
 const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
 const PAYER: Pubkey = Pubkey::new_from_array([9; 32]);
+use blubber::pinocchio::MAX_STORAGE as MAX;
 use pinocchio::account::MAX_PERMITTED_DATA_INCREASE as WINDOW;
-const MAX: usize = 10_485_760;
 
 fn modes() -> Vec<u8> {
     let mut modes = vec![0, 1];
@@ -240,6 +240,9 @@ fn the_complete_sixteen_seed_group_is_preserved_for_signed_cpis() {
         case.ix.accounts[0].pubkey = address;
         case.ix.data[16] = bump;
         case.ix.data[17] = 4;
+        if action == 2 {
+            case.accounts[0].1.lamports = 1;
+        }
         case.success(if action == 1 { &[0] } else { &[13] });
     }
 }

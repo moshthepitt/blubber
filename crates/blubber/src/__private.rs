@@ -54,6 +54,27 @@ pub fn encode_enum(tag: u8, destination: &mut [u8], encode: impl FnOnce(&mut [u8
     encode(payload);
 }
 
+/// Checks that every inactive padding byte is zero.
+pub use blubber_core::check_zero_padding;
+
+/// Writes a unit tag byte and zero-fills trailing padding bytes.
+#[inline(always)]
+pub fn encode_padded_unit(tag: u8, destination: &mut [u8]) {
+    blubber_core::encoding_tagged::encode_padded::<blubber_core::encoding_leaf::Array<'_, 1>>(
+        tag,
+        None,
+        0,
+        destination,
+    );
+}
+
+/// Writes a tag byte, encodes a fixed payload, and zero-fills trailing padding bytes.
+#[inline(always)]
+pub fn encode_padded_fixed<T: crate::Fixed>(tag: u8, value: T, destination: &mut [u8]) {
+    let source = crate::product::native_source(&value);
+    blubber_core::encoding_tagged::encode_padded(tag, Some(&source), T::SIZE as usize, destination);
+}
+
 /// Computes the tag-plus-payload minimum across all declared variants.
 pub const fn enum_minimum(sizes: &[u32]) -> u32 {
     let mut minimum = u32::MAX;
@@ -180,6 +201,19 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
             let _ = layout_sizes(value, budget - 1);
             (None, 1)
         }
+        Layout::FixedOption { width, value } => {
+            let child_width = match layout_sizes(value, budget - 1).0 {
+                Some(child_width) => child_width,
+                None => panic!("fixed option child has variable descriptor"),
+            };
+            assert!(
+                child_width > 0,
+                "fixed option child must have positive width"
+            );
+            let total = sum(1, child_width);
+            assert!(total == *width, "invalid fixed option width");
+            (Some(total), total)
+        }
         Layout::List { element } => {
             let _ = layout_sizes(element, budget - 1);
             (None, 4)
@@ -191,6 +225,7 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
                 }
                 blubber_core::KeyDomain::Bool => key.width == 1,
                 blubber_core::KeyDomain::Raw => key.width > 0,
+                _ => false,
             };
             assert!(valid, "invalid map key descriptor");
             let _ = layout_sizes(value, budget - 1);
@@ -253,6 +288,7 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
                 (None, sum(minimum, (variable.len() as u32 - 1) * 4))
             }
         }
+        _ => panic!("unsupported layout descriptor"),
     }
 }
 
@@ -260,6 +296,7 @@ const fn flat_is_fixed(checked: CheckedLayout<'static>) -> bool {
     match checked.header(0) {
         9 => checked.header(4) == 0,
         11 => checked.header(1) != 0,
+        15 => true,
         tag => blubber_core::fixed_leaf_tag(tag),
     }
 }
@@ -400,6 +437,7 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
                     Layout::Leaf(blubber_core::Leaf::F32) => 4,
                     Layout::Leaf(blubber_core::Leaf::F64) => 8,
                     Layout::Struct { fixed_bytes, .. } => *fixed_bytes,
+                    Layout::FixedOption { width, .. } => *width,
                     Layout::Flat { checked } if flat_is_fixed(*checked) => checked.header(1),
                     _ => panic!("Fixed fields require fixed-kind descriptors"),
                 };
@@ -415,6 +453,16 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
                 "Fixed descriptor fields do not cover the codec width"
             );
         }
+        Layout::FixedOption {
+            width: declared,
+            value,
+        } => {
+            assert!(
+                *declared == width && width > 1,
+                "Fixed descriptor width differs from codec width"
+            );
+            assert_fixed_layout(value, width - 1, budget - 1);
+        }
         _ => panic!("Fixed fields require fixed-kind descriptors"),
     }
 }
@@ -429,4 +477,4 @@ pub use crate::readers::{kani_batched_list_state, kani_batched_map_state};
 
 /// Creates a system account for a generated initializer.
 #[cfg(feature = "pinocchio")]
-pub use crate::pinocchio::creation::create;
+pub use crate::pinocchio::creation::{create, create_with_options};

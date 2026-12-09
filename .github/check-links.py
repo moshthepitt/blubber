@@ -10,13 +10,13 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPTS = ROOT / "verification/results"
 WORKFLOW_RECEIPTS = {Path("verification/results/release/crates.json")}
-REPO_URL = "https://github.com/moshthepitt/blubber/blob/v0.1.0/"
+REPO_URL_RE = re.compile(r"^https://github\.com/moshthepitt/blubber/blob/(?:main|v\d+\.\d+\.\d+)/")
 INLINE = re.compile(r'\]\(<?([^\s)<>]+)>?(?:\s+"[^"]*")?\)')
 REFERENCE = re.compile(r'^\s*\[[^\]\n]+\]:\s+<?([^\s<>]+)>?', re.M)
 CODE = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
 REPO_PATH = re.compile(
     r'(?<![\w./:@-])(?:/|(?:\.\.?/)*)'
-    r'(?:scripts|verification|benchmarks|programs|crates|tests|fuzz|docs|\.github|\.cargo)/'
+    r'(?:scripts|verification|benchmarks|programs|crates|clients|tests|fuzz|docs|\.github|\.cargo)/'
     r'[\w.%+@~-]+(?:/[\w.%+@~-]+)*/?(?:#[\w.%-]+)?'
 )
 FENCES = re.compile(
@@ -78,8 +78,9 @@ def check(root=ROOT):
             target for snippet in snippets for target in REPO_PATH.findall(snippet)))
         for raw, code in links:
             match = urlsplit(raw)
-            if raw.startswith(REPO_URL):
-                target = root / unquote(match.path.split("/v0.1.0/", 1)[1])
+            repo_match = REPO_URL_RE.match(raw)
+            if repo_match:
+                target = root / unquote(urlsplit(raw[repo_match.end():]).path)
             elif match.scheme or match.netloc:
                 continue
             elif not match.path:

@@ -120,20 +120,28 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
             .iter()
             .map(|field| &field.ty)
             .collect::<Vec<_>>();
-        let field_types = |assoc: &Ident, lifetime: TokenStream| {
+        let field_types = |trait_path: TokenStream, assoc: &Ident, lifetime: TokenStream| {
             fields
                 .iter()
-                .map(move |ty| quote!(<#ty as #library::Schema>::#assoc #lifetime))
+                .map(move |ty| quote!(<#ty as #trait_path>::#assoc #lifetime))
                 .collect::<Vec<_>>()
         };
         init_arms.push(declaration(variant.arm(
             quote!(),
-            field_types(&format_ident!("Init"), quote!(<#lifetime>)),
+            field_types(
+                quote!(#library::Schema),
+                &format_ident!("Init"),
+                quote!(<#lifetime>),
+            ),
             true,
         )));
         owned_arms.push(declaration(variant.arm(
             quote!(),
-            field_types(&format_ident!("Owned"), quote!()),
+            field_types(
+                quote!(#library::OwnedSchema),
+                &format_ident!("Owned"),
+                quote!(),
+            ),
             true,
         )));
 
@@ -190,12 +198,20 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
             if fields.len() == 1 {
                 let ref_arm = variant.arm(
                     quote!(),
-                    field_types(&format_ident!("Read"), quote!(<#lifetime>)),
+                    field_types(
+                        quote!(#library::Schema),
+                        &format_ident!("Read"),
+                        quote!(<#lifetime>),
+                    ),
                     true,
                 );
                 let mut_arm = variant.arm(
                     quote!(),
-                    field_types(&format_ident!("Mut"), quote!(<#lifetime>)),
+                    field_types(
+                        quote!(#library::Schema),
+                        &format_ident!("Mut"),
+                        quote!(<#lifetime>),
+                    ),
                     true,
                 );
                 let read_value = variant.arm(
@@ -208,12 +224,12 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                 let pattern = variant.arm(quote!(#read::), [quote!(read)], false);
                 let converted = variant.arm(
                     quote!(#owned::),
-                    [quote!(<#payload as #library::Schema>::__read_to_owned(read)?)],
+                    [quote!(<#payload as #library::OwnedSchema>::__read_to_owned(read)?)],
                     false,
                 );
                 let decoded = variant.arm(
                     quote!(#owned::),
-                    [quote!(<#payload as #library::Schema>::decode_owned(payload)?)],
+                    [quote!(<#payload as #library::OwnedSchema>::decode_owned(payload)?)],
                     false,
                 );
                 (
@@ -270,7 +286,7 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                     quote!(#read::#ident(read) => read.to_owned()),
                     quote! {
                         let #backing_owned { #(#fields),* } =
-                            <#payload as #library::Schema>::decode_owned(payload)?;
+                            <#payload as #library::OwnedSchema>::decode_owned(payload)?;
                         ::core::result::Result::Ok(#owned::#ident { #(#fields),* })
                     },
                 )
@@ -328,7 +344,13 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
             let encode_helper = format_ident!("__{encode}_tag_{tag}");
             let measure = format_ident!("{measure}");
             let encode = format_ident!("{encode}");
+            let trait_path = if owned_codec {
+                quote!(#library::OwnedSchema)
+            } else {
+                quote!(#library::Schema)
+            };
             let types = field_types(
+                trait_path.clone(),
                 &assoc,
                 if owned_codec {
                     quote!()
@@ -346,8 +368,8 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                 [field] => {
                     let binding = &bindings[0];
                     (
-                        quote!(<#field as #library::Schema>::#measure(#binding)),
-                        quote!(<#field as #library::Schema>::#encode(#binding, payload)),
+                        quote!(<#field as #trait_path>::#measure(#binding)),
+                        quote!(<#field as #trait_path>::#encode(#binding, payload)),
                     )
                 }
                 _ => {
@@ -395,7 +417,7 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
         codecs(true);
     }
 
-    let metadata = crate::enums::metadata(input, variants, library, false);
+    let metadata = crate::enums::metadata(input, variants, library, false, false);
     let root = crate::schema::root(name, library);
     let payload_binding = if has_payload {
         quote!(payload)
@@ -504,7 +526,7 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
             #library::__private::with_alloc! {
                 /// Validates and copies the current value.
                 pub fn to_owned(&self) -> #library::Result<#owned> {
-                    <#name as #library::Schema>::decode_owned(self.edit.view()?)
+                    <#name as #library::OwnedSchema>::decode_owned(self.edit.view()?)
                 }
             }
             #methods
@@ -554,8 +576,10 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                 fn encode(init: &Self::Init<'_>, destination: &mut [::core::primitive::u8]) {
                     match init { #(#encode_arms),* }
                 }
+            }
 
-                #library::__private::with_alloc! {
+            #library::__private::with_alloc! {
+                impl #library::OwnedSchema for #name {
                     type Owned = #owned;
 
                     fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {

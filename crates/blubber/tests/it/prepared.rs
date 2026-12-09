@@ -64,8 +64,10 @@ impl<const AUDITED: bool> Schema for CountedBool<AUDITED> {
             init.unwrap()
         };
     }
+}
 
-    blubber::__private::with_alloc! {
+blubber::__private::with_alloc! {
+    impl<const AUDITED: bool> blubber::OwnedSchema for CountedBool<AUDITED> {
         type Owned = Option<u8>;
         fn measure_owned(init: &Self::Owned) -> blubber::Result<u32> { Self::measure(init) }
         fn encode_owned(init: &Self::Owned, destination: &mut [u8]) { Self::encode(init, destination); }

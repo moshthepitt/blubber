@@ -94,6 +94,7 @@ pub(crate) mod private {
             None
         }
 
+        #[inline(always)]
         fn read_open(&self, allow_poison: bool) -> crate::Result<&[u8]> {
             if self.is_closed() {
                 return Err(ErrorKind::Closed.into());
@@ -349,6 +350,7 @@ impl State {
         }
     }
 
+    #[inline(always)]
     fn commit(&mut self, storage_len: usize, used_len: u32) -> Result<CommitInfo> {
         if self.closed {
             return Err(ErrorKind::Closed.into());
@@ -508,6 +510,7 @@ impl Backend for SliceStore<'_> {
         self.state.poisoned = poisoned;
     }
 
+    #[inline(always)]
     fn commit(&mut self, used_len: u32) -> Result<CommitInfo> {
         self.state.commit(self.exposed, used_len)
     }
@@ -702,6 +705,7 @@ impl Backend for VecStore<'_> {
         self.state.poisoned = poisoned;
     }
 
+    #[inline(always)]
     fn commit(&mut self, used_len: u32) -> Result<CommitInfo> {
         self.state.commit(self.buffer.len(), used_len)
     }

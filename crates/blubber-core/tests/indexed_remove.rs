@@ -150,6 +150,7 @@ fn check(items: &[Vec<u8>], operation: ListEdit, input: &[u8], levels: usize) {
             expected.clear();
             None
         }
+        _ => unreachable!("unexpected ListEdit variant"),
     };
     let (layout, old, new, steps) = wrap(&LIST, indexed(items), indexed(&expected), levels);
     validate(&old, layout, MAX_DEPTH).unwrap();
@@ -641,6 +642,7 @@ fn option_elements_and_deterministic_mixed_sequences() {
                     items.clear();
                     None
                 }
+                _ => unreachable!("unexpected ListEdit variant"),
             };
             assert_eq!(removed, expected_removed);
             bytes.resize(bytes.len().max(plan.required_storage_len() as usize), 0);

@@ -82,18 +82,8 @@ impl AccountEdit<'_> {
             removed: Err(ErrorKind::InvalidPlan.into()),
             encode: Some(encode),
         };
-        let detached = stage_checked_list(
-            self.store.edit_access(),
-            (self.discriminator, self.minimum),
-            &Layout::Flat {
-                checked: self.layout,
-            },
-            &self.path,
-            operation,
-            measure,
-            read_removed,
-            &mut stage,
-        )?;
+        let mut callbacks = (Some(measure), Some(read_removed));
+        let detached = stage_checked_list(self, &operation, &mut callbacks, &mut stage)?;
         if let Some(plan) = detached.as_ref() {
             let encode = stage.encode.take().expect("one detached list encoder");
             self.apply_detached_list(plan, encode)?;
@@ -101,11 +91,7 @@ impl AccountEdit<'_> {
         stage.removed
     }
 
-    #[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
-    #[cfg_attr(
-        not(all(target_os = "solana", feature = "max-depth-16")),
-        inline(always)
-    )]
+    #[cfg_attr(target_os = "solana", inline(never))]
     fn apply_detached_list(
         &mut self,
         plan: &blubber_core::raw::CheckedListPlan,
@@ -252,20 +238,14 @@ impl AccountEdit<'_> {
             removed: Err(ErrorKind::InvalidPlan.into()),
             encode: Some(encode),
         };
-        let detached = stage_checked_map::<ENTRY, _, _>(
-            self.store.edit_access(),
-            (self.discriminator, self.minimum),
-            &Layout::Flat {
-                checked: self.layout,
-            },
-            &self.path,
+        let op = CheckedMapOp {
             operation,
             key,
             hint,
-            measure,
-            read_removed,
-            &mut stage,
-        )?;
+        };
+        let mut callbacks = (Some(measure), Some(read_removed));
+        let detached =
+            stage_checked_map::<ENTRY, _, _, _, _>(self, &op, &mut callbacks, &mut stage)?;
         if let Some(plan) = detached.as_ref() {
             let encode = stage.encode.take().expect("one detached map encoder");
             self.apply_detached_list(plan, encode)?;
@@ -274,33 +254,50 @@ impl AccountEdit<'_> {
     }
 }
 
-#[cfg_attr(target_os = "solana", inline(never))]
-#[allow(clippy::too_many_arguments)]
-fn stage_checked_map<'key, const ENTRY: bool, R, E: FnOnce(&mut [u8])>(
-    access: crate::storage::private::EditAccess<'_>,
-    (discriminator, minimum): ([u8; 8], u32),
-    layout: &Layout,
-    path: &InlinePath,
+struct CheckedMapOp<'key> {
     operation: blubber_core::raw::MapEdit,
     key: &'key [u8],
     hint: Option<blubber_core::Search>,
-    measure: impl FnOnce() -> Result<u32>,
-    read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
+}
+
+#[cfg_attr(target_os = "solana", inline(never))]
+fn stage_checked_map<
+    'key,
+    const ENTRY: bool,
+    M: FnOnce() -> Result<u32>,
+    F: FnOnce(Option<Span>, &[u8]) -> Result<R>,
+    R,
+    E: FnOnce(&mut [u8]),
+>(
+    edit: &mut AccountEdit<'_>,
+    op: &CheckedMapOp<'key>,
+    callbacks: &mut (Option<M>, Option<F>),
     stage: &mut ListStage<R, E>,
 ) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
+    let access = edit.store.edit_access();
+    let layout = Layout::Flat {
+        checked: edit.layout,
+    };
     let resolved = match blubber_core::raw::resolve_account_edit(
         access.bytes,
-        discriminator,
-        minimum,
-        layout,
-        path,
+        edit.discriminator,
+        edit.minimum,
+        &layout,
+        &edit.path,
     ) {
         Ok(resolved) => resolved,
         Err(error) => return source(Err(error), access.poisoned),
     };
-    let input = measure()?;
-    let prepared =
-        resolved.prepare_map_checked(operation, key, input, u32::MAX, hint, access.poisoned);
+    let input = callbacks.0.take().expect("one map measurement")()?;
+    let read_removed = callbacks.1.take().expect("one map removal reader");
+    let prepared = resolved.prepare_map_checked(
+        op.operation,
+        op.key,
+        input,
+        u32::MAX,
+        op.hint,
+        access.poisoned,
+    );
     #[cfg(not(feature = "max-depth-16"))]
     let prepared = prepared?;
     let prepared = ListPreparation(prepared);
@@ -450,28 +447,47 @@ pub(crate) fn source_at<T>(result: Result<T>, poisoned: &mut bool) -> Result<T> 
 }
 
 #[cfg_attr(target_os = "solana", inline(never))]
-#[allow(clippy::too_many_arguments)]
-fn stage_checked_list<R, E: FnOnce(&mut [u8])>(
-    access: crate::storage::private::EditAccess<'_>,
-    (discriminator, minimum): ([u8; 8], u32),
-    layout: &Layout,
-    path: &InlinePath,
-    operation: ListRequest,
-    measure: impl FnOnce() -> Result<u32>,
-    read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
+fn stage_checked_list<
+    M: FnOnce() -> Result<u32>,
+    F: FnOnce(Option<Span>, &[u8]) -> Result<R>,
+    R,
+    E: FnOnce(&mut [u8]),
+>(
+    edit: &mut AccountEdit<'_>,
+    operation: &ListRequest,
+    callbacks: &mut (Option<M>, Option<F>),
     stage: &mut ListStage<R, E>,
 ) -> Result<Option<blubber_core::raw::CheckedListPlan<'static>>> {
+    let access = edit.store.edit_access();
+    let layout = Layout::Flat {
+        checked: edit.layout,
+    };
     let resolved = source(
-        blubber_core::raw::resolve_account_edit(access.bytes, discriminator, minimum, layout, path),
+        blubber_core::raw::resolve_account_edit(
+            access.bytes,
+            edit.discriminator,
+            edit.minimum,
+            &layout,
+            &edit.path,
+        ),
         access.poisoned,
     )?;
     let count = source(
         blubber_core::read_u32(resolved.inspect_resolved(), resolved.selection().0.start),
         access.poisoned,
     )?;
-    let operation = operation.checked(count)?;
-    let input = measure()?;
-    let prepared = resolved.prepare_list_checked(operation, input, u32::MAX, access.poisoned);
+    let prepared = if let ListRequest::RemoveRange(start, end) = *operation {
+        if start > end || end > count {
+            return Err(ErrorKind::IndexOutOfBounds.into());
+        }
+        let _ = callbacks.0.take().expect("one list measurement")()?;
+        resolved.prepare_list_remove_range_checked(start, end, u32::MAX, access.poisoned)
+    } else {
+        let operation = (*operation).checked(count)?;
+        let input = callbacks.0.take().expect("one list measurement")()?;
+        resolved.prepare_list_checked(operation, input, u32::MAX, access.poisoned)
+    };
+    let read_removed = callbacks.1.take().expect("one list removal reader");
     #[cfg(not(feature = "max-depth-16"))]
     let prepared = prepared?;
     let prepared = ListPreparation(prepared);

@@ -121,20 +121,6 @@ impl Schema for MeasuredBool {
     fn encode(value: &u8, destination: &mut [u8]) {
         destination[0] = *value;
     }
-    #[cfg(feature = "alloc")]
-    type Owned = u8;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u8) -> Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u8, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> Result<u8> {
-        Self::read(view).map(u8::from)
-    }
 }
 
 #[test]

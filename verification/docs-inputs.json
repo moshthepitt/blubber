@@ -64,6 +64,13 @@
       "field": "before_bytes"
     },
     {
+      "id": "cmp.v0.n100.list_sum.lazy.entries",
+      "unit": "entries",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v0,lib=blubber_trusted,workload=1,n=100,op=read_all,status=ok",
+      "field": "n"
+    },
+    {
       "id": "cmp.v0.n1000.list_grow_constant.borsh",
       "unit": "CU",
       "source": "benchmarks/compare/results/all.csv",
@@ -99,27 +106,6 @@
       "field": "ratio:1"
     },
     {
-      "id": "cmp.v0.n1000.list_push.lazy",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_trusted,workload=1,n=1000,op=push,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_push.anchor_slab",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=anchor_slab,workload=1,n=1000,op=push,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.derived.list_push_anchor_slab_extra_rounded",
-      "unit": "CU",
-      "source": "@calculate",
-      "selector": "cmp.v0.n1000.list_push.lazy,cmp.v0.n1000.list_push.anchor_slab",
-      "field": "difference_rounded:50"
-    },
-    {
       "id": "cmp.v0.n1000.map_insert.lazy",
       "unit": "CU",
       "source": "benchmarks/compare/results/all.csv",
@@ -139,90 +125,6 @@
       "source": "@calculate",
       "selector": "cmp.v0.n1000.map_insert.lazy,cmp.v0.n1000.map_insert.manifest",
       "field": "ratio:1"
-    },
-    {
-      "id": "cmp.v0.n1000.map_lookup.lazy",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_trusted,workload=2,n=1000,op=lookup,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.map_lookup.zeropod",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=zeropod,workload=2,n=1000,op=lookup,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.derived.map_lookup_zeropod_extra_rounded",
-      "unit": "CU",
-      "source": "@calculate",
-      "selector": "cmp.v0.n1000.map_lookup.lazy,cmp.v0.n1000.map_lookup.zeropod",
-      "field": "difference_rounded:50"
-    },
-    {
-      "id": "cmp.v0.n1000.list_grow_constant.checked",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_checked,workload=3,n=1000,op=grow_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_push.borsh",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=borsh,workload=1,n=1000,op=push,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_push.checked",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_checked,workload=1,n=1000,op=push,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_set.callback.lazy",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_trusted,workload=1,n=1000,op=set_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_set.fill.lazy",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_trusted,workload=1,n=1000,op=set_all_fill,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_sum.anchor_slab",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=anchor_slab,workload=1,n=1000,op=read_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_sum.borsh",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=borsh,workload=1,n=1000,op=read_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_sum.checked",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_checked,workload=1,n=1000,op=read_all,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.list_sum.lazy",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_trusted,workload=1,n=1000,op=read_all,status=ok",
-      "field": "whole_cu"
     },
     {
       "id": "cmp.v0.n1000.map_grow_from_old.lazy",
@@ -281,20 +183,6 @@
       "field": "whole_cu"
     },
     {
-      "id": "cmp.v0.n1000.map_lookup.borsh",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=borsh,workload=2,n=1000,op=lookup,status=ok",
-      "field": "whole_cu"
-    },
-    {
-      "id": "cmp.v0.n1000.map_lookup.checked",
-      "unit": "CU",
-      "source": "benchmarks/compare/results/all.csv",
-      "selector": "arch=v0,lib=blubber_checked,workload=2,n=1000,op=lookup,status=ok",
-      "field": "whole_cu"
-    },
-    {
       "id": "cmp.v0.n1000.summary.borsh_heap_exhausted",
       "unit": "operations",
       "source": "benchmarks/compare/results/all.csv",
@@ -323,6 +211,174 @@
       "field": "other_wins"
     },
     {
+      "id": "cmp.v3.n1000.list_grow_constant.borsh",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=borsh,workload=3,n=1000,op=grow_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_grow_constant.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=3,n=1000,op=grow_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.derived.constant_fill_borsh_ratio_rounded",
+      "unit": "ratio",
+      "source": "@calculate",
+      "selector": "cmp.v3.n1000.list_grow_constant.borsh,cmp.v3.n1000.list_grow_constant.lazy",
+      "field": "ratio:0"
+    },
+    {
+      "id": "cmp.v3.n1000.list_grow_constant.star_frame",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=star_frame,workload=3,n=1000,op=grow_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.derived.constant_fill_star_frame_ratio_rounded",
+      "unit": "ratio",
+      "source": "@calculate",
+      "selector": "cmp.v3.n1000.list_grow_constant.star_frame,cmp.v3.n1000.list_grow_constant.lazy",
+      "field": "ratio:1"
+    },
+    {
+      "id": "cmp.v3.n1000.list_push.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=1,n=1000,op=push,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_push.anchor_slab",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=anchor_slab,workload=1,n=1000,op=push,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.derived.list_push_anchor_slab_extra_rounded",
+      "unit": "CU",
+      "source": "@calculate",
+      "selector": "cmp.v3.n1000.list_push.lazy,cmp.v3.n1000.list_push.anchor_slab",
+      "field": "difference_rounded:50"
+    },
+    {
+      "id": "cmp.v3.n1000.list_sum.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_sum.bytemuck",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=bytemuck,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.derived.list_sum_difference",
+      "unit": "CU",
+      "source": "@calculate",
+      "selector": "cmp.v3.n1000.list_sum.lazy,cmp.v3.n1000.list_sum.bytemuck",
+      "field": "difference"
+    },
+    {
+      "id": "cmp.v3.n1000.map_lookup.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=2,n=1000,op=lookup,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.map_lookup.zeropod",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=zeropod,workload=2,n=1000,op=lookup,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.derived.map_lookup_zeropod_extra_rounded",
+      "unit": "CU",
+      "source": "@calculate",
+      "selector": "cmp.v3.n1000.map_lookup.lazy,cmp.v3.n1000.map_lookup.zeropod",
+      "field": "difference_rounded:50"
+    },
+    {
+      "id": "cmp.v3.n1000.list_grow_constant.checked",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_checked,workload=3,n=1000,op=grow_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_push.borsh",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=borsh,workload=1,n=1000,op=push,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_push.checked",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_checked,workload=1,n=1000,op=push,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_set.callback.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=1,n=1000,op=set_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_set.fill.lazy",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_trusted,workload=1,n=1000,op=set_all_fill,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_sum.anchor_slab",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=anchor_slab,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_sum.borsh",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=borsh,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.list_sum.checked",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_checked,workload=1,n=1000,op=read_all,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.map_lookup.borsh",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=borsh,workload=2,n=1000,op=lookup,status=ok",
+      "field": "whole_cu"
+    },
+    {
+      "id": "cmp.v3.n1000.map_lookup.checked",
+      "unit": "CU",
+      "source": "benchmarks/compare/results/all.csv",
+      "selector": "arch=v3,lib=blubber_checked,workload=2,n=1000,op=lookup,status=ok",
+      "field": "whole_cu"
+    },
+    {
       "id": "compare.gaps.large_entries",
       "unit": "entries",
       "value": "1000"
@@ -336,6 +392,13 @@
       "id": "compare.gaps.threshold",
       "unit": "ratio",
       "value": "1.5"
+    },
+    {
+      "id": "devnet.replay.base_cases",
+      "unit": "cases",
+      "source": "verification/results/devnet/summary.log",
+      "selector": "base=(?P<value>\\d+) large=",
+      "field": "value"
     },
     {
       "id": "fuzz.cargo_fuzz.version",
@@ -457,6 +520,27 @@
       "field": "value"
     },
     {
+      "id": "localnet.replay.base_cases",
+      "unit": "cases",
+      "source": "verification/results/localnet/summary.log",
+      "selector": "base=(?P<value>\\d+) large=",
+      "field": "value"
+    },
+    {
+      "id": "localnet.replay.large_cases",
+      "unit": "cases",
+      "source": "verification/results/localnet/summary.log",
+      "selector": "large=(?P<value>\\d+)$",
+      "field": "value"
+    },
+    {
+      "id": "localnet.replay.total_cases",
+      "unit": "cases",
+      "source": "verification/results/localnet/summary.log",
+      "selector": "^cases-run=(?P<value>\\d+) passed=",
+      "field": "value"
+    },
+    {
       "id": "proof.verus.errors",
       "unit": "errors",
       "source": "verification/results/core/all.log",
@@ -465,7 +549,7 @@
     },
     {
       "id": "proof.verus.verified",
-      "unit": "obligations",
+      "unit": "verified items",
       "source": "verification/results/core/all.log",
       "selector": "\"verified\":(?P<value>\\d+),",
       "field": "value"
@@ -566,6 +650,11 @@
       "id": "release.blubber.v0_2_0",
       "unit": "version",
       "value": "0.2.0"
+    },
+    {
+      "id": "release.blubber.v0_3_0",
+      "unit": "version",
+      "value": "0.3.0"
     },
     {
       "id": "release.blubber.version",
@@ -772,8 +861,8 @@
     {
       "id": "runtime.headroom.default_bytes",
       "unit": "bytes",
-      "source": "SPEC.md",
-      "selector": "^`Headroom::default\\(\\) == Headroom::UpTo\\((?P<value>\\d+)\\)`",
+      "source": "crates/blubber/src/pinocchio.rs",
+      "selector": "^\\s+Self::UpTo\\((?P<value>\\d+)\\)$",
       "field": "value"
     },
     {
@@ -913,20 +1002,6 @@
       "field": "common_delta"
     },
     {
-      "id": "scaling.v0.n1000.map_lookup.common_prefix_front_hit",
-      "unit": "CU",
-      "source": "benchmarks/data/scaling-v0.csv",
-      "selector": "scenario=map_fixed_n1000_lookup_hit_front_common",
-      "field": "whole_cu"
-    },
-    {
-      "id": "scaling.v0.n1000.map_lookup.end_hit",
-      "unit": "CU",
-      "source": "benchmarks/data/scaling-v0.csv",
-      "selector": "scenario=map_fixed_n1000_lookup_hit_end_plain",
-      "field": "whole_cu"
-    },
-    {
       "id": "scaling.v0.n1000.map_lookup.front_hit",
       "unit": "CU",
       "source": "benchmarks/data/scaling-v0.csv",
@@ -934,24 +1009,45 @@
       "field": "whole_cu"
     },
     {
-      "id": "scaling.v0.n1000.map_lookup.middle_miss",
+      "id": "scaling.v3.n1000.map_lookup.common_prefix_front_hit",
       "unit": "CU",
-      "source": "benchmarks/data/scaling-v0.csv",
+      "source": "benchmarks/data/scaling-v3.csv",
+      "selector": "scenario=map_fixed_n1000_lookup_hit_front_common",
+      "field": "whole_cu"
+    },
+    {
+      "id": "scaling.v3.n1000.map_lookup.end_hit",
+      "unit": "CU",
+      "source": "benchmarks/data/scaling-v3.csv",
+      "selector": "scenario=map_fixed_n1000_lookup_hit_end_plain",
+      "field": "whole_cu"
+    },
+    {
+      "id": "scaling.v3.n1000.map_lookup.front_hit",
+      "unit": "CU",
+      "source": "benchmarks/data/scaling-v3.csv",
+      "selector": "scenario=map_fixed_n1000_lookup_hit_front_plain",
+      "field": "whole_cu"
+    },
+    {
+      "id": "scaling.v3.n1000.map_lookup.middle_miss",
+      "unit": "CU",
+      "source": "benchmarks/data/scaling-v3.csv",
       "selector": "scenario=map_fixed_n1000_lookup_miss_middle_plain",
       "field": "whole_cu"
     },
     {
       "id": "schema.default.depth",
       "unit": "nodes",
-      "source": "SPEC.md",
-      "selector": "^budget is (?P<value>\\d+);",
+      "source": "crates/blubber-core/src/lib.rs",
+      "selector": "^pub const DEFAULT_MAX_DEPTH: usize = (?P<value>\\d+);$",
       "field": "value"
     },
     {
       "id": "schema.depth16.depth",
       "unit": "nodes",
-      "source": "SPEC.md",
-      "selector": "raises it to (?P<value>\\d+) without changing bytes",
+      "source": "crates/blubber-core/src/lib.rs",
+      "selector": "feature = \"max-depth-16\"\\) \\{ (?P<value>\\d+) \\}",
       "field": "value"
     },
     {
@@ -1021,6 +1117,69 @@
       "id": "traversal.v0.n1000.map_rewrite.with.heap_bytes",
       "unit": "bytes",
       "source": "benchmarks/traversal-mixed-v0.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_with_plain",
+      "field": "?heap_bytes"
+    },
+    {
+      "id": "traversal.v3.n1000.list_fixed.manual_set",
+      "unit": "CU/item",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=list_fixed_n1000_manual_get_mut_set_plain",
+      "field": "whole_per_item:round=0"
+    },
+    {
+      "id": "traversal.v3.n1000.list_fixed.scoped_set",
+      "unit": "CU/item",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=list_fixed_n1000_callback_equal_set_plain",
+      "field": "whole_per_item:round=1"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.batched.heap_bytes",
+      "unit": "bytes",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_batched_plain",
+      "field": "?heap_bytes"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.batched.whole",
+      "unit": "CU",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_batched_plain",
+      "field": "?whole"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.fixed_width.heap_bytes",
+      "unit": "bytes",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_fixed_width_plain",
+      "field": "heap_bytes"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.string_ends.heap_bytes",
+      "unit": "bytes",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_plain",
+      "field": "heap_bytes"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.with.whole",
+      "unit": "CU",
+      "source": "benchmarks/traversal-mixed-v3.csv",
+      "selector": "case=map_indexed_n1000_map_grow_from_old_values_with_plain",
+      "field": "?whole"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.transform_saving",
+      "unit": "CU",
+      "source": "@calculate",
+      "selector": "traversal.v3.n1000.map_rewrite.batched.whole,traversal.v3.n1000.map_rewrite.with.whole",
+      "field": "difference"
+    },
+    {
+      "id": "traversal.v3.n1000.map_rewrite.with.heap_bytes",
+      "unit": "bytes",
+      "source": "benchmarks/traversal-mixed-v3.csv",
       "selector": "case=map_indexed_n1000_map_grow_from_old_values_with_plain",
       "field": "?heap_bytes"
     },

@@ -562,6 +562,126 @@
       },
       "descriptor_hex": "010000000903000000010000000000000001000000000000000000000000000000001c0000000b020200000003010500000001020000000901050000000102000000",
       "identity_hex": "12b79be1ffb72495"
+    },
+    {
+      "name": "padded_tier",
+      "namespace": "test:enum",
+      "epoch": 0,
+      "wire": {
+        "enum": {
+          "rule": 3,
+          "variants": [
+            {
+              "tag": 0
+            },
+            {
+              "tag": 1,
+              "child": "bool"
+            },
+            {
+              "tag": 2,
+              "child": {
+                "unsigned": 4
+              }
+            }
+          ]
+        }
+      },
+      "descriptor_hex": "010000000b03030000000000010101000000030201050000000104000000",
+      "identity_hex": "4213b3b80c004514"
+    },
+    {
+      "name": "derived_padded_tier_account",
+      "namespace": "test:derived_padded_tier_account",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          {
+            "enum": {
+              "rule": 3,
+              "variants": [
+                {
+                  "tag": 0
+                },
+                {
+                  "tag": 1,
+                  "child": "bool"
+                },
+                {
+                  "tag": 2,
+                  "child": {
+                    "unsigned": 4
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "descriptor_hex": "010000000905000000010000000000000001000000000000000000000000000000001a0000000b03030000000000010101000000030201050000000104000000",
+      "identity_hex": "efe4aff572d84641"
+    }
+  ],
+  "fixed_option_vectors": [
+    {
+      "name": "fixed_option_u64",
+      "namespace": "test:fixed_option",
+      "epoch": 0,
+      "wire": {
+        "fixed_option": {
+          "unsigned": 8
+        }
+      },
+      "descriptor_hex": "010000000602050000000108000000",
+      "identity_hex": "a72a64373b05db59"
+    },
+    {
+      "name": "fixed_option_bool",
+      "namespace": "test:fixed_option",
+      "epoch": 0,
+      "wire": {
+        "fixed_option": "bool"
+      },
+      "descriptor_hex": "0100000006020100000003",
+      "identity_hex": "d853fb0f3c1a08ac"
+    },
+    {
+      "name": "fixed_option_nested",
+      "namespace": "test:fixed_option",
+      "epoch": 0,
+      "wire": {
+        "fixed_option": {
+          "fixed_option": {
+            "unsigned": 8
+          }
+        }
+      },
+      "descriptor_hex": "0100000006020b0000000602050000000108000000",
+      "identity_hex": "52c1cd3f33e20836"
+    },
+    {
+      "name": "derived_fixed_option_account",
+      "namespace": "test:derived_fixed_option_account",
+      "epoch": 0,
+      "wire": {
+        "struct": [
+          {
+            "unsigned": 8
+          },
+          {
+            "fixed_option": {
+              "signed": 8
+            }
+          },
+          {
+            "fixed_option": {
+              "raw": 32
+            }
+          }
+        ]
+      },
+      "descriptor_hex": "01000000093200000003000000000000000300000000000000000000000000000000050000000108000000010000000001000000080000000b0000000602050000000208000000020000000002000000110000000b0000000602050000000420000000",
+      "identity_hex": "f09e11fd112c78fd"
     }
   ]
 }

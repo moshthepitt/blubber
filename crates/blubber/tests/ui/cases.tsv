@@ -145,3 +145,10 @@ metadata/enum_fixed_size.rs	Fixed enum encoded size must be at most 128 bytes
 metadata/enum_fixed_override.rs	accessor override requires a schema variant or a field of a multi-field schema variant
 metadata/enum_fixed_non_literal.rs	variant tag must be an integer literal in 0..=255
 metadata/enum_fixed_missing_repr.rs	enum requires #[repr(u8)]
+metadata/enum_fixed_padded_equal_width.rs	#[blubber(padded)] requires variants with unequal payload widths
+metadata/enum_fixed_padded_all_unit.rs	#[blubber(padded)] requires variants with unequal payload widths
+metadata/enum_fixed_padded_duplicate.rs	duplicate #[blubber(padded)] attribute
+metadata/enum_fixed_padded_variable.rs	Str: blubber::Fixed
+metadata/enum_fixed_padded_size.rs	Fixed enum encoded size must be at most 128 bytes
+metadata/enum_fixed_padded_on_struct.rs	blubber attributes require #[blubber::schema]
+metadata/enum_schema_padded.rs	#[blubber(padded)] is only supported on #[derive(blubber::Fixed)] enums

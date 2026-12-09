@@ -592,22 +592,12 @@ fn decode_order_map(bytes: &[u8]) -> Result<BTreeMap<u8, RefOrder>, ErrorKind> {
     }
     let count = count as usize;
     let payload = &bytes[header_end..];
-    // Pass 1: validate directory keys and value boundaries (matches Blubber `enter` precedence).
-    let mut prev_key: Option<u8> = None;
+    // Pass 1a: validate all value boundaries first (matches `partition_map` precedence).
     let mut prev_end = 0usize;
     let mut spans = Vec::with_capacity(count);
     for i in 0..count {
         let off = 4 + i * 5;
         let key = bytes[off];
-        if let Some(prev) = prev_key {
-            if key == prev {
-                return Err(ErrorKind::DuplicateKey);
-            }
-            if key < prev {
-                return Err(ErrorKind::UnsortedKeys);
-            }
-        }
-        prev_key = Some(key);
         let end = u32::from_le_bytes(bytes[off + 1..off + 5].try_into().unwrap()) as usize;
         if end < prev_end || end > payload.len() {
             return Err(ErrorKind::InvalidBoundary);
@@ -617,6 +607,19 @@ fn decode_order_map(bytes: &[u8]) -> Result<BTreeMap<u8, RefOrder>, ErrorKind> {
     }
     if prev_end != payload.len() {
         return Err(ErrorKind::InvalidBoundary);
+    }
+    // Pass 1b: validate strict ascending key order (matches `validate_partition_keys`).
+    let mut prev_key: Option<u8> = None;
+    for &(key, _, _) in &spans {
+        if let Some(prev) = prev_key {
+            if key == prev {
+                return Err(ErrorKind::DuplicateKey);
+            }
+            if key < prev {
+                return Err(ErrorKind::UnsortedKeys);
+            }
+        }
+        prev_key = Some(key);
     }
     // Pass 2: validate and decode values in key order.
     let mut map = BTreeMap::new();

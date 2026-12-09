@@ -157,11 +157,10 @@ fn values_check_actual_widths_for_empty_and_nonempty_tree_and_flat_layouts() {
 struct UnreadKey;
 impl Fixed for UnreadKey {
     const SIZE: u32 = 1;
-    type Encoded = [u8; 1];
     fn decode(_: &[u8]) -> blubber::Result<Self> {
         panic!("key decode called")
     }
-    fn encode(self) -> Self::Encoded {
+    fn encode_into(self, _: &mut [u8]) {
         panic!("key encode called")
     }
 }
@@ -217,7 +216,6 @@ struct EffectValue(u8);
 
 impl Fixed for EffectValue {
     const SIZE: u32 = 1;
-    type Encoded = [u8; 1];
     fn decode(bytes: &[u8]) -> blubber::Result<Self> {
         let value = u8::decode(bytes)?;
         VALUES.with(|calls| calls.borrow_mut().push(value));
@@ -229,8 +227,8 @@ impl Fixed for EffectValue {
             _ => Ok(Self(value)),
         }
     }
-    fn encode(self) -> Self::Encoded {
-        [self.0]
+    fn encode_into(self, destination: &mut [u8]) {
+        destination[0] = self.0;
     }
 }
 
@@ -261,7 +259,10 @@ impl Schema for EffectValue {
     fn encode(value: &Self, bytes: &mut [u8]) {
         bytes.copy_from_slice(&[value.0]);
     }
-    blubber::__private::with_alloc! {
+}
+
+blubber::__private::with_alloc! {
+    impl blubber::OwnedSchema for EffectValue {
         type Owned = Self;
         fn measure_owned(value: &Self) -> blubber::Result<u32> { Self::measure(value) }
         fn encode_owned(value: &Self, bytes: &mut [u8]) { <Self as Schema>::encode(value, bytes); }

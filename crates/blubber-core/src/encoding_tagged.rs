@@ -49,6 +49,12 @@ pub fn measure<S: Source>(source: Option<&S>) -> (result: Result<u32>)
     }
 }
 
+/// Exact wire bytes of a fixed-width tagged value with trailing zero padding.
+pub open spec fn padded_bytes<S: Source>(tag: u8, source: Option<&S>, width: nat) -> Seq<u8> {
+    let active = bytes(tag, source);
+    active + Seq::new((width - active.len()) as nat, |_i: int| 0u8)
+}
+
 /// Stores the tag byte and encodes the child in the exact suffix.
 ///
 /// # Panics
@@ -66,6 +72,49 @@ pub fn encode<S: Source>(tag: u8, source: Option<&S>, destination: &mut [u8])
         value.encode(payload);
     }
     assert(destination@ =~= bytes(tag, source));
+}
+
+/// Writes the tag byte, encodes the active payload, and zero-fills trailing padding.
+///
+/// # Panics
+/// `destination` must have at least `1 + payload_len` bytes, and `payload_len`
+/// must equal the child's measured length when `source` is `Some` (or `0` when `None`).
+#[inline(always)]
+pub fn encode_padded<S: Source>(
+    tag: u8,
+    source: Option<&S>,
+    payload_len: usize,
+    destination: &mut [u8],
+)
+    requires
+        trusted(source),
+        1 + payload_len <= old(destination).len(),
+        bytes(tag, source).len() == 1 + payload_len,
+    ensures
+        final(destination)@ == padded_bytes(tag, source, old(destination).len() as nat),
+    no_unwind
+{
+    let active_end = 1 + payload_len;
+    let (active, padding) = destination.split_at_mut(active_end);
+    encode(tag, source, active);
+    let ghost pad_len = padding.len();
+    let mut i = 0usize;
+    while i < padding.len()
+        invariant
+            i <= padding.len(),
+            padding.len() == pad_len,
+            pad_len == old(destination).len() - active_end,
+            forall|j: int| 0 <= j < i ==> padding@[j] == 0u8,
+        decreases padding.len() - i,
+    {
+        padding[i] = 0;
+        i += 1;
+    }
+    proof {
+        assert(padding@ =~= Seq::new((old(destination).len() - active_end) as nat, |_i: int| 0u8));
+        assert(destination@ =~= active@ + padding@);
+        assert(destination@ =~= padded_bytes(tag, source, old(destination).len() as nat));
+    }
 }
 
 }

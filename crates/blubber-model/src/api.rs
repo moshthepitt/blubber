@@ -391,8 +391,9 @@ pub fn default_value(schema: &Schema) -> Result<Value, Error> {
         Schema::Array(n) => Value::Array(vec![0; *n as usize]),
         Schema::Str => Value::Str(String::new()),
         Schema::Option(_) => Value::Option(None),
+        Schema::FixedOption(_) => Value::FixedOption(None),
         Schema::List(_) => Value::List(vec![]),
         Schema::Map(_, _) => Value::Map(Default::default()),
-        Schema::Struct(_) => return Err(Error::TypeMismatch),
+        Schema::Struct(_) | Schema::Enum { .. } => return Err(Error::TypeMismatch),
     })
 }

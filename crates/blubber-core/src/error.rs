@@ -98,6 +98,8 @@ pub enum ErrorKind {
     WrongVariant = 31,
     /// A floating-point encoding uses a non-canonical NaN payload.
     InvalidFloat = 32,
+    /// Inactive zero-padding bytes in a fixed-width tagged value contain a nonzero byte.
+    InvalidPadding = 33,
 }
 
 /// The result of a checked Blubber operation.

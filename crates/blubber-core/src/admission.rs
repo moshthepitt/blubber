@@ -34,10 +34,10 @@ pub(super) open spec fn subtree_plan_for(bytes: Seq<u8>, path: InlinePath, trail
 
 /// Exact fixed-entry geometry, shared with the executable generic planner.
 pub(super) open spec fn entries_plan_for(bytes: Seq<u8>, path: InlinePath, trail: Trail,
-    operation: ListEdit, input: u32, width: u32, limit: u32) -> Plan<'static> {
+    operation: ListOp, range_end: u32, input: u32, width: u32, limit: u32) -> Plan<'static> {
     let n = trail.nodes[trail.depth as int];
     let count = words::le_word(bytes, n.region.start as int) as u32;
-    let indices = list_indices(operation, count);
+    let indices = list_indices(operation, range_end, count);
     let start = (n.region.start + 4 + indices.0 * width) as u32;
     let end = (n.region.start + 4 + indices.1 * width) as u32;
     let base = subtree_plan_for(bytes, path, trail, input, limit);
@@ -50,15 +50,16 @@ pub(super) open spec fn entries_plan_for(bytes: Seq<u8>, path: InlinePath, trail
 }
 
 /// Representable operation, matching input width, capacity and ancestor checks.
-pub(super) open spec fn entries_ready(bytes: Seq<u8>, trail: Trail, operation: ListEdit,
+pub(super) open spec fn entries_ready(bytes: Seq<u8>, trail: Trail, operation: ListOp, range_end: u32,
     input: u32, width: u32, limit: u32) -> bool {
     let n = trail.nodes[trail.depth as int];
     let count = words::le_word(bytes, n.region.start as int) as u32;
-    let indices = list_indices(operation, count);
+    let indices = list_indices(operation, range_end, count);
     let delta = input as int - (indices.1 - indices.0) * width;
     &&& match operation {
-        ListEdit::Insert(i) => i <= count && count < u32::MAX,
-        ListEdit::Remove(i) | ListEdit::Replace(i) => i < count,
+        ListOp::Insert(i) => i <= count && count < u32::MAX,
+        ListOp::Remove(i) | ListOp::Replace(i) => i < count,
+        ListOp::RemoveRange(start) => start <= range_end && range_end <= count,
         _ => true,
     }
     &&& input == list_input(operation, width)
@@ -359,29 +360,29 @@ proof fn fixed_step(before: Seq<u8>, root: Layout, path: InlinePath,
 /// Fixed-entry readiness constructs the same plan the shared generic loop returns.
 #[verifier::spinoff_prover]
 pub(super) proof fn entries_checked(before: Seq<u8>, path: InlinePath, trail: Trail,
-    operation: ListEdit, input: u32, width: u32, limit: u32)
+    operation: ListOp, range_end: u32, input: u32, width: u32, limit: u32)
     requires trail_valid(before, trail.root, path, trail, words::le_word(before, 8) as u32),
         12 <= words::le_word(before, 8) <= before.len() <= limit <= u32::MAX,
-        entries_ready(before, trail, operation, input, width, limit),
+        entries_ready(before, trail, operation, range_end, input, width, limit),
         match trail.selected.head() {
             LayoutHead::List { element } => width_spec(element) == Some(width),
             LayoutHead::Map { key, value } => width_spec(value).is_some()
                 && width == key.width + width_spec(value).unwrap(),
             _ => false,
         },
-    ensures replacement_checked(before, entries_plan_for(before, path, trail, operation, input, width, limit)),
-        planned_list_for(entries_plan_for(before, path, trail, operation, input, width, limit), operation),
+    ensures replacement_checked(before, entries_plan_for(before, path, trail, operation, range_end, input, width, limit)),
+        planned_list_op_for(entries_plan_for(before, path, trail, operation, range_end, input, width, limit), operation, range_end),
 {
     let n = trail.nodes[trail.depth as int];
     let local = node_bytes(before, n);
     indexed_insert::word_in_slice(before, n.region.start as int, n.region.end as int, 0);
     let count = words::le_word(before, n.region.start as int) as u32;
     assert(local.len() == 4 + count as int * width);
-    let indices = list_indices(operation, count);
+    let indices = list_indices(operation, range_end, count);
     assert(0 <= indices.0 <= indices.1 <= count && 0 <= indices.2 <= u32::MAX);
     assert(0 <= indices.0 * width <= indices.1 * width <= count as int * width) by(nonlinear_arith)
         requires 0 <= indices.0 <= indices.1 <= count, width >= 0;
-    let plan = entries_plan_for(before, path, trail, operation, input, width, limit);
+    let plan = entries_plan_for(before, path, trail, operation, range_end, input, width, limit);
     assert(plan.region.start == n.region.start + 4 + indices.0 * width);
     assert(plan.region.end == n.region.start + 4 + indices.1 * width);
     assert(plan.delta == input as int - (indices.1 - indices.0) * width) by(nonlinear_arith)
@@ -392,7 +393,7 @@ pub(super) proof fn entries_checked(before: Seq<u8>, path: InlinePath, trail: Tr
         requires n.region.end == n.region.start + 4 + count as int * width,
             plan.delta == input as int - (indices.1 - indices.0) * width,
             indices.2 == count - (indices.1 - indices.0)
-                + if matches!(operation, ListEdit::Insert(_) | ListEdit::Replace(_)) { 1int } else { 0int },
+                + if matches!(operation, ListOp::Insert(_) | ListOp::Replace(_)) { 1int } else { 0int },
             input == list_input(operation, width);
     assert(list_checked(before, plan));
 }
@@ -403,7 +404,7 @@ pub(super) open spec fn map_tail_plan<'key>(before: Seq<u8>, path: InlinePath, t
     width: u32, query: &'key [u8], limit: u32) -> Plan<'key> {
     let count = words::le_word(before, trail.nodes[trail.depth as int].region.start as int) as u32;
     let stride = (width + query.len()) as u32;
-    let base = entries_plan_for(before, path, trail, ListEdit::Insert(count), stride, stride, limit);
+    let base = entries_plan_for(before, path, trail, ListOp::Insert(count), 0, stride, stride, limit);
     Plan { key: query, map: Some(MapChange { operation: MapEdit::Insert,
         key_width: query.len() as u32, value_width: width, index: count, found: false }), ..base }
 }
@@ -443,7 +444,7 @@ pub(super) open spec fn map_tail_ready(before: Seq<u8>, trail: Trail, width: u32
     &&& query.len() + width <= u32::MAX
     &&& crate::search::search_found(crate::Search { index: count, found: false }, local, n.layout, query@)
     &&& crate::search::search_partition(crate::Search { index: count, found: false }, local, n.layout, query@)
-    &&& entries_ready(before, trail, ListEdit::Insert(count), (query.len() + width) as u32,
+    &&& entries_ready(before, trail, ListOp::Insert(count), 0, (query.len() + width) as u32,
         (query.len() + width) as u32, limit)
 }
 
@@ -479,7 +480,7 @@ pub(super) proof fn map_tail_attachment(before: Seq<u8>, path: InlinePath, trail
     indexed_insert::word_in_slice(before, n.region.start as int, n.region.end as int, 0);
     let count = words::le_word(before, n.region.start as int) as u32;
     let stride = (width + query.len()) as u32;
-    entries_checked(before, path, trail, ListEdit::Insert(count), stride, stride, limit);
+    entries_checked(before, path, trail, ListOp::Insert(count), 0, stride, stride, limit);
     fixed_map::attached_request(map_tail_plan(before, path, trail, width, query, limit));
 }
 
@@ -488,7 +489,7 @@ pub(super) proof fn map_tail_attachment(before: Seq<u8>, path: InlinePath, trail
 pub(super) open spec fn map_insert_plan<'key>(before: Seq<u8>, path: InlinePath, trail: Trail,
     width: u32, query: &'key [u8], index: u32, limit: u32) -> Plan<'key> {
     let stride = (width + query.len()) as u32;
-    let base = entries_plan_for(before, path, trail, ListEdit::Insert(index), stride, stride, limit);
+    let base = entries_plan_for(before, path, trail, ListOp::Insert(index), 0, stride, stride, limit);
     Plan { key: query, map: Some(MapChange { operation: MapEdit::Insert,
         key_width: query.len() as u32, value_width: width, index, found: false }), ..base }
 }
@@ -506,7 +507,7 @@ pub(super) open spec fn map_insert_ready(before: Seq<u8>, trail: Trail, width: u
     &&& query.len() + width <= u32::MAX
     &&& crate::search::search_found(crate::Search { index, found: false }, local, n.layout, query@)
     &&& crate::search::search_partition(crate::Search { index, found: false }, local, n.layout, query@)
-    &&& entries_ready(before, trail, ListEdit::Insert(index), (query.len() + width) as u32,
+    &&& entries_ready(before, trail, ListOp::Insert(index), 0, (query.len() + width) as u32,
         (query.len() + width) as u32, limit)
 }
 
@@ -541,7 +542,7 @@ pub(super) proof fn map_insert_attachment(before: Seq<u8>, path: InlinePath, tra
     hide(crate::search::lex_less); hide(crate::search::keys_ordered); hide(crate::search::keys_canonical);
     hide(crate::search::search_found); hide(crate::search::search_partition);
     let stride = (width + query.len()) as u32;
-    entries_checked(before, path, trail, ListEdit::Insert(index), stride, stride, limit);
+    entries_checked(before, path, trail, ListOp::Insert(index), 0, stride, stride, limit);
     fixed_map::attached_request(map_insert_plan(before, path, trail, width, query, index, limit));
 }
 

@@ -63,6 +63,10 @@ name = "enums"
 required-features = ["sbf-tests"]
 
 [[test]]
+name = "ergonomics_03"
+required-features = ["sbf-tests"]
+
+[[test]]
 name = "initialize"
 required-features = ["sbf-tests"]
 

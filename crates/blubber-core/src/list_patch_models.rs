@@ -52,7 +52,7 @@ pub fn __list_splice_model(bytes: &mut [u8], poisoned: &mut bool) -> (result: Re
     let end = match read_u32(bytes, 16) { Ok(end) => end, Err(error) => return Err(error) };
     if end > 4 { return Err(Error::new(ErrorKind::InvalidBoundary, 12)); }
     let plan = numeric_plan(false, end);
-    let c = IndexedSplice { operation: ListEdit::Remove(0), count: 4, new_count: 3,
+    let c = IndexedSplice { operation: ListOp::Remove(0), count: 4, new_count: 3,
         first: 0, last: 1, payload: 28, offset: 0, end_offset: end, table_shrink: 4, input_len: 0 };
     indexed_remove::checked::move_checked(bytes, &plan, c, poisoned)
 }

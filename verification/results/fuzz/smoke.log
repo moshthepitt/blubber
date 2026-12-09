@@ -4,15 +4,15 @@ clang version 20.1.7-rust-dev (https://github.com/anza-xyz/llvm-project.git afb0
 Target: x86_64-unknown-linux-gnu
 Thread model: posix
 libfuzzer-sys 0.4.13; AddressSanitizer; overflow/debug assertions enabled
-fixtures: 32 representative schemas; descriptor depth <=8; histories <=32 commands
+fixtures: 43 representative schemas; descriptor depth <=8; histories <=32 commands
 forbid(unsafe_code): library, two targets, seed example, replay crate, derive output
-validate: PASS; 1571981 executions; 301 seconds; 0 crashes
+validate: PASS; 1310929 executions; 301 seconds; 0 crashes
 validate: max_len=65536; seed=34; timeout=30; rss_limit_mb=2048; workers=1
-validate-raw-sha256: 8f67a92059a009602f7e97ff8dad4b4ef05c0b8b727533ad3ce4124160a71743
-edit: PASS; 42536 executions; 301 seconds; 0 crashes
+validate-raw-sha256: f197a2826559061c430908cf22a5fb1969453776da1cd401c71a384ab109f5eb
+edit: PASS; 27255 executions; 301 seconds; 0 crashes
 edit: max_len=65536; seed=34; timeout=30; rss_limit_mb=2048; workers=1
-edit-raw-sha256: bdd8cf705e959151800cd136ecc36bc587b96689031e19c6e9a5a241d39c8eee
+edit-raw-sha256: aa71d378df49e93de1c94008ce1ed53eb6d92721786918025fdd0ee9a0e67326
 replay: PASS; 3 tests; 0 failed/ignored
-replay-raw-sha256: f665491effd4b22a6fade77476bd39eaab4a86eea566139a4759145ddd69d548
-source-and-corpus-sha256: e9f6de087b1a99e06783b9b22710f410611a5b320c439de7e70b7fa2cd21a100
-fuzz-lock-sha256: 92d3e9d9b11e323448d8732dd73590450b644a2ba964f23aa50c2ccf811b4c31
+replay-raw-sha256: c6a2c282514d1d29e814603cb875651bcf34f17c38f21bb4344b6732352c2440
+public-source-sha256: 15a9f5be3313ff9d914651d0654f11832abd05188d90e00a67cdcc8e33879564
+fuzz-lock-sha256: 7f065d229f336538b0b36e67c391adfe86946110c3c12a5a7d9baea223ba7842

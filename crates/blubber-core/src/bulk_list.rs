@@ -492,6 +492,7 @@ impl<'a> BulkSlots<'a> {
     /// # Panics
     ///
     /// Panics if `index` is outside the added run.
+    #[verifier::spinoff_prover]
     #[inline(always)]
     pub fn slot(&mut self, index: u32) -> (result: &mut [u8])
         requires slot_available(*old(self), index),

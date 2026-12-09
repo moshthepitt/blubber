@@ -22,10 +22,10 @@ pub(in crate::replace_plan) open spec fn header_parameters(bytes: Seq<u8>, regio
 
 #[verifier::spinoff_prover]
 pub(in crate::replace_plan) fn prepare(bytes: &[u8], region: Span, layout: &Layout,
-    operation: ListEdit, input_len: u32) -> (result: Result<IndexedInsert>)
+    operation: ListOp, input_len: u32) -> (result: Result<IndexedInsert>)
     requires region.start <= region.end <= bytes.len() <= u32::MAX,
     ensures result.is_ok() ==> header_parameters(bytes@, region, result.unwrap())
-        && result.unwrap().input_len == input_len && operation == ListEdit::Insert(result.unwrap().index),
+        && result.unwrap().input_len == input_len && operation == ListOp::Insert(result.unwrap().index),
 {
     hide(words::le_word);
     match layout.head() {
@@ -34,7 +34,7 @@ pub(in crate::replace_plan) fn prepare(bytes: &[u8], region: Span, layout: &Layo
     }
     let local = &bytes[region.start as usize..region.end as usize];
     let parts = crate::list_layout::partition_list_header(local, layout).map_err(|e: Error| e.rebase(region.start))?;
-    let index = match operation { ListEdit::Insert(index) => index, _ => return Err(ErrorKind::InvalidSchema.into()) };
+    let index = match operation { ListOp::Insert(index) => index, _ => return Err(ErrorKind::InvalidSchema.into()) };
     if index > parts.count { return Err(ErrorKind::IndexOutOfBounds.into()); }
     let _count = checked_delta(parts.count, 1)?;
     let table_growth = if parts.count == 0 { 0u32 } else { 4u32 };

@@ -548,9 +548,8 @@ struct CheckedKey(u16);
 
 impl blubber::Fixed for CheckedKey {
     const SIZE: u32 = 2;
-    type Encoded = [u8; 2];
-    fn encode(self) -> Self::Encoded {
-        self.0.to_le_bytes()
+    fn encode_into(self, destination: &mut [u8]) {
+        destination.copy_from_slice(&self.0.to_le_bytes());
     }
     fn decode(bytes: &[u8]) -> blubber::Result<Self> {
         u16::decode(bytes).map(Self)
@@ -618,20 +617,6 @@ impl Schema for Interrupt {
     type Mut<'a> = blubber::ScalarMut<'a, u8>;
     type Init<'a> = u8;
     type Removed = u8;
-    #[cfg(feature = "alloc")]
-    type Owned = u8;
-    #[cfg(feature = "alloc")]
-    fn measure_owned(value: &u8) -> blubber::Result<u32> {
-        Self::measure(value)
-    }
-    #[cfg(feature = "alloc")]
-    fn encode_owned(value: &u8, destination: &mut [u8]) {
-        Self::encode(value, destination);
-    }
-    #[cfg(feature = "alloc")]
-    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
-        Self::read(view)
-    }
 
     fn read<'a>(view: View<'a>) -> blubber::Result<u8> {
         view.read::<u8>()
@@ -648,6 +633,20 @@ impl Schema for Interrupt {
     fn encode(value: &u8, destination: &mut [u8]) {
         destination[0] = *value;
         assert_ne!(*value, 99, "injected post-move encoder unwind");
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Interrupt {
+    type Owned = u8;
+    fn measure_owned(value: &u8) -> blubber::Result<u32> {
+        Self::measure(value)
+    }
+    fn encode_owned(value: &u8, destination: &mut [u8]) {
+        Self::encode(value, destination);
+    }
+    fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
+        Self::read(view)
     }
 }
 
@@ -861,47 +860,18 @@ struct WalkCodec {
     value: u8,
     mode: u8,
 }
-struct WalkEncoding {
-    bytes: [u8; 2],
-    mode: u8,
-    calls: core::cell::Cell<u8>,
-}
-impl Drop for WalkEncoding {
-    fn drop(&mut self) {
-        assert_ne!(self.mode, 5, "injected encoded-value destructor unwind");
-    }
-}
-impl AsRef<[u8]> for WalkEncoding {
-    fn as_ref(&self) -> &[u8] {
-        let call = self.calls.get();
-        self.calls.set(call + 1);
-        if self.mode == 4 && call > 0 {
-            panic!("injected fixed-copy encoder unwind");
-        }
-        let len = match self.mode {
-            1 => 0,
-            2 => 2,
-            _ => 1,
-        };
-        &self.bytes[..len]
-    }
-}
 impl blubber::Fixed for WalkCodec {
     const SIZE: u32 = 1;
-    type Encoded = WalkEncoding;
     fn decode(bytes: &[u8]) -> blubber::Result<Self> {
         Ok(Self {
             value: <u8 as blubber::Fixed>::decode(bytes)?,
             mode: 0,
         })
     }
-    fn encode(self) -> Self::Encoded {
-        assert_ne!(self.mode, 3, "injected staged encoder unwind");
-        WalkEncoding {
-            bytes: [self.value, 0],
-            mode: self.mode,
-            calls: core::cell::Cell::new(0),
-        }
+    fn encode_into(self, destination: &mut [u8]) {
+        assert_ne!(self.mode, 4, "injected fixed-copy encoder unwind");
+        destination[0] = self.value;
+        assert_ne!(self.mode, 5, "injected post-write encoder unwind");
     }
 }
 impl Schema for WalkCodec {
@@ -939,17 +909,17 @@ impl Schema for WalkCodec {
     fn encode(value: &Self, destination: &mut [u8]) {
         destination[0] = value.value;
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for WalkCodec {
     type Owned = Self;
-    #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self) -> blubber::Result<u32> {
         Self::measure(value)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &Self, destination: &mut [u8]) {
         Self::encode(value, destination);
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(view: View<'_>) -> blubber::Result<Self> {
         Self::read(view)
     }
@@ -957,42 +927,33 @@ impl Schema for WalkCodec {
 blubber::__root_schema!(__WalkCodecRoot, List<WalkCodec>);
 
 #[test]
-fn fixed_setter_rejects_short_long_and_staged_unwind_before_writes() {
-    for mode in 1..=3 {
-        let mut bytes = [0; 64];
-        let mut store = SliceStore::new(&mut bytes);
-        let edit = Edit::initialize::<__WalkCodecRoot>(
-            &mut store,
-            *b"walkcode",
-            &[
-                WalkCodec { value: 1, mode: 0 },
-                WalkCodec { value: 2, mode: 0 },
-            ],
-        )
+fn fixed_setter_writes_in_place_and_preserves_cursor_progress() {
+    let mut bytes = [0; 64];
+    let mut store = SliceStore::new(&mut bytes);
+    let edit = Edit::initialize::<__WalkCodecRoot>(
+        &mut store,
+        *b"walkcode",
+        &[
+            WalkCodec { value: 1, mode: 0 },
+            WalkCodec { value: 2, mode: 0 },
+        ],
+    )
+    .unwrap();
+    let mut cursor = blubber::raw::project::<List<WalkCodec>>(edit)
+        .cursor_mut()
         .unwrap();
-        let mut cursor = blubber::raw::project::<List<WalkCodec>>(edit)
-            .cursor_mut()
-            .unwrap();
-        let mut first = cursor.next().unwrap().unwrap();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            first.set(WalkCodec { value: 9, mode })
-        }));
-        if mode == 3 {
-            assert!(result.is_err());
-        } else {
-            assert_eq!(result.unwrap(), Err(ErrorKind::InvalidBoundary.into()));
-        }
-        assert_eq!(first.get().value, 1);
-        cursor
-            .next()
-            .unwrap()
-            .unwrap()
-            .set(WalkCodec { value: 3, mode: 0 })
-            .unwrap();
-        assert!(cursor.next().unwrap().is_none());
-        assert!(!store.is_poisoned());
-        assert_eq!(&store.bytes()[16..18], &[1, 3]);
-    }
+    let mut first = cursor.next().unwrap().unwrap();
+    first.set(WalkCodec { value: 9, mode: 0 }).unwrap();
+    assert_eq!(first.get().value, 9);
+    cursor
+        .next()
+        .unwrap()
+        .unwrap()
+        .set(WalkCodec { value: 3, mode: 0 })
+        .unwrap();
+    assert!(cursor.next().unwrap().is_none());
+    assert!(!store.is_poisoned());
+    assert_eq!(&store.bytes()[16..18], &[9, 3]);
 }
 
 #[test]
@@ -1233,17 +1194,17 @@ impl Schema for MetadataByte {
     fn encode(value: &u8, destination: &mut [u8]) {
         <u8 as Schema>::encode(value, destination);
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for MetadataByte {
     type Owned = u8;
-    #[cfg(feature = "alloc")]
     fn measure_owned(value: &u8) -> blubber::Result<u32> {
         Self::measure(value)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &u8, destination: &mut [u8]) {
         Self::encode(value, destination);
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(view: View<'_>) -> blubber::Result<u8> {
         Self::read(view)
     }
@@ -1585,17 +1546,17 @@ impl<T: Schema> Schema for ExposedFixed<T> {
     fn encode(value: &Self::Init<'_>, destination: &mut [u8]) {
         T::encode(value, destination);
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl<T: blubber::OwnedSchema> blubber::OwnedSchema for ExposedFixed<T> {
     type Owned = T::Owned;
-    #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self::Owned) -> blubber::Result<u32> {
         T::measure_owned(value)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
         T::encode_owned(value, destination);
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(view: View<'_>) -> blubber::Result<Self::Owned> {
         T::decode_owned(view)
     }
@@ -1655,10 +1616,8 @@ fn fixed_slot_hints_retain_inherited_identity_offsets_and_checked_fallbacks() {
 struct ShortWord(u32);
 impl blubber::Fixed for ShortWord {
     const SIZE: u32 = 4;
-    type Encoded = [u8; 3];
-    fn encode(self) -> Self::Encoded {
-        let bytes = self.0.to_le_bytes();
-        [bytes[0], bytes[1], bytes[2]]
+    fn encode_into(self, destination: &mut [u8]) {
+        destination.copy_from_slice(&self.0.to_le_bytes());
     }
     fn decode(bytes: &[u8]) -> blubber::Result<Self> {
         <u32 as blubber::Fixed>::decode(bytes).map(Self)
@@ -1881,7 +1840,7 @@ fn fixed_map_callbacks_keep_partial_progress() {
 blubber::__root_schema!(__MapWalkCodec, Map<u8, WalkCodec>);
 #[test]
 fn fixed_map_codec_failures_preserve_keys_and_disable_poisoned_loans() {
-    for mode in 1..=5 {
+    for mode in [4, 5] {
         let mut bytes = [0; 40];
         let mut store = SliceStore::new(&mut bytes);
         let mut root = Edit::initialize::<__MapWalkCodec>(
@@ -1902,29 +1861,13 @@ fn fixed_map_codec_failures_preserve_keys_and_disable_poisoned_loans() {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 value.set(WalkCodec { value: 33, mode })
             }));
-            if mode < 3 {
-                assert_eq!(result.unwrap(), Err(ErrorKind::InvalidBoundary.into()));
-            } else {
-                assert!(result.is_err());
-            }
-            if mode < 4 {
-                assert_eq!(value.try_get().unwrap().value, 7);
-                let (key, mut second) = cursor.next().unwrap().unwrap();
-                assert_eq!(key, 3);
-                second.set(WalkCodec { value: 44, mode: 0 }).unwrap();
-                assert!(cursor.next().unwrap().is_none());
-            } else {
-                assert_eq!(value.try_get(), Err(ErrorKind::Poisoned.into()));
-                assert!(matches!(cursor.next(), Err(e) if e == ErrorKind::Poisoned.into()));
-                assert!(cursor.next().unwrap().is_none());
-            }
+            assert!(result.is_err());
+            assert_eq!(value.try_get(), Err(ErrorKind::Poisoned.into()));
+            assert!(matches!(cursor.next(), Err(e) if e == ErrorKind::Poisoned.into()));
+            assert!(cursor.next().unwrap().is_none());
         }
-        if mode < 4 {
-            root.commit().unwrap();
-        } else {
-            assert_eq!(root.commit(), Err(ErrorKind::Poisoned.into()));
-            assert!(store.is_closed());
-        }
+        assert_eq!(root.commit(), Err(ErrorKind::Poisoned.into()));
+        assert!(store.is_closed());
         #[allow(clippy::drop_non_drop)]
         drop(store);
         assert_eq!((bytes[16], bytes[18]), (1, 3));

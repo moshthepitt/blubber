@@ -83,6 +83,15 @@ fn structure(out: &mut String, name: &str, fields: &[(&str, String)], account: b
         .unwrap();
     }
     writeln!(out, "_ => panic!(\"field ordinal\"), }} }}").unwrap();
+    writeln!(out, "fn v4(mut handle: Self::Mut<'_>, path: &[Segment], edit: &bridge::v4::V4Edit, trace: &mut bridge::v4::V4Trace) -> blubber::Result<usize> {{ let (Segment::Field(field), rest) = path.split_first().expect(\"field path\") else {{ panic!(\"field selection\") }}; match field {{").unwrap();
+    for (i, (field, ty)) in fields.iter().enumerate() {
+        writeln!(
+            out,
+            "{i} => <{ty} as Bridge>::v4(handle.{field}_mut(), rest, edit, trace),"
+        )
+        .unwrap();
+    }
+    writeln!(out, "_ => panic!(\"field ordinal\"), }} }}").unwrap();
     writeln!(out, "fn removed(value: Option<Self::Removed>) -> Observed {{ Observed::Present(value.is_some()) }}").unwrap();
     writeln!(out, "fn borrowed<'a>(value: &'a Value, arena: &'a bumpalo::Bump) -> Self::Init<'a> {{ let Value::Struct(fields) = value else {{ panic!(\"struct input\") }}; {name}Init {{").unwrap();
     for (i, (field, ty)) in fields.iter().enumerate() {

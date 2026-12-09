@@ -2,14 +2,16 @@
 
 use super::{
     account,
-    bridge::{Bridge, Observed},
+    bridge::{v4, Bridge, Observed},
     oracle, ID,
 };
 use blubber::raw::{Edit, Resize};
 use blubber::Resize as _;
-use blubber::{Error, ErrorKind, ReadStorage, Schema, SliceStore, VecStore, View};
+use blubber::{Error, ErrorKind, OwnedSchema, ReadStorage, Schema, SliceStore, VecStore, View};
 use blubber_core::raw::{InlinePath, Step};
-use blubber_model::{Edit as ModelEdit, Error as ModelError, Model, PathSegment as Segment, Value};
+use blubber_model::{
+    Edit as ModelEdit, EnumKind, Error as ModelError, Model, PathSegment as Segment, Value,
+};
 
 const MAX_STORAGE: usize = 8192;
 
@@ -66,8 +68,15 @@ fn expected(
                 Schema::Unsigned(_)
                     | Schema::Signed(_)
                     | Schema::Bool
+                    | Schema::F32
+                    | Schema::F64
                     | Schema::Pubkey
                     | Schema::Array(_)
+                    | Schema::FixedOption(_)
+                    | Schema::Enum {
+                        kind: EnumKind::Fixed | EnumKind::PaddedFixed,
+                        ..
+                    }
             ) || copied_aggregate(child)
             {
                 Observed::Old(old)
@@ -102,6 +111,7 @@ fn region<S: Schema>(bytes: &[u8], model: &Model, path: &[Segment]) -> std::ops:
             Segment::Field(i) => Step::Field(*i as u16),
             Segment::Index(i) => Step::Index(*i as u32),
             Segment::Some => Step::Variant(1),
+            Segment::Variant(tag) => Step::Variant(*tag),
             Segment::Key(key) => {
                 let Value::Map(values) = value else {
                     unreachable!()
@@ -216,6 +226,86 @@ fn commands(bytes: &[u8]) -> impl Iterator<Item = oracle::Command> + '_ {
         })
 }
 
+fn execute_v4<S: Bridge + blubber::RootSchema>(
+    store: &mut dyn Resize,
+    model: &mut Model,
+    path: &[Segment],
+    edit: &v4::V4Edit,
+) {
+    let before = store.bytes().to_vec();
+    let old = model.clone();
+    let expected = v4::apply_model(model, path, edit);
+    let mut trace = v4::V4Trace::default();
+    let actual = Edit::load_trusted::<S>(store, ID)
+        .and_then(|root| S::v4(blubber::raw::project::<S>(root), path, edit, &mut trace));
+    match expected {
+        v4::V4Expected::Ok {
+            removed,
+            expected_list_visited,
+            expected_map_visited,
+            keep_all,
+        } => {
+            assert_eq!(
+                actual,
+                Ok(removed),
+                "fuzz v4 ok mismatch: {path:?} {edit:?}"
+            );
+            assert!(!store.is_poisoned(), "fuzz v4 ok poisoned");
+            assert_eq!(trace.list_visited, expected_list_visited);
+            assert_eq!(trace.map_visited, expected_map_visited);
+            if keep_all {
+                assert_eq!(
+                    store.bytes(),
+                    before,
+                    "fuzz v4 keep-all / empty remove_range wrote bytes"
+                );
+            }
+            for (from, to) in v4::frames(old.schema(), old.value(), path, edit) {
+                assert_eq!(
+                    store.bytes()[region::<S>(store.bytes(), model, &to)],
+                    before[region::<S>(&before, &old, &from)]
+                );
+            }
+            let new_used = 12 + model.encode().unwrap().len();
+            assert_eq!(
+                u32::from_le_bytes(store.bytes()[8..12].try_into().unwrap()) as usize,
+                new_used
+            );
+            check_physical_frame(&before, store.bytes());
+            check_state::<S>(store, model);
+        }
+        v4::V4Expected::Err {
+            kind,
+            expected_poison,
+            expected_list_visited,
+            expected_map_visited,
+        } => {
+            let err = actual.unwrap_err();
+            assert!(
+                matches!(err, Error::Fault { kind: k, .. } if k == kind),
+                "fuzz v4 err mismatch {path:?} {edit:?}: expected {kind:?}, got {err:?}"
+            );
+            assert_eq!(trace.list_visited, expected_list_visited);
+            assert_eq!(trace.map_visited, expected_map_visited);
+            assert_eq!(store.is_poisoned(), expected_poison, "fuzz v4 poison");
+            if expected_poison {
+                assert_eq!(
+                    &store.bytes()[..12],
+                    &before[..12],
+                    "fuzz v4 poisoned retain published header"
+                );
+                assert_eq!(
+                    Edit::load_trusted::<S>(store, ID).err(),
+                    Some(ErrorKind::Poisoned.into())
+                );
+            } else {
+                assert_eq!(store.bytes(), before, "fuzz v4 error wrote bytes");
+                check_state::<S>(store, model);
+            }
+        }
+    }
+}
+
 fn history<S: Bridge + blubber::RootSchema>(store: &mut dyn Resize, initial: Value, stream: &[u8]) {
     let mut model = Model::new(S::schema(), initial).unwrap();
     check_state::<S>(store, &model);
@@ -223,6 +313,32 @@ fn history<S: Bridge + blubber::RootSchema>(store: &mut dyn Resize, initial: Val
         if command.kind & 0x80 != 0 {
             if let Some((path, edit)) = super::api::action(&model, &command) {
                 super::api::execute::<S>(store, &mut model, &path, &edit);
+                continue;
+            }
+        }
+        if command.kind & 0x40 != 0 {
+            if let Some((path, edit)) = v4::action(
+                model.schema(),
+                model.value(),
+                command.selector,
+                command.kind & 0x3f,
+                command.ordinal,
+                &command.data,
+            ) {
+                if matches!(
+                    edit,
+                    v4::V4Edit::Retain {
+                        fail_at: Some(_),
+                        ..
+                    }
+                ) {
+                    let mut probe_bytes = store.bytes().to_vec();
+                    let mut probe_model = model.clone();
+                    let mut probe_store = SliceStore::new(&mut probe_bytes);
+                    execute_v4::<S>(&mut probe_store, &mut probe_model, &path, &edit);
+                } else {
+                    execute_v4::<S>(store, &mut model, &path, &edit);
+                }
                 continue;
             }
         }
@@ -253,7 +369,35 @@ fn corrupted<S: Bridge + blubber::RootSchema>(bytes: &mut [u8], stream: &[u8]) {
             execute::<S>(&mut store, &mut model, &path, &edit);
             continue;
         }
-        let result = apply::<S>(&mut store, &path, &edit);
+        let result = if command.kind & 0x40 != 0 {
+            if let Some((v4_path, v4_edit)) = v4::action(
+                &shape,
+                &value,
+                command.selector,
+                command.kind & 0x3f,
+                command.ordinal,
+                &command.data,
+            ) {
+                let mut trace = v4::V4Trace {
+                    skip_visited: true,
+                    ..Default::default()
+                };
+                Edit::load_trusted::<S>(&mut store, ID)
+                    .and_then(|root| {
+                        S::v4(
+                            blubber::raw::project::<S>(root),
+                            &v4_path,
+                            &v4_edit,
+                            &mut trace,
+                        )
+                    })
+                    .map(|_| Observed::Unit)
+            } else {
+                apply::<S>(&mut store, &path, &edit)
+            }
+        } else {
+            apply::<S>(&mut store, &path, &edit)
+        };
         if store.is_poisoned() {
             // A lazy patch pass that detects malformed source poisons, returns
             // its error and never publishes a new used length. Poison ends the

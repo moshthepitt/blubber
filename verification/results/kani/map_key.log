@@ -5,14 +5,14 @@ Verus
   Platform: linux_x86_64
   Toolchain: 1.99.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)
 
-Kani: 23 passed; 0 failed; 5719 properties (1 unreachable); default checks enabled
+Kani: 23 passed; 0 failed; 6836 properties (1 unreachable); default checks enabled
 Symbolic inputs: two full-domain values per type; bool additionally checks all tag bytes; jobs=1; per-harness timeout=600s
-source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
-kani-raw-sha256: cac82ca6c09008f8ee2659a9f1ebcfcd685b074d634035a6f574b42a485a5ccc
+public-source-sha256: 2513219c28b67ad949c69738b642e1ba352f59ce2530cbb57ab70b65a43e16f6
+kani-raw-sha256: a1719a9c422343329d8e02f23a2210997da93c2f58d4cb37b6fe6c9f253ee2fa
 Verus: 1 verified; 0 errors; theorem raw_key_identity; arbitrary positive u32 width
-verus-raw-sha256: 3a424d27b6e026602af7e5a56ff8b8d5d1363b7cbaee01c87982286c8ff4382c
-Coverage: 6 expected covers satisfied; all 23 per-harness counts matched
-cover-inventory-sha256 (sorted name:count lines): 47b40e5ed4bba271a133981fafb4dfad9d14d4e02cd58249275b86cb5ec152a3
+verus-raw-sha256: dd8dc9e58ef403ef3bc63156a497c3fcbc65a19a311ddbebd7263f191c523de7
+Coverage: 70 expected covers satisfied; all 23 per-harness counts matched
+cover-inventory-sha256 (sorted name:count lines): f181a5c535901f8cdea869dd679c405d2ef113418ff68ab9d45d9830f6a01ef1
 map_key_address_projection: PASS; width=32; unwind=34
 map_key_array_1: PASS; width=1; unwind=3
 map_key_array_16: PASS; width=16; unwind=18

@@ -62,6 +62,7 @@ fn oracle_operation(operation: ListEdit) -> FixedListEdit {
         ListEdit::Pop => FixedListEdit::Pop,
         ListEdit::Truncate(n) => FixedListEdit::Truncate(n as usize),
         ListEdit::Clear => FixedListEdit::Clear,
+        _ => unreachable!("unexpected ListEdit variant"),
     }
 }
 

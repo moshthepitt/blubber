@@ -1,39 +1,40 @@
 T7 d21-corrupt receipt; each line below comes from this run's logs
 versions: cargo-fuzz 0.12.0; cargo 1.100.0; rustc 1.100.0; clang version 20.1.7-rust-dev
-host corrupt_histories Rust1.100.0 verify-on-load-off: PASS 0; raw-sha256=2f736003ed0b049df196457014384ed069c2d32e29802af7c8136e01fe9b958e
-host corrupt_histories Rust1.100.0 verify-on-load-on: PASS 0; raw-sha256=f7ba2b83b56d6f0bf312dd2ac4d6e54cba203078ec2ff58792b2f1ca77fd1064
-host corrupt_histories Rust1.89.0 verify-on-load-off: PASS 0; raw-sha256=fe0ba9a1f5c87db1f793bfdcf24cb95b7efffba76432d586e34f0721af4658aa
-host corrupt_histories Rust1.89.0 verify-on-load-on: PASS 0; raw-sha256=763ce1de14cc57ea974098abe9791d705d3cae851271c72c8de082178a853fd0
+host corrupt_histories Rust1.100.0 verify-on-load-off: PASS 0; raw-sha256=ee742a65f152f388415bb9551b020892e1ebfd88d1051b904068c45715f4c0db
+host corrupt_histories Rust1.100.0 verify-on-load-on: PASS 0; raw-sha256=c89ed2455f7a9c148752c0fceea3ac32f004b64b190636649d5ad2a826aafc6d
+host corrupt_histories Rust1.89.0 verify-on-load-off: PASS 0; raw-sha256=ce10108bdd46cb6ef534163a6c5da8771d6fab9129747a918d8c5d11d6cb10a5
+host corrupt_histories Rust1.89.0 verify-on-load-on: PASS 0; raw-sha256=dc8e03f98f6d529062af458c0b3b7991fa4a9724e833a96e9ad96536b7cd2614
 host tests: 
-negative baseline-sha256=910c7e2b885dd941dcd633a9aa943ec9fff6149e8233b2b391b641ae40584366
-negative replay-baseline-sha256=2ce4500f314a2f5f5e342011a7a742b451aed89bc2a978cc5ed8ae0b0a54c66d
-negative REJECTED removed-bounds; test=selected_bounds_reject_full_width_and_distant_end_without_panics; replay=lazy read probe: selected-list-end; replay-sha256=0611bc072a4b6e89669af5235e439799180906bf1ef35d390b6f221dad19fb31; mutant-sha256=58fca2bdafaecc12fe6a654edbf7b701b7f89397da4a82e1d5b25703eaa78c10; raw-sha256=f302c0dd1592de7cea96979ea8231b2a97ea50587ac7ac2c706b333a0910e02c
-negative REJECTED false-strict-evidence; test=lazy_history_cannot_mint_strict_directory_evidence; replay=lazy edit probe poison: selected-list-end; replay-sha256=eb0dbc445f6ca4f01e2c26df561bbfb5a715735b26714061ab86e929d0bab4dc; mutant-sha256=a3aaaec357dbc107496a52b5cbb85a14c2f275af698c5515bb030604e58f4077; raw-sha256=6decce836a34648a764586726dfa277ef0e70e57e74a27473d38d5a139cdd346
-negative REJECTED key-frame-damage; test=fixed_value_writes_preserve_every_key_and_spare_byte; replay=lazy edit probe bytes: descending-key; replay-sha256=10dbd2d9d99b4b7b5bd3f87c04add64d0926c926fc271ec077dfe7e197bf196f; mutant-sha256=9581f1fcade432412f18e32cf86107df211bc02536333c4504d395a4203ca488; raw-sha256=e5a6e6044a88a366c5239e0b7548f5c6c68a99c11c2d9e6f3c10452844245ee7
-negative REJECTED early-publication; test=interrupted_encoder_keeps_old_publication_and_poison_until_checked_recovery; replay n/a: State has no tail collection; mutant-sha256=9d820b7843a7954a3242889e13446b65605dcf34275ccc0cb44aa444029bd901; raw-sha256=afe4b6242ef3baed18c866882cd75f010d549dd495eacdbb53d958528356b73b
-negative REJECTED lazy-clear-poison; test=lazy_clear_poisons_on_a_malformed_count_without_writing; replay=SDK/host policy, error, read value and poison trace; replay-sha256=18cf50552c3057dc04e8512925b248095cc97a814e6bdb2528673df47daa8c46; mutant-sha256=c937d1ae665c953e945cb0665f6d302902fce23dfc85a720854226f5dbc4f7c7; raw-sha256=92e912443a9bdf7436b6c2c41827948bf4b65730283a56c5586b2dbc35624beb
-negative REJECTED lazy-splice-poison; test=lazy_list_splices_poison_on_a_malformed_selected_end_without_writing; replay=lazy edit probe poison: selected-list-end; replay-sha256=979679e1f3a7d53f253d6c1c72045cd73ba15790932fd9d8c59a6759bd490285; mutant-sha256=2c6aa945a66ae84e88e510739df3b4234f1dc3b4db56981eb380d752b9472d1c; raw-sha256=27ba96ffb4f80e763d581360bcc228252c570e0384f09b8d7dfbdf60e8178733
-negative REJECTED lazy-map-walk-poison; test=lazy_map_edits_poison_on_a_malformed_selected_end_without_writing; replay=SDK/host policy, error, read value and poison trace; replay-sha256=14ececac7f56c8b20a01bf349a44783cc891bb91cfb1929e57a98816cef4e4d6; mutant-sha256=87f157f1a277e46420eed4eca65b87a138f2f0d4918b38dcb6c96026a3991325; raw-sha256=9e7da9e3aee4fab714fb53cd797d72383b8b37d621dddd9bcbdfe5ecc64790b7
-negative REJECTED nested-ancestor-poison; test=lazy_nested_growth_poisons_on_a_later_ancestor_end; replay n/a: seeds pin pre-write damage; SBF rollback in speed lane; mutant-sha256=745837ec747d80561a9442a3116a6557363687beb7681f23a03733365672333b; raw-sha256=ea5498f03a9c54919d5647111fac0ee3a1a56757f17134997ab2ad18a87f9961
-negative restored-sha256=45c959c8a6ef62f226fc4595cb6c2345050575a97118cdc10e950a246ea7c362
-negative replay-restored-sha256=9fccba223839281482de3e38d263f0ef54718fa8f75d7000d129a967ae816880
-replay off/v0: d21-corrupt seeds: 324 directed tapes, read and edit; valid-ok edits=[18, 9, 42, 30, 45, 48, 30, 9, 18, 48, 42, 0, 0, 6, 21, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[24, 6, 6, 6, 9, 6, 9, 6] map-routes=[24, 9, 6, 6, 27, 12, 9, 39, 9]; rejected checked=6324 eager=0; poison lazy=780 malformed-list=27 malformed-map=141 recovered=6 interrupted=36 reopened=234
-replay off/v0: d21-corrupt corpus policy_read: 54 tapes, 54 named families; d21-corrupt corpus policy_edit: 55 tapes, 54 named families
-replay-off-v0-sha256=6ee60a28ff249c9cab0e13e1100a10659c5e3af3ab3f420be6d02514b7ce24a6
-ELF-off-v0-sha256=c80e3ed057b98d652a700e77b6a39045f7f9f4e310e2def6a534ab35bca850e1
-replay off/v3: d21-corrupt seeds: 324 directed tapes, read and edit; valid-ok edits=[18, 9, 42, 30, 45, 48, 30, 9, 18, 48, 42, 0, 0, 6, 21, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[24, 6, 6, 6, 9, 6, 9, 6] map-routes=[24, 9, 6, 6, 27, 12, 9, 39, 9]; rejected checked=6324 eager=0; poison lazy=780 malformed-list=27 malformed-map=141 recovered=6 interrupted=36 reopened=234
-replay off/v3: d21-corrupt corpus policy_read: 54 tapes, 54 named families; d21-corrupt corpus policy_edit: 55 tapes, 54 named families
-replay-off-v3-sha256=32144d5f193c58bf1934f88491208e0764a3c78923451ae0b0c6e162b1d1ade6
-ELF-off-v3-sha256=38f2c7def644cff0caebcf197683df499101a039cc656f2d719da9583e67bd57
-replay on/v0: d21-corrupt seeds: 324 directed tapes, read and edit; valid-ok edits=[9, 3, 30, 24, 33, 24, 6, 6, 6, 24, 18, 0, 0, 6, 3, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[12, 6, 6, 6, 3, 6, 9, 6] map-routes=[12, 9, 6, 6, 9, 6, 9, 15, 9]; rejected checked=6354 eager=6270; poison lazy=69 malformed-list=0 malformed-map=0 recovered=6 interrupted=24 reopened=78
-replay on/v0: d21-corrupt corpus policy_read: 54 tapes, 54 named families; d21-corrupt corpus policy_edit: 55 tapes, 54 named families
-replay-on-v0-sha256=1994a75bdaec8fde7c7e0454e17cb683339ddaa15a1d79005d909804666b3e3e
-ELF-on-v0-sha256=753134b2d3143ccf21daa068a649af81ded1a215283c753d7803d6c9f6a98fcc
-replay on/v3: d21-corrupt seeds: 324 directed tapes, read and edit; valid-ok edits=[9, 3, 30, 24, 33, 24, 6, 6, 6, 24, 18, 0, 0, 6, 3, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[12, 6, 6, 6, 3, 6, 9, 6] map-routes=[12, 9, 6, 6, 9, 6, 9, 15, 9]; rejected checked=6354 eager=6270; poison lazy=69 malformed-list=0 malformed-map=0 recovered=6 interrupted=24 reopened=78
-replay on/v3: d21-corrupt corpus policy_read: 54 tapes, 54 named families; d21-corrupt corpus policy_edit: 55 tapes, 54 named families
-replay-on-v3-sha256=17f8527175337d26a6957794c7584b9ececde2a5a0ce991e8263b0d59f756636
-ELF-on-v3-sha256=2adf265b11228dbbc8e48c016231cc07bc55c078715865d407f4c71a66779233
-policy_read: PASS 248454 executions, 301 seconds, zero crashes/timeouts; -max_total_time=300 -max_len=65536 -seed=217 -timeout=30 -rss_limit_mb=4096; raw-sha256=2d53a9f32b041619b24ac883e90afa3c4cbed7ce60a9b17b6336187a984ec214
-policy_edit: PASS 94026 executions, 301 seconds, zero crashes/timeouts; -max_total_time=300 -max_len=65536 -seed=217 -timeout=30 -rss_limit_mb=4096; raw-sha256=352dd82277101d2e6a20300420fd419f757f117d44411120c542c55eec692cfb
-sources-sha256=167af93b55662a2f08380d8b6b58edf6eaebf8a8f0f538b83e1ba1570accf30f
-fuzz-source-corpus-lock-sha256=7229692b4580d38a001336046077385b9118046097ad1c475de62efaf0f43016
+negative baseline-sha256=ad0132c5282a061c4d511dc103a3eccd3e2cbad9cb4388601e3a053ef0e9ad2a
+negative replay-baseline-sha256=ba8ce59be85285cb5b3059319727bd783718b8ad0ae62cc386714207bd82921c
+negative REJECTED removed-bounds; test=selected_bounds_reject_full_width_and_distant_end_without_panics; replay=lazy read probe: selected-list-end; replay-sha256=ebe9ab152a06ffcd157143f733a739752ef37a06c11a6b9c04ba89008f3f5f92; mutant-sha256=872bc312cc94f28cc584b73f98bb6c675ba716550f0f659882b1a4bd2dda3443; raw-sha256=8e31986cacf33adc0bd8e470bf18d1a0ebe733c3b539c0dc481456e524a5e09f
+negative REJECTED false-strict-evidence; test=lazy_history_cannot_mint_strict_directory_evidence; replay=lazy edit probe poison: selected-list-end; replay-sha256=1d99facccac96eb938148b338d52f228c933ca83b44625c9f1071531b2716972; mutant-sha256=fd8b4fa343b6e92bee0a0a29ba1155bceaaa0958a9e7572b658cc7eaa404cafc; raw-sha256=b31e801b8b57d3023368a8f78b8c32cd79c389a1e98b4dec373c6c43af7178ce
+negative REJECTED key-frame-damage; test=fixed_value_writes_preserve_every_key_and_spare_byte; replay=lazy edit probe bytes: descending-key; replay-sha256=e0b0c1c2d6b218cc5b03257a19aecc3a00607b53aacc591c1160129968ba024b; mutant-sha256=3ea3dab8ea687d1c51c895bb40d3e183f9335eaf0ac6d067da3778c12162cbba; raw-sha256=190c2894e89ab6f8bc2d2725b8aae03db654aac78b589916ed9ce21ffa837697
+negative REJECTED early-publication; test=interrupted_encoder_keeps_old_publication_and_poison_until_checked_recovery; replay n/a: State has no tail collection; mutant-sha256=9d820b7843a7954a3242889e13446b65605dcf34275ccc0cb44aa444029bd901; raw-sha256=450ff663823c003c1c56cfb409c1eea4a4715526c04f64e3d1faade76dc0058e
+negative REJECTED lazy-clear-poison; test=lazy_clear_poisons_on_a_malformed_count_without_writing; replay=SDK/host policy, error, read value and poison trace; replay-sha256=e6c26008ef8b3242062d3bb1ffb57c13027e1238ab6b3d825226b717fe0d6986; mutant-sha256=cabc20f2670d0afdca023e5e113765fd905191e4cb11c5bed2ef76de1b44df81; raw-sha256=9856a684f323b0379df53de71c7ec47ccdbb43e56c7dff5eb9a366d02a99fb21
+negative REJECTED lazy-splice-poison; test=lazy_list_splices_poison_on_a_malformed_selected_end_without_writing; replay=lazy edit probe poison: selected-list-end; replay-sha256=b97beff8e4f6cf3298fa49b50636984a4c18dbebf8c3612270fcffe0407e787e; mutant-sha256=eccf68dbe0c7b6938ba1dc4753944e26bf6eb94ec0aa2ba2cffdc697534e5a6c; raw-sha256=28b4b1b2a1bf1d44dc1f8f14d9fc758b5f79181664c797453bd5b3908ba91863
+negative REJECTED lazy-map-walk-poison; test=lazy_map_edits_poison_on_a_malformed_selected_end_without_writing; replay=SDK/host policy, error, read value and poison trace; replay-sha256=54cc5788bb268237d774e0ff2c7b8a9fa3d98a1a99bf8cf3303d8f41828c829e; mutant-sha256=1480ac78e2d8d3fdd8866fd7d99db66d359ad00cc50c2a8369f5b49061dd76d6; raw-sha256=3db14053229e664c84dac621c903fe78ace122e7c84d018f19f3961995996112
+negative REJECTED nested-ancestor-poison; test=lazy_nested_growth_poisons_on_a_later_ancestor_end; replay n/a: seeds pin pre-write damage; SBF rollback in speed lane; mutant-sha256=745837ec747d80561a9442a3116a6557363687beb7681f23a03733365672333b; raw-sha256=a0c258234b2439058ed9edcd39b71ae21bd62b99af7bdf4749ed8c5d7e0dad8b
+negative restored-sha256=87636790aa2965d44613e838bd0e95936b93ffe5e6cf946a62f06355b281a546
+negative replay-restored-sha256=a19748e341fef155c8a7027d120659268b18fe8c401834de42ccb6e023df1fa8
+replay off/v0: d21-corrupt seeds: 366 directed tapes, read and edit; valid-ok edits=[18, 9, 42, 30, 45, 48, 30, 9, 18, 48, 42, 0, 0, 6, 21, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[24, 6, 6, 6, 9, 6, 9, 6] map-routes=[24, 9, 6, 6, 27, 12, 9, 39, 9] rich-edits=81 rich-reads=69; rejected checked=6324 eager=0; poison lazy=780 malformed-list=27 malformed-map=141 recovered=6 interrupted=36 reopened=234
+replay off/v0: d21-corrupt corpus policy_read: 61 tapes, 61 named families; d21-corrupt corpus policy_edit: 62 tapes, 61 named families
+replay-off-v0-sha256=7de24f45f1fb6b9a8cffc7c79254c27d4986e09cfd187f410b9967dd53f3a8fc
+ELF-off-v0-sha256=53e910eac77372e4472f4704101095cc78a2d0056af725802984adc7c55ebe23
+replay off/v3: d21-corrupt seeds: 366 directed tapes, read and edit; valid-ok edits=[18, 9, 42, 30, 45, 48, 30, 9, 18, 48, 42, 0, 0, 6, 21, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[24, 6, 6, 6, 9, 6, 9, 6] map-routes=[24, 9, 6, 6, 27, 12, 9, 39, 9] rich-edits=81 rich-reads=69; rejected checked=6324 eager=0; poison lazy=780 malformed-list=27 malformed-map=141 recovered=6 interrupted=36 reopened=234
+replay off/v3: d21-corrupt corpus policy_read: 61 tapes, 61 named families; d21-corrupt corpus policy_edit: 62 tapes, 61 named families
+replay-off-v3-sha256=948a9b6eb5af84f11b02e75bfe2d42a6e7eea4decd82771b8dda87c458a1a2a6
+ELF-off-v3-sha256=dda82ff4c3052ef907f87e5f7137b2717baf79633f43f87a94e05536bb3b40ca
+replay on/v0: d21-corrupt seeds: 366 directed tapes, read and edit; valid-ok edits=[9, 3, 30, 24, 33, 24, 6, 6, 6, 24, 18, 0, 0, 6, 3, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[12, 6, 6, 6, 3, 6, 9, 6] map-routes=[12, 9, 6, 6, 9, 6, 9, 15, 9] rich-edits=63 rich-reads=69; rejected checked=6354 eager=6270; poison lazy=69 malformed-list=0 malformed-map=0 recovered=6 interrupted=24 reopened=78
+replay on/v0: d21-corrupt corpus policy_read: 61 tapes, 61 named families; d21-corrupt corpus policy_edit: 62 tapes, 61 named families
+replay-on-v0-sha256=a6c95b759f880464a1df7fabfeb1b1c6bd404246915e9835a07efb3a0de62987
+ELF-on-v0-sha256=91f1389c52167de00aafd8085f6d40ec219fdcadc56ea079cc3acfee6c227c47
+replay on/v3: d21-corrupt seeds: 366 directed tapes, read and edit; valid-ok edits=[9, 3, 30, 24, 33, 24, 6, 6, 6, 24, 18, 0, 0, 6, 3, 3] reads=[33, 21, 54, 63, 51, 30] list-routes=[12, 6, 6, 6, 3, 6, 9, 6] map-routes=[12, 9, 6, 6, 9, 6, 9, 15, 9] rich-edits=63 rich-reads=69; rejected checked=6354 eager=6270; poison lazy=69 malformed-list=0 malformed-map=0 recovered=6 interrupted=24 reopened=78
+replay on/v3: d21-corrupt corpus policy_read: 61 tapes, 61 named families; d21-corrupt corpus policy_edit: 62 tapes, 61 named families
+replay-on-v3-sha256=15b98ed325ed71814ff9e9983087ff1534bb1de920f7141f59d2610316e9a0a6
+ELF-on-v3-sha256=2b999f44ca085bfdf45794d93d3bc5e3b7ee2386bd886d81534a282cc126ca19
+policy_read: PASS 334547 executions, 301 seconds, zero crashes/timeouts; -max_total_time=300 -max_len=65536 -seed=217 -timeout=30 -rss_limit_mb=4096; raw-sha256=636216510851e259ce6aa84f1ab17178abf9ca5695e31119fd12c108b18f4faf
+policy_edit: PASS 112156 executions, 301 seconds, zero crashes/timeouts; -max_total_time=300 -max_len=65536 -seed=217 -timeout=30 -rss_limit_mb=4096; raw-sha256=7f97dc9dc83bacb4bb05d3b3a70d6a2def52eaa53cc78701370583ea1aecb40c
+sources-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
+fuzz-source-corpus-lock-sha256=5d1a35bdc78e1139d69507b33cc35e909ec18f8447b1c7c45b1ddf4ea0d165d4
+public-source-sha256=c8b9d4291275f616fe44f2481df5fc10bd662e279168140445b3b4de5eb37e99

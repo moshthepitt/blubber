@@ -508,20 +508,112 @@ fn speculative_open_checks_account_envelope_before_any_resize() {
         assert_eq!(resizes, 0);
     }
     // UpTo(0) never resizes and skips the extra pre-resize envelope check.
+    for headroom in [Headroom::UpTo(0), Headroom::EnsureSpare(0)] {
+        let mut checks = 0usize;
+        let mut resizes = 0usize;
+        let result = open_extent(
+            32,
+            headroom,
+            || {
+                checks += 1;
+                Ok(Some(20))
+            },
+            |_| {
+                resizes += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok((32, 32, false)));
+        assert_eq!((checks, resizes), (0, 0));
+    }
+}
+
+#[test]
+fn funding_headroom_and_options_sizes_stay_within_sbf_budget() {
+    assert!(
+        core::mem::size_of::<Funding<'_>>() <= 24,
+        "Funding<'_> grew beyond 24 bytes: {}",
+        core::mem::size_of::<Funding<'_>>()
+    );
+    assert_eq!(core::mem::size_of::<Funding<'_>>(), 24);
+    assert_eq!(core::mem::size_of::<Headroom>(), 16);
+    assert_eq!(core::mem::size_of::<EditOptions<'_>>(), 56);
+    let opts = EditOptions::default().with_spare(64);
+    assert_eq!(opts.headroom, Headroom::EnsureSpare(64));
+    let create_opts = CreateOptions::new(Funding::Prepaid)
+        .with_reserve(128)
+        .with_pda_seeds(&[b"seed", &[255]]);
+    assert_eq!(create_opts.funding, Funding::Prepaid);
+    assert_eq!(create_opts.reserve, 128);
+    assert_eq!(
+        create_opts.state_seeds,
+        Some(&[&b"seed"[..], &[255][..]][..])
+    );
+}
+
+#[test]
+fn ensure_spare_skips_resize_when_covered_and_grows_only_by_shortfall() {
+    // Existing spare (532 - 20 = 512) covers EnsureSpare(64): 1 envelope peek, 0 resizes.
     let mut checks = 0usize;
     let mut resizes = 0usize;
     let result = open_extent(
-        32,
-        Headroom::UpTo(0),
+        532,
+        Headroom::EnsureSpare(64),
         || {
             checks += 1;
-            Ok(())
+            Ok(Some(20))
         },
         |_| {
             resizes += 1;
+            panic!("resize must not run when existing spare covers request");
+        },
+    );
+    assert_eq!(result, Ok((532, 532, false)));
+    assert_eq!((checks, resizes), (1, 0));
+
+    // Existing spare (532 - 500 = 32) covers half of EnsureSpare(64): grows by shortfall 32 -> 564.
+    let mut seen_target = None;
+    let result = open_extent(
+        532,
+        Headroom::EnsureSpare(64),
+        || Ok(Some(500)),
+        |len| {
+            seen_target = Some(len);
             Ok(())
         },
     );
-    assert_eq!(result, Ok((32, 32, false)));
-    assert_eq!((checks, resizes), (0, 0));
+    assert_eq!(result, Ok((564, 564, false)));
+    assert_eq!(seen_target, Some(564));
+
+    // Untyped open (check_envelope returns None) falls back to UpTo(n).
+    let mut seen_target = None;
+    let result = open_extent(
+        100,
+        Headroom::EnsureSpare(48),
+        || Ok(None),
+        |len| {
+            seen_target = Some(len);
+            Ok(())
+        },
+    );
+    assert_eq!(result, Ok((148, 148, false)));
+    assert_eq!(seen_target, Some(148));
+
+    // Invalid envelope fails before any resize.
+    let result = open_extent(
+        64,
+        Headroom::EnsureSpare(32),
+        || Err(crate::Error::new(ErrorKind::Discriminator, 0)),
+        |_| panic!("resize must not run on envelope failure"),
+    );
+    assert_eq!(result, Err(crate::Error::new(ErrorKind::Discriminator, 0)));
+
+    // Overflowing spare request returns ArithmeticOverflow without resizing.
+    let result = open_extent(
+        64,
+        Headroom::EnsureSpare(usize::MAX),
+        || Ok(Some(64)),
+        |_| panic!("resize must not run on overflow"),
+    );
+    assert_eq!(result, Err(ErrorKind::ArithmeticOverflow.into()));
 }

@@ -62,6 +62,8 @@ pub enum WireDescriptor {
     Str,
     /// Tag zero alone, or tag one followed by the child encoding.
     Option(&'static WireDescriptor),
+    /// Tag zero with zero-padded bytes, or tag one followed by the fixed-width child encoding.
+    FixedOption(&'static WireDescriptor),
     /// A u32 count with fixed-stride or elided-terminal-end elements.
     List(&'static WireDescriptor),
     /// Sorted keys with fixed-stride values or stored cumulative value ends.
@@ -78,6 +80,11 @@ pub enum WireDescriptor {
         /// Selects the variable or fixed wire rule.
         kind: Kind,
         /// Declared tags and their optional payloads.
+        variants: &'static [WireVariant],
+    },
+    /// Zero-padded fixed-kind enum with unequal-width variants in strictly increasing tag order.
+    PaddedEnum {
+        /// Declared tags and their optional fixed-width payloads.
         variants: &'static [WireVariant],
     },
     /// Explicit handwritten codec identity and its underlying wire contract.
@@ -130,6 +137,17 @@ impl WireDescriptor {
                 assert!(*n > 0, "raw codec width must be positive");
                 Some(*n)
             }
+            Self::FixedOption(child) => {
+                let width = match child.fixed_width() {
+                    Some(width) => width,
+                    None => 0,
+                };
+                assert!(
+                    width > 0,
+                    "fixed option child must have positive fixed width"
+                );
+                Some(add(1, width as usize) as u32)
+            }
             Self::Struct(fields) => {
                 let mut width = 0;
                 let mut i = 0;
@@ -161,6 +179,31 @@ impl WireDescriptor {
                 }
                 Some(add(1, width as usize) as u32)
             }
+            Self::PaddedEnum { variants } => {
+                assert!(
+                    !variants.is_empty() && variants.len() <= 256,
+                    "invalid enum variant count"
+                );
+                let first = enum_payload_width(variants[0].payload);
+                let mut min_width = first;
+                let mut max_width = first;
+                let mut i = 1;
+                while i < variants.len() {
+                    let width = enum_payload_width(variants[i].payload);
+                    if width < min_width {
+                        min_width = width;
+                    }
+                    if width > max_width {
+                        max_width = width;
+                    }
+                    i += 1;
+                }
+                assert!(
+                    min_width < max_width,
+                    "padded fixed enum requires unequal payload widths"
+                );
+                Some(add(1, max_width as usize) as u32)
+            }
             Self::Custom { wire, .. } => wire.fixed_width(),
             Self::Unspecified => {
                 panic!("automatic identity requires an explicit stable codec descriptor")
@@ -180,6 +223,10 @@ impl WireDescriptor {
             }
             Self::Bool | Self::Str | Self::F32 | Self::F64 => 1,
             Self::Option(child) | Self::List(child) => add(6, child.node_len()),
+            Self::FixedOption(child) => {
+                let _ = self.fixed_width();
+                add(6, child.node_len())
+            }
             Self::Map { key, value } => add(add(10, key_len(*key)), value.node_len()),
             Self::Struct(fields) => {
                 assert!(
@@ -195,7 +242,7 @@ impl WireDescriptor {
                 n
             }
             Self::Custom { codec, wire } => add(add(13, codec_len(*codec)), wire.node_len()),
-            Self::Enum { variants, .. } => {
+            Self::Enum { variants, .. } | Self::PaddedEnum { variants } => {
                 assert!(
                     !variants.is_empty() && variants.len() <= 256,
                     "invalid enum variant count"
@@ -268,6 +315,7 @@ const fn key_len(key: Option<WireKey>) -> usize {
         ),
         KeyDomain::Bool => assert!(key.layout.width == 1, "bool key width must be one"),
         KeyDomain::Raw => (),
+        _ => panic!("unsupported map key domain"),
     }
     match key.codec {
         None => 6,
@@ -333,6 +381,11 @@ impl<const N: usize> Writer<N> {
                 self.byte(1); // Format-1 tag/count and terminal-end rule.
                 self.child(child);
             }
+            WireDescriptor::FixedOption(child) => {
+                self.byte(6);
+                self.byte(2); // Format-1 fixed-width optional rule.
+                self.child(child);
+            }
             WireDescriptor::Map { key, value } => {
                 self.byte(8);
                 self.byte(1);
@@ -346,6 +399,7 @@ impl<const N: usize> Writer<N> {
                     KeyDomain::Signed => 2,
                     KeyDomain::Bool => 3,
                     KeyDomain::Raw => 4,
+                    _ => panic!("unsupported map key domain"),
                 });
                 self.word(key.layout.width);
                 self.byte(if key.codec.is_some() { 1 } else { 0 });
@@ -403,6 +457,21 @@ impl<const N: usize> Writer<N> {
                     Kind::Variable => 1,
                     Kind::Fixed => 2,
                 });
+                self.word(variants.len() as u32);
+                let mut i = 0;
+                while i < variants.len() {
+                    let variant = variants[i];
+                    self.byte(variant.tag);
+                    self.byte(variant.payload.is_some() as u8);
+                    if let Some(child) = variant.payload {
+                        self.child(child);
+                    }
+                    i += 1;
+                }
+            }
+            WireDescriptor::PaddedEnum { variants } => {
+                self.byte(11);
+                self.byte(3);
                 self.word(variants.len() as u32);
                 let mut i = 0;
                 while i < variants.len() {

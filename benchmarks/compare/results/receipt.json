@@ -1,19 +1,19 @@
 {
   "artifacts": {
-    "calibration-v0/blubber_cu_fixture.so": "587ac268bafa61774a748d6821bdeb710238b5aa75933e84709a7c7d7be33d22",
-    "calibration-v3/blubber_cu_fixture.so": "c4f4e33b58a579c06a6e7ce51933ae8e1f66354de882edfe6474bd44e7bf3b12",
-    "heap-v0/compare_program.so": "3c459ad7e77f1d8fff10ba26cacd515fe40103593c2cc56019d6d7bff566e9fb",
+    "calibration-v0/blubber_cu_fixture.so": "a1030210acd5dddbe2e580317df4eae34ff8075992c856f215b55765c0d9be0f",
+    "calibration-v3/blubber_cu_fixture.so": "b168f5455a4e14d65672a81d0db587fb0e7ab774f9ac809e77be3f7460486231",
+    "heap-v0/compare_program.so": "8b8db56e03a63ba42d5734c942e6115dee50300d718ae8576512e50f67128e1b",
     "heap-v0/compare_slab.so": "3a5fd98bcfb3bc2940c71936886070d802650fcc9c452c70f88b4811c3566974",
-    "heap-v0/compare_star.so": "4afde9fb9337cc5f0a1e649304c6fddfcea3435133cc32ebd57476dd9f9dab4b",
-    "heap-v3/compare_program.so": "0e089884159b0ee0ee5a39ccea5466070df8406d82f62c2fbd8ba16a33bf0a16",
-    "heap-v3/compare_slab.so": "44caee671c833d6c800fa2f49d511042ac9da4b77a55ec2631aeb9162c0cc0fc",
-    "heap-v3/compare_star.so": "6e7d203215de48e52dcacdaa25ef81cced0011dfabec37b9d12a3fa9644ca2ae",
-    "v0/compare_program.so": "535e7aefb9a05dd8fc9d3c58e4271595bd7ccb56af4a6f5634455c36190b1872",
+    "heap-v0/compare_star.so": "b24c7942788affc0fb98f4a54390b86183a4ea62b2d7288b6a677c75a7b95c8f",
+    "heap-v3/compare_program.so": "2e7b84e558e068aaed419a985f5d14f68c0042b3b0f2f26a9aa89dc59561475b",
+    "heap-v3/compare_slab.so": "26494d41113c75c9a9a63c53c4466f402ee9f6ff8adf1af081d5ff5646e13013",
+    "heap-v3/compare_star.so": "170fd7ffea44f8ab1416d2d5ebc193f32e7ad4dbd646a7da9cae00a4aef18168",
+    "v0/compare_program.so": "3d5dd2f5e5e3de05b3aac96d93414bdebfcfd521c10ef6b6955f5bdb73409f86",
     "v0/compare_slab.so": "58804a7b6a458666df9bcda7ba86384e58a0f2cc727713407d90c70d42a1ac70",
-    "v0/compare_star.so": "a747ac38831e596190a25ee8747b8bea31da87cf44bef9626f92a62a40fd7341",
-    "v3/compare_program.so": "af0bfd9817940f07a12eae457d33d94c2ab8ed0b520990afbbbcb1adbfb2b7b5",
+    "v0/compare_star.so": "5bb5f1fa1cf1ce27e0e0857d02dd68e09bc839e08c11cdcaea5e77d3366645cb",
+    "v3/compare_program.so": "a0ddc56fd8dd6c9e6d9b27198cd4acc6e0a1e1507e33795235e5e69a0e53680f",
     "v3/compare_slab.so": "ca75f11f4965de3a452af7b1aab980ae4fdd8348d022b1abb9ac4e07495a6d98",
-    "v3/compare_star.so": "0ed53851f129746f3ab9ff1544a8be88c87a1a2a33b5d9eb5dee06daa01749d0"
+    "v3/compare_star.so": "93c548aaecb13a1bcca0e5291fac4723eadf32819ad7041f3345903dc7d15b4f"
   },
   "competitors": {
     "anchor_slab": {
@@ -62,17 +62,17 @@
         "storage": "unsized borrowed",
         "validation": "raw reads: whole root including key order; authenticated mutable Store loads: lazy touched checks"
       },
-      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
-      "commit_date": "2026-12-02",
+      "commit": "dbc52a6e6fb88869164f5f6a03b54a4f8b8a0a24",
+      "commit_date": "2026-12-07",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
+      "source_sha256": "8155bf5961c69704da3e826e7c3484076f05f73f8f672a23bc2105dcd237d49f",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     "blubber_checked": {
       "capabilities": {
@@ -82,17 +82,17 @@
         "storage": "unsized borrowed",
         "validation": "explicit checked reads and mutable loads: complete root, strict keys and UTF-8"
       },
-      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
-      "commit_date": "2026-12-02",
+      "commit": "dbc52a6e6fb88869164f5f6a03b54a4f8b8a0a24",
+      "commit_date": "2026-12-07",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
+      "source_sha256": "8155bf5961c69704da3e826e7c3484076f05f73f8f672a23bc2105dcd237d49f",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     "blubber_trusted": {
       "capabilities": {
@@ -102,17 +102,17 @@
         "storage": "unsized borrowed",
         "validation": "O(1) envelope/discriminator; caller guarantees valid program-written bytes; touched paths checked lazily"
       },
-      "commit": "c45577bad7e6240c3586a0e8d65fd71018703b8f",
-      "commit_date": "2026-12-02",
+      "commit": "dbc52a6e6fb88869164f5f6a03b54a4f8b8a0a24",
+      "commit_date": "2026-12-07",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c5d0dccc9df6fab99d740e803b7803b13829ad0fa389c7656b2716161d5ff1d2",
+      "source_sha256": "8155bf5961c69704da3e826e7c3484076f05f73f8f672a23bc2105dcd237d49f",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     "borsh": {
       "capabilities": {
@@ -452,25 +452,25 @@
   },
   "compute_unit_limit": 40000000,
   "handwritten_unsafe_syntax": 0,
-  "harness_sha256": "b2fcbeb821455b705282ea96285c681d29b59eeafbe057743f089635fc907269",
+  "harness_sha256": "2346df429e1994b8ef19f10f48113d994df7fe3596365a704d0c1815e29582d7",
   "heap_limit": 262144,
-  "lock_sha256": "3550bd1920fe07d3f6b853bcdfce6185f0aa9cf7ca2a1eebdba720a9739118f0",
+  "lock_sha256": "f43bde49350f023e1271adf07247521a7404f17cc31030662a4741fe5edaedd6",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,
     "lto": "fat",
     "overflow-checks": true
   },
-  "recorded_utc": "2026-12-03T01:43:47.991051+00:00",
+  "recorded_utc": "2026-12-07T18:12:43.690510+00:00",
   "result_files": {
-    "benchmarks/compare/results/all.csv": "cfbc3e1ed9ea73e79197413eedf11f8139c54a2367a9e5fc8b1e1e5ba3e77fe7",
-    "benchmarks/compare/results/all.json": "46cad48d2b5dfcbd401c307f1c6ed0ab1d911f0e69670c4eb110f516fe155cdc",
-    "benchmarks/compare/results/calibration-v0.json": "7713bce1a8694c534654eefb9b78a280afdc1e0dea39dafbb5d6d320b495defc",
-    "benchmarks/compare/results/calibration-v3.json": "ff5ab47d5e799a5b29b86c119d07c5726f37aa7a9b0a8a35a92097b03b2a312c",
-    "benchmarks/compare/results/heap-v0.json": "fdcb413578af4ea287ec4e24df9b87627562616d5e8c8b9c27d0898436479c20",
-    "benchmarks/compare/results/heap-v3.json": "3869543df6034bd0925ad71a85342e72dc01ff83d0c4deea7952b650d3b734fe",
-    "benchmarks/compare/results/v0.json": "84d0f314aa8aa75aa8ae110e7d8e447fcb04a1d427948144d60f7b2f9e92d255",
-    "benchmarks/compare/results/v3.json": "3ae055efee98a43ce27718ad307fb1ce3a69b471f33fc133ce37af9d9bc81421"
+    "benchmarks/compare/results/all.csv": "bc05ae5d2eb7fc1ab05bc602baf958b74025a0ef11299393af0e411c20dfa247",
+    "benchmarks/compare/results/all.json": "5008f70932c3bb219c1827ad7d208cd54e6006cabf90cb0e315baacfe7fb8d15",
+    "benchmarks/compare/results/calibration-v0.json": "1f0673d1bd69311886d7c012be6c11e984212fd6143f412927cce7f5b1820879",
+    "benchmarks/compare/results/calibration-v3.json": "9a356411ed1aaa6edd1a3c948a611ed6d5b1d69ab9ec64c85d7bbad5672be3c8",
+    "benchmarks/compare/results/heap-v0.json": "d4c6b308d8db712f83c227d6c0225570ea5b0532205221a933667844dacbce8b",
+    "benchmarks/compare/results/heap-v3.json": "3db3a3963fc32b1fd62766648ad0edb4e1a782e772a77ae22408e42a7205185f",
+    "benchmarks/compare/results/v0.json": "e547e97b28664c4045a6ce04e6c3a072f73b9a5c66a558a86bb06b628c5e5c2a",
+    "benchmarks/compare/results/v3.json": "5be4e8b19269c240c215f0cd7b60741fe1f5551211c244231ea54970b1d23a3c"
   },
   "rows": 1740,
   "sbf_features": {
@@ -480,7 +480,7 @@
     "compare-star": "native entrypoint; shared helpers no-entrypoint",
     "diagnostic": "heap"
   },
-  "source_sha256": "d43edffdb7967a0f150ae82500affe8026d33652389f986c8ab2324c048f2884",
+  "source_sha256": "99b6a841e285ee5aa8f61d702dde7552d493a54f15ee5aa78673a4f9aa06414c",
   "tools": {
     "cargo-build-sbf": {
       "path": "sbf-builder/cargo-build-sbf",

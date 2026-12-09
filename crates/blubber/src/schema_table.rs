@@ -104,17 +104,17 @@ impl Schema for Never {
     fn encode(init: &Self, _: &mut [u8]) {
         match *init {}
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl crate::OwnedSchema for Never {
     type Owned = Self;
-    #[cfg(feature = "alloc")]
     fn measure_owned(value: &Self) -> Result<u32> {
         match *value {}
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &Self, _: &mut [u8]) {
         match *value {}
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(_: View<'_>) -> Result<Self> {
         Err(ErrorKind::InvalidSchema.into())
     }
@@ -311,16 +311,18 @@ macro_rules! __root_schema {
             fn encode(init: &Self::Init<'_>, out: &mut [::core::primitive::u8]) {
                 <$ty as $crate::Schema>::encode(init, out);
             }
-            $crate::__with_alloc! {
-                type Owned = <$ty as $crate::Schema>::Owned;
+        }
+        $crate::__with_alloc! {
+            impl $crate::OwnedSchema for $name {
+                type Owned = <$ty as $crate::OwnedSchema>::Owned;
                 fn measure_owned(value: &Self::Owned) -> $crate::Result<::core::primitive::u32> {
-                    <$ty as $crate::Schema>::measure_owned(value)
+                    <$ty as $crate::OwnedSchema>::measure_owned(value)
                 }
                 fn encode_owned(value: &Self::Owned, out: &mut [::core::primitive::u8]) {
-                    <$ty as $crate::Schema>::encode_owned(value, out);
+                    <$ty as $crate::OwnedSchema>::encode_owned(value, out);
                 }
                 fn decode_owned(view: $crate::View<'_>) -> $crate::Result<Self::Owned> {
-                    <$ty as $crate::Schema>::decode_owned(view)
+                    <$ty as $crate::OwnedSchema>::decode_owned(view)
                 }
             }
         }

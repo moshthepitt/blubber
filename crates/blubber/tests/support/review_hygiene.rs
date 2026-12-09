@@ -108,7 +108,9 @@ pub mod bindings {
             r#type: [5; width],
             flag: false,
         };
-        assert!(Native::decode(native.encode().as_ref()).unwrap().r#type == [5; width]);
+        let mut wire_bytes = [0u8; width + 1];
+        native.encode_into(&mut wire_bytes);
+        assert!(Native::decode(&wire_bytes).unwrap().r#type == [5; width]);
     }
 }
 

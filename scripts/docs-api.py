@@ -118,6 +118,7 @@ def schema_items(source, documents):
     suffixes = re.findall(r'format_ident!\("\{\}([A-Z][a-zA-Z]+)", name\.unraw\(\)\)', templates)
     generated_names = {name + suffix for name in names for suffix in suffixes}
     items = set(re.findall(rf'\bpub (?:const )?fn ({IDENT})\s*[<(]', templates))
+    items |= set(re.findall(rf'\("({IDENT})",\s*(?:true|false),\s*(?:true|false)\)', schema))
     creation_helpers = re.search(r'let creation_helpers = \[(.*?)\]\.map', schema, re.S)
     if creation_helpers:
         items.update(re.findall(rf'\("({IDENT})",', creation_helpers[1]))

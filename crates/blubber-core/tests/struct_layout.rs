@@ -411,6 +411,7 @@ fn recursive_metadata_checks_widths_depth_and_cycles() {
                 KeyDomain::Unsigned | KeyDomain::Signed => [1, 2, 4, 8, 16].contains(&width),
                 KeyDomain::Bool => width == 1,
                 KeyDomain::Raw => width > 0,
+                _ => false,
             };
             assert_eq!(check_layout(&layout, 2).is_ok(), valid);
         }

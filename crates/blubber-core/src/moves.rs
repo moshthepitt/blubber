@@ -685,3 +685,7 @@ pub(crate) fn move_bytes_prefer_large(bytes: &mut [u8], src: Span, dst: u32) -> 
 }
 
 }
+
+#[cfg(test)]
+#[path = "../tests/support/prefer_large_unit.rs"]
+mod prefer_large_tests;

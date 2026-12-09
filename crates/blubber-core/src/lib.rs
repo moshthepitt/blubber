@@ -103,7 +103,9 @@ pub use flat_layout::{certify, CheckedLayout, RECORD_WORDS};
 pub use layout::{check_layout, FixedField, KeyDomain, KeyLayout, Layout, Leaf, VariableField};
 pub use layout_head::{Field, Fields, LayoutHead};
 #[doc(hidden)]
-pub use leaves::{is_valid_f32_bytes, is_valid_f64_bytes, project_enum_payload};
+pub use leaves::{
+    check_zero_padding, is_valid_f32_bytes, is_valid_f64_bytes, project_enum_payload,
+};
 pub use leaves::{partition_enum, partition_option, validate_fixed, EnumPartition};
 pub use list_layout::{list_element, partition_list, ListPartition};
 pub use map_layout::{map_value, partition_map, MapPartition};

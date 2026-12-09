@@ -323,7 +323,7 @@ fn multi_chunk_tail_remove_exercises_prefer_large_and_matches_naive_oracle() {
         (fixed_stride_root!(1_023u32), 5u32, 64usize),  // 4,092 B == 4 * 1,023 -> strip loop
         (fixed_stride_root!(1_023u32), 6u32, 64usize), // 5,115 B > 4 * 1,023 -> multi-chunk prefer_large
         (fixed_stride_root!(1_024u32), 6u32, 64usize), // gap == 1,024 -> fallback strip/disjoint
-        (fixed_stride_root!(16u32), 64u32, 0usize),    // bytes.len() <= 1,024 -> fallback
+        (fixed_stride_root!(16u32), 63u32, 0usize),    // bytes.len() == 1,024 <= 1,024 -> fallback
         (fixed_stride_root!(16u32), 64u32, 1_024usize), // len = 1,008 <= 1,024 -> fallback
     ] {
         let list_used = 16 + count * stride;
@@ -335,6 +335,9 @@ fn multi_chunk_tail_remove_exercises_prefer_large_and_matches_naive_oracle() {
             list_buf.push((i.wrapping_mul(37) ^ (i >> 5)) as u8);
         }
         list_buf.resize(list_buf.len() + spare, 0xa5);
+        if spare == 0 && stride == 16 && count == 63 {
+            assert_eq!(list_buf.len(), 1_024);
+        }
         let mut expected_list = list_buf.clone();
         support::naive(
             &mut expected_list,

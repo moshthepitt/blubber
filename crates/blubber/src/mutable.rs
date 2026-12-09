@@ -4,6 +4,8 @@ use core::marker::PhantomData;
 
 use crate::edit::ListRequest;
 
+#[cfg(feature = "alloc")]
+use crate::OwnedSchema;
 use crate::{
     Edit, Entry, ErrorKind, Fixed, List, ListCursorMut, ListIter, ListRef, Map, MapCursorMut,
     MapIter, MapKey, MapRef, OccupiedEntry, Result, Schema, Str, TryListIter, TryMapIter,
@@ -226,9 +228,16 @@ impl<'a, T: Schema> ListMut<'a, T> {
         }
     }
 
+    /// Borrows a read-only [`ListRef`] over this selected list, checking poison,
+    /// path validity, and the list header.
+    #[inline(always)]
+    pub fn try_read(&self) -> Result<ListRef<'_, T>> {
+        self.edit.read_view()?.read::<List<T>>()
+    }
+
     #[inline(always)]
     pub(crate) fn read(&self) -> Result<ListRef<'_, T>> {
-        self.edit.read_view()?.read::<List<T>>()
+        self.try_read()
     }
 
     /// Temporarily reborrows this list for another operation.
@@ -464,61 +473,6 @@ impl<'a, T: Schema> ListMut<'a, T> {
         self.edit.list_remove_into(index, destination)
     }
 
-    /// Appends a borrowed owned value without allocating an Init array.
-    #[cfg(feature = "alloc")]
-    pub fn push_owned(&mut self, value: &T::Owned) -> Result<()> {
-        self.edit.list_encoded::<_>(
-            ListRequest::Push,
-            || T::measure_owned(value),
-            |_| Ok(()),
-            |destination| T::encode_owned(value, destination),
-        )
-    }
-
-    /// Inserts a borrowed owned value directly into a checked plan.
-    #[cfg(feature = "alloc")]
-    pub fn insert_owned(&mut self, index: usize, value: &T::Owned) -> Result<()> {
-        self.edit.list_encoded::<_>(
-            ListRequest::Insert(index),
-            || T::measure_owned(value),
-            |_| Ok(()),
-            |destination| T::encode_owned(value, destination),
-        )
-    }
-
-    /// Replaces an existing element from a borrowed owned value.
-    #[cfg(feature = "alloc")]
-    pub fn replace_owned(&mut self, index: usize, value: &T::Owned) -> Result<()> {
-        self.edit.list_encoded::<_>(
-            ListRequest::Replace(index),
-            || T::measure_owned(value),
-            |_| Ok(()),
-            |destination| T::encode_owned(value, destination),
-        )
-    }
-
-    /// Allocates and decodes the old value before modifying account storage.
-    #[cfg(feature = "alloc")]
-    pub fn remove_owned(&mut self, index: usize) -> Result<T::Owned> {
-        self.edit.list_encoded::<_>(
-            ListRequest::Remove(index),
-            || Ok(0),
-            |view| T::decode_owned(view.ok_or(ErrorKind::InvalidPlan)?),
-            |_| {},
-        )
-    }
-
-    /// Copies and removes the last value, returning absence for an empty list.
-    #[cfg(feature = "alloc")]
-    pub fn pop_owned(&mut self) -> Result<Option<T::Owned>> {
-        self.edit.list_encoded::<_>(
-            ListRequest::Pop,
-            || Ok(0),
-            |view| view.map(T::decode_owned).transpose(),
-            |_| {},
-        )
-    }
-
     /// Removes and checks the last value, or returns `None` without a change.
     ///
     /// Native fixed codecs return their copied value. Schema views and
@@ -564,42 +518,124 @@ impl<'a, T: Schema> ListMut<'a, T> {
             .list_edit::<T, _>(ListRequest::Clear, None, |_| Ok(()))
     }
 
+    /// Removes all elements in `range` in one splice and returns how many were removed.
+    ///
+    /// Out-of-bounds or inverted ranges return [`ErrorKind::IndexOutOfBounds`]
+    /// without modifying storage or poisoning the session. Empty in-bounds
+    /// ranges return `Ok(0)`.
+    ///
+    /// Discarded elements' leaf domains are left unvisited. Lazy indexed edits
+    /// check header, range endpoints, and ancestor geometry; only retained ends
+    /// shifted by compaction are checked. Checked edits retain full source
+    /// partition checks. Physical storage capacity and spare bytes are retained.
+    #[inline(always)]
+    pub fn remove_range(&mut self, range: impl core::ops::RangeBounds<usize>) -> Result<usize> {
+        self.remove_range_bounds(range.start_bound().cloned(), range.end_bound().cloned())
+    }
+
+    #[cfg_attr(target_os = "solana", inline(never))]
+    fn remove_range_bounds(
+        &mut self,
+        start: core::ops::Bound<usize>,
+        end: core::ops::Bound<usize>,
+    ) -> Result<usize> {
+        let count = self
+            .edit
+            .select_source(|edit| Ok(edit.read_view()?.list_header()?.count))?;
+        let count_usize = count as usize;
+        let first = match start {
+            core::ops::Bound::Unbounded => 0,
+            core::ops::Bound::Included(index) => index,
+            core::ops::Bound::Excluded(index) => {
+                index.checked_add(1).ok_or(ErrorKind::IndexOutOfBounds)?
+            }
+        };
+        let last = match end {
+            core::ops::Bound::Unbounded => count_usize,
+            core::ops::Bound::Excluded(index) => index,
+            core::ops::Bound::Included(index) => {
+                index.checked_add(1).ok_or(ErrorKind::IndexOutOfBounds)?
+            }
+        };
+        if first > last || last > count_usize {
+            return Err(ErrorKind::IndexOutOfBounds.into());
+        }
+        let removed = last - first;
+        if removed == 0 && self.edit.is_lazy() {
+            return Ok(0);
+        }
+        self.edit.list_edit::<T, _>(
+            ListRequest::RemoveRange(first as u32, last as u32),
+            None,
+            |_| Ok(()),
+        )?;
+        Ok(removed)
+    }
+
+    /// Retains only the elements for which `keep` returns `true` and returns
+    /// how many elements were removed.
+    ///
+    /// Performs strictly non-growing (`delta <= 0`) in-place compaction with
+    /// zero heap allocation, preserving element order and physical storage
+    /// capacity. When every element is retained, zero bytes are written and
+    /// `Ok(0)` is returned.
+    ///
+    /// Checked sessions validate the entire collection before invoking `keep`.
+    /// Lazy sessions validate headers and each visited element as it is read;
+    /// a detected wire fault poisons the session. Sticky poison is armed
+    /// immediately before the first byte write and cleared on publication, so
+    /// unwinding after a write blocks commit.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn retain(&mut self, mut keep: impl FnMut(T::Read<'_>) -> bool) -> Result<usize> {
+        self.edit.retain_list::<T>(|value| Ok(keep(value)))
+    }
+
+    /// Fallible version of [`Self::retain`], returning how many elements were
+    /// removed or stopping at the first error from `keep` or element decoding.
+    ///
+    /// If `keep` returns `Err` before any element has been shifted in storage
+    /// (including before the first drop, or after dropping elements before any
+    /// later kept element is moved), storage remains untouched and poison stays
+    /// clear. If `keep` returns `Err` after compaction has written bytes,
+    /// sticky poison remains armed so a half-compacted account cannot commit.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn try_retain(&mut self, keep: impl FnMut(T::Read<'_>) -> Result<bool>) -> Result<usize> {
+        self.edit.retain_list::<T>(keep)
+    }
+
     /// Consumes this handle to select a child, returning absence out of range.
     ///
     /// For loops over many elements, use [`Self::cursor_mut`],
     /// [`Self::try_for_each_mut`] or [`Self::fill`] to avoid repeating selection.
-    /// At n=1000, a fixed-list `get_mut(i)` + `set` loop costs about 910<!-- num:rustdoc.list_fixed.manual_set --> CU/item
-    /// in the mixed-program benchmark; scoped setters cost about 8.0<!-- num:rustdoc.list_fixed.scoped_set --> CU/item.
+    /// At n=1000, a fixed-list `get_mut(i)` + `set` loop costs about 892<!-- num:rustdoc.list_fixed.manual_set --> CU/item
+    /// in the mixed-program benchmark; scoped setters cost about 7.0<!-- num:rustdoc.list_fixed.scoped_set --> CU/item.
     /// Selection cost per call stays constant as the fixed list grows.
     pub fn get_mut(mut self, index: usize) -> Result<Option<T::Mut<'a>>> {
-        let Some((selected, fixed)) = self.edit.select_source(|edit| {
+        let Some((selected, span)) = self.edit.select_source(|edit| {
             let view = edit.read_view()?;
             let header = view.list_header()?;
             if index >= header.count as usize {
                 return Ok(None);
             }
-            if let Some(width) = T::FIXED_SIZE {
-                let span = header.checked_span(view, index as u32)?;
-                let base = view.base();
-                let span = blubber_core::Span {
-                    start: crate::schema::checked_add(base, span.start)?,
-                    end: crate::schema::checked_add(base, span.end)?,
-                };
-                return Ok(Some((index as u32, Some((span, width)))));
-            }
-            header.check_element(view, index as u32)?;
-            Ok(Some((index as u32, None)))
+            let span = header.checked_span(view, index as u32)?;
+            let base = view.base();
+            let span = blubber_core::Span {
+                start: crate::schema::checked_add(base, span.start)?,
+                end: crate::schema::checked_add(base, span.end)?,
+            };
+            Ok(Some((index as u32, span)))
         })?
         else {
             return Ok(None);
         };
-        if let Some((span, width)) = fixed {
+        if let Some(width) = T::FIXED_SIZE {
             return Ok(Some(T::project(crate::projection::Projection::new(
                 self.edit.fixed_child(span, width)?,
             ))));
         }
-        let edit = self.edit.index(selected);
+        let mut edit = self.edit.index(selected);
         edit.check_path()?;
+        edit.set_exact_span(span);
         Ok(Some(T::project(crate::projection::Projection::new(edit))))
     }
 
@@ -784,8 +820,15 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         }
     }
 
-    fn read(&self) -> Result<MapRef<'_, K, V>> {
+    /// Borrows a read-only [`MapRef`] over this selected map, checking poison,
+    /// path validity, and the map header.
+    #[inline(always)]
+    pub fn try_read(&self) -> Result<MapRef<'_, K, V>> {
         self.edit.view()?.read::<Map<K, V>>()
+    }
+
+    fn read(&self) -> Result<MapRef<'_, K, V>> {
+        self.try_read()
     }
 
     /// Temporarily reborrows this map for another operation.
@@ -847,8 +890,8 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     ///
     /// For hot indexed-map reads, use [`Self::try_for_each_mut`] or
     /// [`Self::cursor_mut`]. At 1,000 entries, diagnostic read passes cost
-    /// 233,063<!-- num:rustdoc.map_indexed.callback_read --> CU for callbacks and 240,083<!-- num:rustdoc.map_indexed.cursor_read --> for cursors, versus this iterator's
-    /// 510,435<!-- num:rustdoc.map_indexed.iter_read_v0 -->/510,440<!-- num:rustdoc.map_indexed.iter_read_v3 --> CU on v0/v3; all three have overhead subtracted.
+    /// 215,055<!-- num:rustdoc.map_indexed.callback_read --> CU for callbacks and 224,079<!-- num:rustdoc.map_indexed.cursor_read --> for cursors, versus this iterator's
+    /// 477,378<!-- num:rustdoc.map_indexed.iter_read_v0 -->/477,379<!-- num:rustdoc.map_indexed.iter_read_v3 --> CU on v0/v3; all three have overhead subtracted.
     pub fn try_iter(&self) -> Result<TryMapIter<'_, K, V>> {
         Ok(self.read()?.try_iter())
     }
@@ -1045,38 +1088,6 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         self.edit.map_remove_into(query.as_ref(), destination)
     }
 
-    /// Inserts a borrowed owned value and returns the checked previous value.
-    #[cfg(feature = "alloc")]
-    pub fn insert_owned(&mut self, key: K, value: &V::Owned) -> Result<Option<V::Removed>> {
-        let query = key.encode_key();
-        self.edit.map_encoded::<_>(
-            blubber_core::raw::MapEdit::Insert,
-            query.as_ref(),
-            || V::measure_owned(value),
-            {
-                #[inline(always)]
-                |view| view.map(V::read_removed).transpose()
-            },
-            |destination| V::encode_owned(value, destination),
-        )
-    }
-
-    /// Allocates and decodes a present value before compacting the account.
-    #[cfg(feature = "alloc")]
-    pub fn remove_owned(&mut self, key: &K) -> Result<Option<V::Owned>> {
-        let query = key.encode_key();
-        self.edit.map_encoded::<_>(
-            blubber_core::raw::MapEdit::Remove,
-            query.as_ref(),
-            || Ok(0),
-            {
-                #[inline(always)]
-                |view| view.map(V::decode_owned).transpose()
-            },
-            |_| {},
-        )
-    }
-
     /// Discards all entries after checking structural extents.
     ///
     /// Discarded value domains are unvisited. The vacated used tail is zeroed;
@@ -1087,14 +1098,362 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
             .map_edit::<V, _>(blubber_core::raw::MapEdit::Clear, &[], None, |_| Ok(()))
     }
 
+    /// Removes all entries whose keys fall within `range` in one splice and
+    /// returns how many were removed.
+    ///
+    /// Rejects inverted bounds (`start > end`) and excluded equal bounds
+    /// `(Excluded(k), Excluded(k))` with [`ErrorKind::InvalidBoundary`] without
+    /// modifying storage or poisoning the session. Empty in-bounds ranges
+    /// return `Ok(0)`.
+    ///
+    /// Discarded value domains are unvisited. Lazy edits check probed and
+    /// boundary key domains, local boundary order, and retained shifted ends;
+    /// checked edits validate every key and directory end before mutating.
+    /// Physical storage capacity and existing spare bytes are retained.
+    #[inline(always)]
+    pub fn remove_range(&mut self, range: impl core::ops::RangeBounds<K>) -> Result<usize> {
+        self.remove_range_bounds(range.start_bound(), range.end_bound())
+    }
+
+    #[cfg_attr(target_os = "solana", inline(never))]
+    fn remove_range_bounds(
+        &mut self,
+        start: core::ops::Bound<&K>,
+        end: core::ops::Bound<&K>,
+    ) -> Result<usize> {
+        self.edit.check_open()?;
+        let unrestricted = K::__KEY_ENCODER_AUDITED
+            && !matches!(K::KEY_LAYOUT.domain, blubber_core::KeyDomain::Bool);
+        let start_bound = match start {
+            core::ops::Bound::Unbounded => None,
+            core::ops::Bound::Included(key) => {
+                Some((Self::check_range_query(key, unrestricted)?, false))
+            }
+            core::ops::Bound::Excluded(key) => {
+                Some((Self::check_range_query(key, unrestricted)?, true))
+            }
+        };
+        let end_bound = match end {
+            core::ops::Bound::Unbounded => None,
+            core::ops::Bound::Included(key) => {
+                Some((Self::check_range_query(key, unrestricted)?, true))
+            }
+            core::ops::Bound::Excluded(key) => {
+                Some((Self::check_range_query(key, unrestricted)?, false))
+            }
+        };
+        if let (Some((start_key, start_excl)), Some((end_key, end_incl))) =
+            (&start_bound, &end_bound)
+        {
+            match blubber_core::compare_keys(start_key.as_ref(), end_key.as_ref()) {
+                core::cmp::Ordering::Greater => return Err(ErrorKind::InvalidBoundary.into()),
+                core::cmp::Ordering::Equal if *start_excl && !*end_incl => {
+                    return Err(ErrorKind::InvalidBoundary.into());
+                }
+                _ => {}
+            }
+        }
+        let (first, last) = self.edit.select_source(|edit| {
+            let view = edit.view()?;
+            let header = view.map_header()?;
+            if header.count == 0 {
+                return Ok((0u32, 0u32));
+            }
+            let first = match &start_bound {
+                None => 0,
+                Some((key, upper)) => {
+                    Self::partition_point(view, header, key.as_ref(), unrestricted, *upper)?
+                }
+            };
+            let last = match &end_bound {
+                None => header.count,
+                Some((key, upper)) => {
+                    Self::partition_point(view, header, key.as_ref(), unrestricted, *upper)?
+                }
+            };
+            if first > last {
+                return Err(crate::Error::new(ErrorKind::UnsortedKeys, view.base()));
+            }
+            Self::check_boundary_keys(view, header, first, last, unrestricted)?;
+            Ok((first, last))
+        })?;
+        let removed = (last - first) as usize;
+        if removed == 0 && self.edit.is_lazy() {
+            return Ok(0);
+        }
+        self.edit.map_edit::<V, _>(
+            blubber_core::raw::MapEdit::RemoveRange(first, last),
+            &[],
+            None,
+            |_| Ok(()),
+        )?;
+        Ok(removed)
+    }
+
+    /// Retains only the entries for which `keep` returns `true` and returns
+    /// how many entries were removed.
+    ///
+    /// Performs strictly non-growing (`delta <= 0`) in-place compaction with
+    /// zero heap allocation, preserving strict sorted key order and physical
+    /// storage capacity. When every entry is retained, zero bytes are written
+    /// and `Ok(0)` is returned.
+    ///
+    /// Checked sessions validate the entire map before invoking `keep`. Lazy
+    /// sessions validate headers, visited key domains and order, and each
+    /// visited value as it is read; a detected wire fault poisons the session.
+    /// Sticky poison is armed immediately before the first byte write and
+    /// cleared on publication, so unwinding after a write blocks commit.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn retain(&mut self, mut keep: impl FnMut(K, V::Read<'_>) -> bool) -> Result<usize> {
+        self.edit
+            .retain_map::<K, V>(|key, value| Ok(keep(key, value)))
+    }
+
+    /// Fallible version of [`Self::retain`], returning how many entries were
+    /// removed or stopping at the first error from `keep` or entry decoding.
+    ///
+    /// If `keep` returns `Err` before any entry has been shifted in storage
+    /// (including before the first drop, or after dropping entries before any
+    /// later kept entry is moved), storage remains untouched and poison stays
+    /// clear. If `keep` returns `Err` after compaction has written bytes,
+    /// sticky poison remains armed so a half-compacted account cannot commit.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn try_retain(
+        &mut self,
+        keep: impl FnMut(K, V::Read<'_>) -> Result<bool>,
+    ) -> Result<usize> {
+        self.edit.retain_map::<K, V>(keep)
+    }
+
+    fn check_range_query(key: &K, unrestricted: bool) -> Result<K::KeyBytes> {
+        let encoded = key.encode_key();
+        let query = encoded.as_ref();
+        if query.len() != K::SIZE as usize {
+            return Err(ErrorKind::InvalidBoundary.into());
+        }
+        if !unrestricted {
+            K::decode_key(query).map_err(|error| match error {
+                crate::Error::Fault { kind, .. } => kind.into(),
+                error => error,
+            })?;
+        }
+        Ok(encoded)
+    }
+
+    fn partition_point(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        query: &[u8],
+        unrestricted: bool,
+        upper: bool,
+    ) -> Result<u32> {
+        let mut lo = 0u32;
+        let mut hi = header.count;
+        let mut lo_key: Option<&[u8]> = None;
+        let mut hi_key: Option<&[u8]> = None;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (candidate, base) = header.key(view, mid)?;
+            if !unrestricted {
+                K::decode_key(candidate).map_err(|error| error.rebase(base))?;
+            }
+            if let Some(prev) = lo_key {
+                if !matches!(
+                    blubber_core::compare_keys(prev, candidate),
+                    core::cmp::Ordering::Less
+                ) {
+                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                }
+            }
+            if let Some(next) = hi_key {
+                if !matches!(
+                    blubber_core::compare_keys(candidate, next),
+                    core::cmp::Ordering::Less
+                ) {
+                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                }
+            }
+            match blubber_core::compare_keys(candidate, query) {
+                core::cmp::Ordering::Less => {
+                    lo_key = Some(candidate);
+                    lo = mid + 1;
+                }
+                core::cmp::Ordering::Equal if upper => {
+                    lo_key = Some(candidate);
+                    lo = mid + 1;
+                }
+                core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+                    hi_key = Some(candidate);
+                    hi = mid;
+                }
+            }
+        }
+        Ok(lo)
+    }
+
+    fn check_boundary_keys(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        first: u32,
+        last: u32,
+        unrestricted: bool,
+    ) -> Result<()> {
+        let decode = |index: u32| -> Result<(&[u8], u32)> {
+            let (key_bytes, base) = header.key(view, index)?;
+            if !unrestricted {
+                K::decode_key(key_bytes).map_err(|error| error.rebase(base))?;
+            }
+            Ok((key_bytes, base))
+        };
+        let prev = if first > 0 {
+            Some(decode(first - 1)?)
+        } else {
+            None
+        };
+        let next = if last < header.count {
+            Some(decode(last)?)
+        } else {
+            None
+        };
+        if let (Some((left, _)), Some((right, right_base))) = (prev, next) {
+            if !matches!(
+                blubber_core::compare_keys(left, right),
+                core::cmp::Ordering::Less
+            ) {
+                return Err(crate::Error::new(ErrorKind::UnsortedKeys, right_base));
+            }
+        }
+        if first < last {
+            let (first_key, first_base) = decode(first)?;
+            if let Some((left, _)) = prev {
+                if !matches!(
+                    blubber_core::compare_keys(left, first_key),
+                    core::cmp::Ordering::Less
+                ) {
+                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, first_base));
+                }
+            }
+            if let Some((right, right_base)) = next {
+                let (last_key, _) = if last - 1 == first {
+                    (first_key, first_base)
+                } else {
+                    decode(last - 1)?
+                };
+                if !matches!(
+                    blubber_core::compare_keys(last_key, right),
+                    core::cmp::Ordering::Less
+                ) {
+                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, right_base));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn select_boundary_entry(&mut self, last: bool) -> Result<Option<(K, u32)>> {
+        self.edit.select_source(|edit| {
+            let view = edit.view()?;
+            let header = view.map_header()?;
+            if header.count == 0 {
+                return Ok(None);
+            }
+            let index = if last { header.count - 1 } else { 0 };
+            let (key_bytes, base) = header.key(view, index)?;
+            let key = K::decode_key(key_bytes).map_err(|error| error.rebase(base))?;
+            Ok(Some((key, index)))
+        })
+    }
+
+    fn pop_boundary(&mut self, last: bool) -> Result<Option<(K, V::Removed)>> {
+        let Some((key, index)) = self.select_boundary_entry(last)? else {
+            return Ok(None);
+        };
+        let query = key.encode_key();
+        let removed = self.edit.map_entry::<V, _>(
+            blubber_core::raw::MapEdit::Remove,
+            query.as_ref(),
+            blubber_core::Search { index, found: true },
+            None,
+            |view| V::read_removed(view.ok_or(ErrorKind::InvalidPlan)?),
+        )?;
+        Ok(Some((key, removed)))
+    }
+
+    /// Removes and returns the first entry in wire order without binary search.
+    ///
+    /// Returns `Ok(None)` for an empty map. Checks the removed key and value
+    /// before compacting storage.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn pop_first(&mut self) -> Result<Option<(K, V::Removed)>> {
+        self.pop_boundary(false)
+    }
+
+    /// Removes and returns the last entry in wire order without binary search.
+    ///
+    /// Returns `Ok(None)` for an empty map. Checks the removed key and value
+    /// before compacting storage.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn pop_last(&mut self) -> Result<Option<(K, V::Removed)>> {
+        self.pop_boundary(true)
+    }
+
+    /// Selects the first entry in wire order for inspection, mutation, or removal.
+    ///
+    /// Returns `Ok(None)` for an empty map.
+    pub fn first_entry(&mut self) -> Result<Option<OccupiedEntry<'_, K, V>>> {
+        let Some((key, index)) = self.select_boundary_entry(false)? else {
+            return Ok(None);
+        };
+        self.edit.check_index_path(index)?;
+        Ok(Some(OccupiedEntry::new(self.edit.reborrow(), key, index)))
+    }
+
+    /// Selects the last entry in wire order for inspection, mutation, or removal.
+    ///
+    /// Returns `Ok(None)` for an empty map.
+    pub fn last_entry(&mut self) -> Result<Option<OccupiedEntry<'_, K, V>>> {
+        let Some((key, index)) = self.select_boundary_entry(true)? else {
+            return Ok(None);
+        };
+        self.edit.check_index_path(index)?;
+        Ok(Some(OccupiedEntry::new(self.edit.reborrow(), key, index)))
+    }
+
+    #[inline(always)]
+    fn find_entry(&mut self, key: &K) -> Result<blubber_core::Search> {
+        let query = key.encode_key();
+        let found = self.edit.select_source(|edit| {
+            let view = edit.view()?;
+            view.relative(blubber_core::search_map_local(
+                view.bytes(),
+                &view.layout(),
+                query.as_ref(),
+            ))
+        })?;
+        self.edit.check_index_path(found.index)?;
+        Ok(found)
+    }
+
     /// Borrows this map for an exclusive occupied or vacant selection.
     ///
     /// The map can be reused after the selection's last use. Bind a temporary
     /// map before retaining its entry, or use [`Self::into_entry`]. The
     /// [`Entry`] methods describe when each insertion or edit callback runs.
-    #[inline(always)]
     pub fn entry(&mut self, key: K) -> Result<Entry<'_, K, V>> {
-        self.reborrow().into_entry(key)
+        let found = self.find_entry(&key)?;
+        if found.found {
+            Ok(Entry::Occupied(OccupiedEntry::new(
+                self.edit.reborrow(),
+                key,
+                found.index,
+            )))
+        } else {
+            Ok(Entry::Vacant(VacantEntry::new(
+                self.edit.reborrow(),
+                key,
+                found.index,
+            )))
+        }
     }
 
     /// Consumes this map to retain an exclusive occupied or vacant selection.
@@ -1111,16 +1470,7 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     /// }
     /// ```
     pub fn into_entry(mut self, key: K) -> Result<Entry<'a, K, V>> {
-        let query = key.encode_key();
-        let found = self.edit.select_source(|edit| {
-            let view = edit.view()?;
-            view.relative(blubber_core::search_map_local(
-                view.bytes(),
-                &view.layout(),
-                query.as_ref(),
-            ))
-        })?;
-        self.edit.check_index_path(found.index)?;
+        let found = self.find_entry(&key)?;
         if found.found {
             Ok(Entry::Occupied(OccupiedEntry::new(
                 self.edit,
@@ -1176,7 +1526,7 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     /// lookup and selection. [`ListMut::get_mut`] gives a measured selection/set
     /// contrast for fixed lists. Map lookups also repeat key checks.
     pub fn into_get_mut(mut self, key: &K) -> Result<Option<V::Mut<'a>>> {
-        let Some((selected, fixed)) = self.edit.select_source(|edit| {
+        let Some((selected, span)) = self.edit.select_source(|edit| {
             let view = edit.view()?;
             let query = key.encode_key();
             let found = view.relative(blubber_core::search_map_local(
@@ -1188,28 +1538,25 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
                 return Ok(None);
             }
             let header = view.map_header()?;
-            if let Some(width) = V::FIXED_SIZE {
-                let span = header.checked_span(view, found.index)?;
-                let base = view.base();
-                let span = blubber_core::Span {
-                    start: crate::schema::checked_add(base, span.start)?,
-                    end: crate::schema::checked_add(base, span.end)?,
-                };
-                return Ok(Some((found.index, Some((span, width)))));
-            }
-            header.check_value(view, found.index)?;
-            Ok(Some((found.index, None)))
+            let span = header.checked_span(view, found.index)?;
+            let base = view.base();
+            let span = blubber_core::Span {
+                start: crate::schema::checked_add(base, span.start)?,
+                end: crate::schema::checked_add(base, span.end)?,
+            };
+            Ok(Some((found.index, span)))
         })?
         else {
             return Ok(None);
         };
-        if let Some((span, width)) = fixed {
+        if let Some(width) = V::FIXED_SIZE {
             return Ok(Some(V::project(crate::projection::Projection::new(
                 self.edit.fixed_child(span, width)?,
             ))));
         }
-        let edit = self.edit.index(selected);
+        let mut edit = self.edit.index(selected);
         edit.check_path()?;
+        edit.set_exact_span(span);
         Ok(Some(V::project(crate::projection::Projection::new(edit))))
     }
 
@@ -1313,6 +1660,59 @@ impl<T: Schema> core::fmt::Debug for OptionMut<'_, T> {
     }
 }
 
+#[cfg(feature = "alloc")]
+impl<T: OwnedSchema> ListMut<'_, T> {
+    /// Appends a borrowed owned value without allocating an Init array.
+    pub fn push_owned(&mut self, value: &T::Owned) -> Result<()> {
+        self.edit.list_encoded::<_>(
+            ListRequest::Push,
+            || T::measure_owned(value),
+            |_| Ok(()),
+            |destination| T::encode_owned(value, destination),
+        )
+    }
+
+    /// Inserts a borrowed owned value directly into a checked plan.
+    pub fn insert_owned(&mut self, index: usize, value: &T::Owned) -> Result<()> {
+        self.edit.list_encoded::<_>(
+            ListRequest::Insert(index),
+            || T::measure_owned(value),
+            |_| Ok(()),
+            |destination| T::encode_owned(value, destination),
+        )
+    }
+
+    /// Replaces an existing element from a borrowed owned value.
+    pub fn replace_owned(&mut self, index: usize, value: &T::Owned) -> Result<()> {
+        self.edit.list_encoded::<_>(
+            ListRequest::Replace(index),
+            || T::measure_owned(value),
+            |_| Ok(()),
+            |destination| T::encode_owned(value, destination),
+        )
+    }
+
+    /// Allocates and decodes the old value before modifying account storage.
+    pub fn remove_owned(&mut self, index: usize) -> Result<T::Owned> {
+        self.edit.list_encoded::<_>(
+            ListRequest::Remove(index),
+            || Ok(0),
+            |view| T::decode_owned(view.ok_or(ErrorKind::InvalidPlan)?),
+            |_| {},
+        )
+    }
+
+    /// Copies and removes the last value, returning absence for an empty list.
+    pub fn pop_owned(&mut self) -> Result<Option<T::Owned>> {
+        self.edit.list_encoded::<_>(
+            ListRequest::Pop,
+            || Ok(0),
+            |view| view.map(T::decode_owned).transpose(),
+            |_| {},
+        )
+    }
+}
+
 impl<T: Schema> core::fmt::Debug for ListMut<'_, T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ListMut")
@@ -1353,6 +1753,64 @@ impl<K: MapKey> MapMut<'_, K, Str> {
             },
             |staged, stream| staged.encode(stream, K::SIZE),
         )
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<K: MapKey, V: OwnedSchema> MapMut<'_, K, V> {
+    /// Inserts a borrowed owned value and returns the checked previous value.
+    pub fn insert_owned(&mut self, key: K, value: &V::Owned) -> Result<Option<V::Removed>> {
+        let query = key.encode_key();
+        self.edit.map_encoded::<_>(
+            blubber_core::raw::MapEdit::Insert,
+            query.as_ref(),
+            || V::measure_owned(value),
+            {
+                #[inline(always)]
+                |view| view.map(V::read_removed).transpose()
+            },
+            |destination| V::encode_owned(value, destination),
+        )
+    }
+
+    /// Allocates and decodes a present value before compacting the account.
+    pub fn remove_owned(&mut self, key: &K) -> Result<Option<V::Owned>> {
+        let query = key.encode_key();
+        self.edit.map_encoded::<_>(
+            blubber_core::raw::MapEdit::Remove,
+            query.as_ref(),
+            || Ok(0),
+            {
+                #[inline(always)]
+                |view| view.map(V::decode_owned).transpose()
+            },
+            |_| {},
+        )
+    }
+
+    fn pop_boundary_owned(&mut self, last: bool) -> Result<Option<(K, V::Owned)>> {
+        let Some((key, index)) = self.select_boundary_entry(last)? else {
+            return Ok(None);
+        };
+        let query = key.encode_key();
+        let removed = self.edit.map_entry::<V, _>(
+            blubber_core::raw::MapEdit::Remove,
+            query.as_ref(),
+            blubber_core::Search { index, found: true },
+            None,
+            |view| V::decode_owned(view.ok_or(ErrorKind::InvalidPlan)?),
+        )?;
+        Ok(Some((key, removed)))
+    }
+
+    /// Allocates and decodes the first entry's value before removing it without binary search.
+    pub fn pop_first_owned(&mut self) -> Result<Option<(K, V::Owned)>> {
+        self.pop_boundary_owned(false)
+    }
+
+    /// Allocates and decodes the last entry's value before removing it without binary search.
+    pub fn pop_last_owned(&mut self) -> Result<Option<(K, V::Owned)>> {
+        self.pop_boundary_owned(true)
     }
 }
 

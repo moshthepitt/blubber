@@ -1,10 +1,10 @@
 Kani Rust Verifier 0.68.0 (standalone); CBMC 6.11.0; rustc 1.100.0-nightly (8925ea358 2026-08-20)
 Kani: 3 passed; 0 failed; 508 properties (3 unreachable); default checks enabled
 D14 error_codes: real production bodies; jobs=1; per-harness timeout=600s; unwind=0 denotes loop-free
-source-tree-sha256 (159 paths; sorted path-NUL-content-hash): 0ac1e913d3cee0621496423f8fe9ffb295740f2883a0443880f5ea87e6072e3d
-kani-raw-sha256: 499a9fe0dd758ed85b322d7646da24beb2a53e7f0f3f86b0c46c974c3944d541
-Coverage: 1 expected covers satisfied; all 3 per-harness counts matched
-cover-inventory-sha256 (sorted name:count lines): 0fe7d0d7c81c71bd3ac9aa2a1898b7bba559a50484bb6df7be8f611e7205809d
+public-source-sha256: 2513219c28b67ad949c69738b642e1ba352f59ce2530cbb57ab70b65a43e16f6
+kani-raw-sha256: 1e7178cf9b90f00b5db875b74ec1f92ef18e31df12ef99ad8fdf5d554789abc8
+Coverage: 7 expected covers satisfied; all 3 per-harness counts matched
+cover-inventory-sha256 (sorted name:count lines): 223cbe8d2af2a8cb40be195230d7e9d750e5600d3f2e9af0a9cec87492d3f223
 error_codes_faults: PASS; width=0; unwind=2
 error_codes_program: PASS; width=0; unwind=0
 error_codes_rebase: PASS; width=0; unwind=0

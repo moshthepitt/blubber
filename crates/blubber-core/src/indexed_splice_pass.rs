@@ -11,8 +11,8 @@ proof fn same_word(before: Seq<u8>, after: Seq<u8>, at: int)
 
 /// Numeric movement admission; no unvisited directory word is constrained.
 pub(in crate::replace_plan) open spec fn header_parameters(bytes: Seq<u8>, region: Span, c: IndexedSplice) -> bool {
-    let indices = list_indices(c.operation, c.count);
-    &&& !matches!(c.operation, ListEdit::Insert(_))
+    let indices = list_indices(c.operation, c.last, c.count);
+    &&& !matches!(c.operation, ListOp::Insert(_))
     &&& region.start + 4 <= c.payload <= region.end <= bytes.len() <= u32::MAX
     &&& c.count == words::le_word(bytes, region.start as int)
     &&& c.payload == region.start + 4 + 4 * words_for(c.count as int)
@@ -31,10 +31,11 @@ pub(in crate::replace_plan) open spec fn header_parameters(bytes: Seq<u8>, regio
 /// Header and selected-span checks precede all writes and all removed decoding.
 #[verifier::spinoff_prover]
 pub(in crate::replace_plan) fn prepare(bytes: &[u8], region: Span, layout: &Layout,
-    operation: ListEdit, input_len: u32) -> (result: Result<IndexedSplice>)
+    operation: ListOp, range_end: u32, input_len: u32) -> (result: Result<IndexedSplice>)
     requires region.start <= region.end <= bytes.len() <= u32::MAX,
     ensures result.is_ok() ==> header_parameters(bytes@, region, result.unwrap())
-        && result.unwrap().input_len == input_len && result.unwrap().operation == operation,
+        && result.unwrap().input_len == input_len && result.unwrap().operation == operation
+        && (matches!(operation, ListOp::RemoveRange(_)) ==> result.unwrap().last == range_end),
 {
     hide(words::le_word);
     match layout.head() {
@@ -45,16 +46,20 @@ pub(in crate::replace_plan) fn prepare(bytes: &[u8], region: Span, layout: &Layo
     let parts = crate::list_layout::partition_list_header(local, layout).map_err(|e: Error| e.rebase(region.start))?;
     let count = parts.count;
     let (first, last, new_count) = match operation {
-        ListEdit::Insert(_) => return Err(ErrorKind::InvalidSchema.into()),
-        ListEdit::Remove(i) | ListEdit::Replace(i) => {
+        ListOp::Insert(_) => return Err(ErrorKind::InvalidSchema.into()),
+        ListOp::Remove(i) | ListOp::Replace(i) => {
             if i >= count { return Err(ErrorKind::IndexOutOfBounds.into()); }
-            (i, i + 1, if matches!(operation, ListEdit::Remove(_)) { count - 1 } else { count })
+            (i, i + 1, if matches!(operation, ListOp::Remove(_)) { count - 1 } else { count })
         },
-        ListEdit::Pop => (if count == 0 { 0u32 } else { count - 1 }, count, if count == 0 { 0u32 } else { count - 1 }),
-        ListEdit::Truncate(n) => { let kept = if n < count { n } else { count }; (kept, count, kept) },
-        ListEdit::Clear => (0u32, count, 0u32),
+        ListOp::Pop => (if count == 0 { 0u32 } else { count - 1 }, count, if count == 0 { 0u32 } else { count - 1 }),
+        ListOp::Truncate(n) => { let kept = if n < count { n } else { count }; (kept, count, kept) },
+        ListOp::Clear => (0u32, count, 0u32),
+        ListOp::RemoveRange(start) => {
+            if start > range_end || range_end > count { return Err(ErrorKind::IndexOutOfBounds.into()); }
+            (start, range_end, count - (range_end - start))
+        },
     };
-    if !matches!(operation, ListEdit::Replace(_)) && input_len != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
+    if !matches!(operation, ListOp::Replace(_)) && input_len != 0 { return Err(ErrorKind::InvalidBoundary.into()); }
     let payload = region.start + parts.payload.start;
     proof {
         word_in_slice(bytes@, region.start as int, region.end as int, 0);
@@ -130,7 +135,7 @@ pub(in crate::replace_plan) fn move_checked(bytes: &mut [u8], plan: &Plan, c: In
                     c.count as int, source_boundary(c, j as int - 1)) },
         decreases if j < stored { stored - j } else { 0int },
     {
-        let source = j + (c.last - c.first - if matches!(c.operation, ListEdit::Replace(_)) { 1u32 } else { 0u32 });
+        let source = j + (c.last - c.first - if matches!(c.operation, ListOp::Replace(_)) { 1u32 } else { 0u32 });
         let src = plan.region.start as usize + 4 + 4 * source as usize;
         let at = plan.region.start as usize + 4 + 4 * j as usize;
         let ghost before = bytes@;

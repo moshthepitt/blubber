@@ -1,6 +1,6 @@
 # Compute-unit datasets
 
-Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv). It probes a plain key near the front of a fixed-value map on SBF v0 and takes 2,021<!-- num:scaling.v0.n1000.map_lookup.front_hit --> CU for the whole instruction. SBF is Solana's on-chain build target, and v0 and v3 are two SBF binary architectures.
+Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv). It probes a plain key near the front of a fixed-value map on SBF v0 and takes 906<!-- num:scaling.v0.n1000.map_lookup.front_hit --> CU for the whole instruction. SBF is Solana's on-chain build target, and v0 and v3 are two SBF binary architectures.
 
 I think a measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
 
@@ -36,16 +36,16 @@ Runtime CSVs record scope, expected results, and before-and-after bytes and lamp
 
 | SBF | Scenario | Whole CU | Baseline CU | Difference CU |
 |---|---|---|---|---|
-| v0 | `list_fixed_n10_validate_all_plain` | 479 | 218 | 261 |
-| v3 | `list_fixed_n10_validate_all_plain` | 475 | 214 | 261 |
-| v0 | `map_fixed_n1000_lookup_hit_front_plain` | 2,021 | 222 | 1,799 |
-| v3 | `map_fixed_n1000_lookup_hit_front_plain` | 2,017 | 218 | 1,799 |
-| v0 | `lease_n1000_UpTo32_grow8_prepaid` | 842 | 554 | 288 |
-| v3 | `lease_n1000_UpTo32_grow8_prepaid` | 837 | 549 | 288 |
-| v0 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,742 | 298 | 1,444 |
-| v3 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,738 | 294 | 1,444 |
-| v0 | `fresh_windows_profile2` | 1,220 | n/a | n/a |
-| v3 | `fresh_windows_profile2` | 1,216 | n/a | n/a |
+| v0 | `list_fixed_n10_validate_all_plain` | 483 | 222 | 261 |
+| v3 | `list_fixed_n10_validate_all_plain` | 479 | 218 | 261 |
+| v0 | `map_fixed_n1000_lookup_hit_front_plain` | 906 | 226 | 680 |
+| v3 | `map_fixed_n1000_lookup_hit_front_plain` | 902 | 222 | 680 |
+| v0 | `lease_n1000_UpTo32_grow8_prepaid` | 822 | 548 | 274 |
+| v3 | `lease_n1000_UpTo32_grow8_prepaid` | 813 | 539 | 274 |
+| v0 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,706 | 295 | 1,411 |
+| v3 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,702 | 291 | 1,411 |
+| v0 | `fresh_windows_profile2` | 1,150 | n/a | n/a |
+| v3 | `fresh_windows_profile2` | 1,146 | n/a | n/a |
 
 <!-- cu-samples:end -->
 

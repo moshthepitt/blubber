@@ -119,17 +119,15 @@ impl WalkPolicy {
 
 pub(crate) struct FixedMeta {
     pub(crate) layout: CheckedLayout<'static>,
-    pub(crate) base: u32,
     pub(crate) used: u32,
     pub(crate) storage_len: u32,
-    pub(crate) payload_len: usize,
+    pub(crate) end: usize,
     pub(crate) lazy: WalkPolicy,
 }
 
 #[derive(Clone, Copy)]
 struct SlotMeta {
     layout: CheckedLayout<'static>,
-    base: u32,
     used: u32,
     storage_len: u32,
     policy: WalkPolicy,
@@ -140,7 +138,6 @@ impl FixedMeta {
     fn slot(&self) -> SlotMeta {
         SlotMeta {
             layout: self.layout,
-            base: self.base,
             used: self.used,
             storage_len: self.storage_len,
             policy: self.lazy,
@@ -152,7 +149,7 @@ pub(crate) struct Slot<'a> {
     bytes: &'a mut [u8],
     poisoned: &'a mut bool,
     meta: SlotMeta,
-    offset: usize,
+    base: usize,
 }
 
 impl<'a> Slot<'a> {
@@ -172,7 +169,7 @@ impl<'a> Slot<'a> {
             Layout::Flat {
                 checked: self.meta.layout,
             },
-            self.meta.base.saturating_add(self.offset as u32),
+            self.base.min(u32::MAX as usize) as u32,
         )
     }
     #[inline(always)]
@@ -181,7 +178,7 @@ impl<'a> Slot<'a> {
             bytes: self.bytes,
             poisoned: self.poisoned,
             meta: self.meta,
-            offset: self.offset,
+            base: self.base,
         }
     }
     #[inline(always)]
@@ -190,7 +187,7 @@ impl<'a> Slot<'a> {
             bytes: self.bytes,
             poisoned: self.poisoned,
             layout: self.meta.layout,
-            base: self.meta.base.saturating_add(self.offset as u32),
+            base: self.base.min(u32::MAX as usize) as u32,
             used: self.meta.used,
             storage_len: self.meta.storage_len,
             policy: self.meta.policy,
@@ -215,9 +212,7 @@ impl FixedMapWalk<'_> {
         // Clear the suffix before decoding: a codec error or panic exhausts a
         // manual cursor, just as its path-based counterpart does.
         let remaining = core::mem::take(&mut self.walk.bytes);
-        let offset =
-            blubber_core::raw::fixed_chunk_base(self.walk.meta.payload_len as u32, remaining.len())
-                as usize;
+        let key_base = self.walk.meta.end.wrapping_sub(remaining.len());
         let (bytes, value, tail) = blubber_core::raw::split_fixed_map_entry(
             remaining,
             K::SIZE as usize,
@@ -226,7 +221,7 @@ impl FixedMapWalk<'_> {
         let key = match K::decode_key(&bytes[..K::SIZE as usize]) {
             Ok(key) => key,
             Err(error) => {
-                let error = error.rebase(self.walk.meta.base.saturating_add(offset as u32));
+                let error = error.rebase(key_base.min(u32::MAX as usize) as u32);
                 if self.walk.meta.lazy == WalkPolicy::Lazy {
                     let _ = crate::edit::list_pass::source::<()>(Err(error), self.walk.poisoned);
                 }
@@ -240,7 +235,7 @@ impl FixedMapWalk<'_> {
                 bytes: value,
                 poisoned: self.walk.poisoned,
                 meta: self.walk.meta.slot(),
-                offset: offset + K::SIZE as usize,
+                base: key_base.wrapping_add(K::SIZE as usize),
             },
         ))
     }
@@ -251,7 +246,7 @@ impl FixedWalk<'_> {
     pub(crate) fn child<T: Schema>(&mut self) -> Edit<'_> {
         let width = T::FIXED_SIZE.expect("fixed walk schema") as usize;
         let remaining = core::mem::take(&mut self.bytes);
-        let offset = self.meta.payload_len - remaining.len();
+        let base = self.meta.end.wrapping_sub(remaining.len());
         let (bytes, tail) = blubber_core::raw::split_fixed_slot(remaining, width);
         self.bytes = tail;
         Edit {
@@ -259,7 +254,7 @@ impl FixedWalk<'_> {
                 bytes,
                 poisoned: self.poisoned,
                 meta: self.meta.slot(),
-                offset,
+                base,
             }),
         }
     }
@@ -458,20 +453,13 @@ impl ScalarRegion<'_> {
     #[inline(always)]
     fn set<T: Fixed>(&mut self, value: T) -> Result<()> {
         self.check()?;
-        if matches!(self.state, ScalarState::Region) && self.bytes.len() != T::SIZE as usize {
-            return Err(ErrorKind::InvalidBoundary.into());
-        }
-        let encoded = value.encode();
         let bytes = &mut *self.bytes;
         let poison = &mut *self.poisoned;
-        if (!matches!(self.state, ScalarState::Region) && bytes.len() != T::SIZE as usize)
-            || encoded.as_ref().len() != bytes.len()
-        {
+        if bytes.len() != T::SIZE as usize {
             return Err(ErrorKind::InvalidBoundary.into());
         }
         *poison = true;
-        bytes.copy_from_slice(encoded.as_ref());
-        drop(encoded);
+        value.encode_into(bytes);
         *poison = false;
         Ok(())
     }
@@ -492,27 +480,15 @@ fn read_scalar_region_slow<T: Fixed>(bytes: &[u8], base: u64) -> Result<T> {
 
 #[inline(never)]
 fn set_account_fixed<T: Fixed>(edit: &mut AccountEdit<'_>, value: T) -> Result<()> {
-    edit.set_fixed(value)
-        .unwrap_or_else(|| set_account_fixed_planned(edit, value))
+    edit.set_fixed(&value)
+        .unwrap_or_else(|| set_account_fixed_planned(edit, &value))
 }
 
 #[inline(never)]
-fn set_account_fixed_planned<T: Fixed>(edit: &mut AccountEdit<'_>, value: T) -> Result<()> {
-    // Stage wide encodings after resolution. These callbacks run sequentially.
-    let encoded = core::cell::Cell::new(None);
+fn set_account_fixed_planned<T: Fixed>(edit: &mut AccountEdit<'_>, value: &T) -> Result<()> {
     edit.replace_with(
-        |_| {
-            let bytes = value.encode();
-            if bytes.as_ref().len() != T::SIZE as usize {
-                return Err(ErrorKind::InvalidBoundary.into());
-            }
-            encoded.set(Some(bytes));
-            Ok((T::SIZE, ()))
-        },
-        |(), destination| {
-            let bytes = encoded.take().expect("measured fixed input");
-            destination.copy_from_slice(bytes.as_ref());
-        },
+        |_| Ok((T::SIZE, ())),
+        |(), destination| (*value).encode_into(destination),
     )
 }
 
@@ -555,8 +531,8 @@ impl ScalarEdit<'_> {
             // Inline the exact overwrite for register-sized inputs. Wide inputs
             // and planned replacements keep their separate SBF frames.
             Self::Account(edit) if core::mem::size_of::<T>() <= 8 => edit
-                .set_fixed(value)
-                .unwrap_or_else(|| set_account_fixed_planned(edit, value)),
+                .set_fixed(&value)
+                .unwrap_or_else(|| set_account_fixed_planned(edit, &value)),
             Self::Account(edit) => set_account_fixed(edit, value),
             Self::Region(region) => region.set(value),
         }
@@ -1004,6 +980,13 @@ impl<'a> Edit<'a> {
     }
 
     #[inline(always)]
+    pub(crate) fn set_exact_span(&mut self, span: blubber_core::Span) {
+        if let Mode::Account(edit) | Mode::TailCandidate(edit) = &mut self.mode {
+            edit.set_exact_span(span);
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn some(mut self) -> Self {
         if let Mode::Account(edit) | Mode::TailCandidate(edit) = &mut self.mode {
             edit.select_mut(blubber_core::raw::Step::Variant(1));
@@ -1113,10 +1096,26 @@ impl<'a> Edit<'a> {
             Mode::Slot(slot) => ScalarEdit::Region(ScalarRegion {
                 bytes: slot.bytes,
                 poisoned: slot.poisoned,
-                base: u64::from(slot.meta.base) + u64::from(slot.offset as u32),
+                base: slot.base as u64,
                 state: ScalarState::Slot,
             }),
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_lazy(&mut self) -> bool {
+        self.materialize();
+        match &self.mode {
+            Mode::Account(edit) | Mode::TailCandidate(edit) => edit.is_lazy(),
+            Mode::Indexed(_) => unreachable!("materialized indexed loan"),
+            Mode::Region(region) => region.policy == WalkPolicy::Lazy,
+            Mode::Slot(slot) => slot.meta.policy == WalkPolicy::Lazy,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn check_open(&mut self) -> Result<()> {
+        self.account()?.check_open()
     }
 
     #[inline(always)]
@@ -1493,6 +1492,20 @@ impl Edit<'_> {
         destination: &mut [u8],
     ) -> Result<Option<u32>> {
         self.account()?.map_remove_into(key, destination)
+    }
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub(crate) fn retain_list<T: Schema>(
+        &mut self,
+        keep: impl FnMut(T::Read<'_>) -> Result<bool>,
+    ) -> Result<usize> {
+        self.account()?.retain_list::<T>(keep)
+    }
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub(crate) fn retain_map<K: crate::MapKey, V: Schema>(
+        &mut self,
+        keep: impl FnMut(K, V::Read<'_>) -> Result<bool>,
+    ) -> Result<usize> {
+        self.account()?.retain_map::<K, V>(keep)
     }
 }
 

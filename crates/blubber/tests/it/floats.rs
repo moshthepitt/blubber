@@ -56,24 +56,30 @@ const FLOAT_CASES: [([u32; 2], [u64; 2]); 7] = [
     ([0xff80_0000; 2], [0xfff0_0000_0000_0000; 2]),
 ];
 
+fn fixed_bytes<T: Fixed>(value: T) -> Vec<u8> {
+    let mut bytes = vec![0u8; T::SIZE as usize];
+    value.encode_into(&mut bytes);
+    bytes
+}
+
 #[test]
 fn fixed_encode_canonicalizes_nans_and_preserves_other_bits() {
-    assert_eq!(1.0f32.encode(), [0x00, 0x00, 0x80, 0x3f]);
-    assert_eq!(f32::NAN.encode(), [0x00, 0x00, 0xc0, 0x7f]);
+    assert_eq!(fixed_bytes(1.0f32), [0x00, 0x00, 0x80, 0x3f]);
+    assert_eq!(fixed_bytes(f32::NAN), [0x00, 0x00, 0xc0, 0x7f]);
     let custom_qnan32 = f32::from_bits(0x7fc0_0001);
     let snan32 = f32::from_bits(0xff80_0001);
-    assert_eq!(custom_qnan32.encode(), [0x00, 0x00, 0xc0, 0x7f]);
-    assert_eq!(snan32.encode(), [0x00, 0x00, 0xc0, 0x7f]);
+    assert_eq!(fixed_bytes(custom_qnan32), [0x00, 0x00, 0xc0, 0x7f]);
+    assert_eq!(fixed_bytes(snan32), [0x00, 0x00, 0xc0, 0x7f]);
 
-    let neg_zero32 = (-0.0f32).encode();
+    let neg_zero32 = fixed_bytes(-0.0f32);
     assert_eq!(neg_zero32, [0x00, 0x00, 0x00, 0x80]);
     assert_eq!(f32::decode(&neg_zero32).unwrap().to_bits(), 0x8000_0000);
 
     let subnormal32 = f32::from_bits(1);
-    assert_eq!(subnormal32.encode(), [0x01, 0x00, 0x00, 0x00]);
+    assert_eq!(fixed_bytes(subnormal32), [0x01, 0x00, 0x00, 0x00]);
     assert_eq!(f32::decode(&[0x01, 0x00, 0x00, 0x00]).unwrap().to_bits(), 1);
-    assert_eq!(f32::INFINITY.encode(), [0x00, 0x00, 0x80, 0x7f]);
-    assert_eq!(f32::NEG_INFINITY.encode(), [0x00, 0x00, 0x80, 0xff]);
+    assert_eq!(fixed_bytes(f32::INFINITY), [0x00, 0x00, 0x80, 0x7f]);
+    assert_eq!(fixed_bytes(f32::NEG_INFINITY), [0x00, 0x00, 0x80, 0xff]);
     assert_eq!(
         f32::decode(&[0x00, 0x00, 0x80, 0x7f]).unwrap().to_bits(),
         f32::INFINITY.to_bits()
@@ -84,7 +90,7 @@ fn fixed_encode_canonicalizes_nans_and_preserves_other_bits() {
     );
 
     assert_eq!(
-        (-0.0f64).encode(),
+        fixed_bytes(-0.0f64),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80]
     );
     assert_eq!(
@@ -94,29 +100,29 @@ fn fixed_encode_canonicalizes_nans_and_preserves_other_bits() {
         0x8000_0000_0000_0000
     );
     assert_eq!(
-        f64::INFINITY.encode(),
+        fixed_bytes(f64::INFINITY),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f]
     );
     assert_eq!(
-        f64::NEG_INFINITY.encode(),
+        fixed_bytes(f64::NEG_INFINITY),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0xff]
     );
     assert_eq!(
-        f64::NAN.encode(),
+        fixed_bytes(f64::NAN),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f]
     );
     let neg_nan64 = f64::from_bits(0xfff8_0000_0000_0000);
     let custom_qnan64 = f64::from_bits(0x7ff8_0000_0000_0001);
     assert_eq!(
-        neg_nan64.encode(),
+        fixed_bytes(neg_nan64),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f]
     );
     assert_eq!(
-        custom_qnan64.encode(),
+        fixed_bytes(custom_qnan64),
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f]
     );
     let subnormal64 = f64::from_bits(1);
-    assert_eq!(subnormal64.encode(), [1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(fixed_bytes(subnormal64), [1, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(f64::decode(&[1, 0, 0, 0, 0, 0, 0, 0]).unwrap().to_bits(), 1);
 }
 
@@ -227,7 +233,7 @@ fn flat_float_roots_and_packed_fields_reject_noncanonical_nans() {
         checked: blubber::__layout_of!(PackedFloat),
     };
     for (at, invalid) in [(1, &invalid32[..]), (5, &invalid64[..])] {
-        let mut bytes = packed.encode();
+        let mut bytes = fixed_bytes(packed);
         bytes[at..at + invalid.len()].copy_from_slice(invalid);
         let expected = Error::new(ErrorKind::InvalidFloat, at as u32);
         assert_eq!(PackedFloat::decode(&bytes), Err(expected));
@@ -390,7 +396,7 @@ fn flat_float_children_validate_and_iterate_in_fixed_lists_and_maps() {
         assert!(items.next().is_none());
     }
     check::<f32>(
-        &f32::NAN.encode(),
+        &fixed_bytes(f32::NAN),
         Layout::Flat {
             checked: blubber::__layout_of!(List<f32>),
         },
@@ -399,7 +405,7 @@ fn flat_float_children_validate_and_iterate_in_fixed_lists_and_maps() {
         },
     );
     check::<f64>(
-        &f64::NAN.encode(),
+        &fixed_bytes(f64::NAN),
         Layout::Flat {
             checked: blubber::__layout_of!(List<f64>),
         },
@@ -421,7 +427,7 @@ fn account_initialize_and_packed_encode_preserve_float_wire_bits() {
             f32_val: value32,
             f64_val: value64,
         };
-        let packed_bytes = packed.encode();
+        let packed_bytes = fixed_bytes(packed);
         assert_eq!(packed_bytes[0], 9);
         assert_eq!(packed_bytes[1..5], wire32);
         assert_eq!(packed_bytes[5..13], wire64);

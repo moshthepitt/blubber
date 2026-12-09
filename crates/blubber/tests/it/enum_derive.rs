@@ -1,5 +1,7 @@
 //! Derived enum wire, read, edit and ownership contracts.
 
+#[cfg(feature = "alloc")]
+use blubber::OwnedSchema;
 use blubber::{
     Address, Error, ErrorKind, Fixed, Kind, List, Map, Result, Schema, SliceStore, Str, View,
 };
@@ -244,6 +246,12 @@ fn nested_payload_and_collection_editors_share_the_wire() -> Result<()> {
     read.validate()
 }
 
+fn fixed_bytes<T: Fixed>(value: T) -> Vec<u8> {
+    let mut bytes = vec![0xa5u8; T::SIZE as usize];
+    value.encode_into(&mut bytes);
+    bytes
+}
+
 #[test]
 fn fixed_enums_follow_native_codec_and_collection_geometry() -> Result<()> {
     let a = Address::new_from_array([1; 32]);
@@ -253,24 +261,24 @@ fn fixed_enums_follow_native_codec_and_collection_geometry() -> Result<()> {
         other: b,
     };
     assert_eq!(Wide::SIZE, 65);
-    let bytes = Fixed::encode(wide);
+    let bytes = fixed_bytes(wide);
     assert_eq!(bytes[0], 19);
     assert_eq!(&bytes[1..33], a.as_ref());
     assert_eq!(&bytes[33..], b.as_ref());
     assert_eq!(Wide::decode(&bytes)?, wide);
     assert_eq!(
-        Wide::decode(&Fixed::encode(Wide::Bytes([6; 64])))?,
+        Wide::decode(&fixed_bytes(Wide::Bytes([6; 64])))?,
         Wide::Bytes([6; 64])
     );
     assert_eq!(AtLimit::SIZE, 128);
     assert_eq!(
-        AtLimit::decode(&Fixed::encode(AtLimit::Bytes([7; 127])))?,
+        AtLimit::decode(&fixed_bytes(AtLimit::Bytes([7; 127])))?,
         AtLimit::Bytes([7; 127])
     );
-    assert_eq!(Fixed::encode(Direction::Right), [255]);
+    assert_eq!(fixed_bytes(Direction::Right), [255]);
     assert_eq!(Direction::SIZE, 1);
     assert_eq!(
-        Fixed::encode(Native {
+        fixed_bytes(Native {
             flag: Flag::Bool(true),
             direction: Direction::Left
         }),
@@ -467,4 +475,265 @@ fn fixed_derived_setters_replace_corrupted_tags() -> Result<()> {
         .set(Flag::Bool(true))?;
     account.commit()?;
     FixedAccount::load(&bytes)?.validate()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+#[blubber(padded)]
+#[repr(u8)]
+pub enum PaddedTier {
+    Empty = 0,
+    Flag(bool) = 1,
+    Wide(u32) = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+#[blubber(padded)]
+#[repr(u8)]
+pub enum PaddedNamed {
+    Idle = 0,
+    Pair { flag: bool, code: u16 } = 4,
+    Big([u8; 8]) = 9,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+#[blubber(padded)]
+#[repr(u8)]
+pub enum PaddedAtLimit {
+    Empty = 0,
+    Bytes([u8; 127]) = 255,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+pub struct PaddedHolder {
+    pub head: u8,
+    pub tier: PaddedTier,
+}
+
+#[blubber::schema(account, namespace = "test:derived_padded_tier_account")]
+pub struct DerivedPaddedTierAccount {
+    pub tier: PaddedTier,
+}
+
+#[blubber::schema(account)]
+pub struct PaddedAccount {
+    pub holder: PaddedHolder,
+    pub list: List<PaddedTier>,
+    pub map: Map<u8, PaddedTier>,
+    pub opt: Option<PaddedTier>,
+}
+
+#[test]
+fn padded_fixed_enums_wire_precedence_identity_and_zero_fill() -> Result<()> {
+    assert_eq!(PaddedTier::SIZE, 5);
+    assert_eq!(PaddedTier::KIND, Kind::Fixed);
+    assert_eq!(PaddedTier::FIXED_SIZE, Some(5));
+    assert_eq!(PaddedTier::MIN_SIZE, 5);
+    assert_eq!(PaddedNamed::SIZE, 9);
+    assert_eq!(PaddedAtLimit::SIZE, 128);
+    assert_eq!(PaddedHolder::SIZE, 6);
+
+    // Dirty destination buffer must have all trailing padding bytes zeroed.
+    assert_eq!(fixed_bytes(PaddedTier::Empty), [0, 0, 0, 0, 0]);
+    assert_eq!(fixed_bytes(PaddedTier::Flag(false)), [1, 0, 0, 0, 0]);
+    assert_eq!(fixed_bytes(PaddedTier::Flag(true)), [1, 1, 0, 0, 0]);
+    assert_eq!(
+        fixed_bytes(PaddedTier::Wide(0x1122_3344)),
+        [2, 0x44, 0x33, 0x22, 0x11]
+    );
+    assert_eq!(
+        fixed_bytes(PaddedNamed::Pair {
+            flag: true,
+            code: 0x0506
+        }),
+        [4, 1, 6, 5, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        PaddedAtLimit::decode(&fixed_bytes(PaddedAtLimit::Empty))?,
+        PaddedAtLimit::Empty
+    );
+    assert_eq!(
+        PaddedAtLimit::decode(&fixed_bytes(PaddedAtLimit::Bytes([0x5a; 127])))?,
+        PaddedAtLimit::Bytes([0x5a; 127])
+    );
+
+    // Exact precedence agreement between decode, validate_fixed, and validate on exact-width slots.
+    let cases = [
+        ([0u8, 0, 0, 0, 0], None),
+        ([1, 1, 0, 0, 0], None),
+        ([2, 1, 2, 3, 4], None),
+        ([99, 0, 0, 0, 0], Some((ErrorKind::InvalidTag, 0u32))),
+        ([0, 1, 0, 0, 0], Some((ErrorKind::InvalidPadding, 1))),
+        ([0, 0, 0, 0xff, 0], Some((ErrorKind::InvalidPadding, 3))),
+        ([1, 2, 0xff, 0, 0], Some((ErrorKind::InvalidBool, 1))),
+        ([1, 1, 0, 0, 0xff], Some((ErrorKind::InvalidPadding, 4))),
+    ];
+    for (wire, expected) in cases {
+        let expected_err = expected.map(|(k, off)| Error::new(k, off));
+        assert_eq!(PaddedTier::decode(&wire).err(), expected_err);
+        assert_eq!(
+            blubber_core::validate_fixed(&wire, PaddedTier::LAYOUT).err(),
+            expected_err
+        );
+        assert_eq!(
+            blubber_core::validate(&wire, PaddedTier::LAYOUT, blubber_core::MAX_DEPTH).err(),
+            expected_err
+        );
+    }
+    assert_eq!(
+        PaddedTier::decode(&[0, 0]),
+        Err(Error::new(ErrorKind::Truncated, 2))
+    );
+    assert_eq!(
+        PaddedTier::decode(&[0, 0, 0, 0, 0, 0]),
+        Err(Error::new(ErrorKind::InvalidBoundary, 5))
+    );
+
+    // Nested inside #[derive(Fixed)] struct rebases InvalidPadding to struct offset.
+    let mut bad_holder = fixed_bytes(PaddedHolder {
+        head: 7,
+        tier: PaddedTier::Flag(true),
+    });
+    bad_holder[4] = 0xaa;
+    assert_eq!(
+        PaddedHolder::decode(&bad_holder),
+        Err(Error::new(ErrorKind::InvalidPadding, 4))
+    );
+    assert_eq!(
+        blubber_core::validate_fixed(&bad_holder, PaddedHolder::LAYOUT),
+        Err(Error::new(ErrorKind::InvalidPadding, 4))
+    );
+
+    // D21 Node 11 Rule 3 identity matches golden vector in identity-vectors.json.
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/identity-vectors.json")).unwrap();
+    let row = vectors["enum_vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "derived_padded_tier_account")
+        .unwrap();
+    assert_eq!(
+        row["descriptor_hex"],
+        DerivedPaddedTierAccount::WIRE_DESCRIPTOR_BYTES
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    assert_eq!(
+        row["identity_hex"],
+        DerivedPaddedTierAccount::DISCRIMINATOR
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    assert_eq!(ErrorKind::InvalidPadding as u16, 33);
+    assert_eq!(
+        Error::new(ErrorKind::InvalidPadding, 0).custom_code(),
+        Some(0xB121)
+    );
+    Ok(())
+}
+
+#[test]
+fn padded_fixed_enums_in_accounts_overwrite_stale_bytes_and_poison_on_lazy_fault() -> Result<()> {
+    let mut bytes = [0u8; 256];
+    let mut store = SliceStore::new(&mut bytes);
+    let mut account = PaddedAccount::initialize(
+        &mut store,
+        PaddedAccountInit {
+            holder: PaddedHolder {
+                head: 9,
+                tier: PaddedTier::Wide(0xffff_ffff),
+            },
+            list: &[PaddedTier::Wide(0xdead_beef), PaddedTier::Flag(true)],
+            map: &[(1, PaddedTier::Wide(0x0102_0304)), (2, PaddedTier::Empty)],
+            opt: Some(PaddedTier::Wide(0xaabb_ccdd)),
+        },
+    )?;
+
+    // Overwrite wide variant with narrower/unit variant: stale non-zero bytes must be zeroed!
+    account.holder_mut().set(PaddedHolder {
+        head: 9,
+        tier: PaddedTier::Empty,
+    })?;
+    account
+        .list_mut()
+        .with_mut(0, |slot| slot.set(PaddedTier::Flag(false)))?;
+    account
+        .map_mut()
+        .get_mut(&1)?
+        .unwrap()
+        .set(PaddedTier::Empty)?;
+    account.opt_mut().set(Some(PaddedTier::Empty))?;
+    let receipt = account.commit()?;
+    assert!(receipt.used_len > 12);
+
+    let loaded = PaddedAccount::load(&bytes)?;
+    assert_eq!(loaded.holder().tier, PaddedTier::Empty);
+    assert_eq!(loaded.list().get(0), Some(PaddedTier::Flag(false)));
+    assert_eq!(loaded.map().get(&1), Some(PaddedTier::Empty));
+    assert_eq!(loaded.opt(), Some(PaddedTier::Empty));
+    loaded.validate()?;
+
+    #[cfg(feature = "alloc")]
+    {
+        let owned = loaded.to_owned()?;
+        assert_eq!(owned.holder.tier, PaddedTier::Empty);
+        assert_eq!(
+            owned.list,
+            vec![PaddedTier::Flag(false), PaddedTier::Flag(true)]
+        );
+        assert_eq!(
+            owned.map,
+            vec![(1, PaddedTier::Empty), (2, PaddedTier::Empty)]
+        );
+        assert_eq!(owned.opt, Some(PaddedTier::Empty));
+    }
+
+    // Corrupt trailing padding in list[0] (Flag(false), tag @ list_base+4, bool @ +5, pad @ +6..+9).
+    let list_base = {
+        let root = View::load::<PaddedAccount>(&bytes, PaddedAccount::DISCRIMINATOR)?;
+        root.field(1)?.base() as usize
+    };
+    let pad_offset = list_base + 4 + 3; // byte 3 of list[0]
+    let mut corrupt = bytes;
+    corrupt[pad_offset] = 0x7f;
+
+    // Shared load rejects at exact account-relative InvalidPadding offset.
+    assert_eq!(
+        PaddedAccount::load(&corrupt).err(),
+        Some(Error::new(ErrorKind::InvalidPadding, pad_offset as u32))
+    );
+
+    #[cfg(not(feature = "verify-on-load"))]
+    {
+        use blubber::Resize;
+        // Lazy mutable fixed-slot overwrite repairs corrupt padding without poisoning.
+        let mut repair_buf = corrupt;
+        let mut repair_store = SliceStore::new(&mut repair_buf);
+        let mut edit = PaddedAccount::load_trusted_mut(&mut repair_store)?;
+        assert_eq!(
+            edit.list().try_get(0),
+            Err(Error::new(ErrorKind::InvalidPadding, pad_offset as u32))
+        );
+        edit.list_mut()
+            .with_mut(0, |slot| slot.set(PaddedTier::Empty))?;
+        edit.commit()?;
+        assert!(!repair_store.is_poisoned());
+        PaddedAccount::load(&repair_buf)?.validate()?;
+
+        // Lazy mutable removal reading corrupt padding sets sticky poison without mutating bytes.
+        let mut poison_buf = corrupt;
+        let before = poison_buf;
+        let mut poison_store = SliceStore::new(&mut poison_buf);
+        let mut edit = PaddedAccount::load_trusted_mut(&mut poison_store)?;
+        assert_eq!(
+            edit.list_mut().remove(0),
+            Err(Error::new(ErrorKind::InvalidPadding, pad_offset as u32))
+        );
+        assert_eq!(edit.commit(), Err(ErrorKind::Poisoned.into()));
+        assert!(poison_store.is_poisoned());
+        assert_eq!(poison_buf, before);
+    }
+    Ok(())
 }

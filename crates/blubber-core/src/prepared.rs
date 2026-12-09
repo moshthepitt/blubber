@@ -364,7 +364,19 @@ impl<'a> Resolved<'a> {
     {
         proof{use_type_invariant(&self);}
         let Resolved{bytes,used,path,trail,..}=self;
-        ancestor_edit::prepare_entries(bytes,used,&path,trail,operation,input,limit)
+        ancestor_edit::prepare_entries(bytes,used,&path,trail,ListOp::from_edit(operation),0,input,limit)
+    }
+
+    /// Defers retained contiguous ancestors for a lazy fixed-width list range removal.
+    #[cfg_attr(target_os="solana",inline(never))]
+    pub fn prepare_list_remove_range_ancestors(self,start:u32,end:u32,limit:u32)->(result:Result<AncestorPrepared<'a,'static>>)
+        ensures result.is_err() ==> final(resolved_storage(self))@==resolved_original(self),
+            result.is_ok() ==> resolved_ancestor_request(self,result.unwrap(),0,limit)
+                && ancestor_edit::prepared_list_remove_range(result.unwrap(),start,end),
+    {
+        proof{use_type_invariant(&self);}
+        let Resolved{bytes,used,path,trail,..}=self;
+        ancestor_edit::prepare_entries(bytes,used,&path,trail,ListOp::RemoveRange(start),end,0,limit)
     }
 
     /// Defers ancestor values while retaining the complete read-only fixed-map key search.
@@ -390,10 +402,27 @@ impl<'a> Resolved<'a> {
             result.is_ok() ==> planned_list_for(prepared_plan(result.unwrap()), operation)
                 && resolved_request(self, prepared_plan(result.unwrap()), input, limit),
     {
-        proof { use_type_invariant(&self); }
+        proof { use_type_invariant(&self); reveal(planned_list_for); }
         if self.bytes.len() > limit as usize { return Err(ErrorKind::Capacity.into()); }
         let root = self.trail.root;
-        let plan = list_in_trail(self.bytes, self.used, &root, &self.path, self.trail, operation, input, limit);
+        let plan = list_in_trail(self.bytes, self.used, &root, &self.path, self.trail, ListOp::from_edit(operation), 0, input, limit);
+        let bytes = self.bytes;
+        capture_checked(bytes, plan)
+    }
+
+    /// Prepares a list range removal without repeating resolution.
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn prepare_list_remove_range(self, start: u32, end: u32, limit: u32)
+        -> (result: Result<Prepared<'a, 'static>>)
+        ensures prepared_result(result, resolved_original(self)),
+            result.is_err() ==> final(resolved_storage(self))@ == resolved_original(self),
+            result.is_ok() ==> planned_list_remove_range_for(prepared_plan(result.unwrap()), start, end)
+                && resolved_request(self, prepared_plan(result.unwrap()), 0, limit),
+    {
+        proof { use_type_invariant(&self); reveal(planned_list_remove_range_for); }
+        if self.bytes.len() > limit as usize { return Err(ErrorKind::Capacity.into()); }
+        let root = self.trail.root;
+        let plan = list_in_trail(self.bytes, self.used, &root, &self.path, self.trail, ListOp::RemoveRange(start), end, 0, limit);
         let bytes = self.bytes;
         capture_checked(bytes, plan)
     }
@@ -409,7 +438,20 @@ impl<'a> Resolved<'a> {
     {
         proof { use_type_invariant(&self); }
         let Resolved { bytes, used, path, trail, .. } = self;
-        list_patch::prepare_in_resolved(bytes, used, &path, trail, operation, input, limit, poisoned)
+        list_patch::prepare_in_resolved(bytes, used, &path, trail, ListOp::from_edit(operation), 0, input, limit, poisoned)
+    }
+
+    /// Admits indexed list range removal without reading untouched source ends.
+    #[allow(non_shorthand_field_patterns)]
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub fn prepare_list_remove_range_checked(self, start: u32, end: u32, limit: u32, poisoned: &mut bool)
+        -> (result: Result<CheckedListPrepared<'a, 'static>>)
+        ensures result.is_err() ==> final(resolved_storage(self))@ == resolved_original(self),
+            result.is_ok() ==> list_patch::admitted(resolved_original(self), list_patch::prepared_plan(result.unwrap())),
+    {
+        proof { use_type_invariant(&self); }
+        let Resolved { bytes, used, path, trail, .. } = self;
+        list_patch::prepare_in_resolved(bytes, used, &path, trail, ListOp::RemoveRange(start), end, 0, limit, poisoned)
     }
 
     /// Admits an indexed map without certifying unvisited source ends.

@@ -14,13 +14,19 @@ struct PackedProjection {
     next: u32,
 }
 
+fn fixed_bytes<T: Fixed>(value: T) -> Vec<u8> {
+    let mut bytes = vec![0u8; T::SIZE as usize];
+    value.encode_into(&mut bytes);
+    bytes
+}
+
 #[test]
 fn packed_native_fields_project_by_value_without_alignment_requirements() {
     let value = PackedProjection {
         first: 7,
         next: 0x0102_0304,
     };
-    assert_eq!(value.encode(), [7, 4, 3, 2, 1]);
+    assert_eq!(fixed_bytes(value), [7, 4, 3, 2, 1]);
     let decoded = PackedProjection::decode(&[7, 4, 3, 2, 1]).unwrap();
     let (first, next) = (decoded.first, decoded.next);
     assert_eq!((first, next), (7, 0x0102_0304));
@@ -37,7 +43,7 @@ fn limits_has_packed_wire_width_and_native_layout() {
     };
     assert_eq!(Limits::SIZE, 3);
     assert_eq!(core::mem::size_of::<Limits>(), 4);
-    assert_eq!(value.encode(), [1, 0x34, 0x12]);
+    assert_eq!(fixed_bytes(value), [1, 0x34, 0x12]);
     assert_eq!(Limits::decode(&[1, 0x34, 0x12]), Ok(value));
     assert_eq!(Limits::KIND, Kind::Fixed);
     assert_eq!(Limits::FIXED_SIZE, Some(3));
@@ -61,7 +67,7 @@ fn padded_nested_values_preserve_repr_and_omit_every_padding_byte() {
     assert_eq!(core::mem::offset_of!(Padded, limits), 16);
     assert_eq!(Padded::SIZE, 15);
     let wire = [0, 8, 7, 6, 5, 4, 3, 2, 1, 1, 0x34, 0x12, 0, 0x80, 0xff];
-    assert_eq!(value.encode(), wire);
+    assert_eq!(fixed_bytes(value), wire);
     assert_eq!(Padded::decode(&wire), Ok(value));
     validate(&wire, Padded::LAYOUT, MAX_DEPTH).unwrap();
 }
@@ -234,7 +240,7 @@ fn aliases_qualified_types_raw_identifiers_and_inherent_helpers_work() {
     };
     assert_eq!(value.size(), 33);
     assert_eq!(Alias::SIZE, 38);
-    let wire = value.encode();
+    let wire = fixed_bytes(value);
     assert_eq!(&wire[..5], &[0x34, 0x12, 1, 7, 0]);
     assert_eq!(Alias::decode(&wire), Ok(value));
     check_layout(Alias::LAYOUT, MAX_DEPTH).unwrap();
@@ -255,7 +261,7 @@ fn generated_names_and_shadowed_prelude_types_do_not_capture_user_items() {
         destination: 1,
         bytes: true,
     };
-    assert_eq!(value.encode(), [1, 0, 1]);
+    assert_eq!(fixed_bytes(value), [1, 0, 1]);
     assert_eq!(__BLUBBER_OFFSETS::decode(&[1, 0, 1]), Ok(value));
 }
 

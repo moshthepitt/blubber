@@ -19,9 +19,9 @@ pub struct CheckedLayout<'a> {
     budget: usize,
 }
 
-/// Valid flat node tags, including shared scalar, aggregate, and float tags.
+/// Valid flat node tags, including shared scalar, aggregate, float, and fixed-option tags.
 pub open spec fn is_node_tag(tag: u32) -> bool {
-    1 <= tag && tag <= 14 && tag != 10 && tag != 12
+    1 <= tag && tag <= 15 && tag != 10 && tag != 12
 }
 
 /// Returns whether `tag` identifies a valid flat node record.
@@ -30,10 +30,10 @@ pub const fn node_tag(tag: u32) -> (result: bool)
     ensures result == is_node_tag(tag),
     no_unwind
 {
-    let res = tag <= 14 && ((0x6BFEu32 >> tag) & 1u32) != 0;
+    let res = tag <= 15 && ((0xEBFEu32 >> tag) & 1u32) != 0;
     proof {
-        assert((tag <= 14u32 && ((0x6BFEu32 >> tag) & 1u32) != 0u32)
-            == (1u32 <= tag && tag <= 14u32 && tag != 10u32 && tag != 12u32)) by(bit_vector);
+        assert((tag <= 15u32 && ((0xEBFEu32 >> tag) & 1u32) != 0u32)
+            == (1u32 <= tag && tag <= 15u32 && tag != 10u32 && tag != 12u32)) by(bit_vector);
     }
     res
 }
@@ -81,6 +81,7 @@ pub open spec fn number_width(width: int) -> bool {
 pub open spec fn is_fixed(words: Seq<u32>, at: int) -> bool {
     is_fixed_leaf_tag(words[at]) || (words[at] == 9 && words[at + 4] == 0)
         || (words[at] == 11 && words[at + 1] > 0)
+        || words[at] == 15
 }
 
 /// Certified sufficient condition for a fixed type with no invalid bit patterns.
@@ -128,6 +129,12 @@ pub open spec fn variant_depth(words: Seq<u32>, at: int) -> int {
     else { words[words[at + 3] as int + 2] as int }
 }
 
+/// A unit record has zero active payload width.
+pub open spec fn variant_width(words: Seq<u32>, at: int) -> int {
+    if words[at + 2] == 0 { 0 }
+    else { words[words[at + 3] as int + 1] as int }
+}
+
 /// Per-variant constraints imposed by its owning enum.
 pub open spec fn enum_variant_valid(words: Seq<u32>, root: int, i: int) -> bool {
     let start = words[root + 5] as int;
@@ -137,13 +144,13 @@ pub open spec fn enum_variant_valid(words: Seq<u32>, root: int, i: int) -> bool 
     &&& variant_valid(words, at)
     &&& (i > 0 ==> words[at - 7] < words[at + 1])
     &&& (words[at + 2] == 1 ==> child < start)
-    &&& (width > 0 ==> if words[at + 2] == 0 { width == 1 } else {
-        is_fixed(words, child) && words[child + 1] > 0 && width == 1 + words[child + 1]
+    &&& (width > 0 ==> if words[at + 2] == 0 { width >= 1 } else {
+        is_fixed(words, child) && words[child + 1] > 0 && 1 + words[child + 1] <= width
     })
     &&& variant_depth(words, at) < words[root + 2]
 }
 
-/// Exact enum block geometry and maximum child depth.
+/// Exact enum block geometry, maximum child depth, and tight fixed slot width.
 #[verifier::opaque]
 pub open spec fn enum_node_valid(words: Seq<u32>, root: int) -> bool {
     let count = words[root + 3] as int;
@@ -154,6 +161,8 @@ pub open spec fn enum_node_valid(words: Seq<u32>, root: int) -> bool {
     &&& forall|i:int| 0 <= i < count ==> #[trigger] enum_variant_valid(words, root, i)
     &&& exists|i:int| 0 <= i < count
         && #[trigger] variant_depth(words, start + 8*i) + 1 == words[root + 2]
+    &&& (words[root + 1] > 0 ==> exists|i:int| 0 <= i < count
+        && #[trigger] variant_width(words, start + 8*i) + 1 == words[root + 1])
 }
 
 /// First matching variant index, or the count if the tag is undeclared.
@@ -293,6 +302,17 @@ pub open spec fn node_valid(words: Seq<u32>, at: int, budget: int) -> bool {
                 && #[trigger] field_depth(words, start, i) + 1 == words[at + 2]
         },
         11 => enum_node_valid(words, at),
+        15 => {
+            let f = at - 8;
+            let child = words[f + 3] as int;
+            &&& at >= 8 && field_valid(words, f) && child < f
+            &&& words[f + 1] == 0 && words[f + 2] == 0 && words[f + 4] == 0
+            &&& words[at + 3] == 0 && words[at + 4] == 1 && words[at + 5] == f
+            &&& words[at + 6] == 0 && words[at + 7] == 0
+            &&& is_fixed(words, child) && words[child + 1] > 0
+            &&& words[at + 1] == words[child + 1] + 1
+            &&& words[at + 2] == words[child + 2] + 1
+        },
         _ => false,
     }
 }
@@ -542,7 +562,7 @@ impl<'a> CheckedLayout<'a> {
     /// Inherits the sole schema child of a certified collection or option.
     #[inline(always)]
     pub(crate) fn only_child(self)->(result:Self)
-        requires 6<=self.view()[self.root_index()]<=8,
+        requires (6<=self.view()[self.root_index()]<=8) || self.view()[self.root_index()]==15,
         ensures result==self.retarget(self.view()[self.view()[self.root_index()+5] as int+3] as int),
             result.valid(),
     {
@@ -563,7 +583,7 @@ impl<'a> CheckedLayout<'a> {
     {
         if variable && index == 0 {
             let kind = self.header(0);
-            if matches!(kind, 6..=8) {
+            if matches!(kind, 6..=8 | 15) {
                 proof { self.metadata(); }
                 return self.only_child();
             }
@@ -725,6 +745,8 @@ const fn check_enum(words: &[u32], root: usize) -> (result: bool)
     let mut i = 0usize;
     let mut maximum = 0u32;
     let ghost mut deepest = 0int;
+    let mut max_width = 0u32;
+    let ghost mut widest = 0int;
     while i < count
         invariant
             root <= words.len(), words.len() - root >= 8,
@@ -734,9 +756,12 @@ const fn check_enum(words: &[u32], root: usize) -> (result: bool)
             words@[root as int+4] == 0, words@[root as int+6] == 0, words@[root as int+7] == 0,
             0 < count <= 256, i <= count, start % 8 == 0, start + 8*count == root,
             maximum < depth,
+            width > 0 ==> max_width < width,
             forall|j:int| 0 <= j < i ==> #[trigger] enum_variant_valid(words@, root as int, j),
             forall|j:int| 0 <= j < i ==> #[trigger] variant_depth(words@, start + 8*j) <= maximum,
             i > 0 ==> 0 <= deepest < i && variant_depth(words@, start + 8*deepest) == maximum,
+            forall|j:int| 0 <= j < i ==> #[trigger] variant_width(words@, start + 8*j) <= max_width,
+            i > 0 ==> 0 <= widest < i && variant_width(words@, start + 8*widest) == max_width,
         decreases count-i,
     {
         let at = start + 8*i;
@@ -746,19 +771,15 @@ const fn check_enum(words: &[u32], root: usize) -> (result: bool)
             return false;
         }
         let child = words[at+3] as usize;
-        let child_depth = if words[at+2] == 0 {
-            if width > 1 {
-                proof { bad_variant(words@, root as int, i as int); }
-                return false;
-            }
-            0
+        let (child_depth, child_width) = if words[at+2] == 0 {
+            (0, 0)
         } else {
             if child >= start || (width != 0 && (!fixed(words, child)
-                || words[child+1] == 0 || words[child+1] as u64 + 1 != width as u64)) {
+                || words[child+1] == 0 || words[child+1] as u64 + 1 > width as u64)) {
                 proof { bad_variant(words@, root as int, i as int); }
                 return false;
             }
-            words[child+2]
+            (words[child+2], words[child+1])
         };
         if child_depth >= depth {
             proof { bad_variant(words@, root as int, i as int); }
@@ -768,6 +789,10 @@ const fn check_enum(words: &[u32], root: usize) -> (result: bool)
         if i == 0 || child_depth > maximum {
             maximum = child_depth;
             proof { deepest = i as int; }
+        }
+        if i == 0 || child_width > max_width {
+            max_width = child_width;
+            proof { widest = i as int; }
         }
         i += 1;
     }
@@ -783,8 +808,21 @@ const fn check_enum(words: &[u32], root: usize) -> (result: bool)
             assert(variant_depth(words@, start + 8*i) <= maximum);
             assert(false);
         }
+        if width > 0 {
+            if max_width + 1 == width {
+                assert(variant_width(words@, start + 8*widest) + 1 == width);
+                assert(exists|i:int| 0 <= i < count
+                    && #[trigger] variant_width(words@, start + 8*i) + 1 == width);
+            } else if exists|i:int| 0 <= i < count
+                && #[trigger] variant_width(words@, start + 8*i) + 1 == width {
+                let i = choose|i:int| 0 <= i < count
+                    && #[trigger] variant_width(words@, start + 8*i) + 1 == width;
+                assert(variant_width(words@, start + 8*i) <= max_width);
+                assert(false);
+            }
+        }
     }
-    maximum as u64 + 1 == depth as u64
+    maximum as u64 + 1 == depth as u64 && (width == 0 || max_width as u64 + 1 == width as u64)
 }
 
 proof fn bad_variant(words: Seq<u32>, root: int, index: int)
@@ -816,16 +854,22 @@ const fn check_node(words: &[u32], at: usize, budget: usize) -> (result: bool)
             _ => width == 0,
         };
     }
-    if tag >= 6 && tag <= 8 {
+    if (tag >= 6 && tag <= 8) || tag == 15 {
         if at < 8 { return false; }
         let f = at - 8;
         if !check_field(words, f) { return false; }
         let child = words[f+3] as usize;
         if child >= f || words[f+1] != 0 || words[f+2] != 0 || words[f+4] != 0
-            || width != 0 || words[at+3] != 0 || words[at+4] != 1
+            || words[at+3] != 0 || words[at+4] != 1
             || words[at+5] as usize != f || words[child+2] as u64 + 1 != depth as u64 {
             return false;
         }
+        if tag == 15 {
+            return fixed(words, child) && words[child+1] > 0
+                && words[child+1] as u64 + 1 == width as u64
+                && words[at+6] == 0 && words[at+7] == 0;
+        }
+        if width != 0 { return false; }
         return if tag == 8 {
             let kw = words[at+6];
             match words[at+7] {
@@ -1037,6 +1081,7 @@ pub(crate) proof fn enum_checked_fixture() -> (checked: CheckedLayout<'static>)
     reveal(enum_node_valid);
     assert(enum_variant_valid(w, 16, 0));
     assert(variant_depth(w, 8) == 1);
+    assert(variant_width(w, 8) == 1);
     assert(node_valid(w, 16, 2));
     assert forall|i:int| 0 <= i < 3 implies
         (#[trigger] node_valid(w, 8*i, 2) || field_valid(w, 8*i) || variant_valid(w, 8*i)) by {
@@ -1051,6 +1096,61 @@ proof fn enum_descriptor_witness()
 {
     let checked = enum_checked_fixture();
     enum_descriptor_certified(checked, 0);
+}
+
+/// Certified tag-15 fixed options are fixed-width, non-unrestricted, and have a certified fixed child.
+pub proof fn fixed_option_descriptor_certified(checked: CheckedLayout<'static>)
+    requires checked.valid(), checked.view()[checked.root_index()] == 15,
+    ensures
+        is_fixed(checked.view(), checked.root_index()),
+        !unrestricted(checked.view(), checked.root_index()),
+        ({
+            let w = checked.view();
+            let r = checked.root_index();
+            let child = w[w[r + 5] as int + 3] as int;
+            &&& is_fixed(w, child)
+            &&& w[child + 1] > 0
+            &&& w[r + 1] == w[child + 1] + 1
+            &&& w[r + 2] == w[child + 2] + 1
+        }),
+        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+{
+    checked.metadata();
+    crate::layout::certified_descriptor(checked, checked.depth_budget() as nat);
+}
+
+#[cfg(verus_only)]
+const FIXED_OPTION_WITNESS_WORDS: [u32; 24] = [
+    3u32, 1, 1, 0, 0, 0, 0, 0,
+    10, 0, 0, 0, 0, 0, 0, 0,
+    15, 2, 2, 0, 1, 8, 0, 0,
+];
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn fixed_option_checked_fixture() -> (checked: CheckedLayout<'static>)
+    ensures checked.valid(), checked.root_index() == 16, checked.depth_budget() == 2,
+        checked.view() == seq![3u32,1,1,0,0,0,0,0,10,0,0,0,0,0,0,0,15,2,2,0,1,8,0,0],
+{
+    broadcast use vstd::array::group_array_axioms;
+    let checked = CheckedLayout { words: &FIXED_OPTION_WITNESS_WORDS, root: 16, budget: 2 };
+    let w = checked.view();
+    assert(w =~= seq![3u32,1,1,0,0,0,0,0,10,0,0,0,0,0,0,0,15,2,2,0,1,8,0,0]);
+    assert(node_valid(w, 0, 2));
+    assert(field_valid(w, 8));
+    assert(node_valid(w, 16, 2));
+    assert forall|i:int| 0 <= i < 3 implies
+        (#[trigger] node_valid(w, 8*i, 2) || field_valid(w, 8*i) || variant_valid(w, 8*i)) by {
+        if i == 0 { assert(node_valid(w, 0, 2)); }
+        else if i == 1 { assert(field_valid(w, 8)); }
+    }
+    assert(layout_valid(w, 16, 2));
+    checked
+}
+
+proof fn fixed_option_descriptor_witness()
+{
+    let checked = fixed_option_checked_fixture();
+    fixed_option_descriptor_certified(checked);
 }
 
 }

@@ -28,7 +28,9 @@ pub proof fn descriptor_budget(layout: Layout, small: nat, large: nat)
     decreases small, 1int, 0int,
 {
     match layout.head() {
-        crate::LayoutHead::Option { value } | crate::LayoutHead::Map { value, .. } => {
+        crate::LayoutHead::Option { value }
+            | crate::LayoutHead::FixedOption { value, .. }
+            | crate::LayoutHead::Map { value, .. } => {
             descriptor_budget(value, (small - 1) as nat, (large - 1) as nat);
         }
         crate::LayoutHead::List { element } => {

@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use blubber::{Address, List, ListMut, Map, MapKey, Schema, Str};
+use blubber::{Address, FixedOption, List, ListMut, Map, MapKey, OwnedSchema, Str};
 use blubber_model::{
     ApiEdit, ApiReturn, Callbacks, Edit as ModelEdit, IntWidth, Key, KeySchema,
     PathSegment as Segment, Schema as ModelSchema, Value,
@@ -12,6 +12,9 @@ use blubber_model::{
 #[allow(dead_code)]
 #[path = "api_bridge.rs"]
 mod api_dispatch;
+#[allow(dead_code)]
+#[path = "v4.rs"]
+pub(crate) mod v4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Observed {
@@ -20,7 +23,7 @@ pub(crate) enum Observed {
     Present(bool),
 }
 
-pub(crate) trait Bridge: Schema {
+pub(crate) trait Bridge: OwnedSchema {
     #[allow(dead_code)]
     fn value_from_read(_value: Self::Read<'_>) -> Value {
         panic!("missing read adapter")
@@ -49,6 +52,15 @@ pub(crate) trait Bridge: Schema {
         _destination: &mut Option<Vec<u8>>,
     ) -> blubber::Result<ApiReturn> {
         panic!("API operation requires a container")
+    }
+    #[allow(dead_code)]
+    fn v4(
+        _handle: Self::Mut<'_>,
+        _path: &[Segment],
+        _edit: &v4::V4Edit,
+        _trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        panic!("V4 operation requires a container")
     }
     fn schema() -> ModelSchema;
     fn owned(value: &Value) -> Self::Owned;
@@ -397,6 +409,15 @@ impl<T: Input> Bridge for Option<T> {
         api_dispatch::option::<T>(handle, path, edit, calls, destination)
     }
 
+    fn v4(
+        handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &v4::V4Edit,
+        trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        v4::option::<T>(handle, path, edit, trace)
+    }
+
     fn default_entry<'a, K0: MapKey>(
         entry: blubber::Entry<'a, K0, Self>,
     ) -> blubber::Result<Self::Mut<'a>> {
@@ -454,6 +475,59 @@ impl<T: Input> Input for Option<T> {
     }
 }
 
+impl<T: blubber::Fixed + Bridge<Owned = T>> Bridge for FixedOption<T> {
+    fn value_from_read(value: Self::Read<'_>) -> Value {
+        <Self as Bridge>::value(value)
+    }
+    fn snapshot(handle: &Self::Mut<'_>) -> blubber::Result<Value> {
+        handle.try_get().map(<Self as Bridge>::value)
+    }
+    fn default_entry<'a, K0: MapKey>(
+        entry: blubber::Entry<'a, K0, Self>,
+    ) -> blubber::Result<Self::Mut<'a>> {
+        entry.or_default()
+    }
+    fn loan<'s>(handle: &'s mut Self::Mut<'_>) -> Self::Mut<'s> {
+        handle.reborrow()
+    }
+    fn schema() -> ModelSchema {
+        ModelSchema::FixedOption(Box::new(T::schema()))
+    }
+    fn owned(value: &Value) -> Self {
+        let Value::FixedOption(inner) = value else {
+            panic!("fixed option value")
+        };
+        FixedOption(inner.as_deref().map(T::owned))
+    }
+    fn value(value: Self) -> Value {
+        Value::FixedOption(value.0.map(|v| Box::new(T::value(v))))
+    }
+    fn borrowed<'a>(value: &'a Value, _arena: &'a bumpalo::Bump) -> Self::Init<'a> {
+        <Self as Bridge>::owned(value)
+    }
+    fn removed(value: Option<Self::Removed>) -> Observed {
+        Observed::Old(value.map(<Self as Bridge>::value))
+    }
+    fn apply(
+        mut handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &ModelEdit,
+    ) -> blubber::Result<Observed> {
+        assert!(path.is_empty());
+        match edit {
+            ModelEdit::Clear => handle.set(FixedOption::none())?,
+            ModelEdit::Set(value) => handle.set(<Self as Bridge>::owned(value))?,
+            _ => panic!("fixed option edit"),
+        }
+        Ok(Observed::Unit)
+    }
+}
+impl<T: blubber::Fixed + Bridge<Owned = T>> Input for FixedOption<T> {
+    fn input(value: &Self) -> Self {
+        *value
+    }
+}
+
 impl<T: Bridge> Bridge for List<T> {
     fn value_from_read(value: Self::Read<'_>) -> Value {
         Value::List(
@@ -480,6 +554,15 @@ impl<T: Bridge> Bridge for List<T> {
         destination: &mut Option<Vec<u8>>,
     ) -> blubber::Result<ApiReturn> {
         api_dispatch::list::<T>(handle, path, edit, calls, destination)
+    }
+
+    fn v4(
+        handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &v4::V4Edit,
+        trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        v4::list::<T>(handle, path, edit, trace)
     }
 
     fn default_entry<'a, K0: MapKey>(
@@ -581,6 +664,15 @@ impl<K: NativeKey, T: Bridge> Bridge for Map<K, T> {
         destination: &mut Option<Vec<u8>>,
     ) -> blubber::Result<ApiReturn> {
         api_dispatch::map::<K, T>(handle, path, edit, calls, destination)
+    }
+
+    fn v4(
+        handle: Self::Mut<'_>,
+        path: &[Segment],
+        edit: &v4::V4Edit,
+        trace: &mut v4::V4Trace,
+    ) -> blubber::Result<usize> {
+        v4::map::<K, T>(handle, path, edit, trace)
     }
 
     fn default_entry<'a, K0: MapKey>(

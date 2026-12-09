@@ -23,6 +23,15 @@ fn select<'a>(schema: &'a Schema, path: &Json) -> (&'a Schema, Vec<Segment>) {
             }
             (Schema::List(child), "index") => (&**child, Segment::Index(number(&step[1]))),
             (Schema::Option(child), "some") => (&**child, Segment::Some),
+            (Schema::Enum { variants, .. }, "variant") => {
+                let tag: u8 = number(&step[1]).try_into().unwrap();
+                let payload = variants
+                    .iter()
+                    .find(|v| v.tag == tag)
+                    .and_then(|v| v.payload.as_ref())
+                    .expect("variant payload");
+                (payload, Segment::Variant(tag))
+            }
             (Schema::Map(key, child), "key") => (
                 &**child,
                 Segment::Key(key.decode(&bytes(&step[1])).unwrap()),
@@ -44,6 +53,14 @@ pub(crate) fn encode(schema: &Schema, path: &[Segment], edit: &Edit) -> Json {
                 (Schema::Struct(fields), Segment::Field(i)) => (&fields[*i], json!(["field", i])),
                 (Schema::List(child), Segment::Index(i)) => (&**child, json!(["index", i])),
                 (Schema::Option(child), Segment::Some) => (&**child, json!(["some"])),
+                (Schema::Enum { variants, .. }, Segment::Variant(tag)) => {
+                    let payload = variants
+                        .iter()
+                        .find(|v| v.tag == *tag)
+                        .and_then(|v| v.payload.as_ref())
+                        .expect("variant payload");
+                    (payload, json!(["variant", tag]))
+                }
                 (Schema::Map(key, child), Segment::Key(k)) => {
                     (&**child, json!(["key", key.encode(k).unwrap()]))
                 }

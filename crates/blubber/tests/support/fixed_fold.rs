@@ -31,12 +31,11 @@ struct Key(u8);
 
 impl Fixed for Key {
     const SIZE: u32 = 1;
-    type Encoded = [u8; 1];
     fn decode(_: &[u8]) -> blubber::Result<Self> {
         panic!("map fold must use the key codec")
     }
-    fn encode(self) -> Self::Encoded {
-        [self.0]
+    fn encode_into(self, destination: &mut [u8]) {
+        destination[0] = self.0;
     }
 }
 
@@ -92,7 +91,10 @@ impl Schema for Value {
     fn encode(value: &u8, bytes: &mut [u8]) {
         <u8 as Schema>::encode(value, bytes);
     }
-    blubber::__private::with_alloc! {
+}
+
+blubber::__private::with_alloc! {
+    impl blubber::OwnedSchema for Value {
         type Owned = u8;
         fn measure_owned(value: &u8) -> blubber::Result<u32> { Self::measure(value) }
         fn encode_owned(value: &u8, bytes: &mut [u8]) { Self::encode(value, bytes); }

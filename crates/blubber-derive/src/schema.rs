@@ -263,10 +263,10 @@ fn expand_inner(
         owned_fields.push(quote_spanned! { ty.span()=>
             #(#attrs)*
             #[doc = #field_doc]
-            #vis #ident: <#ty as #library::Schema>::Owned
+            #vis #ident: <#ty as #library::OwnedSchema>::Owned
         });
         owned_decodings.push(quote_spanned! { ty.span()=>
-            #ident: <#ty as #library::Schema>::decode_owned(view.field(#ordinal)?)?
+            #ident: <#ty as #library::OwnedSchema>::decode_owned(view.field(#ordinal)?)?
         });
     }
     let field_refs = fields.named.iter().collect::<Vec<_>>();
@@ -299,10 +299,22 @@ fn expand_inner(
             ("create_pda", false, true),
             ("allocate_account", true, false),
             ("allocate_pda", true, true),
-        ].map(|(method, prefunded, pda)| {
+        ]
+        .map(|(method, deprecated, pda)| {
             let method = Ident::new(method, name.span());
+            let deprecate = deprecated.then(|| {
+                quote!(#[deprecated(since = "0.3.0", note = "use create_with_options with CreateOptions instead")])
+            });
             let seeds_arg = pda.then(|| quote!(seeds_with_bump: &[&[::core::primitive::u8]],));
-            let seeds = if pda { quote!(Some(seeds_with_bump)) } else { quote!(None) };
+            let options = if pda {
+                quote!(#library::pinocchio::CreateOptions::new(
+                    #library::pinocchio::Funding::TopUp { payer, system_program }
+                ).with_pda_seeds(seeds_with_bump))
+            } else {
+                quote!(#library::pinocchio::CreateOptions::new(
+                    #library::pinocchio::Funding::TopUp { payer, system_program }
+                ))
+            };
             quote! {
                 /// Creates or allocates the account, initializes it, and commits rent.
                 ///
@@ -310,6 +322,7 @@ fn expand_inner(
                 /// System-owned account count toward rent. PDA methods take the complete
                 /// seeds including bump, derived against the calling program_id.
                 /// Propagate errors on-chain to roll back CPIs and initialization.
+                #deprecate
                 pub fn #method(
                     state: &mut #library::pinocchio_sdk::AccountView,
                     payer: &#library::pinocchio_sdk::AccountView,
@@ -318,13 +331,7 @@ fn expand_inner(
                     #seeds_arg
                     init: #init_name<'_>,
                 ) -> #library::Result<#library::CommitInfo> {
-                    let space = Self::encoded_len_of(&init)?;
-                    #library::__private::create(state, payer, system_program, program_id, space, #prefunded, #seeds)?;
-                    let mut store = #library::pinocchio::Store::new_with_headroom(
-                        state, program_id, #library::pinocchio::Funding::Prepaid,
-                        #library::pinocchio::Headroom::UpTo(0),
-                    )?;
-                    Self::initialize(&mut store, init)?.commit()
+                    Self::create_with_options(state, program_id, #options, init)
                 }
             }
         });
@@ -557,6 +564,67 @@ fn expand_inner(
                         ::core::result::Result::Ok((value, receipt))
                     }
 
+                    /// Creates or allocates the account with explicit funding, spare reserve,
+                    /// and optional PDA seeds, then initializes and commits rent.
+                    ///
+                    /// Validates input and funding before CPI. `Funding::Prepaid` supports
+                    /// zero-payer creation of a prefunded System-owned account.
+                    /// `CreateOptions::with_reserve` retains extra spare bytes past commit.
+                    /// Propagate errors on-chain to roll back CPIs and initialization.
+                    pub fn create_with_options(
+                        state: &mut #library::pinocchio_sdk::AccountView,
+                        program_id: &#library::pinocchio_sdk::Address,
+                        options: #library::pinocchio::CreateOptions<'_>,
+                        init: #init_name<'_>,
+                    ) -> #library::Result<#library::CommitInfo> {
+                        let space = #library::__private::checked_add(
+                            Self::encoded_len_of(&init)?,
+                            options.reserve,
+                        )?;
+                        #library::__private::create_with_options(state, program_id, space, options)?;
+                        let mut store = #library::pinocchio::Store::new_with_headroom(
+                            state,
+                            program_id,
+                            #library::pinocchio::Funding::Prepaid,
+                            #library::pinocchio::Headroom::UpTo(0),
+                        )?;
+                        Self::initialize(&mut store, init)?.commit()
+                    }
+
+                    /// Closes an authenticated account, reclaiming all lamports into `destination`.
+                    ///
+                    /// Verifies owner, non-executable, non-zero lamports, writable access,
+                    /// refund destination safety, and schema envelope (plus full root scan
+                    /// under `verify-on-load`), then scrubs the envelope, calls
+                    /// `AccountView::close`, and credits `destination`.
+                    pub fn close(
+                        account: &mut #library::pinocchio_sdk::AccountView,
+                        program_id: &#library::pinocchio_sdk::Address,
+                        destination: &mut #library::pinocchio_sdk::AccountView,
+                    ) -> #library::Result<::core::primitive::u64> {
+                        #library::pinocchio::close_account::<Self>(account, program_id, destination)
+                    }
+
+                    /// Authorizes and closes an authenticated account in one exclusive borrow.
+                    ///
+                    /// Runs `authorize` on a trusted root reader (or a fully validated root
+                    /// under `verify-on-load`). Returning `Err` leaves the account untouched.
+                    /// Returning `Ok(value)` scrubs the envelope, closes the account, credits
+                    /// `destination`, and returns `(value, drained_lamports)`.
+                    pub fn with_close<R>(
+                        account: &mut #library::pinocchio_sdk::AccountView,
+                        program_id: &#library::pinocchio_sdk::Address,
+                        destination: &mut #library::pinocchio_sdk::AccountView,
+                        authorize: impl ::core::ops::FnOnce(#ref_name<'_>) -> #library::Result<R>,
+                    ) -> #library::Result<(R, ::core::primitive::u64)> {
+                        #library::pinocchio::with_close_account::<Self, R>(
+                            account,
+                            program_id,
+                            destination,
+                            authorize,
+                        )
+                    }
+
                     #(#creation_helpers)*
                 }
             }
@@ -656,28 +724,6 @@ fn expand_inner(
                 type Init<#lifetime> = #init_name<#lifetime>;
                 type Removed = ();
 
-                #library::__private::with_alloc! {
-                    type Owned = #owned_name;
-
-                    fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
-                        <Self as #library::Schema>::decode_owned(read.view)
-                    }
-
-                    fn measure_owned(value: &Self::Owned) -> #library::Result<::core::primitive::u32> {
-                        #library::__private::product::measure_owned::<#representation>(&#owned)
-                    }
-
-                    fn encode_owned(value: &Self::Owned, destination: &mut [::core::primitive::u8]) {
-                        #library::__private::product::encode_owned::<#representation>(&#owned, destination);
-                    }
-
-                    fn decode_owned(view: #library::View<'_>) -> #library::Result<Self::Owned> {
-                        let view = view;
-                        view.validate()?;
-                        ::core::result::Result::Ok(#owned_name { #(#owned_decodings),* })
-                    }
-                }
-
                 fn read<#lifetime>(view: #library::View<#lifetime>) -> #library::Result<Self::Read<#lifetime>> {
                     let view = view;
                     ::core::result::Result::Ok(#ref_name { view, #read_storage })
@@ -693,6 +739,30 @@ fn expand_inner(
 
                 fn encode(init: &Self::Init<'_>, destination: &mut [::core::primitive::u8]) {
                     #library::__private::product::encode::<#representation>(&#borrowed, destination);
+                }
+            }
+
+            #library::__private::with_alloc! {
+                impl #library::OwnedSchema for #name {
+                    type Owned = #owned_name;
+
+                    fn __read_to_owned(read: &Self::Read<'_>) -> #library::Result<Self::Owned> {
+                        <Self as #library::OwnedSchema>::decode_owned(read.view)
+                    }
+
+                    fn measure_owned(value: &Self::Owned) -> #library::Result<::core::primitive::u32> {
+                        #library::__private::product::measure_owned::<#representation>(&#owned)
+                    }
+
+                    fn encode_owned(value: &Self::Owned, destination: &mut [::core::primitive::u8]) {
+                        #library::__private::product::encode_owned::<#representation>(&#owned, destination);
+                    }
+
+                    fn decode_owned(view: #library::View<'_>) -> #library::Result<Self::Owned> {
+                        let view = view;
+                        view.validate()?;
+                        ::core::result::Result::Ok(#owned_name { #(#owned_decodings),* })
+                    }
                 }
             }
             #account

@@ -70,7 +70,14 @@ fn readers_then_resize(store: &mut dyn Resize) {
     for round in 0..3 {
         // These references survive the temporary Ref, iterator and projection.
         let first = root.records().iter().next().unwrap().name();
-        let last = root.mapped().try_iter().last().unwrap().unwrap().1.name();
+        let last = root
+            .mapped()
+            .try_iter()
+            .next_back()
+            .unwrap()
+            .unwrap()
+            .1
+            .name();
         assert_eq!((first, last), ("one", "last"));
         let mut list = root.records_mut();
         let from_mut = (&list).into_iter().next().unwrap().name();
@@ -335,17 +342,17 @@ impl Schema for Interrupt {
         destination[0] = *value;
         assert_ne!(*value, 99, "encoder interrupted");
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Interrupt {
     type Owned = bool;
-    #[cfg(feature = "alloc")]
     fn measure_owned(_: &bool) -> blubber::Result<u32> {
         Ok(1)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(value: &bool, destination: &mut [u8]) {
         destination[0] = u8::from(*value);
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(view: View<'_>) -> blubber::Result<bool> {
         Self::read(view)
     }

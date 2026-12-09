@@ -6,11 +6,11 @@ If you are deciding whether Blubber fits your program, see the [README](../READM
 
 ## Create an account
 
-The crates require Rust 1.89.0<!-- num:release.rust.minimum --> or newer. Add `blubber` 0.2.0<!-- num:release.blubber.version --> with the `pinocchio` feature to your program crate:
+The crates require Rust 1.89.0<!-- num:release.rust.minimum --> or newer; raising the minimum supported Rust version is treated as a minor version change, never a patch release. Add `blubber` 0.3.0<!-- num:release.blubber.version --> with the `pinocchio` feature to your program crate:
 
-`cargo add blubber@0.2.0 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" -->
+`cargo add blubber@0.3.0 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" -->
 
-The crate is `no_std` by default and leaves heap allocation off. The default `derive` feature re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. Enabling `pinocchio` adds the Pinocchio `AccountView` guards, account creation helpers, sizing options and rent settlement. Enable `alloc` if you need `VecStore` or owned values.
+The crate is `no_std` by default and leaves heap allocation off. The default `derive` feature re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. Enabling `pinocchio` adds the Pinocchio `AccountView` guards, account creation and closing helpers, sizing options and rent settlement. Enable `alloc` if you need `VecStore`, `OwnedSchema` mirrors, or owned values.
 
 First, declare the account schema. A schema describes the fields of a type and how to encode them. The account root describes the whole account payload, while a nested schema describes a field or item inside it.
 
@@ -62,7 +62,7 @@ In `programs/blubber-quickstart/src/lib.rs`, `process_instruction` takes four ac
 
 Check `authority.is_signer()` before calling `Queue::create`, or a caller can record an authority address they do not control. `Queue::create` measures `QueueInit`, allocates the 48<!-- num:quickstart.queue.empty_bytes --> bytes an empty `Queue` needs, assigns the account to `program_id`, transfers rent from `payer` and writes the header and payload.
 
-Generated `Queue::create` and `Queue::create_pda` require zero starting lamports so they do not overwrite a funded account. For prefunded, data-empty System accounts, call generated `Queue::allocate_account` or `Queue::allocate_pda`, which keep existing lamports and top up the difference with the SIMD-0312 System instruction. The generated methods on `Queue` take `QueueInit` and initialise the account.
+Generated `Queue::create` and `Queue::create_pda` handle both empty and already-prefunded, data-empty System accounts safely: when the target already holds lamports, Blubber keeps those lamports and tops up only the rent shortfall with `pinocchio-system`'s prefund-aware System instruction. For full control - including zero-payer prefunded creation (`Funding::Prepaid`), PDA rent payers (`Funding::TopUpSigned`), initial spare reserves (`CreateOptions::with_reserve`), and PDA seeds (`CreateOptions::with_pda_seeds`) - call `Queue::create_with_options` with `CreateOptions` (see [`docs/recipes.md#create-with-options-pda-payers-and-spare-headroom`](recipes.md#create-with-options-pda-payers-and-spare-headroom)). `Queue::allocate_account` and `Queue::allocate_pda` remain available as deprecated aliases. The generated methods on `Queue` take `QueueInit` and initialise the account.
 
 ## Grow the queue
 
@@ -112,7 +112,7 @@ This handler uses a lazy load (`with_edit_options`) because this program initial
 
 Because `create` sized the account to 48<!-- num:quickstart.queue.empty_bytes --> bytes with zero spare bytes, appending one `u64` needs 8<!-- num:quickstart.queue.append_bytes --> new bytes. `Headroom::UpTo(8)` asks the runtime to resize the account by up to 8<!-- num:quickstart.queue.append_bytes --> bytes when the edit opens. `Funding::TopUp` transfers the extra rent from `payer` when the closure commits.
 
-Build the quickstart for both SBF architectures and run the Mollusk tests with:
+Build the quickstart for SBF v3 (primary deployment target) and SBF v0 (compatibility) and run the Mollusk tests with:
 
 `bash scripts/reproduce.sh sbf`
 
@@ -120,11 +120,15 @@ In `tests/mollusk/tests/quickstart.rs`, `creates_and_pushes_with_exact_lengths_a
 
 ## Define a schema
 
-Mark an account root with `#[blubber::schema(account)]` and a nested schema with `#[blubber::schema]`. A persistent account root must be a concrete struct because its layout determines the account discriminator, while a nested struct can use type and const generics. You can also put `#[blubber::schema]` on a non-generic `#[repr(u8)]` tagged enum as a nested schema. It supports unit, single-field tuple and struct variants with borrowed variant projections; enums cannot be account roots or generic yet. For fixed-size types, derive `#[derive(blubber::Fixed)]` on a struct to pack its fields consecutively without Rust struct padding, or on a fixed `#[repr(u8)]` enum up to 128<!-- num:schema.fixed_enum.max_bytes --> bytes.
+Mark an account root with `#[blubber::schema(account)]` and a nested schema with `#[blubber::schema]`. A persistent account root must be a concrete struct because its layout determines the account discriminator, while a nested struct can use type and const generics. You can also put `#[blubber::schema]` on a non-generic `#[repr(u8)]` tagged enum as a nested schema. It supports unit, single-field tuple and struct variants with borrowed variant projections; enums cannot be account roots or generic yet. For fixed-size types, derive `#[derive(blubber::Fixed)]` on a struct to pack its fields consecutively without Rust struct padding, or on a fixed `#[repr(u8)]` enum up to 128<!-- num:schema.fixed_enum.max_bytes --> bytes (all-unit, equal-width payloads, or opt-in `#[blubber(padded)]` for unequal-width payloads zero-padded to the widest variant).
 
-`Str`, `List<T>` and `Map<K, V>` are schema markers for UTF-8 strings, ordered lists and sorted maps. `Address` is the fixed-size 32<!-- num:wire.address.bytes -->-byte address type. Built-in schemas cover unsigned and signed integers, `bool`, `f32`, `f64`, `[u8; N]`, `Address`, `Fixed` structs and enums, `Str`, `Option<T>`, `List<T>` and `Map<K, V>`. Both `f32` and `f64` encode NaN as a canonical quiet NaN; checked loads, reads, and validation reject non-canonical NaN bit patterns.
+`Str`, `List<T>` and `Map<K, V>` are schema markers for UTF-8 strings, ordered lists and sorted maps. `Address` is the fixed-size 32<!-- num:wire.address.bytes -->-byte address type. Built-in schemas cover unsigned and signed integers, `bool`, `f32`, `f64`, `[u8; N]` (`N > 0`), `Address`, `FixedOption<T>`, `Fixed` structs and enums, `Str`, `Option<T>`, `List<T>` and `Map<K, V>`. Fixed arrays of other element types (such as `[u64; N]` or `[Address; N]`) are not built-in schema types; use `List<u64>`, `List<Address>`, or a `#[derive(Fixed)]` struct instead. Both `f32` and `f64` encode NaN as a canonical quiet NaN; checked loads, reads, and validation reject non-canonical NaN bit patterns.
 
-In a `Map<K, V>`, keys stay in sorted order so lookups can binary-search the key table without scanning every entry. Map keys must have an ordered encoding of fixed positive width (`MapKey`, implemented for integers, `bool`, `[u8; N]` and `Address`). Floats (`f32`, `f64`), strings and variable-size types cannot be map keys in 0.2.0<!-- num:release.blubber.version -->.
+Every schema type has either fixed kind or variable kind, verified at compile time. Fixed-kind types pack consecutively into a struct's fixed prefix and use uniform fixed-stride slots in `List` and `Map` with no offset directory. Variable-kind types (`Str`, `Option<T>`, `List<T>`, `Map<K, V>`, `#[blubber::schema]` enums, and any struct containing a variable field) store a directory of relative end offsets. Adding a variable `Option<T>` field to an otherwise fixed struct turns that struct into a variable-kind struct and switches its enclosing `List` or `Map` to indexed directory storage; when the inner type implements `Fixed` and you want to stay fixed-width without directory overhead, use `FixedOption<T>` (zero-padded when `None`, rejecting nonzero inactive padding with `ErrorKind::InvalidPadding`). Use variable `Option<T>` when the inner type is variable or when `None` should occupy only a single tag byte.
+
+Under `alloc`, owned conversion methods live on `OwnedSchema` (a subtrait of `Schema`) so non-`alloc` crates with manual `Schema` implementations keep compiling when another dependency enables `alloc`.
+
+In a `Map<K, V>`, keys stay in sorted order so lookups can binary-search the key table without scanning every entry. Map keys must have an ordered encoding of fixed positive width (`MapKey`, implemented for integers, `bool`, `[u8; N]` and `Address`). Floats (`f32`, `f64`), strings and variable-size types cannot be map keys; see [`docs/recipes.md#navigate-prune-and-model-sets-or-order-books`](recipes.md#navigate-prune-and-model-sets-or-order-books) for composite multi-part keys packed into `[u8; N]`.
 
 Every type in a nested layout is a node, and an enum and its variant payload each count toward schema depth. Schema depth counts the nodes from the account root to a leaf, inclusive. By default, schemas support a depth of 8<!-- num:schema.default.depth --> nodes. Enable `max-depth-16` to raise the limit to 16<!-- num:schema.depth16.depth --> nodes without changing the encoded bytes. Enable `verify-on-load` or `max-depth-16` only in final program crates, never in published libraries, because Cargo unifies features across the dependency graph.
 
@@ -174,6 +178,7 @@ Take the second append above (`"new"` after `"old"`), which adds 7<!-- num:recip
 `Queue::with_edit` and `EditOptions::from(funding)` use `Headroom::UpTo(0)` by default, which uses the existing physical allocation when the edit opens. A lease is a mutable edit session over an account's bytes. When you pass `EditOptions` to `with_edit_options` or `with_edit_checked_options`, pick the `Headroom` variant for your handler:
 
 - **`Headroom::UpTo(bytes)`** - asks the runtime to resize the account by up to `bytes` when the lease opens.
+- **`Headroom::EnsureSpare(bytes)`** (shorthand `EditOptions::with_spare(bytes)`) - reads `used_len` from the account header and grows only by the shortfall needed to reach `bytes` of spare capacity, skipping `resize` when existing spare already covers the request.
 - **`Headroom::Max`** - discovers the largest local growth window the SDK guard allows in this instruction.
 - **`Headroom::OnDemand`** - requires the `alloc` feature and a working allocator and re-leases the account during the edit when a write needs more room.
 
@@ -183,7 +188,7 @@ For initial sizing before an account exists, `Queue::space(reserve)` and `Queue:
 
 Commit is the step that finishes a mutable session. On a Pinocchio store it drops the SDK guard, attempts any physical trim and settles rent if needed. Scoped helpers (`with_edit`, `with_edit_options`, `with_edit_checked`, `with_edit_checked_options`) commit once when your closure returns `Ok(value)` and return `(value, CommitInfo)`. If you open a direct mutable session with `Queue::load_mut`, `Queue::load_checked_mut` or `Queue::initialize`, call `.commit()` yourself to finish it. On-chain, dropping an uncommitted session skips rent settlement. If your edit closure returns `Err(...)`, return that error from your handler so the Solana runtime rolls back any bytes changed during the callback.
 
-`Funding::Prepaid` is the default `Funding` value and uses existing lamports to cover rent. `Funding::TopUp { payer, system_program }` transfers any net rent deficit from `payer`, while `refund: Some(recipient)` in `EditOptions` sends excess lamports above the final rent requirement to `recipient`; see [Pay rent or refund excess](recipes.md#pay-rent-or-refund-excess).
+`Funding::Prepaid` is the default `Funding` value and uses existing lamports to cover rent. `Funding::TopUp { payer, system_program }` transfers any net rent deficit from a signing `payer`, and `Funding::TopUpSigned` transfers it from a System-owned `PdaPayer` using signed CPI. `EditOptions` is `#[non_exhaustive]`: call `.with_refund(recipient)` to refund only the shrink rent delta by default, and chain `.with_sweep_surplus(true)` to sweep all surplus lamports above the final rent requirement to `recipient`; see [Pay rent or refund excess](recipes.md#pay-rent-or-refund-excess). To close an account and drain all its lamports safely, call `Queue::close` or `Queue::with_close`; see [Close an account safely](recipes.md#close-an-account-safely).
 
 `CommitInfo` is the commit summary returned with your closure result. It carries `used_len`, `storage_len`, `topped_up`, `refunded` and `shrink_error: Option<Error>`, which records any physical trim error while keeping the logical shrink valid.
 
@@ -210,7 +215,7 @@ Once you have checked the address and owner, pass the byte slice to `Queue::load
 
 ## Fix a version mismatch
 
-Blubber 0.2.0<!-- num:release.blubber.version --> builds on Pinocchio 0.12. With the `pinocchio` feature, Blubber re-exports the SDK as `blubber::pinocchio_sdk`. Import the entrypoint macros, `AccountView`, `Address` and CPI types from there so your program uses the same Pinocchio as Blubber.
+Blubber 0.3.0<!-- num:release.blubber.version --> builds on Pinocchio 0.12. With the `pinocchio` feature, Blubber re-exports the SDK as `blubber::pinocchio_sdk`. Import the entrypoint macros, `AccountView`, `Address` and CPI types from there so your program uses the same Pinocchio as Blubber.
 
 Rust treats two copies of a crate at different major versions as different types, even when the type has the same name. Run `cargo tree -d` to list the duplicate crates.
 

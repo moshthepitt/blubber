@@ -114,17 +114,17 @@ impl Schema for Codec {
             _ => Ok(1),
         }
     }
-    #[cfg(feature = "alloc")]
+}
+
+#[cfg(feature = "alloc")]
+impl blubber::OwnedSchema for Codec {
     type Owned = u8;
-    #[cfg(feature = "alloc")]
     fn measure_owned(_: &u8) -> blubber::Result<u32> {
         Ok(1)
     }
-    #[cfg(feature = "alloc")]
     fn encode_owned(v: &u8, d: &mut [u8]) {
         d[0] = *v;
     }
-    #[cfg(feature = "alloc")]
     fn decode_owned(v: blubber::View<'_>) -> blubber::Result<u8> {
         <u8 as Schema>::read(v)
     }

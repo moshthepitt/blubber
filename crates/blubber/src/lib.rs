@@ -72,7 +72,7 @@ mod view;
 
 pub use account::AccountSchema;
 pub use blubber_core::{Error, ErrorKind, Result};
-pub use codecs::{Fixed, MapKey};
+pub use codecs::{Fixed, FixedOption, MapKey};
 pub use cursor::{ListCursorMut, MapCursorMut};
 pub(crate) use edit_handle::Edit;
 pub use entry::{Entry, OccupiedEntry, VacantEntry};
@@ -81,6 +81,8 @@ pub use readers::{
     ListIter, ListRef, MapIter, MapRef, TryBatchedListIter, TryBatchedMapIter, TryListIter,
     TryMapIter, TryMapValues,
 };
+#[cfg(feature = "alloc")]
+pub use schema::OwnedSchema;
 pub use schema::{Kind, List, Map, RootSchema, Schema, Str};
 /// A 32-byte Solana account address, usable as a scalar or a map key.
 pub use solana_address::Address;

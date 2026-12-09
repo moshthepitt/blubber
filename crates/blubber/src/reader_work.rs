@@ -36,7 +36,7 @@ pub(super) fn assert_progress(before: Option<usize>, after: Option<usize>, emitt
 pub(super) fn list_remaining(state: &ListState<'_>) -> Option<usize> {
     match state {
         ListState::Fixed(_) => None,
-        ListState::Stream(state) => Some((state.count - state.next) as usize),
+        ListState::Stream(state) => Some((state.back - state.next) as usize),
         ListState::Indexed { header, next, .. } => Some((header.count - next) as usize),
         ListState::Error(error) => Some(usize::from(error.is_some())),
     }
@@ -54,7 +54,7 @@ pub(super) fn infallible_list_remaining<T: Schema>(
 pub(super) fn map_remaining(state: &MapState<'_>) -> Option<usize> {
     match state {
         MapState::Fixed(_) => None,
-        MapState::Stream(state) => Some((state.count - state.next) as usize),
+        MapState::Stream(state) => Some((state.back - state.next) as usize),
         MapState::Indexed { header, next, .. } => Some((header.count - next) as usize),
         MapState::Error(error) => Some(usize::from(error.is_some())),
     }

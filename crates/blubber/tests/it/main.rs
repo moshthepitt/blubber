@@ -24,6 +24,8 @@ use tour::state;
 
 #[cfg(feature = "derive")]
 mod ancestor_pass;
+#[cfg(all(feature = "derive", not(miri)))]
+mod codec_vectors;
 mod codecs;
 #[cfg(feature = "derive")]
 mod corrupt_histories;
@@ -53,6 +55,8 @@ mod exhaustive_typed_plan;
 mod fast_edits;
 #[cfg(feature = "derive")]
 mod fixed_derive;
+#[cfg(feature = "derive")]
+mod fixed_option;
 #[cfg(feature = "derive")]
 mod flat_schema;
 #[cfg(feature = "derive")]

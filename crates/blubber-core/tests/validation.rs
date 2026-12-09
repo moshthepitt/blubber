@@ -240,6 +240,7 @@ fn reference(bytes: &[u8], layout: &Layout, budget: usize) -> bool {
             }
             true
         }
+        _ => false,
     }
 }
 

@@ -39,7 +39,10 @@ impl Schema for Domain {
     fn encode(value: &u8, bytes: &mut [u8]) {
         bytes.copy_from_slice(&[*value]);
     }
-    blubber::__private::with_alloc! {
+}
+
+blubber::__private::with_alloc! {
+    impl blubber::OwnedSchema for Domain {
         type Owned = u8;
         fn measure_owned(value: &u8) -> Result<u32> { Self::measure(value) }
         fn encode_owned(value: &u8, bytes: &mut [u8]) { Self::encode(value, bytes); }

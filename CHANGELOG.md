@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.0<!-- num:release.blubber.v0_3_0 -->
+
+Released 2026-12-08.
+
+### Off-chain TypeScript client (`@blubber/client`)
+
+- Added `@blubber/client` under `clients/typescript/`: a strict, pure-ESM TypeScript codec and account client with two audited runtime dependencies (`@noble/hashes` and `@scure/base`), optional `@solana/kit` peer support (`@blubber/client/kit`), and live-tested Codama hooked-account and LiteSVM end-to-end tests.
+- Supports every Format 1 type (strict `bigint` for 64/128-bit integers, strict `bool`, canonical `f32`/`f64`, strict UTF-8 with byte-offset reporting, `Address`, `.slice()` byte copies, `Option<T>`, `FixedOption<T>`, sorted `Map<K, V>` with `mapGet`, structs, variable enums, and equal-width or padded fixed enums), `account.assertContract`, `account.memcmp`, `account.fieldOffset`, `b.registry`, and 1:1 `BlubberError` codes (`0xB101`-`0xB121`).
+- Checked against shared `verification/identity-vectors.json` and production-Rust `verification/codec-vectors.json` for exact value, round-trip byte, and `(ErrorKind, offset)` parity.
+
+### Fixed-size `FixedOption<T>` and padded fixed enums
+
+- Added `FixedOption<T>` (`Fixed`, `Schema`, `OwnedSchema`, `RootSchema`) for fixed-stride optional values inside fixed structs, lists, and maps with canonical zero padding when `None` (flat tag `15`, wire descriptor Node 6 Rule 2). Existing `Option<T>` stays variable-width (Node 6 Rule 1).
+- Added opt-in `#[blubber(padded)]` on `#[derive(blubber::Fixed)]` enums for mixed-width fixed enums up to 128 bytes (wire descriptor Node 11 Rule 3), zero-padding shorter variants and rejecting redundant `#[blubber(padded)]` on equal-width enums at compile time.
+- Added `ErrorKind::InvalidPadding` (`0xB121`), with exact fault precedence (tag, then active payload, then zero padding) and sticky-poison handling on lazy mutable sessions.
+- Existing `0.1.x` and `0.2.x` account bytes and schema identities remain byte-for-byte identical under Format 1.
+
+### Pinocchio ergonomics and verified collection operations
+
+- Added safe account closing (`T::close` and `T::with_close`) that authenticates the account and refund recipient, validates the envelope (and full root under `verify-on-load`), runs optional authorization logic, scrubs the 12-byte envelope, drops the data guard, closes the account, and credits the destination without revival or PDA-bricking hazards.
+- Added unified `CreateOptions` (`new`, `with_reserve`, `with_pda_seeds`) and `T::create_with_options`, unlocking zero-payer prefunded account creation with `Funding::Prepaid`. `T::create` and `T::create_pda` remain thin wrappers; `T::allocate_account` and `T::allocate_pda` are deprecated.
+- Added `PdaPayer` and `Funding::TopUpSigned(&PdaPayer)` for PDA-signed rent top-ups without growing `Funding`, plus `Headroom::EnsureSpare(usize)` and `EditOptions::with_spare(usize)` to avoid unnecessary resize calls when existing spare covers the requested bytes.
+- Added `ListMut::try_read` and `MapMut::try_read`, `first`/`last`/`range` readers, `DoubleEndedIterator` with constant-time `nth`/`nth_back`, `MapMut::{pop_first, pop_last, first_entry, last_entry, pop_first_owned, pop_last_owned}`, and `Entry::key` / `OccupiedEntry::{try_get, get, get_mut, remove_entry}`.
+- Added Verus-verified, strictly non-growing `ListMut::remove_range`, `MapMut::remove_range`, `ListMut::{retain, try_retain}`, and `MapMut::{retain, try_retain}` across all four collection layouts with sticky-poison arming only on actual byte writes.
+
+### Breaking changes and migration
+
+- Split the `alloc`-gated owned codec methods out of `Schema` into `OwnedSchema: Schema` (re-exported at `blubber::OwnedSchema`) so handwritten `Schema` types compile cleanly under feature unification with `alloc` enabled. Inherent `.to_owned()` and `*_owned()` methods stay unchanged.
+- Marked `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit`, and `MapEdit` `#[non_exhaustive]`.
+- Replaced `Fixed::Encoded` / `Fixed::encode(self)` with `Fixed::encode_into(self, destination: &mut [u8])` to encode directly without intermediate stack buffers.
+- `pinocchio` authentication now rejects zero-lamport accounts with `ErrorKind::Closed` to block same-transaction revival of closed accounts.
+- `blubber` now requires exact matching versions (`=0.3.0`) of `blubber-core` and `blubber-derive`.
+- `0.3.0` is the active release line.
+
+### Performance, verification, and public auditability
+
+- Reduced single-operation SBF compute units across `View::field_tail`, `MapRef` lookups (4x`u64` key comparison and direct fixed/indexed value reads), equal-size `StrMut::set` (affine exact-span overwrite with zero `AccountEdit` growth), borrowed `MapMut::entry`, `RentCheck` prepaid-minimum caching (preserving `authenticate()` on settlement), and small fixed list-child encoding, while keeping all 52 SBF v0 and v3 program builds at or below 4,032 bytes (`>= 64` bytes headroom).
+- Hardened formal verification: Verus `--no-cheating` checks 632 required executable bodies (`1,921` verified items, `224` root theorem queries, `0` errors); Kani covers 100% of harnesses (`372` harnesses across `9` cohorts, `576` covers, `0` uncovered) with a dual independent IEEE-754 float NaN oracle; fuzzing and differential testing cover `f32`/`f64`, padded fixed enums, `FixedOption<T>`, `remove_range`, `retain`, and richer SBF corrupt-policy targets.
+- Added standalone public auditability via `bash scripts/reproduce.sh inventories` (stdlib-only, binding committed proof receipts to `public-source-sha256`), tightened `SECURITY.md`, added `deny.toml`, and added a SHA-pinned `security.yml` supply-chain workflow (`cargo-deny` + `npm audit`).
+
 ## 0.2.0<!-- num:release.blubber.v0_2_0 -->
 
 Released 2026-12-03.
@@ -65,7 +105,7 @@ Compared against 0.1.0<!-- num:release.blubber.v0_1_0 -->'s code rebuilt and mea
 
 ### Docs and publishing
 
-- In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 233,063<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 240,083<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 510,435<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
+- In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 215,055<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 224,079<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 477,378<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
 - `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1`<!-- num-code:"v{{num:release.blubber.v0_1_1}}" --> through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
 
 ### Upgrading

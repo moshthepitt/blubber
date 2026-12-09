@@ -1,5 +1,6 @@
 crate	module	classification	skip_tests	reason
 blubber	it	included	source_poison::invalid_byte_sweep_contains_writes_and_never_unwinds,source_poison::envelope_byte_sweep_preserves_rejected_ingress	Both alias models; consolidated integration binary, including float and enum tests (non-Miri modules gated with cfg(not(miri))).
+blubber	ergonomics_03	included	-	Both alias models; exercises remove_range, retain, and collection navigation under Miri.
 blubber	ui	excluded	-	Runs the compiler and reads diagnostic files; UI lane.
 blubber-core	directory	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	directory_suffix	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
@@ -18,8 +19,10 @@ blubber-core	patch_pass	excluded	-	Native and Verus byte-algorithm controls; Mir
 blubber-core	path_capacity	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	prepared	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	program_error	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
+blubber-core	remove_range	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	replace_apply	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	replace_plan	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
+blubber-core	retain	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	rewrite	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	search	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
 blubber-core	struct_layout	excluded	-	Native and Verus byte-algorithm controls; Miri cohort exercises storage/session ownership through blubber.
@@ -32,10 +35,12 @@ blubber-fuzz-replay	corrupt	excluded	-	Corpus replay runs in the native replay l
 blubber-fuzz-replay	replay	excluded	-	Corpus replay runs in the native replay lane; Miri uses directed storage controls.
 blubber-model	codec	excluded	-	Native property-based model oracle; Miri uses directed production storage controls.
 blubber-model	edits	excluded	-	Native property-based model oracle; Miri uses directed production storage controls.
+blubber-model	enum_and_fixed_option	excluded	-	Native property-based model oracle; Miri uses directed production storage controls.
 blubber-model	golden	excluded	-	Native property-based model oracle; Miri uses directed production storage controls.
 blubber-mollusk	borrow_resize	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
 blubber-mollusk	bulk_copy	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
 blubber-mollusk	enums	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
+blubber-mollusk	ergonomics_03	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
 blubber-mollusk	policy	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
 blubber-mollusk	funding_preflight	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
 blubber-mollusk	identity	excluded	-	SBF ELF/runtime fixtures execute in the native Mollusk lanes.
