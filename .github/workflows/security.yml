@@ -37,29 +37,25 @@ jobs:
         with:
           command: check
           manifest-path: Cargo.toml
-          arguments: '--locked --all-features'
-          command-arguments: '--config deny.toml'
+          arguments: '--locked --all-features --config deny.toml'
       - name: Check crates/blubber (--all-features) with cargo-deny
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
           manifest-path: crates/blubber/Cargo.toml
-          arguments: '--locked --all-features'
-          command-arguments: '--config deny.toml'
+          arguments: '--locked --all-features --config deny.toml'
       - name: Check fuzz workspace with cargo-deny
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
           manifest-path: fuzz/Cargo.toml
-          arguments: '--locked'
-          command-arguments: '--config deny.toml'
+          arguments: '--locked --config deny.toml'
       - name: Check Kani workspace with cargo-deny
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
           manifest-path: verification/kani/Cargo.toml
-          arguments: '--locked'
-          command-arguments: '--config deny.toml'
+          arguments: '--locked --config deny.toml'
 
   ts-supply-chain:
     runs-on: ubuntu-latest
