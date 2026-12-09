@@ -3,7 +3,9 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 (via solana-address 2.8.0 under pinocchio feature) only hits the AVX-512 bug on nightly x86_64; Blubber targets stable Rust and Solana SBF" },
+]
 
 [licenses]
 confidence-threshold = 0.8
