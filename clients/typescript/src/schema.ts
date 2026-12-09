@@ -310,13 +310,8 @@ const makeInt = <K extends 'unsigned' | 'signed', T extends number | bigint>(kin
   makeLeaf<K extends 'unsigned' ? UnsignedSchema<T> : SignedSchema<T>>(kind, width, { width, domain: kind });
 
 function makeOption<S>(fixed: boolean, child: AnySchema, tagged: boolean): S {
-  req(!fixed || child.fixedWidth !== null, 'InvalidSchema', null, 'needs fixed child');
-  req(
-    tagged || (child.kind !== 'option' && child.kind !== 'fixedOption') || child.tagged,
-    'InvalidSchema',
-    null,
-    'use taggedOption',
-  );
+  req(!fixed || child.fixedWidth !== null);
+  req(tagged || (child.kind !== 'option' && child.kind !== 'fixedOption') || child.tagged);
   const w = fixed ? addU32(1, child.fixedWidth!) : null;
   return makeNode(fixed ? 'fixedOption' : 'option', w, w ?? 1, child.depth + 1, { child, tagged });
 }
@@ -386,7 +381,7 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
   if (!fixed) return makeNode('enum', null, minSize, maxDepth + 1, { rule: 1, variants: sorted });
   const total = addU32(1, maxWidth);
   req(total <= 128);
-  req(padded ? minWidth < maxWidth : minWidth === maxWidth, 'InvalidSchema', null, `${padded ? 'omit' : 'pass'} { padded: true }`);
+  req(padded ? minWidth < maxWidth : minWidth === maxWidth);
   return makeNode('enum', total, total, maxDepth + 1, { rule: padded ? 3 : 2, variants: sorted });
 }
 

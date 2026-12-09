@@ -205,7 +205,7 @@ export function encodeAddress(value: string): Uint8Array {
     const decoded = base58.decode(value);
     if (decoded.length === 32) return decoded;
   } catch {}
-  return fail('InvalidSchema', null, 'bad address');
+  return fail('InvalidSchema');
 }
 
 export function compareBytes(

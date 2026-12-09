@@ -272,9 +272,9 @@ export function account<Namespace extends string, F extends FieldMap>(
         : checkU32(decodeOpts.storageLen);
     req(storageLen === null || storageLen >= bytes.length, 'InvalidBoundary');
     req(bytes.length >= 12, 'Truncated', 0);
-    req(discKey(bytes) === key, 'Discriminator', 0, `expected ${discHex}`);
+    req(discKey(bytes) === key, 'Discriminator', 0);
     const usedLen = readU32LE(bytes, 8);
-    req(usedLen >= minLen && (storageLen === null || usedLen <= storageLen), 'UsedLength', 8, `${usedLen} not in [${minLen}..${storageLen ?? ''}]`);
+    req(usedLen >= minLen && (storageLen === null || usedLen <= storageLen), 'UsedLength', 8);
     const data = fixedOnly
       ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), decodeFixedFields(fixedFields, bytes.subarray(12), 12, md - 1))
       : decodeNode(root, bytes.subarray(12, usedLen), 12, md);
@@ -434,7 +434,7 @@ export function registry<const A extends readonly AnyAccountSchema[]>(accounts: 
     const acct = find(bytes);
     return acct
       ? ({ namespace: acct.namespace, ...acct.decodeEnvelope(bytes, decodeOpts) } as RegistryDecoded<A[number]>)
-      : fail('Discriminator', 0, `unknown ${toHex(bytes.subarray(0, 8))}`);
+      : fail('Discriminator', 0);
   };
   return {
     accounts,

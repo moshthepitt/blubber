@@ -39,7 +39,6 @@ import {
   type F64Schema,
   type Infer,
   type InferInput,
-  type ResolvedVariantDef,
   type SignedSchema,
   type TaggedOption,
   type UnsignedSchema,
@@ -91,8 +90,6 @@ const readCount = (bytes: Uint8Array, absOffset: number): number => (
 );
 
 const isObj = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
-const enumHint = (variants: readonly ResolvedVariantDef[], withTag?: boolean): string =>
-  variants.map((v) => (withTag ? `${v.tag}:${v.name}` : v.name)).join(', ');
 
 const encodeTagged = (tag: number, payload: Uint8Array, fixedWidth: number | null): Uint8Array => {
   const out = allocBytes(fixedWidth ?? addU32(1, payload.length));
@@ -333,7 +330,7 @@ export function decodeNode(schema: AnySchema, bytes: Uint8Array, absOffset: numb
   const tag = bytes[0]!;
   const variants = schema.variants;
   const variant = variants.find((entry) => entry.tag === tag);
-  req(variant, 'InvalidTag', absOffset, `tag ${tag}; valid: ${enumHint(variants, true)}`);
+  req(variant, 'InvalidTag', absOffset);
   const payload = variant.payload;
   const payloadWidth = payload ? payload.fixedWidth : 0;
   const expectedWidth = fixedWidth ?? (payloadWidth !== null ? addU32(1, payloadWidth) : null);
@@ -457,7 +454,7 @@ export function encodeNode(schema: AnySchema, value: unknown, depth: number, str
   const variants = schema.variants;
   const kindName = isObj(value) ? value.__kind : undefined;
   const variant = variants.find((entry) => entry.name === kindName);
-  req(variant, 'InvalidTag', null, `${JSON.stringify(kindName)}; valid: ${enumHint(variants)}`);
+  req(variant, 'InvalidTag', null, variants.map((v) => v.name).join(', '));
   if (!variant.payload) return encodeTagged(variant.tag, allocBytes(0), schema.fixedWidth);
   return encodeTagged(
     variant.tag,
@@ -499,15 +496,14 @@ function mapIndex<K extends AnyKeySchema, V>(
   for (let lo = 0, hi = entries.length - 1; lo <= hi; ) {
     const mid = (lo + hi) >>> 1;
     const cur = entries[mid]![0];
-    const cmp = scalar
-      ? cur === key
+    const cmp =
+      cur === key
         ? 0
-        : (cur as number | bigint) < (key as number | bigint)
-          ? -1
-          : 1
-      : kind === 'address' && cur === key
-        ? 0
-        : compareBytes(encodeKey(keySchema, cur as InferInput<K>), 0, needle!, 0, kw);
+        : scalar
+          ? (cur as number | bigint) < (key as number | bigint)
+            ? -1
+            : 1
+          : compareBytes(encodeKey(keySchema, cur as InferInput<K>), 0, needle!, 0, kw);
     if (!cmp) return mid;
     cmp < 0 ? (lo = mid + 1) : (hi = mid - 1);
   }
