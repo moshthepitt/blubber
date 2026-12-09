@@ -4,7 +4,7 @@ Blubber is a Rust library for Solana programs that stores lists, strings and map
 
 I have been writing Solana programs since the first version of [Anchor](https://github.com/otter-sec/anchor). Back then, if you wanted a map, the advice was to use a PDA per entry. That works, but every instruction and client call has to pass around all those extra accounts. The other options have their own costs: [`bytemuck`](https://github.com/Lokathor/bytemuck) and Anchor zero-copy make you pick a maximum length up front and pay rent for empty slots (for example, a fixed-capacity list sized for 1,000 `u64` entries allocates 8,008<!-- num:cmp.v0.n100.list_sum.bytemuck.account_bytes --> bytes even when holding only 100<!-- num:cmp.v0.n100.list_sum.lazy.entries --> items, whereas Blubber uses 816<!-- num:cmp.v0.n100.list_sum.lazy.account_bytes --> bytes), while [Borsh](https://github.com/near/borsh-rs) copies the whole account onto the heap and writes it back. When I was one of the developers on the Star Atlas programs, we needed variable-size types badly enough that we left Anchor and wrote our own framework, [Star Frame](https://github.com/staratlasmeta/star_frame).
 
-So I built Blubber to solve that problem as a library, not a framework. You declare an account struct with `List`, `Str`, `Map`, `Option`, `FixedOption`, and tagged enum fields, and Blubber generates typed readers and editors that work on the account bytes directly. That lets you keep a player inventory, an allowlist or a registry in one account, with safe account closing, unified account creation, PDA rent payers, spare-capacity headroom, range removal and `retain`, plus an off-chain [`@blubber/client`](clients/typescript/README.md) TypeScript codec. When data grows, the account grows and the handler pays the rent difference. It plugs into [Pinocchio](https://github.com/anza-xyz/pinocchio) today and targets SBF v3 (while keeping SBF v0 compatibility).
+So I built Blubber to solve that problem as a library, not a framework. You declare an account struct with `List`, `Str`, `Map`, `Option`, `FixedOption`, and tagged enum fields, and Blubber generates typed readers and editors that work on the account bytes directly. That lets you keep a player inventory, an allowlist or a registry in one account, with safe account closing, unified account creation, PDA rent payers, spare-capacity headroom, range removal and `retain`, plus an off-chain [`blubber-client`](clients/typescript/README.md) TypeScript codec. When data grows, the account grows and the handler pays the rent difference. It plugs into [Pinocchio](https://github.com/anza-xyz/pinocchio) today and targets SBF v3 (while keeping SBF v0 compatibility).
 
 Here is a queue account with an authority and a list of `u64`:
 
@@ -77,11 +77,11 @@ Blubber's source has no `unsafe` code. [Verus](https://github.com/verus-lang/ver
 
 ## TypeScript client
 
-Off-chain applications and `@solana/kit` clients can decode and encode Format 1 accounts directly with [`@blubber/client`](clients/typescript/README.md) (zero Node builtins, strict validation parity with `blubber-core`, and a hooked Codama recipe):
+Off-chain applications and `@solana/kit` clients can decode and encode Format 1 accounts directly with [`blubber-client`](clients/typescript/README.md) (zero Node builtins, strict validation parity with `blubber-core`, and a hooked Codama recipe):
 
 ```ts
-import { b } from '@blubber/client';
-import { fetchBlubberAccount } from '@blubber/client/kit';
+import { b } from 'blubber-client';
+import { fetchBlubberAccount } from 'blubber-client/kit';
 
 const Queue = b.account('account:Queue', {
   authority: b.address(),
@@ -107,7 +107,7 @@ Run `cargo add blubber@0.3.0 --features pinocchio`<!-- num-code:"cargo add blubb
 - Top-level enum account roots and generic enums (`#[blubber::schema(account)]` requires a concrete struct, and generic enums are not supported yet).
 - String map keys, because map keys are fixed-size today, such as integers, `bool`, fixed byte arrays and `Address`.
 - Rewriting every string in a list from its old value in one call, which maps already support.
-- Rust-to-TypeScript schema code generation (today you define the matching TypeScript schema with `@blubber/client` and verify it against the Rust discriminator and minimum length).
+- Rust-to-TypeScript schema code generation (today you define the matching TypeScript schema with `blubber-client` and verify it against the Rust discriminator and minimum length).
 
 ## Roadmap
 

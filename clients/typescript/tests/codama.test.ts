@@ -77,10 +77,10 @@ describe('Tier 3: Live @codama/renderers-js hooked account recipe', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await visitor.visitRoot(rootNode as any);
 
-      // Write the 5-line hooked Blubber schema delegating to @blubber/client.
+      // Write the 5-line hooked Blubber schema delegating to blubber-client.
       writeFileSync(
         join(hookedDir, 'index.ts'),
-        `import { b, type Infer } from '@blubber/client';
+        `import { b, type Infer } from 'blubber-client';
 
 export const MyAccountSchema = b.account('account:MyAccount', {
   authority: b.address(),
@@ -101,8 +101,8 @@ export const getMyAccountDataEncoder = () => MyAccountSchema.encoder;
 `,
       );
       writeFileSync(join(workDir, 'package.json'), JSON.stringify({ type: 'module' }));
-      mkdirSync(join(workDir, 'node_modules', '@blubber'), { recursive: true });
-      symlinkSync(PKG_DIR, join(workDir, 'node_modules', '@blubber', 'client'), 'dir');
+      mkdirSync(join(workDir, 'node_modules'), { recursive: true });
+      symlinkSync(PKG_DIR, join(workDir, 'node_modules', 'blubber-client'), 'dir');
       symlinkSync(join(PKG_DIR, 'node_modules', '@solana'), join(workDir, 'node_modules', '@solana'), 'dir');
 
       writeFileSync(

@@ -1,4 +1,4 @@
-# `@blubber/client`
+# `blubber-client`
 
 Strict off-chain TypeScript codec and `@solana/kit` client for Blubber Format 1 Solana accounts.
 
@@ -9,15 +9,15 @@ Strict off-chain TypeScript codec and `@solana/kit` client for Blubber Format 1 
 ## Install
 
 ```bash
-npm install @blubber/client
-# Optional, for RPC fetch helpers via @blubber/client/kit:
+npm install blubber-client
+# Optional, for RPC fetch helpers via blubber-client/kit:
 npm install @solana/kit
 ```
 
 ## Quickstart
 
 ```ts
-import { b, mapGet, blubberJsonReplacer, type Infer } from '@blubber/client';
+import { b, mapGet, blubberJsonReplacer, type Infer } from 'blubber-client';
 
 export const Limits = b.fixedStruct({
   enabled: b.bool(),
@@ -63,7 +63,7 @@ const wire = MyAccount.encode(data, { storageLen: 256 });
 
 `account.assertContract({ discriminatorHex, minAccountLen })` verifies at import time that the TypeScript schema computes the exact same 8-byte SHA-256 layout-bound discriminator and minimum account length as your Rust `#[blubber::schema(account)]` type.
 
-## `@solana/kit` Integration (`@blubber/client/kit`)
+## `@solana/kit` Integration (`blubber-client/kit`)
 
 ```ts
 import { createSolanaRpc, address } from '@solana/kit';
@@ -72,7 +72,7 @@ import {
   fetchMaybeBlubberAccount,
   fetchAllBlubberAccounts,
   fetchProgramBlubberAccounts,
-} from '@blubber/client/kit';
+} from 'blubber-client/kit';
 import { MyAccount } from './schema.js';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
@@ -121,7 +121,7 @@ codama.accept(
 ```ts
 // src/hooked/index.ts
 import { MyAccount, type MyAccountData } from '../schema.js';
-import type { InferInput } from '@blubber/client';
+import type { InferInput } from 'blubber-client';
 
 export type { MyAccountData };
 export type MyAccountDataArgs = InferInput<typeof MyAccount>;

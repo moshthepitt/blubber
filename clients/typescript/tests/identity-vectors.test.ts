@@ -10,7 +10,7 @@ import {
   type WireDescriptorNode,
   type WireKeyDescriptor,
   type WireVariantDescriptor,
-} from '@blubber/client';
+} from 'blubber-client';
 
 interface IdentityVector {
   name: string;

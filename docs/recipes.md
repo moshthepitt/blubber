@@ -436,7 +436,7 @@ Closing, trimming, or making a CPI and reopening does not reset Solana's per-inv
 Blubber accounts are plain Format 1 binary buffers, so any client (including Anchor frontends, raw RPC scripts, or `@solana/kit` apps) can decode them directly from raw bytes without a framework plugin:
 
 ```ts
-import { b } from '@blubber/client';
+import { b } from 'blubber-client';
 
 const Queue = b.account('account:Queue', {
   authority: b.address(),

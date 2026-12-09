@@ -4,9 +4,9 @@
 
 Released 2026-12-08.
 
-### Off-chain TypeScript client (`@blubber/client`)
+### Off-chain TypeScript client (`blubber-client`)
 
-- Added `@blubber/client` under `clients/typescript/`: a strict, pure-ESM TypeScript codec and account client with two audited runtime dependencies (`@noble/hashes` and `@scure/base`), optional `@solana/kit` peer support (`@blubber/client/kit`), and live-tested Codama hooked-account and LiteSVM end-to-end tests.
+- Added `blubber-client` under `clients/typescript/`: a strict, pure-ESM TypeScript codec and account client with two audited runtime dependencies (`@noble/hashes` and `@scure/base`), optional `@solana/kit` peer support (`blubber-client/kit`), and live-tested Codama hooked-account and LiteSVM end-to-end tests.
 - Supports every Format 1 type (strict `bigint` for 64/128-bit integers, strict `bool`, canonical `f32`/`f64`, strict UTF-8 with byte-offset reporting, `Address`, `.slice()` byte copies, `Option<T>`, `FixedOption<T>`, sorted `Map<K, V>` with `mapGet`, structs, variable enums, and equal-width or padded fixed enums), `account.assertContract`, `account.memcmp`, `account.fieldOffset`, `b.registry`, and 1:1 `BlubberError` codes (`0xB101`-`0xB121`).
 - Checked against shared `verification/identity-vectors.json` and production-Rust `verification/codec-vectors.json` for exact value, round-trip byte, and `(ErrorKind, offset)` parity.
 

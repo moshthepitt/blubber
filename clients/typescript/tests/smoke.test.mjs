@@ -31,21 +31,21 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
   });
 
   it('loads cleanly via both ESM import() and CJS createRequire()', async () => {
-    const esm = await import('@blubber/client');
-    const cjs = require('@blubber/client');
+    const esm = await import('blubber-client');
+    const cjs = require('blubber-client');
     assert.equal(typeof esm.b.account, 'function');
     assert.equal(typeof cjs.b.account, 'function');
     assert.equal(esm.BlubberErrorCode.InvalidPadding, 0xb121);
     assert.equal(cjs.BlubberErrorCode.InvalidPadding, 0xb121);
 
-    const esmKit = await import('@blubber/client/kit');
-    const cjsKit = require('@blubber/client/kit');
+    const esmKit = await import('blubber-client/kit');
+    const cjsKit = require('blubber-client/kit');
     assert.equal(typeof esmKit.fetchBlubberAccount, 'function');
     assert.equal(typeof cjsKit.fetchBlubberAccount, 'function');
   });
 
   it('decodes sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {
-    const { b } = await import('@blubber/client');
+    const { b } = await import('blubber-client');
     const Acct = b.account('smoke:offset', {
       a: b.u64(),
       f: b.f64(),

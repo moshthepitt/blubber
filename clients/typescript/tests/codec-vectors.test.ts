@@ -12,7 +12,7 @@ import {
   isBlubberError,
   mapGet,
   type AnyAccountSchema,
-} from '@blubber/client';
+} from 'blubber-client';
 import { base58 } from '@scure/base';
 
 interface CodecVectorsFile {

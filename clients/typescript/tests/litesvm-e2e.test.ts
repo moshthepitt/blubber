@@ -15,13 +15,13 @@ import {
   type Instruction,
 } from '@solana/kit';
 import { litesvmConnection } from '@solana/kit-plugin-litesvm';
-import { b, isBlubberError } from '@blubber/client';
+import { b, isBlubberError } from 'blubber-client';
 import {
   fetchAllBlubberAccounts,
   fetchBlubberAccount,
   fetchMaybeBlubberAccount,
   fetchProgramBlubberAccounts,
-} from '@blubber/client/kit';
+} from 'blubber-client/kit';
 
 const DEMO_SO = process.env.BLUBBER_DEMO_SO;
 const SYSTEM_PROGRAM = address('11111111111111111111111111111111');

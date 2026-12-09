@@ -6,12 +6,12 @@ Report security issues through the repository's GitHub Security tab (*Report a v
 
 ## Describe the failure
 
-Include the crate or `@blubber/client` version and a small case that reproduces the bug. Report any of the following:
+Include the crate or `blubber-client` version and a small case that reproduces the bug. Report any of the following:
 
 - A checked load that panics or returns a wrong result. A checked load scans the whole used encoding against the schema before returning a view or calling your edit callback.
 - An edit that succeeds but turns a valid encoding into an invalid one.
 - A Pinocchio adapter rent, lamport, authorization, close, or `RuntimeAccount` ABI failure.
-- A TypeScript (`@blubber/client`) decoder, encoder, or discriminator mismatch against `SPEC.md`.
+- A TypeScript (`blubber-client`) decoder, encoder, or discriminator mismatch against `SPEC.md`.
 - A broken claim in [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim).
 
 Your handler still checks who may act, and a lazy load skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).

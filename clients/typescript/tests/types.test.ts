@@ -7,7 +7,7 @@ import type {
   Encoder as KitEncoder,
   GetProgramAccountsMemcmpFilter,
 } from '@solana/kit';
-import { b, type Infer, type InferInput, type TaggedOption } from '@blubber/client';
+import { b, type Infer, type InferInput, type TaggedOption } from 'blubber-client';
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

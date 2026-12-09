@@ -1,11 +1,11 @@
 {
-  "name": "@blubber/client",
+  "name": "blubber-client",
   "version": "0.3.0",
   "description": "Strict off-chain TypeScript codec and @solana/kit client for Blubber Format 1 Solana accounts",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/moshthepitt/blubber.git",
+    "url": "git+https://github.com/moshthepitt/blubber.git",
     "directory": "clients/typescript"
   },
   "homepage": "https://github.com/moshthepitt/blubber#readme",
