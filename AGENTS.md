@@ -14,7 +14,7 @@ Run these checks before opening a pull request:
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
 - `bash scripts/reproduce.sh test` (workspace tests, no-default-feature doctests and doc examples)
-- `(cd clients/typescript && npm ci && npm test)` when you edit `clients/typescript/`
+- `(cd clients/typescript && npm ci --ignore-scripts && npm test && npm run lint:pkg)` when you edit `clients/typescript/`
 - `bash scripts/reproduce.sh verus` when you edit `blubber-core` (keep `--no-cheating` so unproven assumptions fail; see [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce))
 - `bash scripts/reproduce.sh docs` and `bash scripts/reproduce.sh inventories` when you edit documentation or verification inventories
 

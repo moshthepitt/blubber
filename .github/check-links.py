@@ -28,7 +28,7 @@ COMMENTS = re.compile(r"<!--.*?-->", re.S)
 
 def docs(root):
     for path in sorted(root.rglob("*.md")):
-        if any(parent in {".git", "target", ".tmp"} for parent in path.relative_to(root).parts):
+        if any(parent in {".git", "target", ".tmp", "node_modules"} for parent in path.relative_to(root).parts):
             continue
         yield path, path.read_text()
     for base in ("crates", "programs", "tests", "benchmarks", "verification", "fuzz"):

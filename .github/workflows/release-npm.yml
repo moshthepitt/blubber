@@ -1,0 +1,102 @@
+name: Release npm
+
+'on':
+  push:
+    tags:
+      - 'ts-v*.*.*'
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag is on main
+        if: github.event_name == 'push'
+        working-directory: .
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: clients/typescript/package-lock.json
+      - name: Check tag matches package.json version
+        if: github.event_name == 'push'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          pkg_version="$(node -p "require('./package.json').version")"
+          expected="${RELEASE_TAG#ts-}"
+          expected="${expected#v}"
+          if [[ "$pkg_version" != "$expected" ]]; then
+            echo "package.json version ($pkg_version) != tag version ($expected)" >&2
+            exit 1
+          fi
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run lint:pkg
+      - run: npm publish --dry-run --access public
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+          cache-dependency-path: clients/typescript/package-lock.json
+      - name: Verify npm supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const v = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = v.split(".").map(Number);
+            if (maj < 11 || (maj === 11 && (min < 5 || (min === 5 && pat < 1)))) {
+              throw new Error(`npm ${v} < 11.5.1 (required for npm OIDC Trusted Publishing)`);
+            }
+            console.log(`npm ${v} OK`);
+          '
+      - name: Check if version is already published
+        id: check
+        run: |
+          pkg_name="$(node -p "require('./package.json').name")"
+          pkg_version="$(node -p "require('./package.json').version")"
+          if npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
+            echo "${pkg_name}@${pkg_version} is already published on npm"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and publish via OIDC provenance
+        if: steps.check.outputs.needed == 'true'
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm publish --provenance --access public

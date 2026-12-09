@@ -1,43 +1,122 @@
+const ERROR_NAMES =
+  'Truncated Discriminator UsedLength ArithmeticOverflow InvalidBoundary InvalidBool InvalidUtf8 InvalidTag UnsortedKeys DuplicateKey IndexOutOfBounds MissingKey MissingValue Utf8Boundary Capacity Allocation DepthExceeded WrongOwner NotWritable BorrowConflict GrowthLimit RentShortfall Unauthorized InvalidPayer DuplicateAccount AlreadyInitialized Closed Poisoned InvalidPlan InvalidSchema WrongVariant InvalidFloat InvalidPadding'.split(
+    ' ',
+  ) as readonly BlubberErrorKind[];
+
+/** Map of symbolic Blubber error names to their numeric `0xB101`..`0xB121` codes. */
 export interface BlubberErrorCodeMap {
-  readonly Truncated: 0xb101; readonly Discriminator: 0xb102; readonly UsedLength: 0xb103;
-  readonly ArithmeticOverflow: 0xb104; readonly InvalidBoundary: 0xb105; readonly InvalidBool: 0xb106;
-  readonly InvalidUtf8: 0xb107; readonly InvalidTag: 0xb108; readonly UnsortedKeys: 0xb109;
-  readonly DuplicateKey: 0xb10a; readonly IndexOutOfBounds: 0xb10b; readonly MissingKey: 0xb10c;
-  readonly MissingValue: 0xb10d; readonly Utf8Boundary: 0xb10e; readonly Capacity: 0xb10f;
-  readonly Allocation: 0xb110; readonly DepthExceeded: 0xb111; readonly WrongOwner: 0xb112;
-  readonly NotWritable: 0xb113; readonly BorrowConflict: 0xb114; readonly GrowthLimit: 0xb115;
-  readonly RentShortfall: 0xb116; readonly Unauthorized: 0xb117; readonly InvalidPayer: 0xb118;
-  readonly DuplicateAccount: 0xb119; readonly AlreadyInitialized: 0xb11a; readonly Closed: 0xb11b;
-  readonly Poisoned: 0xb11c; readonly InvalidPlan: 0xb11d; readonly InvalidSchema: 0xb11e;
-  readonly WrongVariant: 0xb11f; readonly InvalidFloat: 0xb120; readonly InvalidPadding: 0xb121;
+  readonly Truncated: 0xb101;
+  readonly Discriminator: 0xb102;
+  readonly UsedLength: 0xb103;
+  readonly ArithmeticOverflow: 0xb104;
+  readonly InvalidBoundary: 0xb105;
+  readonly InvalidBool: 0xb106;
+  readonly InvalidUtf8: 0xb107;
+  readonly InvalidTag: 0xb108;
+  readonly UnsortedKeys: 0xb109;
+  readonly DuplicateKey: 0xb10a;
+  readonly IndexOutOfBounds: 0xb10b;
+  readonly MissingKey: 0xb10c;
+  readonly MissingValue: 0xb10d;
+  readonly Utf8Boundary: 0xb10e;
+  readonly Capacity: 0xb10f;
+  readonly Allocation: 0xb110;
+  readonly DepthExceeded: 0xb111;
+  readonly WrongOwner: 0xb112;
+  readonly NotWritable: 0xb113;
+  readonly BorrowConflict: 0xb114;
+  readonly GrowthLimit: 0xb115;
+  readonly RentShortfall: 0xb116;
+  readonly Unauthorized: 0xb117;
+  readonly InvalidPayer: 0xb118;
+  readonly DuplicateAccount: 0xb119;
+  readonly AlreadyInitialized: 0xb11a;
+  readonly Closed: 0xb11b;
+  readonly Poisoned: 0xb11c;
+  readonly InvalidPlan: 0xb11d;
+  readonly InvalidSchema: 0xb11e;
+  readonly WrongVariant: 0xb11f;
+  readonly InvalidFloat: 0xb120;
+  readonly InvalidPadding: 0xb121;
 }
 
+/** Symbolic Blubber error kind mirroring `blubber_core::ErrorKind`. */
 export type BlubberErrorKind = keyof BlubberErrorCodeMap;
 
-const KINDS = (
-  'Truncated Discriminator UsedLength ArithmeticOverflow InvalidBoundary InvalidBool InvalidUtf8 ' +
-  'InvalidTag UnsortedKeys DuplicateKey IndexOutOfBounds MissingKey MissingValue Utf8Boundary ' +
-  'Capacity Allocation DepthExceeded WrongOwner NotWritable BorrowConflict GrowthLimit ' +
-  'RentShortfall Unauthorized InvalidPayer DuplicateAccount AlreadyInitialized Closed Poisoned ' +
-  'InvalidPlan InvalidSchema WrongVariant InvalidFloat InvalidPadding'
-).split(' ') as BlubberErrorKind[];
+/** Numeric Solana `ProgramError::Custom(code)` error codes matching `blubber_core::ErrorKind` (`0xB101`..`0xB121`). */
+export const BlubberErrorCode: BlubberErrorCodeMap = /* @__PURE__ */ Object.fromEntries(
+  ERROR_NAMES.map((kind, index) => [kind, 0xb101 + index]),
+) as unknown as BlubberErrorCodeMap;
 
-export const BlubberErrorCode = Object.fromEntries(KINDS.map((k, i) => [k, 0xb101 + i])) as unknown as BlubberErrorCodeMap;
+/** Single segment in a structured schema error path (field name or collection index). */
+export type PathSegment = string | number;
 
+/** Format a structured `BlubberError.path` as a JSONPath-like string (for example `$.balances[2][1]`). */
+export const formatPath = (path: readonly PathSegment[]): string =>
+  '$' +
+  path
+    .map((seg) =>
+      typeof seg === 'number' ? `[${seg}]` : /^[A-Z_$][\w$]*$/i.test(seg) ? `.${seg}` : `[${JSON.stringify(seg)}]`,
+    )
+    .join('');
+
+const formatMessage = (
+  kind: BlubberErrorKind,
+  offset: number | null,
+  path: readonly PathSegment[],
+  detail: string | undefined,
+): string =>
+  `${kind} (0x${BlubberErrorCode[kind].toString(16).toUpperCase()})${offset === null ? '' : ` @${offset}`}${path.length ? ` at ${formatPath(path)}` : ''}${detail ? `: ${detail}` : ''}`;
+
+/**
+ * Error thrown by `blubber-client` with exact `(kind, code, offset)` parity against `blubber-core`,
+ * plus structured `path` and human-readable `detail` diagnostics.
+ */
 export class BlubberError extends Error {
-  declare readonly name: 'BlubberError';
-  declare readonly kind: BlubberErrorKind;
-  declare readonly code: number;
-  declare readonly offset: number | null;
-  constructor(kind: BlubberErrorKind, offset: number | null = null, detail?: string) {
-    const code = BlubberErrorCode[kind];
-    super(`${kind} (0x${code.toString(16).toUpperCase()})${offset === null ? '' : ` @${offset}`}${detail ? `: ${detail}` : ''}`);
-    Object.assign(this, { name: 'BlubberError', kind, code, offset });
+  readonly name = 'BlubberError' as const;
+  readonly kind: BlubberErrorKind;
+  readonly code: BlubberErrorCodeMap[BlubberErrorKind];
+  readonly offset: number | null;
+  readonly path: readonly PathSegment[];
+  readonly detail: string | undefined;
+
+  constructor(
+    kind: BlubberErrorKind,
+    offset: number | null = null,
+    detail?: string,
+    path: readonly PathSegment[] = [],
+  ) {
+    super(formatMessage(kind, offset, path, detail));
+    this.kind = kind;
+    this.code = BlubberErrorCode[kind];
+    this.offset = offset;
+    this.path = path.slice();
+    this.detail = detail;
   }
 }
 
-export const isBlubberError = (e: unknown, k?: BlubberErrorKind): e is BlubberError =>
-  e instanceof BlubberError && (k === undefined || e.kind === k);
+/** Cold-path helper: prepend parent path segment(s) while unwinding, preserving the original stack trace. */
+export function prependErrorPath(error: unknown, ...segments: (PathSegment | undefined)[]): never {
+  if (error instanceof BlubberError) {
+    const path = error.path as PathSegment[];
+    path.unshift(...segments.filter((s): s is PathSegment => s !== undefined));
+    error.message = formatMessage(error.kind, error.offset, path, error.detail);
+  }
+  throw error;
+}
 
-export const errorKindFromCustomCode = (c: number): BlubberErrorKind | null =>
-  Number.isSafeInteger(c) ? (KINDS[c - 0xb101] ?? null) : null;
+/** Run `fn`, prepending `segments` onto any thrown `BlubberError`. */
+export function withErrorPath<T>(fn: () => T, ...segments: (PathSegment | undefined)[]): T {
+  try {
+    return fn();
+  } catch (error) {
+    prependErrorPath(error, ...segments);
+  }
+}
+
+/** Type guard that narrows an unknown error to `BlubberError` (optionally matching a specific `kind`). */
+export const isBlubberError = (error: unknown, kind?: BlubberErrorKind): error is BlubberError =>
+  error instanceof BlubberError && (kind === undefined || error.kind === kind);
+
+/** Convert an on-chain Solana `ProgramError::Custom(code)` (`0xB101`..`0xB121`) back to its symbolic name. */
+export const errorKindFromCustomCode = (code: number): BlubberErrorKind | null => ERROR_NAMES[code - 0xb101] ?? null;

@@ -8,17 +8,39 @@ const DIST_DIR = new URL('../dist/', import.meta.url);
 const require = createRequire(import.meta.url);
 
 describe('Package smoke, bundle size, and runtime hygiene', () => {
-  it('keeps core dist/ gzipped size strictly under 8 KB', () => {
+  it('keeps core dist/ gzipped size strictly under 8 KB and optional subpaths compact', () => {
     const coreFiles = readdirSync(DIST_DIR)
-      .filter((f) => f.endsWith('.js') && f !== 'kit.js')
+      .filter((f) => f.endsWith('.js') && f !== 'kit.js' && f !== 'json.js')
       .sort();
-    assert.ok(coreFiles.length >= 6, `expected core dist files, found ${coreFiles.join(', ')}`);
+    assert.ok(coreFiles.length >= 1, `expected core dist files, found ${coreFiles.join(', ')}`);
     const combined = Buffer.concat(coreFiles.map((f) => readFileSync(new URL(f, DIST_DIR))));
     const gzBytes = gzipSync(combined, { level: 9 }).length;
     assert.ok(
       gzBytes < 8192,
       `core dist/ gzipped size ${gzBytes} B exceeds 8192 B budget (${coreFiles.join(', ')})`,
     );
+
+    const kitGz = gzipSync(readFileSync(new URL('kit.js', DIST_DIR)), { level: 9 }).length;
+    assert.ok(kitGz < 2048, `kit.js gzipped size ${kitGz} B exceeds 2048 B budget`);
+
+    const jsonGz = gzipSync(readFileSync(new URL('json.js', DIST_DIR)), { level: 9 }).length;
+    assert.ok(jsonGz < 2560, `json.js gzipped size ${jsonGz} B exceeds 2560 B budget`);
+  });
+
+  it('ships JSDoc in .d.ts files and zero dangling .d.ts.map files', () => {
+    const allFiles = readdirSync(DIST_DIR);
+    assert.deepEqual(
+      allFiles.filter((f) => f.endsWith('.d.ts.map')),
+      [],
+      'dist/ must not ship dangling .d.ts.map files',
+    );
+    const indexDts = readFileSync(new URL('index.d.ts', DIST_DIR), 'utf8');
+    const kitDts = readFileSync(new URL('kit.d.ts', DIST_DIR), 'utf8');
+    const accountDts = readFileSync(new URL('account.d.ts', DIST_DIR), 'utf8');
+    assert.match(indexDts, /\/\*\*/, 'dist/index.d.ts must preserve JSDoc comments');
+    assert.match(kitDts, /\/\*\*/, 'dist/kit.d.ts must preserve JSDoc comments');
+    assert.match(accountDts, /\/\*\*/, 'dist/account.d.ts must preserve JSDoc comments');
+    assert.equal(/_out\?:|_in\?:/.test(accountDts), false, 'dist/account.d.ts must not leak _out/_in fields');
   });
 
   it('contains zero node:* imports or Buffer references in dist/', () => {
@@ -30,7 +52,7 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     }
   });
 
-  it('loads cleanly via both ESM import() and CJS createRequire()', async () => {
+  it('loads cleanly via both ESM import() and CJS createRequire() across all subpaths', async () => {
     const esm = await import('blubber-client');
     const cjs = require('blubber-client');
     assert.equal(typeof esm.b.account, 'function');
@@ -42,6 +64,13 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     const cjsKit = require('blubber-client/kit');
     assert.equal(typeof esmKit.fetchBlubberAccount, 'function');
     assert.equal(typeof cjsKit.fetchBlubberAccount, 'function');
+    assert.equal(typeof esmKit.decodeBlubberAccount, 'function');
+    assert.equal(typeof esmKit.fetchProgramBlubberFixedPrefixes, 'function');
+
+    const esmJson = await import('blubber-client/json');
+    const cjsJson = require('blubber-client/json');
+    assert.equal(typeof esmJson.toJsonValue, 'function');
+    assert.equal(typeof cjsJson.fromJsonValue, 'function');
   });
 
   it('decodes sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {

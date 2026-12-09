@@ -18,10 +18,12 @@ function fromHex(hex: string): Uint8Array {
   return out;
 }
 
-describe('Tier 3: Live @codama/renderers-js hooked account recipe', () => {
-  it('renders a hooked client, passes tsc --noEmit, and decodes demo.hex through Codama generated code', async () => {
+describe('Tier 3: Live @codama/renderers-js hooked account recipe (Kit v8 plugin compatible)', () => {
+  it('renders a hooked client with linkOverrides, passes tsc --noEmit (incl. program plugin), and decodes demo.hex', async () => {
     const workDir = mkdtempSync(join(tmpdir(), 'blubber-codama-'));
     try {
+      // Standard Codama accountNode rewritten to definedTypeLinkNode + linkOverrides
+      // (avoids @codama/renderers-js@3.0.0 program-plugin omission when using customAccountData).
       const rootNode = {
         kind: 'rootNode' as const,
         standard: 'codama' as const,
@@ -30,7 +32,7 @@ describe('Tier 3: Live @codama/renderers-js hooked account recipe', () => {
           kind: 'programNode' as const,
           name: 'blubberDemo',
           publicKey: 'B1ubberDemo11111111111111111111111111111111',
-          version: '0.3.0',
+          version: '0.3.1',
           accounts: [
             {
               kind: 'accountNode' as const,
@@ -77,10 +79,10 @@ describe('Tier 3: Live @codama/renderers-js hooked account recipe', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await visitor.visitRoot(rootNode as any);
 
-      // Write the 5-line hooked Blubber schema delegating to blubber-client.
+      // Write the hooked Blubber schema delegating to blubber-client (including get*Codec).
       writeFileSync(
         join(hookedDir, 'index.ts'),
-        `import { b, type Infer } from 'blubber-client';
+        `import { b, type Infer, type InferInput } from 'blubber-client';
 
 export const MyAccountSchema = b.account('account:MyAccount', {
   authority: b.address(),
@@ -95,9 +97,10 @@ export const MyAccountSchema = b.account('account:MyAccount', {
 }).assertContract({ discriminatorHex: '2ffd820243a58b8d', minAccountLen: 92 });
 
 export type MyAccountData = Infer<typeof MyAccountSchema>;
-export type MyAccountDataArgs = Parameters<typeof MyAccountSchema.encode>[0];
+export type MyAccountDataArgs = InferInput<typeof MyAccountSchema>;
 export const getMyAccountDataDecoder = () => MyAccountSchema.decoder;
 export const getMyAccountDataEncoder = () => MyAccountSchema.encoder;
+export const getMyAccountDataCodec = () => MyAccountSchema.codec;
 `,
       );
       writeFileSync(join(workDir, 'package.json'), JSON.stringify({ type: 'module' }));
@@ -127,7 +130,6 @@ export const getMyAccountDataEncoder = () => MyAccountSchema.encoder;
         ),
       );
 
-      // 1. Verify Codama-generated TypeScript compiles cleanly under tsc --noEmit.
       const tscBin = join(PKG_DIR, 'node_modules', '.bin', 'tsc');
       try {
         execFileSync(tscBin, ['--noEmit', '-p', join(workDir, 'tsconfig.json')], {
@@ -140,7 +142,6 @@ export const getMyAccountDataEncoder = () => MyAccountSchema.encoder;
         throw new Error(`tsc --noEmit failed on Codama output:\n${e.stdout ?? ''}\n${e.stderr ?? ''}`);
       }
 
-      // 2. Import Codama's generated account module directly via Node native TS and decode demo.hex!
       const generatedAccountMod = (await import(
         pathToFileURL(join(genDir, 'accounts', 'myAccount.ts')).href
       )) as {

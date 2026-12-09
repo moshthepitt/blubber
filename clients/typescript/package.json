@@ -1,22 +1,28 @@
 {
   "name": "blubber-client",
-  "version": "0.3.0",
-  "description": "Strict off-chain TypeScript codec and @solana/kit client for Blubber Format 1 Solana accounts",
+  "version": "0.3.1",
+  "description": "TypeScript decoder, encoder and @solana/kit client for Blubber Solana accounts",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/moshthepitt/blubber.git",
     "directory": "clients/typescript"
   },
+  "bugs": {
+    "url": "https://github.com/moshthepitt/blubber/issues"
+  },
   "homepage": "https://github.com/moshthepitt/blubber#readme",
   "keywords": [
     "solana",
+    "svm",
     "blubber",
     "codec",
+    "serialization",
+    "typescript",
     "solana-kit",
     "codama",
     "pinocchio",
-    "format-1"
+    "zero-copy"
   ],
   "type": "module",
   "sideEffects": false,
@@ -33,7 +39,13 @@
       "types": "./dist/kit.d.ts",
       "import": "./dist/kit.js",
       "default": "./dist/kit.js"
-    }
+    },
+    "./json": {
+      "types": "./dist/json.d.ts",
+      "import": "./dist/json.js",
+      "default": "./dist/json.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -41,9 +53,11 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"for(const f of fs.readdirSync('dist'))if(f.endsWith('.js'))fs.writeFileSync('dist/'+f,fs.readFileSync('dist/'+f,'utf8').replace(/^[ \\t]+/gm,''))\"",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && npm run typecheck && node --test tests/*.test.ts tests/smoke.test.mjs"
+    "lint:pkg": "publint --strict && attw --pack --profile esm-only",
+    "test": "npm run build && npm run typecheck && node --test tests/*.test.ts tests/smoke.test.mjs",
+    "prepublishOnly": "npm test && npm run lint:pkg"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
@@ -58,10 +72,13 @@
     }
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.2",
     "@codama/renderers-js": "^2.9.1",
     "@solana/kit": "^8.6.0",
     "@solana/kit-plugin-litesvm": "^0.22.0",
     "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "publint": "^0.3.12",
     "typescript": "^5.8.0"
   }
 }

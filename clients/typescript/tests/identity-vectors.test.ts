@@ -5,6 +5,7 @@ import {
   b,
   computeAccountIdentity,
   encodeWireDescriptor,
+  type AnyFixedSchema,
   type AnyKeySchema,
   type AnySchema,
   type WireDescriptorNode,
@@ -101,7 +102,7 @@ function wireJsonToSchema(wire: unknown, nestedFixedOpt = false): AnySchema {
   if ('raw' in obj) return b.bytes(obj.raw as number);
   if ('option' in obj) return b.option(wireJsonToSchema(obj.option));
   if ('fixed_option' in obj) {
-    const child = wireJsonToSchema(obj.fixed_option, true);
+    const child = wireJsonToSchema(obj.fixed_option, true) as AnyFixedSchema;
     return nestedFixedOpt || child.kind === 'fixedOption'
       ? b.fixedOption(child, { tagged: true })
       : b.fixedOption(child);

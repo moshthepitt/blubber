@@ -4,10 +4,11 @@
     "rootDir": "src",
     "outDir": "dist",
     "noEmit": false,
+    "emitDeclarationOnly": true,
     "declaration": true,
-    "declarationMap": true,
+    "declarationMap": false,
     "sourceMap": false,
-    "removeComments": true
+    "removeComments": false
   },
   "include": ["src/**/*.ts"],
   "exclude": ["tests/**"]
