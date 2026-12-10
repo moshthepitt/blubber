@@ -65,6 +65,12 @@ jobs:
           command: check
           manifest-path: verification/kani/Cargo.toml
           arguments: '--locked --config deny.toml'
+      - name: Check codegen workspace (advisories, bans, licenses, sources)
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          manifest-path: tools/blubber-codegen/Cargo.toml
+          arguments: '--locked --config deny.toml'
 
   ts-supply-chain:
     runs-on: ubuntu-latest
