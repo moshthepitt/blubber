@@ -18,6 +18,8 @@ Start with your handler's task below, then run the checklist before you finish.
 | Fix Pinocchio or Address type errors | [guide](guide.md#fix-a-version-mismatch) | Always import `AccountView` and `Address` from `blubber::pinocchio_sdk`. |
 | Budget CU, heap or SBF stack | [performance](performance.md#budget-growth-and-memory) | `cargo build-sbf` prints stack warnings without failing the build. |
 | Decode accounts in TypeScript | [blubber-client](../clients/typescript/README.md) | Never filter variable-size accounts with dataSize; use memcmp. |
+| Generate TypeScript schemas or Codama adapters | [blubber-codegen](../tools/blubber-codegen/README.md) | Run `blubber-codegen --check` with the same flags and verify each account in `cargo test` so Rust and TS stay aligned. |
+| Study full Pinocchio + Blubber programs | [blubber-examples](https://github.com/moshthepitt/blubber-examples) | Copy the owner, signer and rent checks alongside the schemas; check each example's `Cargo.toml` for matching crate versions. |
 
 ## Check the handler
 

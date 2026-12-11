@@ -4,7 +4,7 @@
 
 If you find a security issue, use [`SECURITY.md#report-privately`](SECURITY.md#report-privately) so a fix can ship before the bug is public.
 
-For an ordinary bug, use the [Bug form](https://github.com/moshthepitt/blubber/issues/new?template=bug.yml). Include the crate or `blubber-client` version, feature flags or Node version, SBF architecture where it applies, a minimal schema and steps, expected and observed results, and the account bytes. That lets me reproduce the failure without guessing your setup.
+For an ordinary bug, use the [Bug form](https://github.com/moshthepitt/blubber/issues/new?template=bug.yml). Include the crate, `blubber-codegen` or `blubber-client` version, feature flags or Node version, SBF architecture where it applies, a minimal schema and steps, expected and observed results, and the account bytes. That lets me reproduce the failure without guessing your setup.
 
 For a gap in a proof or test claim, use the [Proof or assurance gap form](https://github.com/moshthepitt/blubber/issues/new?template=assurance.yml). Quote the exact claim from [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim) and give a counterexample or missing case. Proofs cover `blubber-core` under its stated preconditions; SDK behaviour, compiler code generation, custom codecs and application authority sit outside them.
 
@@ -21,7 +21,16 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 If you change `clients/typescript/`, also run:
 
 ```bash
-(cd clients/typescript && npm ci && npm test)
+(cd clients/typescript && npm ci --ignore-scripts && npm test && npm run lint:pkg)
+```
+
+If you change `tools/blubber-codegen/`, install and build the TypeScript client first and run:
+
+```bash
+(cd clients/typescript && npm ci --ignore-scripts && npm run build)
+cargo fmt --manifest-path tools/blubber-codegen/Cargo.toml -- --check
+cargo clippy --manifest-path tools/blubber-codegen/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path tools/blubber-codegen/Cargo.toml --locked
 ```
 
 Keep `#![forbid(unsafe_code)]` in crate roots, because shipped crates stay in safe Rust.

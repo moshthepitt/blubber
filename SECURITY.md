@@ -6,12 +6,13 @@ Report security issues through the repository's GitHub Security tab (*Report a v
 
 ## Describe the failure
 
-Include the crate or `blubber-client` version and a small case that reproduces the bug. Report any of the following:
+Include the crate, `blubber-codegen` or `blubber-client` version and a small case that reproduces the bug. Report any of the following:
 
 - A checked load that panics or returns a wrong result. A checked load scans all used bytes against the schema before returning a view or calling your edit callback.
 - An edit that succeeds but turns a valid encoding into an invalid one.
 - A Pinocchio adapter rent, lamport, authorisation, close or account layout failure.
 - A TypeScript (`blubber-client`) decoder, encoder or discriminator mismatch against `SPEC.md`.
+- A `blubber-codegen` schema, discriminator or `assertContract` mismatch against `rustc` or `SPEC.md`.
 - A broken claim in [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim).
 
 Your handler still checks who may act, and a lazy load skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).
@@ -31,4 +32,4 @@ I maintain Blubber on a best-effort basis with the following targets:
 
 ## External review
 
-Blubber has not had an external audit yet. I plan to arrange one for the `0.3.x` release series. For what the in-tree proofs and tests cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).
+Blubber has not had an external audit yet. I plan to arrange one for the `0.3.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).

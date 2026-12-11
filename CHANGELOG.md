@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.1
+
+Released 2026-12-10.
+
+`blubber`, `blubber-core` and `blubber-derive` stay at `0.3.0`. This release updates the off-chain TypeScript client and ships the Rust-to-TypeScript schema code generator.
+
+### Rust-to-TypeScript codegen (`blubber-codegen` 0.3.1)
+
+- Added `blubber-codegen` under `tools/blubber-codegen/` (published via crates.io Trusted Publishing). Install the CLI with `cargo install blubber-codegen` or add it as a dev-dependency with `cargo add --dev blubber-codegen@0.3.1`.
+- Generates `blubber-client` TypeScript schemas (`--out-ts`), canonical `blubber-schema.json` schema descriptions (`--out-json`), Codama custom-account-data adapters (`--out-codama`) and typed `@solana/kit` decode and fetch helpers (`--kit`) from Rust `#[blubber::schema]` and `#[derive(blubber::Fixed)]` definitions.
+- Emits `.assertContract({ discriminatorHex, minAccountLen })` on every account and provides `blubber-codegen --check` plus `blubber_codegen::assert_ts_contract::<MyAccount>(ts)` so CI catches any drift between `rustc` and TypeScript.
+- Rejects unsupported constructs with an error instead of guessing layouts: cross-crate types, generic schemas, const-generic array lengths, `#[cfg(...)]` fields or variants, implicit enum tags and nesting depth above 16.
+
+### TypeScript client (`blubber-client` 0.3.1)
+
+- Added `blubber-client/json` (`toJsonValue`, `fromJsonValue`, `InferJson`) for lossless JSON round-trips of `bigint`, `Uint8Array`, `ReadonlyMap` and non-finite floats without touching string fields.
+- Added synchronous Kit account decoders (`decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount`), fixed-prefix RPC fetches (`fetchProgramBlubberFixedPrefixes`, `fixedPrefixDataSlice`), coalesced fixed-field `where` filters (`memcmpFilters`) and multi-account `AccountRegistry` fetch helpers (`fetchAllMaybeBlubberRegistryAccounts`, `fetchAllBlubberRegistryAccounts`, `fetchProgramBlubberRegistryAccounts`).
+- Added `b.byteList()` for `List<u8>`, `b.taggedOption(T)` (with `some`, `none`, `isSome`, `isNone`, `unwrapOption`) for nested options and `{ as: 'map' }` on primitive-key maps (`ReadonlyMap<K, V>`).
+- Widened `@solana/kit` peer support to `>=8.0.0 <10.0.0`, accepted Kit or Gill `.rpc` clients and `.address` signers or accounts across helpers and published from GitHub Actions without long-lived npm tokens.
+
 ## 0.3.0<!-- num:release.blubber.v0_3_0 -->
 
 Released 2026-12-08.
@@ -49,10 +69,10 @@ Released 2026-12-03.
 
 ### Tagged enums and canonical floats
 
-- `#[blubber::schema]` now supports Format 1 `#[repr(u8)]` tagged enums with unit, single-field tuple, and struct variants. It generates lazy readers, borrowed variant editors, and opt-in owned mirrors under `alloc`. Whole-value replacement updates the tag and payload in one edit, and mismatched variant access returns `ErrorKind::WrongVariant`. Wide enum match dispatch shields SBF call frames (tested at 32+ variants).
+- `#[blubber::schema]` now supports `#[repr(u8)]` tagged enums in Blubber's binary layout with unit, single-field tuple and struct variants. It generates lazy readers, borrowed variant editors and opt-in owned mirrors under `alloc`. Whole-value replacement updates the tag and payload in one edit, and mismatched variant access returns `ErrorKind::WrongVariant`. Wide enum match dispatch shields SBF call frames (tested at 32+ variants).
 - `#[derive(blubber::Fixed)]` supports fixed-size `#[repr(u8)]` enums up to 128 bytes.
-- `f32` and `f64` are now built-in `Fixed` and `Schema` leaves (`WireDescriptor::F32` and `WireDescriptor::F64`). Encoding writes the canonical quiet NaN (`0x7fc0_0000` for `f32`, `0x7ff8_0000_0000_0000` for `f64`). Signed zero, subnormals, and infinities stay bit-exact. Checked loads, reads, and validation reject non-canonical NaN values with `ErrorKind::InvalidFloat` (custom code `0xB120`) at the exact byte offset, and encountering one during a lazy mutable session sets sticky poison. Floats do not implement `MapKey`.
-- Existing `0.1.x` account bytes and existing schema identities remain byte-for-byte identical under Format 1.
+- `f32` and `f64` are now built-in `Fixed` and `Schema` leaves (`WireDescriptor::F32` and `WireDescriptor::F64`). Encoding writes the canonical quiet NaN (`0x7fc0_0000` for `f32`, `0x7ff8_0000_0000_0000` for `f64`). Signed zero, subnormals and infinities stay bit-exact. Checked loads, reads and validation reject non-canonical NaN values with `ErrorKind::InvalidFloat` (custom code `0xB120`) at the exact byte offset, and encountering one during a lazy mutable session sets sticky poison. Floats do not implement `MapKey`.
+- Existing `0.1.x` account bytes and existing schema identities remain byte-for-byte identical under Blubber's binary layout.
 
 ### Breaking changes and migration
 

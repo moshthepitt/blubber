@@ -112,9 +112,13 @@ This handler uses a lazy load (`with_edit_options`) because this program creates
 
 Because `create` sized the account to 48<!-- num:quickstart.queue.empty_bytes --> bytes with zero spare bytes, appending one `u64` needs 8<!-- num:quickstart.queue.append_bytes --> new bytes. `Headroom::UpTo(8)` asks the runtime to resize the account by up to 8<!-- num:quickstart.queue.append_bytes --> bytes when the edit opens. `Funding::TopUp` transfers the extra rent from `payer` when the closure commits.
 
-SBF is Solana's on-chain bytecode target; v3 is the primary target and v0 stays supported for compatibility. Build the quickstart for both targets and run the Mollusk tests with:
+SBF is Solana's on-chain bytecode target; v3 is the primary target and v0 stays supported for compatibility. Build the quickstart for both targets and run its Mollusk tests with:
 
-`bash scripts/reproduce.sh sbf`
+```bash
+bash scripts/reproduce.sh sbf smoke
+```
+
+Run `bash scripts/reproduce.sh sbf` to build and test every SBF program in the repository.
 
 In `tests/mollusk/tests/quickstart.rs`, `creates_and_pushes_with_exact_lengths_and_rent` checks that creating the queue produces 48<!-- num:quickstart.queue.empty_bytes --> bytes, the first push grows it to 56<!-- num:quickstart.queue.first_append_bytes --> bytes and the second grows it to 64<!-- num:quickstart.queue.second_append_bytes --> bytes, with signer-funded rent and the expected values. The same test checks that a wrong authority returns `Unauthorized` and an empty payer returns `ProgramError::AccountNotRentExempt` without changing the account. See [errors and offsets](../SPEC.md#errors-and-offsets) for the runtime error mapping.
 
@@ -135,7 +139,7 @@ Use `FixedOption<T>` when the inner type is fixed-width and you want to avoid di
 
 In a `Map<K, V>`, keys stay sorted so lookups binary-search the key table without scanning every entry. Map keys must implement `MapKey` (integers, `bool`, `[u8; N]` and `Address`). See [Navigate, prune and model sets or order books](recipes.md#navigate-prune-and-model-sets-or-order-books) for composite keys packed into `[u8; N]`.
 
-Every nested type counts as one node toward schema depth, and an enum and its variant payload each count as a node. Default schema depth is 8<!-- num:schema.default.depth --> nodes. Enable `max-depth-16` to raise the limit to 16<!-- num:schema.depth16.depth --> nodes without changing the encoded bytes. Enable `verify-on-load` or `max-depth-16` only in final program crates, never in libraries, because Cargo unifies features across dependencies.
+Every nested type counts as one node towards schema depth, and an enum and its variant payload each count as a node. Default schema depth is 8<!-- num:schema.default.depth --> nodes. Enable `max-depth-16` to raise the limit to 16<!-- num:schema.depth16.depth --> nodes without changing the encoded bytes. Enable `verify-on-load` or `max-depth-16` only in final program crates, never in libraries, because Cargo unifies features across dependencies.
 
 Two account structs in different modules with the same Rust name and identical layout share the default `account:<Name>` namespace and produce the same discriminator. Set an explicit `namespace = "my_program:module:Name"` whenever names can collide, and bump `semantic_epoch` if field meanings swap without changing types. See [Account identity](trust-model.md#account-identity) and [Migrate an account](trust-model.md#migrate-an-account).
 
@@ -216,7 +220,7 @@ fn read_queue(address: Pubkey, account: &Account) -> Option<QueueRef<'_>> {
 }
 ```
 
-`Queue::load` checks the 12<!-- num:wire.account.header_bytes -->-byte header and scans all used bytes against `Queue`'s schema before returning `QueueRef`, so bad bytes return an error immediately. For TypeScript clients, see [`clients/typescript/README.md`](../clients/typescript/README.md). For Rust indexers such as Carbon or Yellowstone Vixen, see [Index accounts in Carbon or Yellowstone Vixen](recipes.md#index-accounts-in-carbon-or-yellowstone-vixen).
+`Queue::load` checks the 12<!-- num:wire.account.header_bytes -->-byte header and scans all used bytes against `Queue`'s schema before returning `QueueRef`, so bad bytes return an error immediately. For TypeScript clients, generate `schema.ts` with [`blubber-codegen`](../tools/blubber-codegen/README.md) and decode with [`blubber-client`](../clients/typescript/README.md). For Rust indexers such as Carbon or Yellowstone Vixen, see [Index accounts in Carbon or Yellowstone Vixen](recipes.md#index-accounts-in-carbon-or-yellowstone-vixen). See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three complete Pinocchio + Blubber programs with generated TypeScript schemas, Mollusk tests and a Verus-checked vault.
 
 ## Fix a version mismatch
 

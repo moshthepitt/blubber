@@ -1,19 +1,32 @@
 # blubber-codegen
 
-Generate `blubber-client` TypeScript schemas, `blubber-schema.json`, and Codama account-codec adapters directly from Rust `#[blubber::schema]` and `#[derive(blubber::Fixed)]` definitions.
+Generate [`blubber-client`](https://github.com/moshthepitt/blubber/blob/main/clients/typescript/README.md) TypeScript schemas, `blubber-schema.json` and Codama account-codec adapters directly from Rust `#[blubber::schema]` and `#[derive(blubber::Fixed)]` definitions.
 
 Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen })`. Pair that with `blubber_codegen::assert_ts_contract::<MyAccount>(...)` in your Rust tests so any drift between `rustc` and TypeScript fails CI immediately.
+
+## Install
+
+Requires Rust 1.89.0 or newer. Generated TypeScript targets `blubber-client` `0.3.1` (and optional `@solana/kit` 8 or 9 when using `--kit`).
+
+```bash
+# Install the CLI binary:
+cargo install blubber-codegen
+# Add as a dev-dependency for assert_ts_contract in cargo test:
+cargo add --dev blubber-codegen@0.3.1
+```
 
 ## Find the task
 
 | Goal | Command or API |
 | --- | --- |
-| Generate `schema.ts` from a program crate | `blubber-codegen --out-ts ts/schema.ts programs/blubber-demo/src` |
-| Generate `schema.ts` with `@solana/kit` fetch and decode helpers | `blubber-codegen --kit --out-ts ts/schema.ts programs/blubber-demo/src` |
+| Generate `schema.ts` from a program crate | `blubber-codegen --out-ts ts/schema.ts src/` |
+| Generate `schema.ts` with `@solana/kit` fetch and decode helpers | `blubber-codegen --kit --out-ts ts/schema.ts src/` |
 | Emit `blubber-schema.json` alongside TypeScript | `blubber-codegen --out-ts ts/schema.ts --out-json blubber-schema.json src/` |
 | Emit a Codama custom-account-data adapter | `blubber-codegen --out-ts ts/schema.ts --out-codama ts/codama-accounts.ts --codama-schema-import ./schema.js src/` |
 | Check generated files are up to date in CI | `blubber-codegen --check --out-ts ts/schema.ts src/` |
-| Anchor generated TypeScript to `rustc` in `cargo test` | `blubber_codegen::assert_ts_contract::<MyAccount>(include_str!("../ts/schema.ts"))` |
+| Check generated TypeScript against `rustc` in `cargo test` | `blubber_codegen::assert_ts_contract::<MyAccount>(include_str!("../ts/schema.ts"))` |
+
+Pass the same generation flags (such as `--kit`) to `--check` that you used to write the file, or `--check` will report a diff.
 
 ## CLI
 
@@ -21,7 +34,7 @@ Every generated account ends with `.assertContract({ discriminatorHex, minAccoun
 blubber-codegen [OPTIONS] <INPUT.rs|DIR>...
 
   --out-ts <FILE>                Write TypeScript schema module (stdout if no --out-* is passed)
-  --out-json <FILE>              Write canonical blubber-schema.json IR (version 1)
+  --out-json <FILE>              Write canonical blubber-schema.json schema description (version 1)
   --out-codama <FILE>            Write Codama custom-account-data adapter module
   --codama-schema-import <SPEC>  Import specifier used by the Codama adapter (default: ../schema.js)
   --kit                          Emit typed @solana/kit decode and fetch wrappers via blubber-client/kit
@@ -30,11 +43,11 @@ blubber-codegen [OPTIONS] <INPUT.rs|DIR>...
   -V, --version                  Show version
 ```
 
-Directories are walked recursively in sorted order, skipping `target`, `.git`, and `node_modules`. Items inside `#[cfg(test)]` modules are ignored so test fixtures do not leak into client output.
+Directories are walked recursively in sorted order, skipping `target`, `.git` and `node_modules`. Items inside `#[cfg(test)]` modules are ignored so test fixtures do not leak into client output.
 
-## Anchor generated output to `rustc`
+## Check generated output against `rustc`
 
-Because `blubber-codegen` reads Rust source files with `syn`, add one assertion per on-chain account to your program's test suite:
+Because `blubber-codegen` parses Rust source files without running `rustc`, add one assertion per on-chain account to your program's test suite:
 
 ```rust
 #[test]
@@ -50,18 +63,28 @@ fn generated_ts_matches_rustc() {
 
 - `#[blubber::schema(account, namespace = "...", semantic_epoch = N, discriminator = [...])]`
 - `#[blubber::schema]` and `#[derive(blubber::Fixed)]` structs with named fields
-- `#[repr(u8)]` enums with explicit `u8` tags (unit, single-field tuple, and named-field variants), including `#[blubber(padded)]` on fixed enums
-- Primitives (`u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`), `Address`, `[u8; N]`, `Str`, `List<u8>` (emitted as `b.byteList()`), `List<T>`, `Map<K, V>`, `Option<T>`, `FixedOption<T>`, and local non-generic `type Alias = ...;`
-- Nested `Option<Option<T>>`, `Option<FixedOption<T>>`, and `FixedOption<FixedOption<T>>` (automatically emitted as `b.taggedOption(...)` / `b.fixedOption(..., { tagged: true })`)
+- `#[repr(u8)]` enums with explicit `u8` tags (unit, single-field tuple and named-field variants), including `#[blubber(padded)]` on fixed enums
+- Primitives (`u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`), `Address`, fixed byte arrays with literal lengths (`[u8; 32]`), `Str`, `List<u8>` (emitted as `b.byteList()`), `List<T>`, `Map<K, V>`, `Option<T>`, `FixedOption<T>` and local non-generic `type Alias = ...;`
+- Nested `Option<Option<T>>`, `Option<FixedOption<T>>` and `FixedOption<FixedOption<T>>` (automatically emitted as `b.taggedOption(...)` / `b.fixedOption(..., { tagged: true })`)
 - `///` doc comments preserved as JSDoc
 - Multi-account `AccountsRegistry = b.registry([...])` when two or more accounts are present
 
-## Rejected cleanly (fail-loud)
+## Rejected constructs
 
-Rather than guessing wire layouts, `blubber-codegen` rejects constructs that require compiler type resolution or violate Blubber schema rules:
+Rather than guessing wire layouts, `blubber-codegen` rejects constructs that require compiler type resolution or break Blubber schema rules:
 
 - Cross-crate or unresolved schema types
-- Generic structs, enums, or const-generic array lengths (`[u8; N]`)
-- `#[cfg(...)]` conditional fields
-- Custom `MapKey` newtypes outside the built-in key types (integers, `bool`, `Address`, `[u8; N]`)
-- All-zero discriminators, missing `#[repr(u8)]`, implicit enum tags, duplicate tags, cyclic schemas, and nesting depth above 16
+- Generic structs, enums or const-generic array lengths (`[u8; N]` where `N` is not an integer literal)
+- `#[cfg(...)]` conditional fields or enum variants
+- Custom `MapKey` newtypes outside the built-in key types (integers, `bool`, `Address`, fixed-length `[u8; N]`)
+- All-zero discriminators, missing `#[repr(u8)]`, implicit enum tags, duplicate tags, cyclic schemas and nesting depth above 16
+
+## Where to go next
+
+- [Blubber main README](https://github.com/moshthepitt/blubber/blob/main/README.md)
+- [`blubber-client` TypeScript guide](https://github.com/moshthepitt/blubber/blob/main/clients/typescript/README.md)
+- [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three Pinocchio + Blubber programs using `blubber-codegen` (Kit helpers and `--check` drift verification via `xtask`) and `assert_ts_contract` in CI
+
+## Licence
+
+Apache-2.0. See [`LICENSE`](https://github.com/moshthepitt/blubber/blob/main/LICENSE).

@@ -2,13 +2,13 @@
 
 Blubber is a Rust library for Solana programs that stores growable lists, strings and maps inside one account and edits them in place.
 
-I have been writing Solana programs since the first version of [Anchor](https://github.com/otter-sec/anchor). Back then, if you wanted a map, the advice was a PDA per entry. That works, but every instruction and client call has to pass around all those extra accounts. The other options have their own costs. [`bytemuck`](https://github.com/Lokathor/bytemuck) and Anchor zero-copy make you pick a maximum length up front and pay rent for empty slots. A fixed-capacity list sized for 1,000 `u64` entries allocates 8,008<!-- num:cmp.v0.n100.list_sum.bytemuck.account_bytes --> bytes even when holding only 100<!-- num:cmp.v0.n100.list_sum.lazy.entries --> items, whereas Blubber uses 816<!-- num:cmp.v0.n100.list_sum.lazy.account_bytes --> bytes. [Borsh](https://github.com/near/borsh-rs) copies the whole account onto the heap and writes it back on every instruction. When I worked on the Star Atlas programs, the team needed variable-size types badly enough to leave Anchor and build a new framework, [Star Frame](https://github.com/staratlasmeta/star_frame).
+I have been writing Solana programs since the first version of [Anchor](https://github.com/solana-foundation/anchor). Back then, if you wanted a map, the advice was a PDA per entry. That works, but every instruction and client call has to pass around all those extra accounts. The other options have their own costs. [`bytemuck`](https://github.com/Lokathor/bytemuck) and Anchor zero-copy make you pick a maximum length up front and pay rent for empty slots. A fixed-capacity list sized for 1,000 `u64` entries allocates 8,008<!-- num:cmp.v0.n100.list_sum.bytemuck.account_bytes --> bytes even when holding only 100<!-- num:cmp.v0.n100.list_sum.lazy.entries --> items, whereas Blubber uses 816<!-- num:cmp.v0.n100.list_sum.lazy.account_bytes --> bytes. [Borsh](https://github.com/near/borsh-rs) copies the whole account onto the heap and writes it back on every instruction. When I worked on the Star Atlas programs, the team needed variable-size types badly enough to leave Anchor and build a new framework, [Star Frame](https://github.com/staratlasmeta/star_frame).
 
 So I built Blubber to solve that problem as a library, not a framework. You declare an account struct with `List`, `Str`, `Map`, `Option`, `FixedOption` or enum fields, and Blubber generates typed readers and editors that work directly on the account bytes. When data grows, the account grows and your handler pays the rent difference. It plugs into [Pinocchio](https://github.com/anza-xyz/pinocchio) today. Anchor is not supported yet.
 
 ## Install
 
-Run `cargo add blubber@0.3.0 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" --> on Rust 1.89.0<!-- num:release.rust.minimum --> or newer. For TypeScript clients, run `npm install blubber-client`. See the [guide](docs/guide.md#create-an-account) for optional crate features.
+Run `cargo add blubber@0.3.0 --features pinocchio`<!-- num-code:"cargo add blubber@{{num:release.blubber.version}} --features pinocchio" --> on Rust 1.89.0<!-- num:release.rust.minimum --> or newer. For TypeScript clients, run `npm install blubber-client`. To generate TypeScript schemas and Codama adapters from your Rust accounts, run `cargo install blubber-codegen`. See the [guide](docs/guide.md#create-an-account) for optional crate features.
 
 Here is a queue account with an authority and a list of `u64`:
 
@@ -85,7 +85,15 @@ At 1,000 items on SBF v3, lazy Blubber uses fewer CU than Borsh on every operati
 
 Blubber's source has no `unsafe` code. [Verus](https://github.com/verus-lang/verus) checks the low-level byte-moving and validation crate, with all 1,932<!-- num:proof.verus.verified --> verified items passing. There is no external audit yet. See [`ASSURANCE.md`](ASSURANCE.md).
 
-## TypeScript client
+## TypeScript client and codegen
+
+[`blubber-codegen`](tools/blubber-codegen/README.md) reads your Rust `#[blubber::schema]` and `#[derive(blubber::Fixed)]` types and emits a `blubber-client` schema module, optional `@solana/kit` helpers and Codama adapters:
+
+```bash
+blubber-codegen --kit --out-ts ts/schema.ts src/
+```
+
+Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen })`, and `blubber-codegen` ships a Rust test helper to check the generated file against `DISCRIMINATOR` and `MIN_ACCOUNT_LEN` in `cargo test`.
 
 [`blubber-client`](clients/typescript/README.md) decodes and encodes Blubber accounts in TypeScript and rejects every byte pattern the Rust crate rejects:
 
@@ -104,11 +112,11 @@ const Queue = b.account('account:Queue', {
 const account = await fetchBlubberAccount(rpc, queueAddress, Queue, { programAddress });
 ```
 
-See [`clients/typescript/README.md`](clients/typescript/README.md) for the Rust-to-TypeScript type table, memcmp filters, map lookups and Codama support.
+See [`clients/typescript/README.md`](clients/typescript/README.md) for the Rust-to-TypeScript type table, memcmp filters, fixed-prefix fetches, lossless JSON, map lookups and Codama support. See [`tools/blubber-codegen/README.md`](tools/blubber-codegen/README.md) for CLI flags and CI drift checks.
 
 ## Release status
 
-`blubber`, `blubber-core`, `blubber-derive` and `blubber-client` are at 0.3.0<!-- num:release.blubber.version -->. See [`CHANGELOG.md`](CHANGELOG.md#030).
+`blubber`, `blubber-core` and `blubber-derive` are at 0.3.0<!-- num:release.blubber.version -->. `blubber-client` (npm) and `blubber-codegen` (crates.io) are at 0.3.1. See [`CHANGELOG.md`](CHANGELOG.md#031).
 
 ## What is missing and next
 
@@ -117,15 +125,16 @@ Not supported yet:
 - Top-level enum account roots and generic enums. `#[blubber::schema(account)]` requires a concrete struct.
 - String map keys. Map keys must be fixed-size types such as integers, `bool`, fixed byte arrays or `Address`.
 - Rewriting every string in a list from its old value in one call. Maps already support this.
-- Automatic Rust-to-TypeScript schema export. Today you write the matching schema in `blubber-client` and check it against `DISCRIMINATOR` and `MIN_ACCOUNT_LEN`.
 
-Next, I plan to build string map keys, set collections, Rust-to-TypeScript schema export, cheaper single lookups and edits, and arrange an external audit.
+Next, I plan to build string map keys, set collections, cheaper single lookups and edits, and arrange an external audit.
 
 ## Where to go next
 
 - [Write an account and handler](docs/guide.md#create-an-account)
 - [Size headroom and replace collections](docs/recipes.md#replace-a-collection)
 - [Choose lazy or checked loads](docs/trust-model.md#choose-a-load)
+- [Generate TypeScript schemas and Codama adapters](tools/blubber-codegen/README.md)
+- [Browse full Pinocchio + Blubber example programs](https://github.com/moshthepitt/blubber-examples)
 - [Inspect benchmark numbers](docs/performance.md#find-the-numbers)
 - [Fix a version mismatch](docs/guide.md#fix-a-version-mismatch)
 - [Coding agents task index](docs/agents.md#find-the-task)

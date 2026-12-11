@@ -451,7 +451,13 @@ Closing, trimming or calling a CPI does not reset Solana's per-invocation growth
 
 ## Decode accounts in TypeScript or Rust indexers
 
-Blubber accounts are plain byte buffers with a fixed 12<!-- num:wire.account.header_bytes -->-byte header. In TypeScript, use [`blubber-client`](../clients/typescript/README.md) with `@solana/kit`, or decode raw bytes from any RPC client after verifying owner and non-executable status:
+Blubber accounts are plain byte buffers with a fixed 12<!-- num:wire.account.header_bytes -->-byte header. In TypeScript, generate `schema.ts` from your Rust structs with [`blubber-codegen`](../tools/blubber-codegen/README.md):
+
+```bash
+blubber-codegen --kit --out-ts ts/schema.ts src/
+```
+
+Or declare the schema by hand with [`blubber-client`](../clients/typescript/README.md) and fetch it via `@solana/kit` (if you decode raw bytes from another RPC client, verify the owner and `!executable` yourself):
 
 ```ts
 import { b } from 'blubber-client';
@@ -501,3 +507,5 @@ pub fn decode_program_account(owner: &Address, program_id: &Address, data: &[u8]
     }
 }
 ```
+
+See [`examples/03-launchpad/indexer`](https://github.com/moshthepitt/blubber-examples/tree/main/examples/03-launchpad/indexer) in `blubber-examples` for a discriminator-dispatch Rust indexer example.

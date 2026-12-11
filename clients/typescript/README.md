@@ -1,6 +1,6 @@
 # `blubber-client`
 
-Read and write [Blubber](../../README.md) Solana accounts in TypeScript, and fetch them with `@solana/kit`.
+Read and write [Blubber](https://github.com/moshthepitt/blubber/blob/main/README.md) Solana accounts in TypeScript, and fetch them with `@solana/kit`.
 
 Blubber is a Rust library that stores growable lists, strings and maps inside one Solana account. This package decodes and encodes those bytes directly with no Node built-ins. It runs in Node 22.18+, browsers, edge runtimes and React Native, and rejects every byte pattern that `blubber-core` rejects with the same error code and byte offset. Its decoders and encoders also match `@solana/codecs-core`.
 
@@ -10,11 +10,19 @@ Blubber is a Rust library that stores growable lists, strings and maps inside on
 npm install blubber-client
 # Optional, for RPC helpers in blubber-client/kit (@solana/kit 8 or 9):
 npm install @solana/kit
+# Optional, to generate schema.ts and Codama adapters straight from Rust:
+cargo install blubber-codegen
 ```
 
 ## Quickstart
 
-Match the Rust `Queue` account from the [main README](../../README.md):
+Generate `ts/schema.ts` straight from your Rust `#[blubber::schema]` program with [`blubber-codegen`](https://github.com/moshthepitt/blubber/blob/main/tools/blubber-codegen/README.md):
+
+```bash
+blubber-codegen --kit --out-ts ts/schema.ts src/
+```
+
+Or declare the matching schema by hand, as shown for the Rust `Queue` account from the [main README](https://github.com/moshthepitt/blubber/blob/main/README.md):
 
 ```ts
 import { b, blubberJsonReplacer, type Infer } from 'blubber-client';
@@ -43,6 +51,7 @@ const json = JSON.stringify(data, blubberJsonReplacer);
 
 | Task | Use | Trap |
 | --- | --- | --- |
+| Generate `schema.ts` from Rust | `blubber-codegen --kit --out-ts ts/schema.ts src/` | Run `blubber-codegen --check` with the same flags (such as `--kit`) and `assert_ts_contract` in CI so Rust and TS never drift. |
 | Check TS schema against Rust | `account.assertContract({ discriminatorHex, minAccountLen })` | First argument to `b.account` is `NAMESPACE` (default `'account:<StructName>'`), not an Anchor discriminator. |
 | Decode raw bytes off-chain | `account.decode(bytes)` / `account.tryDecode(bytes)` | Checks bytes only; verify address, owner and `!executable` yourself, or use `blubber-client/kit`. |
 | Fetch one or many accounts (Kit) | `fetchBlubberAccount`, `fetchMaybeBlubberAccount`, `fetchAllMaybeBlubberAccounts` | `fetchAllBlubberAccounts` still returns `MaybeBlubberAccount[]` in `0.3.x` and will throw on missing accounts in `0.4.0`. |
@@ -57,7 +66,9 @@ const json = JSON.stringify(data, blubberJsonReplacer);
 
 ## Check your schema against Rust
 
-Call `assertContract({ discriminatorHex, minAccountLen })` right after `b.account(...)`. Pass the hex bytes of Rust's `YourAccount::DISCRIMINATOR` and the value of `YourAccount::MIN_ACCOUNT_LEN`.
+Use [`blubber-codegen`](https://github.com/moshthepitt/blubber/blob/main/tools/blubber-codegen/README.md) to generate your schema. Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen })`, and `blubber-codegen --check` plus `blubber_codegen::assert_ts_contract::<YourAccount>(include_str!("../ts/schema.ts"))` keep Rust and TypeScript locked together in CI.
+
+If you write a schema by hand, call `assertContract({ discriminatorHex, minAccountLen })` right after `b.account(...)`. Pass the hex bytes of Rust's `YourAccount::DISCRIMINATOR` and the value of `YourAccount::MIN_ACCOUNT_LEN`.
 
 `assertContract` runs when called and throws a diff if your TypeScript field order, types, namespace or semantic epoch drift from Rust. The first argument to `b.account(...)` must match `YourAccount::NAMESPACE`, which defaults to `'account:<StructName>'`. Passing an explicit `discriminator` override bypasses automatic layout hashing.
 
@@ -155,7 +166,13 @@ const roundTripped = fromJsonValue(Queue, JSON.parse(JSON.stringify(wire)));
 
 ## Use with Codama
 
-Codama cannot model Blubber's variable layout natively, so point the generated account type at a small custom module that delegates to `Queue.decoder`, `Queue.encoder` and `Queue.codec`:
+Codama cannot model Blubber's variable layout natively, so point the generated account type at a custom module that delegates to `Queue.decoder`, `Queue.encoder` and `Queue.codec`. You can generate that module automatically with `blubber-codegen`:
+
+```bash
+blubber-codegen --out-ts ts/schema.ts --out-codama ts/codama-accounts.ts --codama-schema-import ./schema.js src/
+```
+
+Or wire it by hand:
 
 ```js
 // codama.mjs
@@ -220,6 +237,10 @@ export async function fetchV1Accounts<N extends string, F extends FieldMap>(
 - Verify account address, owner and `!executable` yourself when calling `decode`, or use `blubber-client/kit`.
 - Never filter Blubber accounts with `dataSize`; use `memcmp`, `memcmpFilters` or `where`.
 
+## Examples
+
+See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three Pinocchio + Blubber programs whose TypeScript account schemas and `@solana/kit` helpers are generated with `blubber-codegen` and tested end-to-end against LiteSVM.
+
 ## Licence
 
-Apache-2.0. See [`LICENSE`](../../LICENSE).
+Apache-2.0. See [`LICENSE`](https://github.com/moshthepitt/blubber/blob/main/LICENSE).
