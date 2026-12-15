@@ -313,6 +313,7 @@ fn kitchen_sink_matches_rustc_bit_for_bit_and_roundtrips_in_node() {
             r#"
 import assert from 'node:assert/strict';
 import {{ KitchenSink, ExplicitDiscAccount, AccountsRegistry }} from './schema.ts';
+import {{ viewBlubberAccount }} from 'blubber-client/kit';
 import {{ getKitchenSinkDataCodec }} from './hooked.ts';
 
 const hex = '{rust_hex}';
@@ -337,6 +338,18 @@ assert.deepEqual(KitchenSink.encode(decoded), bytes);
 // Registry and Codama adapter codec must decode identically!
 assert.equal(AccountsRegistry.identify(bytes), 'qa:KitchenSink');
 assert.deepEqual(getKitchenSinkDataCodec().decode(bytes), decoded);
+
+// Zero-copy view via canonical viewBlubberAccount works without generated wrapper duplication!
+const prog = '11111111111111111111111111111111' as never;
+const viewed = viewBlubberAccount(
+  {{ address: prog, data: bytes, executable: false, lamports: 1n as never, programAddress: prog, space: BigInt(bytes.length) }},
+  KitchenSink,
+  {{ programAddress: prog }},
+);
+assert.equal(viewed.data.get('u64_v'), 9000000000000n);
+assert.equal(viewed.data.get('note'), 'kitchen');
+assert.equal(viewed.data.get('labels').get(-5), 'neg');
+assert.equal(viewed.data.get('labels').get(10), 'pos');
 
 // Explicit discriminator account round-trip.
 const edBytes = ExplicitDiscAccount.encode({{ flag: true, value: 77 }});
@@ -540,7 +553,7 @@ await renderVisitor('{dir}', {{
     kind: 'programNode',
     name: 'blubberDemo',
     publicKey: 'B1ubberDemo11111111111111111111111111111111',
-    version: '0.3.1',
+    version: '0.4.0',
     accounts: [{{
       kind: 'accountNode',
       name: 'myAccount',

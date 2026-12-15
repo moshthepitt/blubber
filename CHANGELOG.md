@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.0
+
+Released 2026-12-15.
+
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` and `blubber-codegen` move to `0.4.0`. Existing account bytes and schema identities stay byte-for-byte compatible under [wire format 1](SPEC.md#wire-formats), and all workspace crates keep `#![forbid(unsafe_code)]`.
+
+### Breaking changes in `0.4.0`
+
+- Unified borrowing `get_mut(&mut self)` across `OptionMut`, `ListMut` and `MapMut`, alongside symmetric consuming `into_get_mut(self)` and consuming `some_mut(self)` and `at_mut(self)` for temporary chains.
+- Renamed `blubber::Resize` to `blubber::WriteStorage` (pairing with `ReadStorage`), `blubber::raw::Resize` to `blubber::raw::Backend`, and `ListMut::{replace, replace_owned}` to `ListMut::{set, set_owned}`.
+- Removed redundant `try_read()` and `as_ref()` aliases on generated mutable enum handles; use `get()` or `try_get()`.
+- Aligned `fetchAllBlubberAccounts` in `blubber-client/kit` with `@solana/kit` by asserting every requested account exists (use `fetchAllMaybeBlubberAccounts` when missing accounts are expected).
+- `blubber` requires exact matching versions (`=0.4.0`) of `blubber-core` and `blubber-derive`.
+
+### Rust performance and collection primitives (`blubber`, `blubber-core` and `blubber-derive` 0.4.0)
+
+- Added scoped fixed-width guards `FixedListMut` (`len`, `is_empty`, `try_get`, `get`, `get_mut`, `get_two_mut`, `set`, `swap`, `copy_within`) and `FixedMapMut` (`len`, `is_empty`, `search`, `key_at`, `value_at`, `value_at_mut`, `try_get`, `get`, `get_mut`, `get_two_mut`, `set`) via `ListMut::fixed_mut` and `MapMut::fixed_mut`, keeping sticky poison across panics and `mem::forget`.
+- Added batch sorted map operations (`MapMut::{pop_first_n, pop_last_n, extend_sorted, remove_sorted}` with sparse monotone binary-search and dense merge dispatch), `ListMut::swap_remove` and `ListMut<Str>::rewrite_with` (under `alloc`).
+- Added read, rent and cursor helpers: `ListRef<u8>::{as_slice, try_as_slice}`, `StrMut::as_str_mut`, `T::load_fixed_prefix` (`View::load_fixed_prefix`, `T::FIXED_PREFIX_LEN`), `Store::{seed_rent, cached_rent}`, and `next_back` on fixed `ListCursorMut` and `MapCursorMut`.
+- Accelerated verified `blubber-core` kernels (64-bit word key comparisons, 64-byte unrolled copy loops, 32-byte ASCII UTF-8 validation and direct fixed-tail collection fast paths) with all 1,937 Verus obligations verified and 0 errors.
+
+### TypeScript client and codegen (`blubber-client` and `blubber-codegen` 0.4.0)
+
+- Added `blubber-client/view` (`viewAccount`, `tryViewAccount`, `viewValue`, `StructView`, `ListView.typedArray`, `MapView` raw-wire binary search) and Kit helpers (`viewBlubberAccount`, chunked `fetchAllBlubberFixedPrefixes`).
+- Optimised core TypeScript codec hot paths while keeping `dist/index.js` under 8 KiB gzipped.
+- Aligned `blubber-codegen` output with `blubber-client@0.4.0`.
+
+### Correctness fixes and verification
+
+- Rejected zero-width fixed schemas (`FIXED_SIZE == Some(0)` or `K::SIZE == 0`) with `ErrorKind::InvalidSchema` in `fixed_mut()`, `fill`, `swap_remove` and fixed-tail paths.
+- Kept checked edit sessions validating full account bytes on fixed-tail paths after prior validation state is cleared, and re-validated post-resize bounds and prefix integrity on fixed-tail map growth.
+- Added two-phase preflight validation to `MapMut::remove_sorted`, so a mid-batch error leaves the map untouched, and added key-order validation to `MapMut::extend_sorted` on lazy non-tail maps.
+- Added eager `DepthExceeded` checks on non-empty lists and maps in `blubber-client/view`.
+- Lowered the enforced SBF stack-frame ceiling from 4,032 B to 3,840 B on both SBF v3 and v0 in `benchmarks/budgets.toml` and consolidated verification under `scripts/verify.py`.
+
 ## 0.3.1
 
 Released 2026-12-10.
@@ -20,7 +55,7 @@ Released 2026-12-10.
 - Added `b.byteList()` for `List<u8>`, `b.taggedOption(T)` (with `some`, `none`, `isSome`, `isNone`, `unwrapOption`) for nested options and `{ as: 'map' }` on primitive-key maps (`ReadonlyMap<K, V>`).
 - Widened `@solana/kit` peer support to `>=8.0.0 <10.0.0`, accepted Kit or Gill `.rpc` clients and `.address` signers or accounts across helpers and published from GitHub Actions without long-lived npm tokens.
 
-## 0.3.0<!-- num:release.blubber.v0_3_0 -->
+## 0.3.0
 
 Released 2026-12-08.
 
@@ -63,7 +98,7 @@ Breaking changes in `0.3.0`:
 - Expanded Verus, Kani (100% cover coverage plus a dual independent IEEE-754 float NaN oracle), fuzzing and differential testing across floats, `FixedOption<T>`, padded fixed enums, `remove_range` and `retain`. See [`ASSURANCE.md`](ASSURANCE.md) for pinned counts and receipts.
 - Added `bash scripts/reproduce.sh inventories` to verify committed proof receipts against shipped sources, updated [`SECURITY.md`](SECURITY.md), and added `deny.toml` and `security.yml` supply-chain checks (`cargo-deny` and `npm audit`).
 
-## 0.2.0<!-- num:release.blubber.v0_2_0 -->
+## 0.2.0
 
 Released 2026-12-03.
 
@@ -97,9 +132,9 @@ Released 2026-12-03.
 
 One tiered `move_bytes` kernel replaces per-path byte-moving helpers. `MapMut<K, Str>::rewrite_values_with` now writes staged payloads in one contiguous copy plus directory fill instead of replaying items one by one.
 
-SBF stack frames and compute units were tightened across direct string and tagged writers, in-place map entry path validation, scalar overwrites, storage read/open paths, and commit/drop/funding checks. Every checked SBF v0 and v3 program build keeps its peak stack frame at or below 4,032 bytes with zero LLVM stack diagnostics.
+SBF stack frames and compute units were tightened across direct string and tagged writers, in-place map entry path validation, scalar overwrites, storage read and open paths, and commit, drop and funding checks. Every checked SBF v0 and v3 program build keeps its peak stack frame at or below 4,032 bytes with zero LLVM stack diagnostics.
 
-## 0.1.2<!-- num:release.blubber.v0_1_2 -->
+## 0.1.2
 
 Released 2026-11-29.
 
@@ -113,39 +148,38 @@ Released 2026-11-29.
 
 Run `cargo update -p blubber` (or `cargo add blubber@0.1.2`). Projects that already resolved a newer `vstd` use `0.0.0-2026-10-18-0147` after upgrading to 0.1.2.
 
-## 0.1.1<!-- num:release.blubber.v0_1_1 -->
+## 0.1.1
 
 Released 2026-11-23.
 
 ### Smaller SBF stack frames
 
-`blubber::edit::list_pass::stage_checked_map` and `blubber::edit::stage_bytes` are generic functions, so they compile into your program. In 0.1.0<!-- num:release.blubber.v0_1_0 -->, on SBF v3, both sat at the 4,096<!-- num:release011.frame.sbf_limit -->-byte SBF frame limit. That leaves no room when your own types or call sites add stack use.
+`blubber::edit::list_pass::stage_checked_map` and `blubber::edit::stage_bytes` are generic functions, so they compile into your program. In 0.1.0, on SBF v3, both sat at the 4,096-byte SBF frame limit. That leaves no room when your own types or call sites add stack use.
 
-Checked list and map edits now resolve preparation errors before handing the edit plan to the next stage. On v3, `stage_checked_map` drops from 4,096<!-- num:release011.frame.stage_checked_map.v3.before --> to 3,520<!-- num:release011.frame.stage_checked_map.v3.after --> bytes and `stage_bytes` drops from 4,096<!-- num:release011.frame.stage_bytes.v3.before --> to 4,032<!-- num:release011.frame.stage_bytes.v3.after --> bytes. On v0, `stage_checked_map` drops from 4,032<!-- num:release011.frame.stage_checked_map.v0.before --> to 3,456<!-- num:release011.frame.stage_checked_map.v0.after --> bytes. Every one of the 50<!-- num:release011.frame.checked_builds --> checked program builds in the repository now keeps at least 64<!-- num:release011.frame.headroom_floor --> bytes below the limit, and a repository build check fails if a frame comes closer or grows past its recorded size.
+Checked list and map edits now resolve preparation errors before handing the edit plan to the next stage. On v3, `stage_checked_map` drops from 4,096 to 3,520 bytes and `stage_bytes` drops from 4,096 to 4,032 bytes. On v0, `stage_checked_map` drops from 4,032 to 3,456 bytes. Every one of the 50 checked program builds in the repository now keeps at least 64 bytes below the limit, and a repository build check fails if a frame comes closer or grows past its recorded size.
 
-Compared against 0.1.0<!-- num:release.blubber.v0_1_0 -->'s code rebuilt and measured the same way, none of the 9,924<!-- num:release011.cu.compared_count --> whole-instruction CU measurements got more expensive on v0 or v3.
+Compared against 0.1.0's code rebuilt and measured the same way, none of the 9,924 whole-instruction CU measurements got more expensive on v0 or v3.
 
 ### Docs and publishing
 
-- In the 0.1.0<!-- num:release.blubber.v0_1_0 --> rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109<!-- num:release011.rustdoc.callback_read.was --> CU instead of 215,055<!-- num:rustdoc.map_indexed.callback_read --> CU, and the cursor read pass took 176,229<!-- num:release011.rustdoc.cursor_read.was --> CU instead of 224,079<!-- num:rustdoc.map_indexed.cursor_read --> CU. It also said the iterator's own read pass took 660,767<!-- num:release011.rustdoc.iter_read_v0.was --> CU on v0 instead of 477,378<!-- num:rustdoc.map_indexed.iter_read_v0 --> CU. These figures are now generated from the benchmark tables and checked.
-- `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1`<!-- num-code:"v{{num:release.blubber.v0_1_1}}" --> through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
+- In the 0.1.0 rustdoc, the CU figures for `MapMut::try_iter` were wrong and the figures for `ListMut::get_mut` were slightly out of date. At 1,000 entries in an indexed map, `MapMut::try_iter` said the callback read pass took 158,109 CU instead of 210,109 CU, and the cursor read pass took 176,229 CU instead of 224,103 CU. It also said the iterator's own read pass took 660,767 CU on v0 instead of 477,370 CU. These figures are now generated from the benchmark tables and checked.
+- `blubber`, `blubber-core` and `blubber-derive` are now published by [`.github/workflows/release.yml`](.github/workflows/release.yml) from a version tag such as `v0.1.1` through crates.io Trusted Publishing, with no long-lived crates.io token. Before publishing, the workflow checks each package digest against the release record committed in the repository.
 
 ### Upgrading
 
-No public API, wire encoding or account identity changed, and `cargo-semver-checks` passes against 0.1.0<!-- num:release.blubber.v0_1_0 -->. Existing accounts read and edit as before.
+No public API, wire encoding or account identity changed, and `cargo-semver-checks` passes against 0.1.0. Existing accounts read and edit as before.
 
 ```sh
 cargo add blubber@0.1.1 --features pinocchio
 ```
-<!-- num-fence:{"1": "cargo add blubber@{{num:release.blubber.v0_1_1}} --features pinocchio"} -->
 
-## 0.1.0<!-- num:release.blubber.v0_1_0 -->
+## 0.1.0
 
 Released 2026-11-21.
 
 ### What ships
 
-`blubber`, `blubber-core` and `blubber-derive` 0.1.0<!-- num:release.blubber.v0_1_0 --> are on crates.io and docs.rs. The package check passes an external archive consumer check with the package inventory's feature selections. See [`README.md#release-status`](README.md#release-status).
+`blubber`, `blubber-core` and `blubber-derive` 0.1.0 are on crates.io and docs.rs. The package check passes an external archive consumer check with the package inventory's feature selections. See [`README.md#release-status`](README.md#release-status).
 
 - Account schemas via `#[blubber::schema]` and `Fixed`, with encodings for scalars, `Str`, `List` and `Map`. Tests check that the default account identity depends on the canonical encoding description, namespace and application-controlled epoch.
 - Typed borrowed views and in-place editors over account bytes, so edits do not decode the account into a `Vec`.
@@ -155,4 +189,4 @@ Released 2026-11-21.
 
 With `alloc`, `MapMut<K, Str>::rewrite_values_with` stages replacements computed from the old strings in one caller-sized byte buffer before rewriting the map. A callback error or insufficient output buffer leaves the account bytes untouched. See [`docs/recipes.md#replace-a-collection`](docs/recipes.md#replace-a-collection).
 
-Verus is a formal verification tool for Rust. It checks the byte-moving core and the shared initialisation payload writer under their stated premises, including trusted projected input, an exact byte measurement and a destination slot of that size for the payload writer. See [`ASSURANCE.md#encoders-and-initialization`](ASSURANCE.md#encoders-and-initialization).
+Verus is a formal verification tool for Rust. It checks the byte-moving core and the shared initialisation payload writer under their stated premises, including trusted projected input, an exact byte measurement and a destination slot of that size for the payload writer. See [`ASSURANCE.md#encoders-and-initialisation`](ASSURANCE.md#encoders-and-initialisation).

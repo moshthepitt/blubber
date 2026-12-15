@@ -7,7 +7,7 @@ Procedural macros for [Blubber](https://github.com/moshthepitt/blubber/blob/main
 A schema describes your fields and how Blubber encodes them. An account root covers the whole account, while a nested schema covers an item or field. An initialiser holds the values for writing a new account and can borrow strings and slices from your caller.
 
 - **`#[blubber::schema]`** generates initialisers, readers and editors for nonempty named structs and non-generic `#[repr(u8)]` tagged enums whose fields implement `Schema`. Pass `#[blubber::schema(account)]` on a concrete struct to make an account root (`AccountSchema`). Omit `account` for a nested schema. Nested structs may use generics; tagged enums are nested-only and support unit, single-field tuple and struct variants.
-- **`#[derive(Fixed)]`** packs fields in declaration order with no Rust padding so a type can live in fixed-width lists or map values. It supports nonempty named non-generic `Copy` structs whose fields implement `Fixed`. It also supports `#[repr(u8)]` `Copy` enums up to 128<!-- num:schema.fixed_enum.max_bytes --> bytes: all-unit enums, equal-width variants, or unequal-width variants marked `#[blubber(padded)]` to zero-pad shorter variants.
+- **`#[derive(Fixed)]`** packs fields in declaration order with no Rust padding so a type can live in fixed-width lists or map values. It supports nonempty named non-generic `Copy` structs whose fields implement `Fixed`. It also supports `#[repr(u8)]` `Copy` enums up to 128 bytes: all-unit enums, equal-width variants, or unequal-width variants marked `#[blubber(padded)]` to zero-pad shorter variants.
 
 See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema) for field types and account identity.
 

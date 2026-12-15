@@ -8,7 +8,7 @@ use crate::{Address, Error, ErrorKind, Fixed, FixedOption, MapKey, Result, View}
 
 #[cfg(any(test, blubber_progress_guards))]
 #[path = "schema_work.rs"]
-mod work;
+pub(crate) mod work;
 
 /// Whether a schema occupies a fixed width or an exact parent-delimited region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +190,12 @@ pub trait OwnedSchema: Schema {
 
     /// Validates and copies an exact region using fallible allocation.
     fn decode_owned(view: View<'_>) -> Result<Self::Owned>;
+
+    /// Decodes an already-validated subtree without repeating recursive `view.validate()`.
+    #[doc(hidden)]
+    fn __decode_owned_validated(view: View<'_>) -> Result<Self::Owned> {
+        Self::decode_owned(view)
+    }
 }
 
 /// A concrete schema with a compile-time certified root table.
@@ -216,12 +222,25 @@ pub struct Str;
 /// ```
 pub struct List<T: Schema>(PhantomData<T>);
 
+impl<T: Schema> List<T> {
+    /// Encoded wire width of each element for fixed-width lists, or `None` for variable-width lists.
+    pub const ITEM_SIZE: Option<u32> = T::FIXED_SIZE;
+}
+
 /// A counted map with canonical, strictly increasing keys.
 ///
 /// With `alloc`, its owned mirror is a sorted `Vec<(K, V::Owned)>`. Measurement
 /// rejects duplicates or descending keys before writing. Vector reservation
 /// keeps decoding allocation failures recoverable on stable Rust.
 pub struct Map<K: MapKey, V: Schema>(PhantomData<(K, V)>);
+
+impl<K: MapKey, V: Schema> Map<K, V> {
+    /// Encoded wire width of each `(key, value)` entry for fixed-value maps, or `None` for variable-value maps.
+    pub const ENTRY_SIZE: Option<u32> = match V::FIXED_SIZE {
+        Some(width) => K::SIZE.checked_add(width),
+        None => None,
+    };
+}
 
 macro_rules! fixed_schema {
     ($ty:ty, $leaf:expr) => {
@@ -384,9 +403,10 @@ impl<const N: usize> Schema for [u8; N] {
         Ok(Self::SIZE)
     }
 
+    #[inline(always)]
     fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
         let _ = Self::SIZE;
-        blubber_core::encoding_leaf::encode_array(init, destination);
+        destination.copy_from_slice(init);
     }
 }
 
@@ -541,6 +561,16 @@ impl<T: OwnedSchema> OwnedSchema for Option<T> {
     }
     fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
         view.option()?.map(T::decode_owned).transpose()
+    }
+    fn __decode_owned_validated(view: View<'_>) -> Result<Self::Owned> {
+        if core::mem::size_of::<T::Owned>() > 128 {
+            return crate::owned::decode_option_validated_wide::<T>(
+                view.bytes(),
+                view.layout(),
+                view.base(),
+            );
+        }
+        view.option()?.map(T::__decode_owned_validated).transpose()
     }
 }
 
@@ -698,6 +728,9 @@ impl<T: OwnedSchema> OwnedSchema for List<T> {
     fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
         crate::owned::decode_list::<T>(view)
     }
+    fn __decode_owned_validated(view: View<'_>) -> Result<Self::Owned> {
+        crate::owned::decode_list_validated::<T>(view)
+    }
 }
 
 impl<K: MapKey, V: Schema> Schema for Map<K, V> {
@@ -819,6 +852,9 @@ impl<K: MapKey, V: OwnedSchema> OwnedSchema for Map<K, V> {
     fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
         crate::owned::decode_map::<K, V>(view)
     }
+    fn __decode_owned_validated(view: View<'_>) -> Result<Self::Owned> {
+        crate::owned::decode_map_validated::<K, V>(view)
+    }
 }
 
 /// Adds encoded lengths, rejecting an extent outside the wire word domain.
@@ -834,6 +870,7 @@ pub(crate) fn mul(left: u32, right: u32) -> Result<u32> {
 }
 
 #[doc(hidden)]
+#[inline(always)]
 pub fn check_depth<S: Schema>() -> Result<()> {
     if S::__DEPTH > MAX_DEPTH {
         Err(ErrorKind::InvalidSchema.into())

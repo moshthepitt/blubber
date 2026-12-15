@@ -6,7 +6,7 @@
 #[wire::schema(account)] pub struct Parent { pub child: Child }
 
         /// A retained field cannot borrow an intermediate temporary Mut.
-        pub fn bad(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn bad(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut acct = Parent::load_mut(store)?;
             let t = acct.child_mut().tags_mut();
             let _ = t.len();

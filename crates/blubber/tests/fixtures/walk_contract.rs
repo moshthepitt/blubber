@@ -28,7 +28,7 @@ pub fn generic<S: Schema>(
 /// The inactive form has the same validated ingress, commit and return shape.
 #[inline(never)]
 pub fn exercise(
-    store: &mut dyn blubber::raw::Resize,
+    store: &mut dyn blubber::raw::Backend,
     discriminator: [u8; 8],
     active: bool,
     mut mark: impl FnMut(u64),
@@ -66,7 +66,7 @@ pub fn exercise(
 /// Measures one generated fixed projection operation with identical ingress.
 #[inline(never)]
 pub fn slots(
-    store: &mut dyn blubber::raw::Resize,
+    store: &mut dyn blubber::raw::Backend,
     discriminator: [u8; 8],
     operation: u8,
     mut mark: impl FnMut(u64),

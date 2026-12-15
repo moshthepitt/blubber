@@ -143,17 +143,8 @@ impl<'a> View<'a> {
         })
     }
 
-    pub(crate) fn inherited(bytes: &'a [u8], layout: Layout, base: u32) -> Result<Self> {
-        checked_add(base, checked_u32(bytes.len())?)?;
-        Ok(Self {
-            bytes,
-            layout,
-            base,
-        })
-    }
-
     #[inline(always)]
-    pub(crate) fn inherited_for_edit(bytes: &'a [u8], layout: Layout, base: u32) -> Result<Self> {
+    pub(crate) fn inherited(bytes: &'a [u8], layout: Layout, base: u32) -> Result<Self> {
         checked_add(base, checked_u32(bytes.len())?)?;
         Ok(Self {
             bytes,
@@ -208,28 +199,19 @@ impl<'a> View<'a> {
         })
     }
 
+    #[inline(always)]
     pub(crate) fn load_layout(
         bytes: &'a [u8],
         discriminator: [u8; 8],
         layout: Layout,
         minimum: u32,
     ) -> Result<Self> {
-        if discriminator == [0; 8] {
-            return Err(ErrorKind::InvalidSchema.into());
-        }
-        checked_u32(bytes.len())?;
-        if bytes.len() < 12 {
-            return Err(Error::new(ErrorKind::Truncated, 0));
-        }
-        if bytes[..8] != discriminator {
-            return Err(Error::new(ErrorKind::Discriminator, 0));
-        }
-        let minimum = checked_add(12, minimum)?;
-        let used = blubber_core::read_u32(bytes, 8)?;
-        if used < minimum || used as usize > bytes.len() {
-            return Err(Error::new(ErrorKind::UsedLength, 8));
-        }
-        Self::inherited(&bytes[12..used as usize], layout, 12)
+        let used = blubber_core::raw::account_used(bytes, discriminator, minimum)?;
+        Ok(Self {
+            bytes: &bytes[12..used as usize],
+            layout,
+            base: 12,
+        })
     }
 
     /// Loads an envelope and validates every root byte before returning.
@@ -238,6 +220,90 @@ impl<'a> View<'a> {
         let view = Self::load_envelope::<S>(bytes, discriminator)?;
         view.validate()?;
         Ok(view)
+    }
+
+    /// Loads only the contiguous fixed-width prefix (for Solana RPC `dataSlice` queries).
+    ///
+    /// Validates the 12-byte envelope (discriminator, `used_len`, and fixed leaves),
+    /// checks `bytes.len() >= prefix_len`, and returns `(view, used_len)`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn load_fixed_prefix<S: RootSchema>(
+        bytes: &'a [u8],
+        discriminator: [u8; 8],
+        prefix_len: u32,
+        prefix_layout: Layout,
+    ) -> Result<(Self, u32)> {
+        let _ = blubber_core::checked_u32(bytes.len())?;
+        if discriminator == [0; 8] || prefix_len < 12 {
+            return Err(ErrorKind::InvalidSchema.into());
+        }
+        if bytes.len() < 12 {
+            return Err(Error::new(ErrorKind::Truncated, 0));
+        }
+        if bytes[..8] != discriminator {
+            return Err(Error::new(ErrorKind::Discriminator, 0));
+        }
+        let used = blubber_core::read_u32(bytes, 8)?;
+        let min_used = checked_add(12, S::MIN_SIZE)?;
+        if used < min_used || (S::FIXED_SIZE.is_some() && used != min_used) {
+            return Err(Error::new(ErrorKind::UsedLength, 8));
+        }
+        let end = prefix_len as usize;
+        if bytes.len() < end {
+            return Err(Error::new(ErrorKind::Truncated, 12));
+        }
+        let Layout::Struct {
+            fixed_bytes,
+            fixed,
+            variable,
+        } = prefix_layout
+        else {
+            return Err(ErrorKind::InvalidSchema.into());
+        };
+        if !variable.is_empty() || checked_add(12, fixed_bytes)? != prefix_len {
+            return Err(ErrorKind::InvalidSchema.into());
+        }
+        let prefix = &bytes[12..end];
+        for field in fixed {
+            let start = field.offset as usize;
+            let field_len = width(field.layout).ok_or(ErrorKind::InvalidSchema)? as usize;
+            let field_end = start
+                .checked_add(field_len)
+                .ok_or(ErrorKind::InvalidSchema)?;
+            if field_end > prefix.len() {
+                return Err(ErrorKind::InvalidSchema.into());
+            }
+            if matches!(
+                field.layout,
+                Layout::Leaf(
+                    blubber_core::Leaf::Unsigned(_)
+                        | blubber_core::Leaf::Signed(_)
+                        | blubber_core::Leaf::Raw(_)
+                )
+            ) {
+                continue;
+            }
+            blubber_core::validate(&prefix[start..field_end], field.layout, MAX_DEPTH - 1)
+                .map_err(|error| error.rebase(12u32 + field.offset))?;
+        }
+        let view = Self {
+            bytes: prefix,
+            layout: prefix_layout,
+            base: 12,
+        };
+        Ok((view, used))
+    }
+
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn validate_complete<S: Schema>(self) -> Result<()> {
+        if let Layout::Struct { variable, .. } = self.layout {
+            if variable.is_empty() && S::FIXED_SIZE.is_none() {
+                return Err(self.fault(ErrorKind::Truncated, self.bytes.len() as u32));
+            }
+        }
+        self.validate()
     }
 
     /// Returns the exact encoded subtree, excluding any envelope or spare.
@@ -335,6 +401,86 @@ impl<'a> View<'a> {
         self.child(span, field.layout)
     }
 
+    /// Reads a concrete struct field using compile-time fixed offset or sole-tail fast path.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn read_concrete_field<
+        S: RootSchema + crate::projection::ProjectField<INDEX>,
+        const INDEX: u16,
+    >(
+        self,
+    ) -> Result<<S::Field as Schema>::Read<'a>> {
+        if let Some((wire_index, offset)) = const { S::FIXED } {
+            if let Some(width) = const { <S::Field as Schema>::FIXED_SIZE } {
+                let fixed_bytes = const { S::__HEADER[1] };
+                let nv = const { S::__HEADER[4] };
+                let payload = const { S::__HEADER[1] + S::__HEADER[4].saturating_sub(1) * 4 };
+                match self.layout {
+                    Layout::Flat { checked }
+                        if checked.header(0) == 9
+                            && checked.header(1) == fixed_bytes
+                            && checked.header(4) == nv
+                            && (wire_index as usize) < checked.header(3) as usize
+                            && (nv != 0 || self.bytes.len() == fixed_bytes as usize)
+                            && self.bytes.len() >= payload as usize =>
+                    {
+                        let (decl, pos, child) = checked.field(wire_index as usize, false);
+                        if decl == INDEX && pos == offset && child.header(1) == width {
+                            let start = offset as usize;
+                            let end = start + width as usize;
+                            if end <= self.bytes.len() {
+                                let base = checked_add(self.base, offset)?;
+                                let child_layout =
+                                    if <S::Field as Schema>::__READ_REGION_NEEDS_LAYOUT {
+                                        Layout::Flat { checked: child }
+                                    } else {
+                                        *<S::Field as Schema>::LAYOUT
+                                    };
+                                return <S::Field as Schema>::read_region(
+                                    &self.bytes[start..end],
+                                    child_layout,
+                                    base,
+                                );
+                            }
+                        }
+                    }
+                    Layout::Struct {
+                        fixed_bytes: fb,
+                        fixed,
+                        variable,
+                    } if variable.is_empty()
+                        && fb == fixed_bytes
+                        && self.bytes.len() == fixed_bytes as usize
+                        && (wire_index as usize) < fixed.len()
+                        && fixed[wire_index as usize].declaration == INDEX
+                        && fixed[wire_index as usize].offset == offset
+                        && width_for_region(fixed[wire_index as usize].layout) == Some(width) =>
+                    {
+                        let start = offset as usize;
+                        let end = start + width as usize;
+                        if end <= self.bytes.len() {
+                            let base = checked_add(self.base, offset)?;
+                            return <S::Field as Schema>::read_region(
+                                &self.bytes[start..end],
+                                *fixed[wire_index as usize].layout,
+                                base,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return self.field(INDEX)?.read::<S::Field>();
+        }
+        // Reading a variable field from a fixed-prefix slice returns Truncated.
+        if let Layout::Struct { variable, .. } = self.layout {
+            if variable.is_empty() && const { S::__HEADER[4] > 0 } {
+                return Err(self.fault(ErrorKind::Truncated, self.bytes.len() as u32));
+            }
+        }
+        self.field_tail::<S>(INDEX)?.read::<S::Field>()
+    }
+
     /// Selects a concrete schema's sole variable tail, retaining foreign-layout fallback.
     ///
     /// The immutable table identity binds the generated ordinal to this View.
@@ -342,7 +488,7 @@ impl<'a> View<'a> {
     #[doc(hidden)]
     #[inline(always)]
     pub fn field_tail<S: RootSchema>(self, declaration: u16) -> Result<Self> {
-        if S::__HEADER.len() >= 8 && S::__HEADER[0] == 9 && S::__HEADER[4] == 1 {
+        if const { S::__HEADER.len() >= 8 && S::__HEADER[0] == 9 && S::__HEADER[4] == 1 } {
             if let Layout::Flat { checked } = self.layout {
                 if checked.header(0) == 9
                     && checked.header(4) == 1
@@ -394,7 +540,7 @@ impl<'a> View<'a> {
         // The sole variable child has two implicit ends. The prefix check
         // above and the certified declaration table establish its exact span.
         if wire >= nf && nv == 1 {
-            return Self::inherited_for_edit(
+            return Self::inherited(
                 &self.bytes[fixed_bytes as usize..],
                 Layout::Flat {
                     checked: checked.child(0, true),

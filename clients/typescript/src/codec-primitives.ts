@@ -21,10 +21,9 @@ export type Base64EncodedBytes = string & { readonly '__stringEncoding:@solana/k
 
 const UTF8_DECODER = /* @__PURE__ */ new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const UTF8_ENCODER = /* @__PURE__ */ new TextEncoder();
-const CANONICAL_NAN_F64 = 0x7ff8_0000_0000_0000n;
-const CANONICAL_NAN_F32 = 0x7fc0_0000;
-const FLOAT_SCRATCH = /* @__PURE__ */ new Uint8Array(8);
-const FLOAT_VIEW = /* @__PURE__ */ new DataView(FLOAT_SCRATCH.buffer);
+const SIGN_BIT_64 = 1n << 63n;
+
+export const bufView = (b: Uint8Array): DataView => new DataView(b.buffer);
 
 export function fail(kind: BlubberErrorKind, offset?: number | null, detail?: string): never {
   throw new BlubberError(kind, offset ?? null, detail);
@@ -49,8 +48,10 @@ export const asUint8Array = (bytes: ReadonlyUint8Array | Uint8Array): Uint8Array
     : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };
 
+const isSafeInt = Number.isSafeInteger;
+
 export const inRange = (value: number, lo = 0, hi = 0xffff_ffff): boolean =>
-  Number.isSafeInteger(value) && value >= lo && value <= hi;
+  isSafeInt(value) && value >= lo && value <= hi;
 
 export const checkU32 = (value: number): number => (req(inRange(value), 'ArithmeticOverflow'), value);
 export const addU32 = (a: number, b: number): number => checkU32(a + b);
@@ -60,115 +61,93 @@ export function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
   let total = 0;
   for (const part of parts) total = addU32(total, part.length);
   const out = allocBytes(total);
-  let cursor = 0;
-  for (const part of parts) {
-    out.set(part, cursor);
-    cursor += part.length;
-  }
+  for (let i = 0, c = 0; i < parts.length; c += parts[i++]!.length) out.set(parts[i]!, c);
   return out;
 }
 
-export const readU32LE = (bytes: Uint8Array, offset: number): number =>
-  (bytes[offset]! | (bytes[offset + 1]! << 8) | (bytes[offset + 2]! << 16) | (bytes[offset + 3]! << 24)) >>> 0;
+export const readU32LE = (b: Uint8Array, o: number): number =>
+  (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 
-export const writeU32LE = (out: Uint8Array, offset: number, value: number): void => {
-  out[offset] = value;
-  out[offset + 1] = value >>> 8;
-  out[offset + 2] = value >>> 16;
-  out[offset + 3] = value >>> 24;
+export const writeU32LE = (b: Uint8Array, o: number, v: number): void => {
+  b[o] = v;
+  b[o + 1] = v >>> 8;
+  b[o + 2] = v >>> 16;
+  b[o + 3] = v >>> 24;
 };
 
 export const encodeU32s = (...values: number[]): Uint8Array => {
   const out = allocBytes(values.length * 4);
-  values.forEach((v, i) => writeU32LE(out, i * 4, checkU32(v)));
+  for (let i = 0; i < values.length; i++) writeU32LE(out, i * 4, checkU32(values[i]!));
   return out;
 };
 
 export function checkInt(width: 1 | 2 | 4 | 8 | 16, signed: boolean, value: unknown): void {
   const bits = width * 8;
   const shift = bits - (signed ? 1 : 0);
-  const name = `${signed ? 'i' : 'u'}${bits}`;
   const small = width <= 4;
-  req(small ? Number.isSafeInteger(value) : typeof value === 'bigint', 'InvalidSchema', null, `expected ${name}`);
-  const lim = small ? 2 ** shift : 1n << BigInt(shift);
-  req(
-    (value as number) >= (signed ? -(lim as number) : 0) && (value as number) < (lim as number),
-    'ArithmeticOverflow',
-    null,
-    `out of ${name}`,
-  );
+  const ok = small ? isSafeInt(value) : typeof value === 'bigint';
+  const lim = ok ? (small ? 2 ** shift : 1n << BigInt(shift)) : 0;
+  if (!ok || (value as number) < (signed ? -(lim as number) : 0) || (value as number) >= (lim as number)) {
+    fail(ok ? 'ArithmeticOverflow' : 'InvalidSchema', null, `${ok ? 'out of' : 'expected'} ${signed ? 'i' : 'u'}${bits}`);
+  }
 }
 
 export function readInt(
   bytes: Uint8Array,
-  offset: number,
+  at: number,
   width: 1 | 2 | 4 | 8 | 16,
   signed: boolean,
-  keyOrder = false,
+  keyOrder: boolean,
+  dv: DataView,
 ): number | bigint {
-  if (!keyOrder && width <= 4) {
+  const le = !keyOrder;
+  const flip = keyOrder && signed;
+  const bits = width * 8;
+  if (width <= 4) {
     let raw = 0;
-    for (let i = width; i--; ) raw = (raw << 8) | bytes[offset + i]!;
-    const shift = 32 - width * 8;
-    return signed ? (raw << shift) >> shift : raw >>> 0;
+    for (let i = 0; i < width; i++) raw = (raw << 8) | bytes[at + (le ? width - 1 - i : i)]!;
+    const s = 32 - bits;
+    return signed ? ((raw << s) ^ (flip ? 1 << 31 : 0)) >> s : raw >>> 0;
   }
-  let val = 0n;
-  for (let i = 0; i < width; i++) {
-    val = (val << 8n) | BigInt(bytes[offset + (keyOrder ? i : width - 1 - i)]! ^ (keyOrder && signed && !i ? 0x80 : 0));
-  }
-  const res = signed ? BigInt.asIntN(width * 8, val) : val;
-  return width <= 4 ? Number(res) : res;
+  const off = bytes.byteOffset + at;
+  const w16 = width === 16;
+  let hi = dv.getBigUint64(off + (w16 && le ? 8 : 0), le);
+  if (flip) hi ^= SIGN_BIT_64;
+  const top = signed ? BigInt.asIntN(64, hi) : hi;
+  return w16 ? (top << 64n) | dv.getBigUint64(off + (le ? 0 : 8), le) : top;
 }
 
 export function writeInt(
   out: Uint8Array,
-  offset: number,
+  at: number,
   width: 1 | 2 | 4 | 8 | 16,
   signed: boolean,
   value: number | bigint,
-  keyOrder = false,
+  keyOrder: boolean,
+  dv: DataView,
 ): void {
   checkInt(width, signed, value);
-  if (!keyOrder && width <= 4) {
-    for (let i = 0, u = (value as number) >>> 0; i < width; i++) out[offset + i] = u >>> (i * 8);
+  const le = !keyOrder;
+  const flip = keyOrder && signed;
+  const bits = width * 8;
+  if (width <= 4) {
+    const u = (value as number) ^ (flip ? 1 << (bits - 1) : 0);
+    for (let i = 0; i < width; i++) out[at + (le ? i : width - 1 - i)] = u >>> (i * 8);
     return;
   }
-  let u = BigInt.asUintN(width * 8, BigInt(value));
-  for (let i = 0; i < width; i++, u >>= 8n) out[offset + (keyOrder ? width - 1 - i : i)] = Number(u & 0xffn);
-  if (keyOrder && signed) out[offset] = out[offset]! ^ 0x80;
-}
-
-export function readFloat(bytes: Uint8Array, offset: number, isF64: boolean, absOffset: number): number {
-  for (let i = isF64 ? 8 : 4; i--; ) FLOAT_SCRATCH[i] = bytes[offset + i]!;
-  const value = isF64 ? FLOAT_VIEW.getFloat64(0, true) : FLOAT_VIEW.getFloat32(0, true);
-  if (Number.isNaN(value)) {
-    req(
-      isF64 ? FLOAT_VIEW.getBigUint64(0, true) === CANONICAL_NAN_F64 : FLOAT_VIEW.getUint32(0, true) === CANONICAL_NAN_F32,
-      'InvalidFloat',
-      absOffset,
-    );
-  }
-  return value;
-}
-
-export function writeFloat(out: Uint8Array, offset: number, isF64: boolean, value: number): void {
-  req(typeof value === 'number', 'InvalidFloat');
-  Number.isNaN(value)
-    ? isF64
-      ? FLOAT_VIEW.setBigUint64(0, CANONICAL_NAN_F64, true)
-      : FLOAT_VIEW.setUint32(0, CANONICAL_NAN_F32, true)
-    : isF64
-      ? FLOAT_VIEW.setFloat64(0, value, true)
-      : FLOAT_VIEW.setFloat32(0, value, true);
-  for (let i = isF64 ? 8 : 4; i--; ) out[offset + i] = FLOAT_SCRATCH[i]!;
+  const w16 = width === 16;
+  let hi = w16 ? (value as bigint) >> 64n : (value as bigint);
+  if (flip) hi ^= SIGN_BIT_64;
+  dv.setBigUint64(at + (w16 && le ? 8 : 0), hi, le);
+  if (w16) dv.setBigUint64(at + (le ? 0 : 8), value as bigint, le);
 }
 
 export function decodeUtf8(bytes: Uint8Array, absOffset: number): string {
   try {
     return UTF8_DECODER.decode(bytes);
   } catch {}
-  for (let i = 0, step = 0; i < bytes.length; i += step) {
-    step = 0;
+  for (let i = 0; ; ) {
+    let step = 0;
     for (let len = 1; len <= 4 && i + len <= bytes.length && !step; len++) {
       try {
         UTF8_DECODER.decode(bytes.subarray(i, i + len));
@@ -176,8 +155,8 @@ export function decodeUtf8(bytes: Uint8Array, absOffset: number): string {
       } catch {}
     }
     req(step, 'InvalidUtf8', absOffset + i);
+    i += step;
   }
-  return '';
 }
 
 export function encodeUtf8(value: string): Uint8Array {
@@ -191,14 +170,15 @@ export const checkZeroPadding = (bytes: Uint8Array, start: number, end: number, 
   for (let i = start; i < end; i++) req(!bytes[i], 'InvalidPadding', absBase + i);
 };
 
-export const toHex = (bytes: ReadonlyUint8Array | Uint8Array): string =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+export const toHex = (bytes: ReadonlyUint8Array | Uint8Array): string => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += (256 | bytes[i]!).toString(16).slice(1);
+  return out;
+};
 
-export const encodeBase58 = (bytes: ReadonlyUint8Array | Uint8Array): Base58EncodedBytes =>
-  base58.encode(asUint8Array(bytes)) as Base58EncodedBytes;
+export const encodeBase58 = (bytes: Uint8Array): Base58EncodedBytes => base58.encode(bytes) as Base58EncodedBytes;
 
-export const encodeBase64 = (bytes: ReadonlyUint8Array | Uint8Array): Base64EncodedBytes =>
-  base64.encode(asUint8Array(bytes)) as Base64EncodedBytes;
+export const encodeBase64 = (bytes: Uint8Array): Base64EncodedBytes => base64.encode(bytes) as Base64EncodedBytes;
 
 export function encodeAddress(value: string): Uint8Array {
   try {
@@ -208,16 +188,10 @@ export function encodeAddress(value: string): Uint8Array {
   return fail('InvalidSchema');
 }
 
-export function compareBytes(
-  a: Uint8Array,
-  aOffset: number,
-  b: Uint8Array,
-  bOffset: number,
-  length: number,
-): -1 | 0 | 1 {
-  for (let i = 0; i < length; i++) {
-    const x = a[aOffset + i]!;
-    const y = b[bOffset + i]!;
+export function compareBytes(a: Uint8Array, ao: number, b: Uint8Array, bo: number, len: number): -1 | 0 | 1 {
+  for (let i = 0; i < len; i++) {
+    const x = a[ao + i]!;
+    const y = b[bo + i]!;
     if (x !== y) return x < y ? -1 : 1;
   }
   return 0;

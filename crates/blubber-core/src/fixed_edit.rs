@@ -1,6 +1,6 @@
 //! Checked equal-width overwrites for generated packed-prefix fields.
 
-use crate::{checked_delta, checked_u32, read_u32, Error, ErrorKind, Result};
+use crate::{checked_delta, Error, ErrorKind, Result};
 #[cfg(verus_only)]
 use crate::{words, Span};
 use vstd::prelude::*;
@@ -35,18 +35,7 @@ pub fn fixed_destination(bytes: &mut [u8], discriminator: [u8; 8], minimum: u32,
             &&& overwrite_frame(old(bytes)@, final(bytes)@, Span { start: start as u32, end: end as u32 })
         },
 {
-    if discriminator == [0u8; 8] { return Err(ErrorKind::InvalidSchema.into()); }
-    checked_u32(bytes.len())?;
-    if bytes.len() < 12 { return Err(Error::new(ErrorKind::Truncated, 0)); }
-    if bytes[0] != discriminator[0] || bytes[1] != discriminator[1]
-        || bytes[2] != discriminator[2] || bytes[3] != discriminator[3]
-        || bytes[4] != discriminator[4] || bytes[5] != discriminator[5]
-        || bytes[6] != discriminator[6] || bytes[7] != discriminator[7] {
-        return Err(Error::new(ErrorKind::Discriminator, 0));
-    }
-    let minimum_used = checked_delta(12, minimum as i64)?;
-    let used = read_u32(bytes, 8)?;
-    if used < minimum_used || used as usize > bytes.len() { return Err(Error::new(ErrorKind::UsedLength, 8)); }
+    let used = crate::raw::account_used(bytes, discriminator, minimum)?;
     if let Some(root_width) = root_width {
         let exact = checked_delta(12, root_width as i64)?;
         if used != exact { return Err(Error::new(ErrorKind::InvalidBoundary, exact)); }

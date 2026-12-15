@@ -10,7 +10,7 @@
         }
 
         /// Rewrites retain the existing concrete editor and borrowed Init types.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Collections::load_mut(store)?;
             let mut rows: wire::ListMut<'_, foreign::Record> = account.rows_mut();
             { let text = [b'a']; let text = ::core::str::from_utf8(&text).unwrap();

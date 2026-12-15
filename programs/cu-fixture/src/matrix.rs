@@ -6,7 +6,7 @@
 //! around open, load, operation and commit as the original fixtures.
 
 use crate::{mark, schemas::*};
-use blubber::raw::Resize;
+use blubber::raw::Backend;
 use blubber::{pinocchio::ReadStore, ReadStorage, Result};
 use core::hint::black_box;
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
@@ -143,7 +143,7 @@ macro_rules! collection {
     (@read map, $r:ident, $i:ident, $k:ident) => { $r.value().get(&$k) };
     (@insert list, $r:ident, $i:ident, $k:ident, $v:expr) => { $r.insert($i, $v) };
     (@insert map, $r:ident, $i:ident, $k:ident, $v:expr) => { $r.insert($k, $v) };
-    (@replace list, $r:ident, $i:ident, $k:ident, $v:expr) => { $r.replace($i, $v) };
+    (@replace list, $r:ident, $i:ident, $k:ident, $v:expr) => { $r.set($i, $v) };
     (@replace map, $r:ident, $i:ident, $k:ident, $v:expr) => { $r.insert($k, $v) };
     (@remove list, $r:ident, $i:ident, $k:ident) => { $r.remove($i) };
     (@remove map, $r:ident, $i:ident, $k:ident) => { $r.remove(&$k) };
@@ -289,7 +289,7 @@ macro_rules! extended {
                     }
                 );
             }
-            40 => $r.replace_owned($i, &$v.owned_input())?,
+            40 => $r.set_owned($i, &$v.owned_input())?,
             41 => $r.push_owned(&$v.owned_input())?,
             _ => return Err(ProgramError::InvalidInstructionData),
         }

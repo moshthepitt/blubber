@@ -1,7 +1,7 @@
 //! Reborrowed field projections, nested replacement and relocation-safe short reads.
 
-use blubber::raw::{Edit, Resize};
-use blubber::Resize as _;
+use blubber::raw::{Backend, Edit};
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str};
 use blubber_core::MAX_DEPTH;
 

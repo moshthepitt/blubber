@@ -86,13 +86,13 @@ pub(in crate::replace_plan) fn move_checked(bytes: &mut [u8], plan: &Plan, c: In
     *poisoned = true;
     let split = c.payload + c.offset;
     if plan.delta != 0 && split < plan.old_used {
-        match crate::move_bytes(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) {
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) {
             Ok(()) => (), Err(error) => return Err(error),
         }
     }
     let ghost suffix_moved = bytes@;
     if c.table_growth != 0 && c.offset != 0 {
-        match crate::move_bytes(bytes, Span { start: c.payload, end: split }, c.payload + c.table_growth) {
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, c.payload + c.table_growth) {
             Ok(()) => (), Err(error) => return Err(error),
         }
     }

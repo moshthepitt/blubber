@@ -51,6 +51,7 @@ mod cursor;
 mod edit;
 mod edit_handle;
 mod entry;
+mod fixed_mut;
 /// Canonical wire contracts and compile-time schema identity.
 pub mod identity;
 mod list_bounds;
@@ -76,10 +77,11 @@ pub use codecs::{Fixed, FixedOption, MapKey};
 pub use cursor::{ListCursorMut, MapCursorMut};
 pub(crate) use edit_handle::Edit;
 pub use entry::{Entry, OccupiedEntry, VacantEntry};
+pub use fixed_mut::{FixedListMut, FixedMapMut};
 pub use mutable::{ListMut, MapMut, OptionMut, ScalarMut, StrMut};
 pub use readers::{
-    ListIter, ListRef, MapIter, MapRef, TryBatchedListIter, TryBatchedMapIter, TryListIter,
-    TryMapIter, TryMapValues,
+    ListIter, ListRef, MapIter, MapKeys, MapRef, MapValues, TryBatchedListIter, TryBatchedMapIter,
+    TryListIter, TryMapIter, TryMapKeys, TryMapValues,
 };
 #[cfg(feature = "alloc")]
 pub use schema::OwnedSchema;
@@ -88,7 +90,7 @@ pub use schema::{Kind, List, Map, RootSchema, Schema, Str};
 pub use solana_address::Address;
 #[cfg(feature = "alloc")]
 pub use storage::VecStore;
-pub use storage::{CommitInfo, ReadStorage, Resize, SliceStore};
+pub use storage::{CommitInfo, ReadStorage, SliceStore, WriteStorage};
 pub use view::View;
 
 /// The SDK used by the account runtime adapter, including the entrypoint macros.

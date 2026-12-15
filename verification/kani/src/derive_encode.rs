@@ -1,7 +1,7 @@
 //! Actual schema expansion: packed fixed and small borrowed variable inputs.
 
 use blubber::raw::Edit;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, RootSchema, Schema, SliceStore, Str};
 use blubber_core::{struct_variable_field, validate_fixed, validate_utf8, Layout, LayoutHead};
 

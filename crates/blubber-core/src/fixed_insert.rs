@@ -269,7 +269,7 @@ impl<'a, 'key> FixedInsert<'a, 'key> {
         let source = Span { start: self.insert_at, end: self.used };
         let end = self.end;
         self.phase = 3;
-        match crate::move_bytes(self.bytes, source, end) { Ok(()) => (), Err(_) => panic!("checked fixed insertion move") };
+        match crate::moves::move_bytes_prefer_large(self.bytes, source, end) { Ok(()) => (), Err(_) => panic!("checked fixed insertion move") };
         proof { assert(insertion_frame(before, self.bytes@, *self)); }
         let value_at = self.value_at;
         self.phase = 1;

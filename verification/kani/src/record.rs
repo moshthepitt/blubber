@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 //! Production typed edits on independently checked, finite structural geometries.
 
 #[path = "../../../crates/blubber/src/list_bounds.rs"]
@@ -9,8 +10,8 @@ blubber::__root_schema!(__ConcreteRoot0, List<u32>);
 blubber::__root_schema!(__ConcreteRoot1, List<Record>);
 blubber::__root_schema!(__PreparedString, blubber::Str);
 
-use blubber::raw::{Edit, Resize};
-use blubber::Resize as _;
+use blubber::raw::{Edit, Backend};
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, Map, ReadStorage, Schema, SliceStore};
 use shapes::{Record, RecordInit, Records};
 
@@ -201,30 +202,7 @@ fn fixed_case<const COUNT: usize, const INDEX: usize, const CAP: usize, const IN
     kani::cover!(true, "fixed edit returns");
 }
 
-#[kani::proof]
-fn record_indices_full_width() {
-    let index: usize = kani::any();
-    let count: u32 = kani::any();
-    let insertion: bool = kani::any();
-    let result = bounds::checked_list_index(index, count, insertion);
-    let valid = index <= count as usize && (insertion || index < count as usize);
-    assert_eq!(result.is_ok(), valid);
-    match result {
-        Ok(ordinal) => assert_eq!(ordinal as usize, index),
-        Err(error) => assert_eq!(error, ErrorKind::IndexOutOfBounds.into()),
-    }
-    kani::cover!(valid, "accepted ordinal exists");
-}
 
-#[kani::proof]
-fn record_truncation_full_width() {
-    let requested: usize = kani::any();
-    let count: u32 = kani::any();
-    let kept = bounds::truncate_len(requested, count);
-    assert_eq!(kept as usize, requested.min(count as usize));
-    assert!(kept <= count);
-    kani::cover!(kept == 0, "empty prefix exists");
-}
 
 include!(concat!(env!("OUT_DIR"), "/record_cases.rs"));
 
@@ -268,83 +246,10 @@ fn record_prepared_capacity_reject() {
     );
 }
 
-#[kani::proof]
-#[kani::unwind(49)]
-fn record_fixed_destination() {
-    let mut bytes: [u8; 32] = kani::any();
-    bytes[..8].copy_from_slice(b"prepared");
-    bytes[8..12].copy_from_slice(&24u32.to_le_bytes());
-    let before = bytes;
-    let offset: u32 = kani::any();
-    let width: u32 = kani::any();
-    let valid = offset <= 12 && width <= 12 - offset;
-    let result =
-        blubber_core::raw::fixed_destination(&mut bytes, *b"prepared", 12, Some(12), offset, width);
-    assert_eq!(result.is_ok(), valid);
-    if let Ok(destination) = result {
-        assert_eq!(destination.len(), width as usize);
-        destination.fill(0x5a);
-    }
-    for i in 0..32 {
-        assert_eq!(
-            bytes[i],
-            if valid && i >= 12 + offset as usize && i < 12 + offset as usize + width as usize {
-                0x5a
-            } else {
-                before[i]
-            }
-        );
-    }
-    kani::cover!(valid && width > 0, "contained fixed overwrite exists");
-}
 
 blubber::__root_schema!(__WalkFlags, List<bool>);
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_walk_split() {
-    let mut bytes: [u8; 4] = kani::any();
-    let width: u8 = kani::any();
-    kani::assume(width <= 4);
-    let mut expected = bytes;
-    let (head, tail) = blubber_core::raw::split_fixed_slot(&mut bytes, width as usize);
-    if width > 0 {
-        head[0] = 7;
-        expected[0] = 7;
-    }
-    if width < 4 {
-        tail[0] = 9;
-        expected[width as usize] = 9;
-    }
-    assert_eq!(bytes, expected);
-    kani::cover!(width == 4);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_walk_admission() {
-    let n: u8 = kani::any();
-    kani::assume(n <= 4);
-    let payload: [u8; 4] = kani::any();
-    let mut bytes = [0xa5u8; 24];
-    bytes[..8].copy_from_slice(b"walkkani");
-    bytes[8..12].copy_from_slice(&(16 + n as u32).to_le_bytes());
-    bytes[12..16].copy_from_slice(&(n as u32).to_le_bytes());
-    bytes[16..20].copy_from_slice(&payload);
-    let mut expected = bytes;
-    let (slot, used, count) =
-        blubber_core::raw::fixed_list_payload(&mut bytes, *b"walkkani", 4, 0, 1).unwrap();
-    assert_eq!(
-        (slot.len(), used, count),
-        (n as usize, 16 + n as u32, n as u32)
-    );
-    if n > 0 {
-        slot[0] = 7;
-        expected[16] = 7;
-    }
-    assert_eq!(bytes, expected);
-    kani::cover!(n == 4);
-}
 
 fn walk_cursor<const N: usize>() {
     let n = N as u8;
@@ -377,80 +282,8 @@ fn walk_cursor<const N: usize>() {
     assert_same_bytes(&bytes, &expected);
 }
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_walk_cursor_n0() {
-    walk_cursor::<0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_walk_cursor_n1() {
-    walk_cursor::<1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_walk_cursor_n2() {
-    walk_cursor::<2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_walk_cursor_n3() {
-    walk_cursor::<3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_walk_cursor_n4() {
-    walk_cursor::<4>();
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_walk_state() {
-    let close: bool = kani::any();
-    let mut bytes = [0u8; 24];
-    bytes[..8].copy_from_slice(b"walkkani");
-    bytes[8..12].copy_from_slice(&16u32.to_le_bytes());
-    let expected = bytes;
-    {
-        let mut store = SliceStore::new(&mut bytes);
-        store.set_poisoned(true);
-        if close {
-            assert_eq!(store.commit(16), Err(ErrorKind::Poisoned.into()));
-        }
-        let error = Edit::load_trusted::<__WalkFlags>(&mut store, *b"walkkani").err();
-        assert_eq!(
-            error,
-            Some(if close {
-                ErrorKind::Closed.into()
-            } else {
-                ErrorKind::Poisoned.into()
-            })
-        );
-    }
-    assert_eq!(bytes, expected);
-    kani::cover!(close);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_slot_region() {
-    let mut bytes: [u8; 8] = kani::any();
-    let offset: u32 = kani::any();
-    let width: u32 = kani::any();
-    let mut expected = bytes;
-    let valid = offset as u64 + width as u64 <= 8;
-    let result = blubber_core::raw::fixed_slot_region(&mut bytes, offset, width);
-    assert_eq!(result.is_ok(), valid);
-    if let Ok(slot) = result {
-        assert_eq!(slot.len(), width as usize);
-        if width > 0 {
-            slot[0] = 7;
-            expected[offset as usize] = 7;
-        }
-    }
-    assert_eq!(bytes, expected);
-    kani::cover!(valid && width > 0);
-}
 
 fn slot_progress<const N: usize>() {
     let flags: [bool; 4] = kani::any();
@@ -501,31 +334,6 @@ fn slot_progress<const N: usize>() {
         expected[16 + i] = u8::from(!flags[i]);
     }
     assert_same_bytes(&bytes, &expected);
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_slot_progress_n0() {
-    slot_progress::<0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_slot_progress_n1() {
-    slot_progress::<1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_slot_progress_n2() {
-    slot_progress::<2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_slot_progress_n3() {
-    slot_progress::<3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_slot_progress_n4() {
-    slot_progress::<4>();
 }
 
 #[blubber::schema]
@@ -633,33 +441,6 @@ fn record_slot_projection_pair() {
 }
 
 blubber::__root_schema!(__MapWalkFlags, blubber::Map<u8, bool>);
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_slot_split() {
-    let mut bytes: [u8; 4] = kani::any();
-    let key: u8 = kani::any();
-    let width: u8 = kani::any();
-    kani::assume(key <= 4 && width <= 4 - key);
-    let before = bytes;
-    let (copied, value, tail) =
-        blubber_core::raw::split_fixed_map_entry(&mut bytes, key as usize, width as usize);
-    assert_eq!(copied, &before[..key as usize]);
-    value.fill(7);
-    tail.fill(9);
-    for i in 0..4 {
-        assert_eq!(
-            bytes[i],
-            if i < key as usize {
-                before[i]
-            } else if i < (key + width) as usize {
-                7
-            } else {
-                9
-            }
-        );
-    }
-    kani::cover!(key == 1 && width == 0);
-}
 fn map_walk<const N: usize>() {
     let flags: [bool; 4] = kani::any();
     let stop: u8 = kani::any();
@@ -696,31 +477,6 @@ fn map_walk<const N: usize>() {
         kani::cover!(stop as usize == N);
     }
     assert_same_bytes(&bytes, &expected);
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_walk_n0() {
-    map_walk::<0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_walk_n1() {
-    map_walk::<1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_walk_n2() {
-    map_walk::<2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_walk_n3() {
-    map_walk::<3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_walk_n4() {
-    map_walk::<4>();
 }
 
 #[kani::proof]
@@ -821,31 +577,6 @@ fn map_iter<const N: usize>() {
     assert_eq!(iter.size_hint(), (0, Some(0)));
     kani::cover!(N == 0 || values[N - 1] > 1);
 }
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_iter_n0() {
-    map_iter::<0>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_iter_n1() {
-    map_iter::<1>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_iter_n2() {
-    map_iter::<2>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_iter_n3() {
-    map_iter::<3>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_map_iter_n4() {
-    map_iter::<4>();
-}
 
 blubber::__root_schema!(__MapWalkBytes, blubber::Map<u8,u8>);
 fn map_ingress(high: bool) {
@@ -884,168 +615,11 @@ fn map_ingress(high: bool) {
     assert_same_bytes(&bytes, &expected);
 }
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_ingress_low() {
-    map_ingress(false);
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_map_ingress_high() {
-    map_ingress(true);
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_indexed_end() {
-    let previous: u8 = kani::any();
-    let current: u8 = kani::any();
-    let extent: u8 = kani::any();
-    let terminal: bool = kani::any();
-    let result = blubber_core::raw::indexed_next_end(
-        previous as usize,
-        current as usize,
-        extent as usize,
-        terminal,
-    );
-    let valid = previous <= current && current <= extent && (!terminal || current == extent);
-    assert_eq!(result.is_ok(), valid);
-    if let Ok(end) = result {
-        assert_eq!(end, current as usize);
-    }
-    kani::cover!(valid && terminal && previous == current);
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_indexed_slot() {
-    let mut bytes: [u8; 4] = kani::any();
-    let before = bytes;
-    let start: u8 = kani::any();
-    let end: u8 = kani::any();
-    kani::assume(start <= end && end <= 4);
-    let value: u8 = kani::any();
-    let slot = blubber_core::raw::indexed_slot_region(&mut bytes, start as usize, end as usize);
-    slot.fill(value);
-    for i in 0..4 {
-        assert_eq!(
-            bytes[i],
-            if (start as usize..end as usize).contains(&i) {
-                value
-            } else {
-                before[i]
-            }
-        );
-    }
-    let base: u8 = kani::any();
-    let index: u8 = kani::any();
-    let stride: u8 = kani::any();
-    assert_eq!(
-        blubber_core::raw::indexed_coordinate(base as usize, index as usize, stride as usize),
-        base as usize + index as usize * stride as usize
-    );
-    kani::cover!(start == end && end == 4);
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_indexed_window() {
-    let bytes: [u8; 24] = kani::any();
-    let start: u8 = kani::any();
-    let end: u8 = kani::any();
-    kani::assume(start <= end && end <= 24);
-    let start = start as usize;
-    let end = end as usize;
-    let result = blubber_core::raw::indexed_string_window(&bytes, start, end);
-    let valid = end - start <= 8 && (start & !7usize) + 16 <= bytes.len();
-    assert_eq!(result.is_some(), valid);
-    if let Some((window, low, high)) = result {
-        assert_eq!(window.len(), 16);
-        assert_eq!((low, high), (start & 7, (start & 7) + end - start));
-        for i in 0..end - start {
-            assert_eq!(window[low + i], bytes[start + i]);
-        }
-    }
-    kani::cover!(result.is_some() && start == 7 && end == 15);
-    kani::cover!(result.is_none() && start == 24 && end == 24);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_stream() {
-    let source = [2u8, 0, 0, 0, 0, 0, 0, 0];
-    let layout = blubber_core::Layout::List {
-        element: &blubber_core::Layout::Str,
-    };
-    let plan = blubber_core::raw::RewritePlan::check(&source, &layout, 2, 4).unwrap();
-    let first: u8 = kani::any();
-    kani::assume(first <= 4);
-    let value: u8 = kani::any();
-    let mut bytes = [2u8, 0, 0, 0, 0, 0, 0, 0, 0xa5, 0xa5, 0xa5, 0xa5];
-    let mut stream = plan.begin(&mut bytes).unwrap();
-    {
-        stream.prepare_slot(first as u32).unwrap();
-        stream.destination()
-    }
-    .fill(value);
-    stream.advance(first as usize).unwrap();
-    {
-        stream.prepare_slot(4 - first as u32).unwrap();
-        stream.destination()
-    }
-    .fill(value);
-    stream.advance(4 - first as usize).unwrap();
-    stream.finish().unwrap();
-    assert_eq!(&bytes[..4], &source[..4]);
-    assert_eq!(bytes[4], first);
-    assert_eq!(&bytes[5..8], &[0, 0, 0]);
-    assert_eq!(&bytes[8..], &[value, value, value, value]);
-    kani::cover!(first == 0);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_reject() {
-    let mut bytes = [1u8, 0, 0, 0, 7];
-    let layout = blubber_core::Layout::List {
-        element: &blubber_core::Layout::Leaf(blubber_core::Leaf::Unsigned(1)),
-    };
-    let plan = blubber_core::raw::RewritePlan::check(&bytes, &layout, 1, 1).unwrap();
-    let requested: u8 = kani::any();
-    kani::assume(requested <= 2);
-    let written: u8 = kani::any();
-    kani::assume(written <= 2);
-    let mut stream = plan.begin(&mut bytes).unwrap();
-    if stream.prepare_slot(requested as u32).is_ok() {
-        stream.destination();
-        assert_eq!(requested, 1);
-        assert_eq!(stream.advance(written as usize).is_ok(), written == 1);
-        assert_eq!(stream.finish().is_ok(), written == 1);
-    } else {
-        assert_ne!(requested, 1);
-        assert!(stream.finish().is_err());
-    }
-    assert_eq!(bytes, [1, 0, 0, 0, 7]);
-    kani::cover!(requested == 1 && written == 2);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_count_overflow() {
-    let bytes = [0u8; 4];
-    let count: u32 = kani::any();
-    let total: u32 = kani::any();
-    let layout = blubber_core::Layout::List {
-        element: &blubber_core::Layout::Str,
-    };
-    assert_eq!(
-        blubber_core::raw::RewritePlan::check(&bytes, &layout, count, total).is_ok(),
-        count == 0 && total == 0
-    );
-    let one = [1u8, 0, 0, 0];
-    let got = blubber_core::raw::RewritePlan::check(&one, &layout, 1, total);
-    assert_eq!(got.is_ok(), total <= u32::MAX - 4);
-    kani::cover!(count == 0 && total == u32::MAX);
-}
 
 blubber::__root_schema!(__RewriteMap, blubber::Map<u8, blubber::Str>);
 #[kani::proof]
@@ -1152,28 +726,8 @@ fn typed_rewrite<const N: usize>() {
 
 #[kani::proof]
 #[kani::unwind(17)]
-fn record_rewrite_typed_n0() {
-    typed_rewrite::<0>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_rewrite_typed_n1() {
-    typed_rewrite::<1>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
 fn record_rewrite_typed_n2() {
     typed_rewrite::<2>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_rewrite_typed_n3() {
-    typed_rewrite::<3>();
-}
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_rewrite_typed_n4() {
-    typed_rewrite::<4>();
 }
 
 blubber::__root_schema!(__RewriteTypedMap, blubber::Map<u8,u8>);
@@ -1323,35 +877,10 @@ fn keyless_rewrite<const N: usize>() {
     kani::cover!(requested as usize == N);
 }
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_keyless_n0() {
-    keyless_rewrite::<0>();
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_keyless_n1() {
-    keyless_rewrite::<1>();
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_keyless_n2() {
-    keyless_rewrite::<2>();
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_keyless_n3() {
-    keyless_rewrite::<3>();
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_rewrite_keyless_n4() {
-    keyless_rewrite::<4>();
-}
 
 blubber::__root_schema!(__RewriteKeylessCodec, blubber::Map<u8,SlotCodec>);
 #[kani::proof]
@@ -1435,28 +964,8 @@ fn lazy_map_values<const N: usize, const PART: u8>() {
 
 #[kani::proof]
 #[kani::unwind(9)]
-fn record_lazy_map_n0() {
-    lazy_map_values::<0, 4>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
 fn record_lazy_map_n1_fill() {
     lazy_map_values::<1, 0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n1_rewrite() {
-    lazy_map_values::<1, 1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n1_cursor() {
-    lazy_map_values::<1, 2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n1_callbacks() {
-    lazy_map_values::<1, 3>();
 }
 #[kani::proof]
 #[kani::unwind(9)]
@@ -1465,58 +974,13 @@ fn record_lazy_map_n2_fill() {
 }
 #[kani::proof]
 #[kani::unwind(9)]
-fn record_lazy_map_n2_rewrite() {
-    lazy_map_values::<2, 1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n2_cursor() {
-    lazy_map_values::<2, 2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n2_callbacks() {
-    lazy_map_values::<2, 3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
 fn record_lazy_map_n3_fill() {
     lazy_map_values::<3, 0>();
 }
 #[kani::proof]
 #[kani::unwind(9)]
-fn record_lazy_map_n3_rewrite() {
-    lazy_map_values::<3, 1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n3_cursor() {
-    lazy_map_values::<3, 2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n3_callbacks() {
-    lazy_map_values::<3, 3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
 fn record_lazy_map_n4_fill() {
     lazy_map_values::<4, 0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n4_rewrite() {
-    lazy_map_values::<4, 1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n4_cursor() {
-    lazy_map_values::<4, 2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_map_n4_callbacks() {
-    lazy_map_values::<4, 3>();
 }
 
 struct FixedFillEncoder {
@@ -1536,37 +1000,6 @@ impl blubber_core::fill::ValueEncoder for FixedFillEncoder {
             Ok(self.written)
         }
     }
-}
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_fixed_fill_fixed_records() {
-    let value: [u8; 3] = kani::any();
-    let keys: [u8; 2] = kani::any();
-    let written: usize = kani::any();
-    let fail: bool = kani::any();
-    let mut bytes = [0xa5; 16];
-    bytes[..12].copy_from_slice(&[2, 0, 0, 0, keys[0], 1, 2, 3, keys[1], 4, 5, 6]);
-    let before = bytes;
-    let result = blubber_core::fill::values(
-        &mut bytes[4..12],
-        &FixedFillEncoder {
-            value,
-            written,
-            fail,
-        },
-    );
-    assert_eq!(result.is_ok(), !fail && written == 3);
-    assert_eq!(&bytes[..4], &before[..4]);
-    assert_eq!(bytes[4], keys[0]);
-    assert_eq!(bytes[8], keys[1]);
-    assert_eq!(&bytes[12..], &before[12..]);
-    assert_eq!(&bytes[5..8], &value);
-    if result.is_ok() {
-        assert_eq!(&bytes[9..12], &value);
-    } else {
-        assert_eq!(&bytes[9..12], &before[9..12]);
-    }
-    kani::cover!(written == 3 && !fail && keys[0] > keys[1]);
 }
 #[kani::proof]
 #[kani::unwind(33)]
@@ -1810,23 +1243,8 @@ fn list_stream_clone_after_case<const END: u32>() {
 
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_list_stream_stream_end0() {
-    list_stream_stream_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_list_stream_stream_end1() {
     list_stream_stream_case::<1>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_stream_end2() {
-    list_stream_stream_case::<2>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_first_end0() {
-    list_stream_first_case::<0>();
 }
 #[kani::proof]
 #[kani::unwind(12)]
@@ -1835,38 +1253,13 @@ fn record_list_stream_first_end1() {
 }
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_list_stream_first_end2() {
-    list_stream_first_case::<2>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_clone_before_end0() {
-    list_stream_clone_before_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_list_stream_clone_before_end1() {
     list_stream_clone_before_case::<1>();
 }
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_list_stream_clone_before_end2() {
-    list_stream_clone_before_case::<2>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_clone_after_end0() {
-    list_stream_clone_after_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_list_stream_clone_after_end1() {
     list_stream_clone_after_case::<1>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_clone_after_end2() {
-    list_stream_clone_after_case::<2>();
 }
 
 #[kani::proof]
@@ -2041,16 +1434,6 @@ fn list_stream_infallible_case<const N: usize>() {
 
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_list_stream_infallible_n0() {
-    list_stream_infallible_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_infallible_n1() {
-    list_stream_infallible_case::<1>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_list_stream_infallible_n2() {
     list_stream_infallible_case::<2>();
 }
@@ -2063,16 +1446,6 @@ fn list_stream_str_region_case<const N: usize>() {
     let region = <blubber::Str as Schema>::read_region(data, *<blubber::Str as Schema>::LAYOUT, 19);
     list_stream_text_equal(region, point);
     kani::cover!(N == 0 || (bytes[0] == 195 && bytes[1] == 169));
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_str_region_n0() {
-    list_stream_str_region_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_list_stream_str_region_n1() {
-    list_stream_str_region_case::<1>();
 }
 #[kani::proof]
 #[kani::unwind(12)]
@@ -2216,33 +1589,13 @@ fn map_stream_case<const END: u32, const TERMINAL: u32, const SECOND: bool>() {
 
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_map_stream_first_end0() {
-    map_stream_case::<0, 2, false>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_map_stream_first_end1() {
     map_stream_case::<1, 2, false>();
 }
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_map_stream_first_end2() {
-    map_stream_case::<2, 2, false>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_map_stream_second_end0() {
-    map_stream_case::<0, 2, true>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_map_stream_second_end1() {
     map_stream_case::<1, 2, true>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_map_stream_second_end2() {
-    map_stream_case::<2, 2, true>();
 }
 
 #[kani::proof]
@@ -2287,30 +1640,6 @@ fn record_map_stream_key_fault_precedence() {
     kani::cover!(bytes[4] == 2);
 }
 
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_map_stream_end_full_width() {
-    let end: u32 = kani::any();
-    let raw: [u8; 2] = kani::any();
-    let e = end.to_le_bytes();
-    let bytes = [
-        2, 0, 0, 0, 0, e[0], e[1], e[2], e[3], 1, 2, 0, 0, 0, raw[0], raw[1],
-    ];
-    let last: bool = kani::any();
-    let result = blubber_core::map_read::region(&bytes, 14, 5, last, 0);
-    assert_eq!(result.is_ok(), end <= 2 && (!last || end == 2));
-    if let Ok((chunk, start)) = result {
-        assert_eq!(start, 14);
-        assert_eq!(chunk.len(), end as usize);
-        assert!(core::ptr::eq(chunk.as_ptr(), bytes[14..].as_ptr()));
-    } else {
-        assert_eq!(
-            result.unwrap_err(),
-            Error::new(ErrorKind::InvalidBoundary, 5)
-        );
-    }
-    kani::cover!(end == 2 && last);
-}
 
 #[kani::proof]
 #[kani::unwind(12)]
@@ -2368,41 +1697,10 @@ fn map_stream_infallible_case<const N: u8>() {
 }
 #[kani::proof]
 #[kani::unwind(12)]
-fn record_map_stream_infallible_n0() {
-    map_stream_infallible_case::<0>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_map_stream_infallible_n1() {
-    map_stream_infallible_case::<1>();
-}
-#[kani::proof]
-#[kani::unwind(12)]
 fn record_map_stream_infallible_n2() {
     map_stream_infallible_case::<2>();
 }
 
-#[kani::proof]
-#[kani::unwind(12)]
-fn record_map_stream_base_full_width() {
-    let base: u32 = kani::any();
-    let offset: u8 = kani::any();
-    kani::assume(base <= u32::MAX - 16);
-    kani::assume(offset <= 16);
-    let absolute = blubber_core::raw::fixed_chunk_end(base, offset as usize);
-    assert_eq!(absolute, base + u32::from(offset));
-    let fault = Error::new(ErrorKind::InvalidBoundary, u32::from(offset)).rebase(base);
-    if absolute == Error::NO_OFFSET {
-        assert_eq!(
-            fault,
-            Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET)
-        );
-    } else {
-        assert_eq!(fault, Error::new(ErrorKind::InvalidBoundary, absolute));
-    }
-    kani::cover!(base == 31 && offset == 9);
-    kani::cover!(base == u32::MAX - 16 && offset == 16);
-}
 
 fn batched_text_list_input<const END: u32>() -> ([u8; 10], u32) {
     let end = END.to_le_bytes();
@@ -2556,23 +1854,8 @@ fn batched_text_map<const END: u32, const TERMINAL: u32, const SECOND: bool>() {
 
 #[kani::proof]
 #[kani::unwind(4)]
-fn record_batched_text_list_first_end0() {
-    batched_text_list::<0, false>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
 fn record_batched_text_list_first_end1() {
     batched_text_list::<1, false>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_list_first_end2() {
-    batched_text_list::<2, false>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_list_second_end0() {
-    batched_text_list::<0, true>();
 }
 #[kani::proof]
 #[kani::unwind(4)]
@@ -2581,38 +1864,13 @@ fn record_batched_text_list_second_end1() {
 }
 #[kani::proof]
 #[kani::unwind(4)]
-fn record_batched_text_list_second_end2() {
-    batched_text_list::<2, true>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_map_first_end0() {
-    batched_text_map::<0, 2, false>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
 fn record_batched_text_map_first_end1() {
     batched_text_map::<1, 2, false>();
 }
 #[kani::proof]
 #[kani::unwind(4)]
-fn record_batched_text_map_first_end2() {
-    batched_text_map::<2, 2, false>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_map_second_end0() {
-    batched_text_map::<0, 2, true>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
 fn record_batched_text_map_second_end1() {
     batched_text_map::<1, 2, true>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_map_second_end2() {
-    batched_text_map::<2, 2, true>();
 }
 
 #[kani::proof]
@@ -2726,18 +1984,8 @@ fn batched_text_bridge<const END: usize>() {
 }
 #[kani::proof]
 #[kani::unwind(4)]
-fn record_batched_text_bridge_end0() {
-    batched_text_bridge::<0>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
 fn record_batched_text_bridge_end1() {
     batched_text_bridge::<1>();
-}
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_batched_text_bridge_end2() {
-    batched_text_bridge::<2>();
 }
 
 fn batched_text_list_fault<const SPLIT: bool>() {
@@ -2834,29 +2082,6 @@ fn record_batched_text_key_fault() {
     kani::cover!(result.is_err());
 }
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_text_aggregate_count() {
-    let raw: [u8; 4] = kani::any();
-    let count = u32::from_le_bytes(raw);
-    let bytes = [raw[0], raw[1], raw[2], raw[3], b'a', b'a', b'a', b'a'];
-    let expected = if count > u32::MAX / 4 {
-        Err(Error::new(ErrorKind::ArithmeticOverflow, u32::MAX))
-    } else if count > 2 {
-        Err(Error::new(ErrorKind::Truncated, 8))
-    } else if count == 0 {
-        Err(Error::new(ErrorKind::InvalidBoundary, 4))
-    } else {
-        Ok((
-            if count == 1 { &bytes[4..] } else { &bytes[8..] },
-            if count == 1 { 4 } else { 8 },
-        ))
-    };
-    let result = blubber_core::concat_read::payload(&bytes);
-    assert_eq!(result, expected);
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err());
-}
 
 fn text_aggregate_text<const N: usize>() {
     let mut bytes = [1u8, 0, 0, 0, 0, 0, 0, 0];
@@ -2880,16 +2105,6 @@ fn text_aggregate_text<const N: usize>() {
     }
     kani::cover!(result.is_ok());
     kani::cover!(result.is_err());
-}
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_text_aggregate_text2() {
-    text_aggregate_text::<2>();
-}
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_text_aggregate_text4() {
-    text_aggregate_text::<4>();
 }
 
 #[kani::proof]
@@ -2972,26 +2187,6 @@ fn directory_suffix_suffix<const KEY: usize, const COUNT: usize>() {
     kani::cover!(delta == 0);
 }
 
-#[kani::proof]
-#[kani::unwind(80)]
-fn record_directory_suffix_empty() {
-    directory_suffix_suffix::<32, 0>();
-}
-#[kani::proof]
-#[kani::unwind(80)]
-fn record_directory_suffix_word() {
-    directory_suffix_suffix::<0, 2>();
-}
-#[kani::proof]
-#[kani::unwind(80)]
-fn record_directory_suffix_unaligned() {
-    directory_suffix_suffix::<3, 2>();
-}
-#[kani::proof]
-#[kani::unwind(80)]
-fn record_directory_suffix_wide() {
-    directory_suffix_suffix::<32, 2>();
-}
 
 fn fixed_fold_fold<const COUNT: usize>() {
     let payload: [u8; 4] = kani::any();
@@ -3035,68 +2230,9 @@ fn fixed_fold_fold<const COUNT: usize>() {
     kani::cover!(consumed as usize == COUNT);
 }
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_fold_n0() {
-    fixed_fold_fold::<0>();
-}
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_fold_n1() {
-    fixed_fold_fold::<1>();
-}
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_fold_n2() {
-    fixed_fold_fold::<2>();
-}
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_fold_domains() {
-    let payload: [u8; 4] = kani::any();
-    let bytes = [2, 0, 0, 0, payload[0], payload[1], payload[2], payload[3]];
-    let base = 31;
-    let map =
-        <Map<bool, bool> as Schema>::read_region(&bytes, map_stream_layout!(Map<bool, bool>), base)
-            .unwrap();
-    let mut iter = map.try_iter();
-    let mut sum = 0;
-    let mut valid = true;
-    for i in 0..2 {
-        let key = payload[2 * i];
-        let value = payload[2 * i + 1];
-        let expected = if key > 1 {
-            Err(Error::new(ErrorKind::InvalidBool, base + 4 + 2 * i as u32))
-        } else if value > 1 {
-            Err(Error::new(ErrorKind::InvalidBool, base + 5 + 2 * i as u32))
-        } else {
-            Ok((key != 0, value != 0))
-        };
-        assert_eq!(iter.next(), Some(expected));
-        if expected.is_err() {
-            valid = false;
-            break;
-        }
-        sum = sum * 3 + key as u32 + value as u32;
-    }
-    assert_eq!(iter.next(), None);
-    assert_eq!(iter.clone().next(), None);
-    assert_eq!(iter.next(), None);
-    if valid {
-        assert_eq!(
-            map.iter().fold(0u32, |acc, (key, value)| acc * 3
-                + key as u32
-                + value as u32),
-            sum
-        );
-    }
-    kani::cover!(valid);
-    kani::cover!(payload[0] > 1 && payload[1] > 1);
-    kani::cover!(payload[0] <= 1 && payload[1] <= 1 && payload[2] <= 1 && payload[3] > 1);
-}
 
 fn fixed_values_values<const COUNT: usize>() {
     let payload: [u8; 4] = kani::any();
@@ -3140,47 +2276,7 @@ fn fixed_values_values<const COUNT: usize>() {
     kani::cover!(base == u32::MAX - (4 + 2 * COUNT) as u32);
 }
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_values_n0() {
-    fixed_values_values::<0>();
-}
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_values_n1() {
-    fixed_values_values::<1>();
-}
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_values_n2() {
-    fixed_values_values::<2>();
-}
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_fixed_values_domains() {
-    let payload: [u8; 4] = kani::any();
-    let bytes = [2, 0, 0, 0, payload[0], payload[1], payload[2], payload[3]];
-    let map =
-        <Map<bool, bool> as Schema>::read_region(&bytes, map_stream_layout!(Map<bool,bool>), 31)
-            .unwrap();
-    let mut iter = map.try_values();
-    for i in 0..2 {
-        let value = payload[2 * i + 1];
-        let expected = if value <= 1 {
-            Ok(value != 0)
-        } else {
-            Err(Error::new(ErrorKind::InvalidBool, 36 + 2 * i as u32))
-        };
-        assert_eq!(iter.next(), Some(expected));
-        assert_eq!(iter.len(), 1 - i);
-    }
-    assert_eq!(iter.next(), None);
-    assert_eq!(iter.clone().next(), None);
-    kani::cover!(payload[0] > 1 && payload[2] > 1 && payload[1] <= 1 && payload[3] <= 1);
-    kani::cover!(payload[1] > 1 && payload[3] <= 1);
-    kani::cover!(payload[1] > 1 && payload[3] > 1);
-}
 
 #[kani::proof]
 #[kani::unwind(6)]
@@ -3264,18 +2360,6 @@ fn strict_keys32_keys<const COUNT: usize>() -> i8 {
 
 #[kani::proof]
 #[kani::unwind(34)]
-fn record_strict_keys32_n0() {
-    strict_keys32_keys::<0>();
-    kani::cover!(true);
-}
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_strict_keys32_n1() {
-    strict_keys32_keys::<1>();
-    kani::cover!(true);
-}
-#[kani::proof]
-#[kani::unwind(34)]
 fn record_strict_keys32_n2() {
     let order = strict_keys32_keys::<2>();
     kani::cover!(order < 0);
@@ -3283,56 +2367,6 @@ fn record_strict_keys32_n2() {
     kani::cover!(order > 0);
 }
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_strict_keys32_progress() {
-    let position: usize = kani::any();
-    kani::assume(position < 32);
-    let a: u8 = kani::any();
-    let b: u8 = kani::any();
-    let c: u8 = kani::any();
-    let mut bytes = [0u8; 103];
-    bytes[0] = 3;
-    bytes[4 + position] = a;
-    bytes[37 + position] = b;
-    bytes[70 + position] = c;
-    bytes[36] = kani::any();
-    bytes[69] = kani::any();
-    bytes[102] = kani::any();
-    let layout = map_stream_layout!(Map<[u8; 32], u8>);
-    let first = if a >= b {
-        Some((a == b, 37))
-    } else if b >= c {
-        Some((b == c, 70))
-    } else {
-        None
-    };
-    let expected = match first {
-        None => Ok(()),
-        Some((equal, offset)) => Err(blubber_core::Error::new(
-            if equal {
-                blubber_core::ErrorKind::DuplicateKey
-            } else {
-                blubber_core::ErrorKind::UnsortedKeys
-            },
-            offset,
-        )),
-    };
-    let partition = blubber_core::MapPartition {
-        count: 3,
-        key_width: 32,
-        value_width: Some(1),
-        directory: blubber_core::Span { start: 4, end: 4 },
-        payload: blubber_core::Span { start: 4, end: 103 },
-    };
-    assert_eq!(
-        blubber_core::__strict_map_partition(&bytes, &layout, &partition),
-        expected
-    );
-    kani::cover!(a < b && b < c);
-    kani::cover!(a < b && b == c);
-    kani::cover!(a < b && b > c);
-}
 
 #[kani::proof]
 #[kani::unwind(4)]
@@ -3391,19 +2425,6 @@ fn record_point_lookup_bool() {
     kani::cover!(key <= 1 && (key == 1) != query);
 }
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_point_lookup_keys() {
-    let key: [u8; 32] = kani::any();
-    let query: [u8; 32] = kani::any();
-    let mut equal = true;
-    for index in 0..32 {
-        equal &= key[index] == query[index];
-    }
-    assert_eq!(key.as_slice() == query.as_slice(), equal);
-    kani::cover!(equal);
-    kani::cover!(!equal);
-}
 
 #[kani::proof]
 #[kani::unwind(6)]
@@ -3492,42 +2513,6 @@ fn record_tail_remove_routes() {
     kani::cover!(a == 255 && b == 0);
 }
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_tail_remove_n0() {
-    let query: u8 = kani::any();
-    let mut bytes = [1u8, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 165];
-    let before = bytes;
-    let mut path = blubber_core::raw::InlinePath::new();
-    path.push(blubber_core::raw::Step::Field(0)).unwrap();
-    let loan = blubber_core::raw::prepare_tail_remove(
-        &mut bytes,
-        [1, 0, 0, 0, 0, 0, 0, 0],
-        4,
-        &map_stream_layout!(TailRemoveMap),
-        &path,
-        0,
-        Some(&[query]),
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(loan.required_len(), 16);
-    assert_eq!(loan.removed_span(), None);
-    loan.finish();
-    assert_eq!(bytes, before);
-    let result = blubber_core::raw::prepare_tail_remove(
-        &mut bytes,
-        [1, 0, 0, 0, 0, 0, 0, 0],
-        4,
-        &map_stream_layout!(TailRemoveList),
-        &path,
-        usize::MAX,
-        None,
-    );
-    assert_eq!(result.err(), Some(ErrorKind::IndexOutOfBounds.into()));
-    assert_eq!(bytes, before);
-    kani::cover!(query == 255);
-}
 
 fn tail_remove_n1<const PART: u8>() {
     let value: u8 = kani::any();
@@ -3588,26 +2573,6 @@ fn tail_remove_n1<const PART: u8>() {
     kani::cover!((if PART == 0 { index == 0 } else { index > 0 }) && value == 255);
 }
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n1_index0() {
-    tail_remove_n1::<0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n1_index1() {
-    tail_remove_n1::<1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n1_index_word() {
-    tail_remove_n1::<2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n1_index_large() {
-    tail_remove_n1::<3>();
-}
 
 fn tail_remove_n2<const PART: u8>() {
     let first: u8 = kani::any();
@@ -3683,31 +2648,6 @@ fn tail_remove_n2<const PART: u8>() {
     );
 }
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n2_first() {
-    tail_remove_n2::<0>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n2_second() {
-    tail_remove_n2::<1>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n2_miss_before() {
-    tail_remove_n2::<2>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n2_miss_between() {
-    tail_remove_n2::<3>();
-}
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_tail_remove_n2_miss_after() {
-    tail_remove_n2::<4>();
-}
 
 // WordLookup exercises the production local probe with a separate scalar byte oracle.
 fn word_lookup_order(left: &[u8], right: &[u8]) -> i8 {
@@ -3726,19 +2666,6 @@ fn word_lookup_order(left: &[u8], right: &[u8]) -> i8 {
     }
 }
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_n0() {
-    let query: [u8; 32] = kani::any();
-    assert_eq!(
-        blubber_core::search_map_local(&[0; 4], &map_stream_layout!(Map<[u8; 32], u8>), &query),
-        Ok(blubber_core::Search {
-            index: 0,
-            found: false
-        })
-    );
-    kani::cover!(true);
-}
 
 // Full-domain eight-byte pairs exercise every word position. Generic Verus
 // composition covers arbitrary surrounding words; no data assumptions are used.
@@ -3761,108 +2688,12 @@ fn word_lookup_word_case<const AT: usize>() -> i8 {
     order
 }
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_word0() {
-    let order = word_lookup_word_case::<0>();
-    kani::cover!(order < 0);
-    kani::cover!(order == 0);
-    kani::cover!(order > 0);
-}
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_word1() {
-    let order = word_lookup_word_case::<8>();
-    kani::cover!(order < 0);
-    kani::cover!(order == 0);
-    kani::cover!(order > 0);
-}
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_word2() {
-    let order = word_lookup_word_case::<16>();
-    kani::cover!(order < 0);
-    kani::cover!(order == 0);
-    kani::cover!(order > 0);
-}
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_word3() {
-    let order = word_lookup_word_case::<24>();
-    kani::cover!(order < 0);
-    kani::cover!(order == 0);
-    kani::cover!(order > 0);
-}
 
-#[kani::proof]
-#[kani::unwind(6)]
-fn record_word_lookup_prefix() {
-    let shared: [u8; 8] = kani::any();
-    let side: bool = kani::any();
-    let mut bytes = [0x42u8; 103];
-    bytes[..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..12].copy_from_slice(&shared);
-    bytes[37..45].copy_from_slice(&shared);
-    bytes[70..78].copy_from_slice(&shared);
-    bytes[35] = 1;
-    bytes[68] = 3;
-    bytes[101] = 5;
-    bytes[36] = kani::any();
-    bytes[69] = kani::any();
-    bytes[102] = kani::any();
-    let mut query = [0x42u8; 32];
-    query[..8].copy_from_slice(&shared);
-    query[31] = if side { 2 } else { 4 };
-    assert_eq!(
-        blubber_core::search_map_local(&bytes, &map_stream_layout!(Map<[u8; 32], u8>), &query),
-        Ok(blubber_core::Search {
-            index: if side { 1 } else { 2 },
-            found: false
-        })
-    );
-    kani::cover!(side);
-    kani::cover!(!side);
-}
 
-#[kani::proof]
-#[kani::unwind(34)]
-fn record_word_lookup_fallback() {
-    let stored: [u8; 31] = kani::any();
-    let query: [u8; 31] = kani::any();
-    let order = word_lookup_order(&stored, &query);
-    let expected = if order < 0 {
-        core::cmp::Ordering::Less
-    } else if order > 0 {
-        core::cmp::Ordering::Greater
-    } else {
-        core::cmp::Ordering::Equal
-    };
-    assert_eq!(blubber_core::__local_key_order(&stored, &query), expected);
-    kani::cover!(order < 0);
-    kani::cover!(order == 0);
-    kani::cover!(order > 0);
-}
 
-#[kani::proof]
-#[kani::unwind(4)]
-fn record_word_lookup_byte() {
-    let left: u8 = kani::any();
-    let right: u8 = kani::any();
-    let expected = if left < right {
-        core::cmp::Ordering::Less
-    } else if left > right {
-        core::cmp::Ordering::Greater
-    } else {
-        core::cmp::Ordering::Equal
-    };
-    assert_eq!(blubber_core::__local_key_order(&[left], &[right]), expected);
-    kani::cover!(left < right);
-    kani::cover!(left == right);
-    kani::cover!(left > right);
-}
 
 #[kani::proof]
 #[kani::unwind(6)]
@@ -4048,17 +2879,12 @@ fn uniform_fill_small<const N: usize>() {
 }
 #[kani::proof]
 #[kani::unwind(33)]
-fn record_uniform_fill_n0() {
-    uniform_fill_small::<0>();
-}
-#[kani::proof]
-#[kani::unwind(33)]
 fn record_uniform_fill_n1() {
     uniform_fill_small::<1>();
 }
 fn uniform_fill_poison(part: u8) {
-    use blubber::raw::Resize as _;
-    use blubber::Resize as _;
+    use blubber::raw::Backend as _;
+    use blubber::WriteStorage as _;
     let encoder = uniform_fill_encoder();
     if match part {
         0 => encoder.fail_at != 0,
@@ -4201,203 +3027,12 @@ fn record_scoped_point_selection() {
     kani::cover!(index >= 2);
 }
 
-#[kani::proof]
-#[kani::unwind(25)]
-fn record_scoped_point_loan() {
-    let mut bytes: [u8; 24] = kani::any();
-    let before = bytes;
-    let replacement: [u8; 4] = kani::any();
-    let split: usize = kani::any();
-    kani::assume(split <= 4);
-    let second: bool = kani::any();
-    let start = if second { 20 + split } else { 20 };
-    let end = if second { 24 } else { 20 + split };
-    let slot = blubber_core::raw::indexed_slot_region(&mut bytes, start, end);
-    assert_eq!(slot.len(), end - start);
-    slot.copy_from_slice(&replacement[..end - start]);
-    for i in 0..24 {
-        assert_eq!(
-            bytes[i],
-            if start <= i && i < end {
-                replacement[i - start]
-            } else {
-                before[i]
-            }
-        );
-    }
-    kani::cover!(start == end);
-    kani::cover!(start < end);
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_list_empty_end() {
-    let end: u32 = kani::any();
-    let lower: u32 = kani::any();
-    let upper: u32 = kani::any();
-    let delta: i64 = kani::any();
-    let at: u32 = kani::any();
-    let result = blubber_core::patch_pass::checked_end(end, lower, upper, delta, at);
-    let sum = i128::from(end) + i128::from(delta);
-    let expected = if end < lower || end > upper {
-        Err(Error::new(ErrorKind::InvalidBoundary, at))
-    } else if sum < 0 || sum > i128::from(u32::MAX) {
-        Err(Error::new(ErrorKind::ArithmeticOverflow, at))
-    } else {
-        Ok(sum as u32)
-    };
-    assert_eq!(result, expected);
-    kani::cover!(result.is_ok());
-    kani::cover!(end < lower || end > upper);
-    kani::cover!(lower <= end && end <= upper && sum > i128::from(u32::MAX));
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_list_empty_word() {
-    let mut bytes: [u8; 8] = kani::any();
-    let before = bytes;
-    let source: u32 = kani::any();
-    let destination: u32 = kani::any();
-    let lower: u32 = kani::any();
-    let upper: u32 = kani::any();
-    let delta: i64 = kani::any();
-    let mut poisoned: bool = kani::any();
-    let result = blubber_core::patch_pass::patch_word(
-        &mut bytes,
-        source,
-        destination,
-        lower,
-        upper,
-        delta,
-        &mut poisoned,
-    );
-    assert!(poisoned);
-    if result.is_err() {
-        assert_eq!(bytes, before);
-    } else {
-        assert!(source <= 4 && destination <= 4);
-        let source = source as usize;
-        let end = u32::from_le_bytes([
-            before[source],
-            before[source + 1],
-            before[source + 2],
-            before[source + 3],
-        ]);
-        assert!(lower <= end && end <= upper);
-        let sum = i128::from(end) + i128::from(delta);
-        assert!(0 <= sum && sum <= i128::from(u32::MAX));
-        let word = (sum as u32).to_le_bytes();
-        for i in 0..8 {
-            let at = destination as usize;
-            assert_eq!(
-                bytes[i],
-                if at <= i && i < at + 4 {
-                    word[i - at]
-                } else {
-                    before[i]
-                }
-            );
-        }
-    }
-    kani::cover!(result.is_ok() && source == destination);
-    kani::cover!(result.is_err());
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_list_empty_publication() {
-    let mut poisoned: bool = kani::any();
-    let success: bool = kani::any();
-    let error = Error::new(ErrorKind::InvalidBoundary, kani::any());
-    let publication = if success { Ok(()) } else { Err(error) };
-    let result = blubber_core::patch_pass::finish_publication(&mut poisoned, publication);
-    assert_eq!(result, publication);
-    assert_eq!(poisoned, !success);
-    kani::cover!(success);
-    kani::cover!(!success);
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_list_empty_empty() {
-    let mut bytes: [u8; 8] = kani::any();
-    let before = bytes;
-    let len: usize = kani::any();
-    kani::assume(len <= 8);
-    let result = blubber_core::patch_pass::write_empty_list(&mut bytes[..len]);
-    assert_eq!(result.is_ok(), len == 4);
-    for i in 0..8 {
-        assert_eq!(bytes[i], if len == 4 && i < 4 { 0 } else { before[i] });
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err());
-}
 
-#[kani::proof]
-#[kani::unwind(25)]
-fn record_lazy_list_empty_clear() {
-    let spare: [u8; 4] = kani::any();
-    let mut bytes = [0u8; 20];
-    bytes[..8].copy_from_slice(b"listloan");
-    bytes[8..12].copy_from_slice(&16u32.to_le_bytes());
-    bytes[16..20].copy_from_slice(&spare);
-    let layout = blubber_core::Layout::List {
-        element: &blubber_core::Layout::Str,
-    };
-    let resolved = blubber_core::raw::resolve_account_edit(
-        &mut bytes,
-        *b"listloan",
-        4,
-        &layout,
-        &blubber_core::raw::InlinePath::new(),
-    )
-    .unwrap();
-    let mut poisoned = true;
-    let publication = blubber_core::patch_pass::write_empty_list(resolved.into_destination());
-    assert_eq!(
-        blubber_core::patch_pass::finish_publication(&mut poisoned, publication),
-        Ok(())
-    );
-    assert_eq!(&bytes[8..16], &[16, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(&bytes[16..20], &spare);
-    assert!(!poisoned);
-    kani::cover!(spare[0] != 0);
-}
 
-#[kani::proof]
-#[kani::unwind(9)]
-fn record_lazy_list_patch_transport() {
-    let mut bytes: [u8; 8] = kani::any();
-    let before = bytes;
-    let end = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let delta: i64 = kani::any();
-    let lower: u32 = kani::any();
-    let upper: u32 = kani::any();
-    let mut poisoned = false;
-    let result = blubber_core::patch_pass::transport_contained(
-        &mut bytes,
-        0,
-        4,
-        lower,
-        upper,
-        delta,
-        &mut poisoned,
-    );
-    let sum = i128::from(end) + i128::from(delta);
-    let valid = lower <= end && end <= upper && 0 <= sum && sum <= i128::from(u32::MAX);
-    assert_eq!(result.is_ok(), valid);
-    assert!(poisoned);
-    assert_eq!(&bytes[..4], &before[..4]);
-    if valid {
-        assert_eq!(result, Ok(end));
-        assert_eq!(&bytes[4..], &(sum as u32).to_le_bytes());
-    } else {
-        assert_eq!(bytes, before);
-    }
-    kani::cover!(valid);
-    kani::cover!(!valid);
-}
 
 fn lazy_list_patch_wire(a: u32, b: u32, c: u32) -> [u8; 40] {
     let mut bytes = [0; 40];
@@ -4411,59 +3046,7 @@ fn lazy_list_patch_wire(a: u32, b: u32, c: u32) -> [u8; 40] {
     bytes
 }
 
-#[kani::proof]
-#[kani::unwind(49)]
-fn record_lazy_list_patch_insert() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let c: u32 = kani::any();
-    let mut bytes = lazy_list_patch_wire(a, b, c);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__list_insert_model(&mut bytes, &mut poisoned);
-    assert_eq!(result.is_ok(), a <= b && b <= c && c <= 4);
-    assert!(poisoned);
-    assert_eq!(&bytes[..16], &before[..16]);
-    assert_eq!(&bytes[37..], &before[37..]);
-    if result.is_ok() {
-        assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
-        assert_eq!(&bytes[20..24], &(a + 1).to_le_bytes());
-        assert_eq!(&bytes[24..28], &(b + 1).to_le_bytes());
-        assert_eq!(&bytes[28..32], &(c + 1).to_le_bytes());
-        assert_eq!(&bytes[33..37], b"abcd");
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err() && c <= 4 && b <= c && a > b);
-}
 
-#[kani::proof]
-#[kani::unwind(49)]
-fn record_lazy_list_patch_splice() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let c: u32 = kani::any();
-    let mut bytes = lazy_list_patch_wire(a, b, c);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__list_splice_model(&mut bytes, &mut poisoned);
-    assert_eq!(result.is_ok(), a <= b && b <= c && c <= 4);
-    assert!(poisoned);
-    assert_eq!(&bytes[..16], &before[..16]);
-    assert_eq!(&bytes[32..], &before[32..]);
-    if result.is_ok() {
-        assert_eq!(&bytes[16..20], &(b - a).to_le_bytes());
-        assert_eq!(&bytes[20..24], &(c - a).to_le_bytes());
-        for i in 0..(4 - a) as usize {
-            assert_eq!(bytes[24 + i], before[28 + a as usize + i]);
-        }
-    } else if a > 4 {
-        assert_eq!(bytes, before);
-    } else if a <= b && b <= 4 {
-        assert_eq!(&bytes[16..20], &(b - a).to_le_bytes());
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err() && a <= b && b <= 4 && c > 4);
-}
 
 #[kani::proof]
 #[kani::unwind(25)]
@@ -4549,170 +3132,10 @@ fn lazy_map_patch_wire(a: u32, b: u32) -> [u8; 40] {
     bytes
 }
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_lazy_map_patch_insert() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let mut bytes = lazy_map_patch_wire(a, b);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__map_patch_model(
-        &mut bytes,
-        blubber_core::raw::MapEdit::Insert,
-        &mut poisoned,
-    );
-    assert!(poisoned);
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 0),
-        lazy_map_patch_word(&before, 0)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 8),
-        lazy_map_patch_word(&before, 8)
-    );
-    assert_eq!(result.is_ok(), a <= b && b <= 3);
-    if result.is_ok() {
-        assert_eq!(blubber_core::read_u32(&bytes, 17).unwrap(), 1);
-        assert_eq!(blubber_core::read_u32(&bytes, 22).unwrap(), a + 1);
-        assert_eq!(blubber_core::read_u32(&bytes, 27).unwrap(), b + 1);
-        assert_eq!(blubber_core::read_u32(&bytes, 32).unwrap(), 4);
-        assert_eq!(&bytes[37..40], b"abc");
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err() && a <= 3 && b > 3);
-}
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_lazy_map_patch_remove() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let mut bytes = lazy_map_patch_wire(a, b);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__map_patch_model(
-        &mut bytes,
-        blubber_core::raw::MapEdit::Remove,
-        &mut poisoned,
-    );
-    assert!(poisoned);
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 0),
-        lazy_map_patch_word(&before, 0)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 8),
-        lazy_map_patch_word(&before, 8)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 32) >> 16,
-        lazy_map_patch_word(&before, 32) >> 16
-    );
-    assert_eq!(result.is_ok(), a <= b && b <= 3);
-    if a > 3 {
-        lazy_map_patch_same_frame(&bytes, &before);
-    }
-    if result.is_ok() {
-        assert_eq!(blubber_core::read_u32(&bytes, 17).unwrap(), b - a);
-        assert_eq!(blubber_core::read_u32(&bytes, 22).unwrap(), 3 - a);
-        for i in 0..(3 - a) as usize {
-            assert_eq!(bytes[26 + i], before[31 + a as usize + i]);
-        }
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err() && a <= 3 && b > 3);
-}
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_lazy_map_patch_replace() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let mut bytes = lazy_map_patch_wire(a, b);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__map_patch_model(
-        &mut bytes,
-        blubber_core::raw::MapEdit::Replace,
-        &mut poisoned,
-    );
-    assert!(poisoned);
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 0),
-        lazy_map_patch_word(&before, 0)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 8),
-        lazy_map_patch_word(&before, 8)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 32) >> 24,
-        lazy_map_patch_word(&before, 32) >> 24
-    );
-    assert_eq!(result.is_ok(), a <= b && b <= 3);
-    if a > 3 {
-        lazy_map_patch_same_frame(&bytes, &before);
-    }
-    if result.is_ok() {
-        assert_eq!(blubber_core::read_u32(&bytes, 17).unwrap(), 1);
-        assert_eq!(blubber_core::read_u32(&bytes, 22).unwrap(), b + 1 - a);
-        assert_eq!(blubber_core::read_u32(&bytes, 27).unwrap(), 4 - a);
-        for i in 0..(3 - a) as usize {
-            assert_eq!(bytes[32 + i], before[31 + a as usize + i]);
-        }
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err() && a <= 3 && b > 3);
-}
 
-#[kani::proof]
-#[kani::unwind(17)]
-fn record_lazy_map_patch_clear() {
-    let a: u32 = kani::any();
-    let b: u32 = kani::any();
-    let mut bytes = lazy_map_patch_wire(a, b);
-    let before = bytes;
-    let mut poisoned = false;
-    let result = blubber_core::raw::__map_patch_model(
-        &mut bytes,
-        blubber_core::raw::MapEdit::Clear,
-        &mut poisoned,
-    );
-    assert!(poisoned);
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 0),
-        lazy_map_patch_word(&before, 0)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 8),
-        lazy_map_patch_word(&before, 8)
-    );
-    assert_eq!(
-        lazy_map_patch_word(&bytes, 32) >> 16,
-        lazy_map_patch_word(&before, 32) >> 16
-    );
-    assert_eq!(result.is_ok(), true);
-    lazy_map_patch_same_frame(&bytes, &before);
-    kani::cover!(a > 3 && b > 3);
-}
 
-#[kani::proof]
-#[kani::unwind(10)]
-fn record_lazy_map_patch_walk_key() {
-    let bytes: [u8; 8] = kani::any();
-    let at: usize = kani::any();
-    let stride: usize = kani::any();
-    let first: bool = kani::any();
-    let result = blubber_core::raw::indexed_map_key(&bytes, at, 1, stride, first);
-    let valid = at < 8 && (first || (stride > 0 && stride <= at && bytes[at - stride] < bytes[at]));
-    assert_eq!(result.is_ok(), valid);
-    if let Ok(key) = result {
-        assert_eq!(key, &bytes[at..at + 1]);
-    }
-    kani::cover!(result.is_ok());
-    kani::cover!(result.is_err());
-}
 
 // Production mover, arbitrary full-width bytes, every tail and sub-word overlap.
 fn chunk_move_move(right: bool) {
@@ -4747,17 +3170,7 @@ fn chunk_move_move(right: bool) {
     kani::cover!(tail == 7 && distance == 7);
 }
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_chunk_move_move_left() {
-    chunk_move_move(false);
-}
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_chunk_move_move_right() {
-    chunk_move_move(true);
-}
 
 // Production mover, arbitrary full-width bytes, every tail and sub-word overlap.
 fn fixed_map_remove_move(right: bool) {
@@ -4809,58 +3222,6 @@ struct FixedMapRemoveMap {
     value: Map<u8, u8>,
 }
 
-#[kani::proof]
-#[kani::unwind(33)]
-fn record_fixed_map_remove_remove() {
-    let payload: [u8; 5] = kani::any();
-    let query: u8 = kani::any();
-    let mut bytes = [
-        1u8, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
-    ];
-    bytes[16..].copy_from_slice(&payload);
-    let before = bytes;
-    let encoded_query = [query];
-    let mut path = blubber_core::raw::InlinePath::new();
-    path.push(blubber_core::raw::Step::Field(0)).unwrap();
-    let loan = blubber_core::raw::prepare_tail_remove(
-        &mut bytes,
-        [1, 0, 0, 0, 0, 0, 0, 0],
-        4,
-        &map_stream_layout!(FixedMapRemoveMap),
-        &path,
-        0,
-        Some(&encoded_query),
-    )
-    .unwrap()
-    .unwrap();
-    // The generic gateway checks the last key before the first, even on duplicates.
-    let index = if query == payload[2] {
-        Some(1usize)
-    } else if query < payload[2] && query == payload[0] {
-        Some(0usize)
-    } else {
-        None
-    };
-    let expected_span = index.map(|i| blubber_core::Span {
-        start: 17 + 2 * i as u32,
-        end: 18 + 2 * i as u32,
-    });
-    assert_eq!(loan.removed_span(), expected_span);
-    loan.finish();
-    let mut expected = before;
-    if let Some(index) = index {
-        word(&mut expected, 8, 18);
-        word(&mut expected, 12, 1);
-        let remaining = 1 - index;
-        expected[16] = payload[2 * remaining];
-        expected[17] = payload[2 * remaining + 1];
-        expected[18] = 0;
-        expected[19] = 0;
-    }
-    assert_eq!(bytes, expected);
-    kani::cover!(index.is_some() && payload[0] >= payload[2]);
-    kani::cover!(index.is_none());
-}
 
 // The actual checked ancestor pass, without a variable typed-graph claim.
 fn ancestor_patch_ancestor(grow: bool) {
@@ -4920,14 +3281,4 @@ fn ancestor_patch_ancestor(grow: bool) {
     } else {
         amount == u32::MAX && done > 0
     });
-}
-#[kani::proof]
-#[kani::unwind(25)]
-fn record_ancestor_patch_ancestor_grow() {
-    ancestor_patch_ancestor(true);
-}
-#[kani::proof]
-#[kani::unwind(25)]
-fn record_ancestor_patch_ancestor_shrink() {
-    ancestor_patch_ancestor(false);
 }

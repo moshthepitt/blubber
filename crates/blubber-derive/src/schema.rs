@@ -208,6 +208,7 @@ fn expand_inner(
     let read_field_visibility = payload.is_some().then(|| quote!(#[doc(hidden)]));
     let read_storage = options.account.then(|| {
         quote! {
+            used_len: #library::__private::checked_add(12, view.bytes().len() as ::core::primitive::u32)?,
             storage_len: #library::__private::checked_add(12, view.bytes().len() as ::core::primitive::u32)?,
             root_origin: false,
         }
@@ -266,7 +267,7 @@ fn expand_inner(
             #vis #ident: <#ty as #library::OwnedSchema>::Owned
         });
         owned_decodings.push(quote_spanned! { ty.span()=>
-            #ident: <#ty as #library::OwnedSchema>::decode_owned(view.field(#ordinal)?)?
+            #ident: <#ty as #library::OwnedSchema>::__decode_owned_validated(view.field(#ordinal)?)?
         });
     }
     let field_refs = fields.named.iter().collect::<Vec<_>>();
@@ -354,6 +355,38 @@ fn expand_inner(
                         ::core::option::Option::Some(size) => size,
                         ::core::option::Option::None => ::core::panic!("account minimum exceeds u32"),
                     };
+                /// Byte length of the envelope plus all fixed-width fields (for RPC `dataSlice` queries).
+                pub const FIXED_PREFIX_LEN: ::core::primitive::u32 = match
+                    #fixed.1.checked_add(12) {
+                        ::core::option::Option::Some(size) => size,
+                        ::core::option::Option::None => ::core::panic!("account fixed prefix exceeds u32"),
+                    };
+                /// Loads only the envelope and contiguous fixed-width prefix (e.g. from a `dataSlice` RPC query).
+                ///
+                /// Validates the discriminator, minimum `used_len`, prefix length and fixed-prefix leaf domains.
+                /// Does not check `used_len <= full_storage_len`. Fixed getters read directly;
+                /// fallible `try_*` variable getters return `Err(ErrorKind::Truncated)` (infallible
+                /// variable getters panic), and `verify()` returns `Err(ErrorKind::InvalidBoundary)`.
+                #[inline(always)]
+                pub fn load_fixed_prefix(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
+                    const PREFIX_LAYOUT: #library::__private::Layout = #library::__private::Layout::Struct {
+                        fixed_bytes: #fixed.1,
+                        fixed: &#fixed.0,
+                        variable: &[],
+                    };
+                    let (view, used_len) = #library::View::load_fixed_prefix::<Self>(
+                        bytes,
+                        Self::DISCRIMINATOR,
+                        Self::FIXED_PREFIX_LEN,
+                        PREFIX_LAYOUT,
+                    )?;
+                    ::core::result::Result::Ok(#ref_name {
+                        view,
+                        used_len,
+                        storage_len: bytes.len() as ::core::primitive::u32,
+                        root_origin: false,
+                    })
+                }
                 /// Adds reservation to the empty account size, including the envelope.
                 ///
                 /// Reports ArithmeticOverflow if the result exceeds u32. SDK
@@ -370,7 +403,10 @@ fn expand_inner(
                 pub fn load(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
                     let view = #library::View::load::<Self>(bytes, Self::DISCRIMINATOR)?;
                     ::core::result::Result::Ok(#ref_name {
-                        view, storage_len: bytes.len() as ::core::primitive::u32, root_origin: true,
+                        view,
+                        used_len: 12 + view.bytes().len() as ::core::primitive::u32,
+                        storage_len: bytes.len() as ::core::primitive::u32,
+                        root_origin: true,
                     })
                 }
                 /// Loads under the explicit valid-current-schema caller obligation.
@@ -384,7 +420,10 @@ fn expand_inner(
                 pub fn load_trusted(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
                     let view = #library::View::load_trusted::<Self>(bytes, Self::DISCRIMINATOR)?;
                     ::core::result::Result::Ok(#ref_name {
-                        view, storage_len: bytes.len() as ::core::primitive::u32, root_origin: true,
+                        view,
+                        used_len: 12 + view.bytes().len() as ::core::primitive::u32,
+                        storage_len: bytes.len() as ::core::primitive::u32,
+                        root_origin: true,
                     })
                 }
                 /// Opens an exclusive root: checked on hosts, lazy on authenticated SDK stores.
@@ -395,13 +434,13 @@ fn expand_inner(
                 /// for untrusted contents or explicit poison recovery. `verify-on-load`
                 /// also scans SDK roots; it does not clear their poison.
                 #[inline(always)]
-                pub fn load_mut(store: &mut dyn #library::Resize) -> #library::Result<#mut_name<'_>> {
+                pub fn load_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
                     #library::__private::Projection::<Self>::load(store)
                         .map(|edit| #mut_name { edit })
                 }
                 /// Fully validates an exclusive root, recovering valid poisoned storage.
                 #[inline(always)]
-                pub fn load_checked_mut(store: &mut dyn #library::Resize) -> #library::Result<#mut_name<'_>> {
+                pub fn load_checked_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
                     #library::__private::Projection::<Self>::load_checked(store)
                         .map(|edit| #mut_name { edit })
                 }
@@ -412,7 +451,7 @@ fn expand_inner(
                 /// with owner and discriminator checked. Edits check only touched
                 /// structure; malformed directories can alias siblings within the account.
                 #[inline(always)]
-                pub fn load_trusted_mut(store: &mut dyn #library::Resize) -> #library::Result<#mut_name<'_>> {
+                pub fn load_trusted_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
                     #library::__private::Projection::<Self>::load_trusted(store)
                         .map(|edit| #mut_name { edit })
                 }
@@ -420,7 +459,7 @@ fn expand_inner(
                 ///
                 /// Preflight failures preserve storage. An unexpected encoder
                 /// panic leaves the session poisoned until full validation.
-                pub fn initialize<#lifetime>(store: &#lifetime mut dyn #library::Resize, init: #init_name<'_>)
+                pub fn initialize<#lifetime>(store: &#lifetime mut dyn #library::WriteStorage, init: #init_name<'_>)
                     -> #library::Result<#mut_name<#lifetime>> {
                     #library::__private::Projection::<Self>::initialize(store, init)
                         .map(|edit| #mut_name { edit })
@@ -462,11 +501,12 @@ fn expand_inner(
                         funding: #library::pinocchio::Funding<'_>,
                         edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
                     ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = #library::pinocchio::Store::new(account, program_id, funding)?;
-                        let mut account = Self::load_mut(&mut store)?;
-                        let value = edit(&mut account)?;
-                        let receipt = account.commit()?;
-                        ::core::result::Result::Ok((value, receipt))
+                        Self::with_edit_options(
+                            account,
+                            program_id,
+                            #library::pinocchio::EditOptions::from(funding),
+                            edit,
+                        )
                     }
 
                     /// Edits under an explicit bounded lease and commits on callback success.
@@ -496,7 +536,6 @@ fn expand_inner(
                         "        queue.values_mut().push(2)\n",
                         "    })?;\n    Ok(())\n}\n```",
                     )]
-                    #[inline(always)]
                     pub fn with_edit_options<'a, R>(
                         account: &'a mut #library::pinocchio_sdk::AccountView,
                         program_id: &#library::pinocchio_sdk::Address,
@@ -535,11 +574,12 @@ fn expand_inner(
                         funding: #library::pinocchio::Funding<'_>,
                         edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
                     ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = #library::pinocchio::Store::new(account, program_id, funding)?;
-                        let mut account = Self::load_checked_mut(&mut store)?;
-                        let value = edit(&mut account)?;
-                        let receipt = account.commit()?;
-                        ::core::result::Result::Ok((value, receipt))
+                        Self::with_edit_checked_options(
+                            account,
+                            program_id,
+                            #library::pinocchio::EditOptions::from(funding),
+                            edit,
+                        )
                     }
 
                     /// Fully validates the encoding before invoking an explicitly budgeted edit.
@@ -550,7 +590,6 @@ fn expand_inner(
                     /// Callback errors retain completed edits and skip rent settlement;
                     /// propagate them on-chain for rollback. The result cannot borrow
                     /// the temporary session or its refund recipient.
-                    #[inline(always)]
                     pub fn with_edit_checked_options<'a, R>(
                         account: &'a mut #library::pinocchio_sdk::AccountView,
                         program_id: &#library::pinocchio_sdk::Address,
@@ -577,8 +616,9 @@ fn expand_inner(
                         options: #library::pinocchio::CreateOptions<'_>,
                         init: #init_name<'_>,
                     ) -> #library::Result<#library::CommitInfo> {
+                        let measured = #library::__private::MeasuredInit::<Self>::new(init)?;
                         let space = #library::__private::checked_add(
-                            Self::encoded_len_of(&init)?,
+                            measured.used()?,
                             options.reserve,
                         )?;
                         #library::__private::create_with_options(state, program_id, space, options)?;
@@ -588,7 +628,7 @@ fn expand_inner(
                             #library::pinocchio::Funding::Prepaid,
                             #library::pinocchio::Headroom::UpTo(0),
                         )?;
-                        Self::initialize(&mut store, init)?.commit()
+                        #library::__private::Projection::<Self>::initialize_measured(&mut store, measured)?.commit()
                     }
 
                     /// Closes an authenticated account, reclaiming all lamports into `destination`.
@@ -760,7 +800,12 @@ fn expand_inner(
 
                     fn decode_owned(view: #library::View<'_>) -> #library::Result<Self::Owned> {
                         let view = view;
-                        view.validate()?;
+                        view.validate_complete::<Self>()?;
+                        <Self as #library::OwnedSchema>::__decode_owned_validated(view)
+                    }
+
+                    fn __decode_owned_validated(view: #library::View<'_>) -> #library::Result<Self::Owned> {
+                        let view = view;
                         ::core::result::Result::Ok(#owned_name { #(#owned_decodings),* })
                     }
                 }

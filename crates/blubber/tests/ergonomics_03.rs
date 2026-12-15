@@ -1781,7 +1781,7 @@ mod derive_tests {
             )
             .unwrap();
             {
-                let tags = root.tags_mut();
+                let mut tags = root.tags_mut();
                 let mut first = tags.get_mut(0).unwrap().unwrap();
                 first.set("0123456789").unwrap();
                 first.set("wxyz").unwrap();
@@ -1917,7 +1917,7 @@ mod derive_tests {
         //    corrupt bool key in partition_point & check_boundary_keys, and AccountEdit::is_lazy.
         #[cfg(not(feature = "verify-on-load"))]
         {
-            use blubber::Resize;
+            use blubber::WriteStorage;
             // 3a. Corrupt bool key in MapMut::remove_range (both probed & boundary)
             let mut bbuf = [0u8; 128];
             {

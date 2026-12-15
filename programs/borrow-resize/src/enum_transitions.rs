@@ -1,13 +1,13 @@
 //! SBF enum transition suite covering create, unit/tuple/named transitions,
 //! enum-in-map growth with following sibling, forced re-lease, and fixed overwrite.
 
-use blubber::raw::Resize as _;
+use blubber::raw::Backend as _;
 use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
     List, Map, Str,
 };
 #[cfg(feature = "alloc")]
-use blubber::{ReadStorage, Resize};
+use blubber::{ReadStorage, WriteStorage};
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 
 #[blubber::schema]

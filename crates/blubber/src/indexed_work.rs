@@ -87,7 +87,7 @@ fn indexed_loan_forwards_lengths_and_exact_string_writes() {
         )
         .unwrap();
     }
-    assert!(!walk.state.dirty);
+    assert_eq!(walk.state.flags, 0);
     assert_eq!(&walk.store.bytes()[27..29], b"UV");
 }
 

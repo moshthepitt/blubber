@@ -82,7 +82,7 @@ fn later_ancestor_errors_match_read_only_preflight() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn typed_later_failure_poison_survives_reopen() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     for input in ["replacement grows", "abc"] {
         for word in [3usize, 4] {
             let mut bytes = fixture();
@@ -244,7 +244,7 @@ struct StringGroups {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn nested_fixed_list_map_and_indexed_list_share_late_ancestor_rejection() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     use blubber_core::raw::{begin_apply, plan_list_edit, plan_map_edit, ListEdit, MapEdit};
     macro_rules! route {
         ($account:ident,$init:ident,$row:expr,$key:expr,$value:expr,$map:expr,$encoded:expr,$remove:expr) => {
@@ -318,7 +318,7 @@ fn nested_fixed_list_map_and_indexed_list_share_late_ancestor_rejection() {
                     let mut store = blubber::SliceStore::new(&mut bytes);
                     let actual = {
                         let mut root = $account::load_trusted_mut(&mut store).unwrap();
-                        let groups = root.groups_mut();
+                        let mut groups = root.groups_mut();
                         let mut group = groups.get_mut(0).unwrap().unwrap();
                         let mut selected = group.values_mut();
                         if grow {
@@ -390,7 +390,7 @@ fn nested_fixed_list_map_and_indexed_list_share_late_ancestor_rejection() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn old_source_error_precedes_capacity_and_keeps_the_prewrite_frame() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     for bad in [None, Some(3usize), Some(4usize)] {
         let mut bytes = fixture();
         let used = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
@@ -521,7 +521,7 @@ fn raw_adjust_directory_retains_its_read_only_error_frame() {
 #[cfg(all(feature = "alloc", not(feature = "verify-on-load")))]
 #[test]
 fn typed_detached_growth_returns_success_after_publication() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     use blubber_core::raw::{begin_apply, plan_replace};
     let mut bytes = fixture();
     let used = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
@@ -563,7 +563,7 @@ fn typed_detached_growth_returns_success_after_publication() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn bulk_insert_and_extend_share_late_ancestor_rejection() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     use blubber_core::raw::{begin_apply, plan_replace};
     for extend in [false, true] {
         for bad in [None, Some(3usize), Some(4usize)] {
@@ -614,7 +614,7 @@ fn bulk_insert_and_extend_share_late_ancestor_rejection() {
             let mut store = blubber::SliceStore::new(&mut bytes);
             let actual = {
                 let mut root = NumberGroups::load_trusted_mut(&mut store).unwrap();
-                let groups = root.groups_mut();
+                let mut groups = root.groups_mut();
                 let mut group = groups.get_mut(0).unwrap().unwrap();
                 let mut values = group.values_mut();
                 if extend {
@@ -654,7 +654,7 @@ fn bulk_insert_and_extend_share_late_ancestor_rejection() {
 #[cfg(all(feature = "alloc", not(feature = "verify-on-load")))]
 #[test]
 fn indexed_bulk_insert_and_extend_share_late_ancestor_rejection() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     use blubber_core::raw::{begin_apply, plan_replace};
     for extend in [false, true] {
         for detached in [false, true] {
@@ -714,7 +714,7 @@ fn indexed_bulk_insert_and_extend_share_late_ancestor_rejection() {
                 let mut store = blubber::VecStore::new(&mut bytes);
                 let actual = {
                     let mut root = StringGroups::load_trusted_mut(&mut store).unwrap();
-                    let groups = root.groups_mut();
+                    let mut groups = root.groups_mut();
                     let mut group = groups.get_mut(0).unwrap().unwrap();
                     let mut values = group.values_mut();
                     if extend {

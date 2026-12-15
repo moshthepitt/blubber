@@ -2,7 +2,7 @@
 
 [package]
 name = "blubber-codegen"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.89.0"
 license = "Apache-2.0"
@@ -14,10 +14,10 @@ keywords = ["solana", "codegen", "typescript", "codama", "serialization"]
 categories = ["development-tools", "encoding"]
 
 [dependencies]
-blubber = { path = "../../crates/blubber", version = "0.3", default-features = false }
+blubber = { path = "../../crates/blubber", version = "0.4", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 syn = { version = "2.0", features = ["full", "parsing"] }
 
 [dev-dependencies]
-blubber = { path = "../../crates/blubber", version = "0.3", features = ["derive", "alloc"] }
+blubber = { path = "../../crates/blubber", version = "0.4", features = ["derive", "alloc"] }

@@ -53,11 +53,12 @@ const json = JSON.stringify(data, blubberJsonReplacer);
 | --- | --- | --- |
 | Generate `schema.ts` from Rust | `blubber-codegen --kit --out-ts ts/schema.ts src/` | Run `blubber-codegen --check` with the same flags (such as `--kit`) and `assert_ts_contract` in CI so Rust and TS never drift. |
 | Check TS schema against Rust | `account.assertContract({ discriminatorHex, minAccountLen })` | First argument to `b.account` is `NAMESPACE` (default `'account:<StructName>'`), not an Anchor discriminator. |
-| Decode raw bytes off-chain | `account.decode(bytes)` / `account.tryDecode(bytes)` | Checks bytes only; verify address, owner and `!executable` yourself, or use `blubber-client/kit`. |
-| Fetch one or many accounts (Kit) | `fetchBlubberAccount`, `fetchMaybeBlubberAccount`, `fetchAllMaybeBlubberAccounts` | `fetchAllBlubberAccounts` still returns `MaybeBlubberAccount[]` in `0.3.x` and will throw on missing accounts in `0.4.0`. |
-| Decode a Kit account synchronously | `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount` | Pass `programAddress`; rejects wrong owner and executable accounts. |
+| Decode raw bytes off-chain | `account.decode(bytes)` or `account.tryDecode(bytes)` | Checks bytes only; verify address, owner and `!executable` yourself, or use `blubber-client/kit`. |
+| Fetch one or many accounts (Kit) | `fetchBlubberAccount`, `fetchMaybeBlubberAccount`, `fetchAllBlubberAccounts`, `fetchAllMaybeBlubberAccounts` | `fetchAllBlubberAccounts` throws if any requested account is missing; use `fetchAllMaybeBlubberAccounts` when accounts may be absent. |
+| Decode a Kit account synchronously | `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount`, `viewBlubberAccount` | Pass `programAddress`; rejects wrong owner and executable accounts. |
+| Read large accounts lazily without decoding all items | `viewAccount`, `tryViewAccount`, `viewValue` (`blubber-client/view`), `viewBlubberAccount` (`blubber-client/kit`) | `viewAccount` does not check owner or `!executable` (use `viewBlubberAccount` in Kit); child values and map key order are checked only as you read them. |
 | Filter program accounts by fixed fields | `fetchProgramBlubberAccounts(..., { where })` or `account.memcmpFilters(where)` | Never use `dataSize`; spare bytes make valid accounts differ in size. |
-| Fetch fixed headers without payloads | `fetchProgramBlubberFixedPrefixes` or `account.fixedPrefixDataSlice` | Includes all fixed-width fields (packed at the front regardless of declaration order). |
+| Fetch fixed headers without payloads | `fetchProgramBlubberFixedPrefixes`, `fetchAllBlubberFixedPrefixes`, `account.fixedPrefixDataSlice` | Includes all fixed-width fields packed at the front; `fetchAllBlubberFixedPrefixes` chunks by 100 and returns `MaybeBlubberAccount[]`. |
 | Decode multiple account types | `b.registry([...])` and `fetchProgramBlubberRegistryAccounts` | Set `onUnknown: 'skip'` if the program also owns non-Blubber accounts. |
 | Look up a key in a `Map<K, V>` | `mapSchema.get(entries, key)` or `{ as: 'map' }` on primitive keys | `b.bytes(N)` keys cannot use `{ as: 'map' }` because JS `Map` checks reference equality. |
 | Encode nested `Option<Option<T>>` | `b.taggedOption(T)` with `some(v)` and `none()` | Nullable `b.option(T)` rejects `undefined` and cannot separate `None` from `Some(None)`. |
@@ -91,7 +92,7 @@ If you write a schema by hand, call `assertContract({ discriminatorHex, minAccou
 | `#[derive(Fixed)]` struct | `b.fixedStruct({ ... })` | plain object |
 | `#[blubber::schema]` enum | `b.enum([b.unit(...), b.tuple(...), b.variant(...)])` | `{ __kind, ... }` |
 | `#[derive(Fixed)]` enum | `b.fixedEnum([...], { padded?: true })` | `{ __kind, ... }` (set `padded: true` for `#[blubber(padded)]`) |
-| Custom `Codec` | `b.custom({ namespace, epoch }, wire)` | same as `wire` |
+| Handwritten `Schema` (`WireDescriptor::Custom`) | `b.custom({ namespace, epoch }, wire)` | same as `wire` |
 
 `b.map(K, V)` decodes to sorted `[K, V]` pairs by default. Look up keys in `O(log n)` time with `schema.get(entries, key)` and `schema.has(entries, key)` (or `mapGet` and `mapHas`). For `O(1)` lookup on primitive keys (`b.address()`, `b.bool()`, integers), pass `{ as: 'map' }` to decode a `ReadonlyMap<K, V>`, or call `mapToJsMap(entries)`. Raw `Uint8Array` keys (`b.bytes(N)`) are blocked from `{ as: 'map' }` at compile time because JavaScript `Map` checks reference equality. On encode, `b.map` accepts either `[K, V][]` or a `Map`.
 
@@ -101,7 +102,7 @@ Build and narrow tagged options with `some(v)`, `none()`, `isSome(opt)`, `isNone
 
 ## Fetch accounts with `@solana/kit`
 
-Import RPC helpers from `blubber-client/kit`. They verify that the account is owned by `programAddress` and is not executable before decoding. Every helper accepts either a bare `Rpc` or a Kit / Gill client exposing `.rpc`, and either an `Address` or any signer or account object exposing `.address`.
+Import RPC helpers from `blubber-client/kit`. They verify that the account is owned by `programAddress` and is not executable before decoding. Every helper accepts either a bare `Rpc` or a Kit or Gill client exposing `.rpc`, and either an `Address` or any signer or account object exposing `.address`.
 
 ```ts
 import { createSolanaRpc, address } from '@solana/kit';
@@ -130,9 +131,28 @@ const byAuthority = await fetchProgramBlubberAccounts(rpc, programAddress, Queue
 const headersOnly = await fetchProgramBlubberFixedPrefixes(rpc, programAddress, Queue);
 ```
 
-For WebSockets, LiteSVM or custom transports, call `decodeBlubberAccount`, `decodeBlubberFixedPrefix` or `decodeBlubberRegistryAccount` directly on a Kit `EncodedAccount` or `MaybeEncodedAccount`.
+For WebSockets, LiteSVM or custom transports, call `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount` or `viewBlubberAccount` directly on a Kit `EncodedAccount` or `MaybeEncodedAccount`. Call `fetchAllBlubberFixedPrefixes` to batch-fetch fixed prefixes across arbitrary address lists. It chunks requests into `getMultipleAccounts` calls of 100 and returns `MaybeBlubberAccount[]`, with `{ address, exists: false }` for missing accounts.
 
 For programs with several account types, build a registry with `b.registry([Queue, Config])` and fetch them via `fetchAllMaybeBlubberRegistryAccounts`, `fetchAllBlubberRegistryAccounts` or `fetchProgramBlubberRegistryAccounts` (set `onUnknown: 'skip'` to ignore accounts outside the registry).
+
+## Lazy zero-copy views (`blubber-client/view`)
+
+When an account holds thousands of list or map entries and your UI or keeper only needs a few fields or keys, import `blubber-client/view` (or `viewBlubberAccount` from `blubber-client/kit`) instead of eagerly decoding the entire account:
+
+```ts
+import { viewAccount } from 'blubber-client/view';
+import { Queue } from './schema.js';
+
+const view = viewAccount(Queue, rawAccountBytes);
+const authority = view.get('authority');
+const values = view.get('values'); // ListView<u64>
+const first = values.get(0);
+const typed = values.typedArray(); // BigUint64Array view (when byteOffset is aligned)
+```
+
+`MapView` binary-searches the raw wire bytes in `O(log n)` time (`map.get(key)`, `map.has(key)`, `map.at(index)`) without allocating an array of entries. `viewAccount` does not check the account owner or `!executable`, because it only receives raw bytes; verify both before calling it, or use `viewBlubberAccount` from `blubber-client/kit`.
+
+`viewAccount` checks the 12-byte header and root struct directory up front, checks `maxDepth` eagerly when opening non-empty lists and maps, and checks child values and map key order only as you read them. Use `account.decode(bytes)` when you want a full-account scan up front. `ListView.typedArray()` returns a view backed by the input `Uint8Array`. It falls back to a copy when `byteOffset` is unaligned, so do not mutate it in place if you share the buffer. On `f32` or `f64` lists, `ListView.typedArray()` returns a raw IEEE-754 typed-array view without scanning for non-canonical NaNs.
 
 ## Filter accounts with `memcmp` and `dataSlice`
 
@@ -218,7 +238,8 @@ export async function fetchV1Accounts<N extends string, F extends FieldMap>(
   }));
   const rows = await connection.getProgramAccounts(programId, { filters });
   return rows.map(({ pubkey, account }) => {
-    if (!account.owner.equals(programId) || account.executable) throw new BlubberError('WrongOwner');
+    if (!account.owner.equals(programId)) throw new BlubberError('WrongOwner');
+    if (account.executable) throw new BlubberError('Unauthorized');
     return { pubkey, data: schema.decode(account.data) };
   });
 }
@@ -227,15 +248,6 @@ export async function fetchV1Accounts<N extends string, F extends FieldMap>(
 ## Handle errors
 
 `BlubberErrorCode` mirrors `blubber_core::ErrorKind` from `0xB101` through `0xB121`. Every `BlubberError` carries `kind`, `code`, `offset`, `path` and optional `detail`. Format `err.path` into a field path string with `formatPath(err.path)`, map an on-chain `ProgramError::Custom(code)` back to its name with `errorKindFromCustomCode(code)`, and narrow caught errors with `isBlubberError(err, 'InvalidPadding')`.
-
-## Rules before you ship
-
-- Match Rust field order, `NAMESPACE` and `SEMANTIC_EPOCH`, and lock it with `assertContract`.
-- Use `bigint` for `u64`, `u128`, `i64` and `i128`; use `blubber-client/json` when round-tripping through `JSON.parse`.
-- Decoded maps default to sorted `[K, V]` arrays (`schema.get` / `mapGet`); opt into `{ as: 'map' }` only on primitive keys.
-- Pass `null` (never `undefined`) for nullable `b.option(T)`, and use `b.taggedOption(T)` for nested `Option<Option<T>>`.
-- Verify account address, owner and `!executable` yourself when calling `decode`, or use `blubber-client/kit`.
-- Never filter Blubber accounts with `dataSize`; use `memcmp`, `memcmpFilters` or `where`.
 
 ## Examples
 

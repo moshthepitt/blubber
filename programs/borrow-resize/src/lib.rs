@@ -3,10 +3,10 @@
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-use blubber::raw::Resize as _;
+use blubber::raw::Backend as _;
 use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
-    ErrorKind, ReadStorage, Resize,
+    ErrorKind, ReadStorage, WriteStorage,
 };
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult, Resize as SdkResize};
 

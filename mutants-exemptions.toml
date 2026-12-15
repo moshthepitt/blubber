@@ -1,0 +1,37 @@
+# Post-filter mutation exemptions matched against cargo-mutants outcomes.json.
+#
+# Rules enforced by scripts/verify.py:
+# 1. Hard cap: at most 25 entries total.
+# 2. Stale/caught check: if ANY exempted mutant is caught (`caught & exempted != empty`),
+#    CI hard-fails immediately so exemptions can never silently rot.
+# 3. Every entry must document exact file, line, function, replacement, and mathematical reason.
+
+max_entries = 25
+
+[[exemptions]]
+file = "crates/blubber/src/fixed_mut.rs"
+line = 146
+function = "FixedListMut<'a, T>::get_two_mut"
+replacement = "<="
+reason = "i == j already returns Err(InvalidBoundary) on the preceding guard, so i < j and i <= j are mathematically equivalent."
+
+[[exemptions]]
+file = "crates/blubber/src/fixed_mut.rs"
+line = 218
+function = "FixedListMut<'a, T>::swap"
+replacement = "<="
+reason = "a == b already returns Ok(()) on the preceding guard, so a < b and a <= b are mathematically equivalent."
+
+[[exemptions]]
+file = "crates/blubber/src/fixed_mut.rs"
+line = 240
+function = "FixedListMut<'a, T>::copy_within"
+replacement = "&&"
+reason = "No-op fast return `count == 0 || src.start == dest`: falling through to `slice::copy_within` with an empty or self-overlapping range produces identical bytes and Ok(())."
+
+[[exemptions]]
+file = "crates/blubber/src/fixed_mut.rs"
+line = 510
+function = "FixedMapMut<'a, K, V>::get_two_mut"
+replacement = "<="
+reason = "i == j already returns Err(InvalidBoundary) on the preceding guard, so i < j and i <= j are mathematically equivalent."

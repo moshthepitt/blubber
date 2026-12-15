@@ -31,6 +31,7 @@ import {
   type RegistryDecoded,
   type StructOut,
 } from './index.js';
+import { viewAccount, type AccountView } from './view.js';
 
 /** Blubber 12-byte Format 1 header lengths attached to every decoded Kit account. */
 export interface BlubberAccountMeta {
@@ -125,7 +126,7 @@ export interface FetchProgramBlubberRegistryAccountsConfig {
   /** Additional `memcmp` filters passed to `getProgramAccounts`. */
   readonly filters?: readonly GetProgramAccountsMemcmpFilter[];
   /**
-   * Policy when an account owned by `programAddress` has an unrecognized discriminator:
+   * Policy when an account owned by `programAddress` has an unrecognised discriminator:
    * `'throw'` (default, fail-closed) or `'skip'`.
    */
   readonly onUnknown?: 'throw' | 'skip';
@@ -183,6 +184,20 @@ function buildAccount<TData extends object, TAddress extends string>(
   };
 }
 
+function decodeMaybe<TAddress extends string, TOut extends object>(
+  encoded: EncodedAccount<TAddress> | MaybeEncodedAccount<TAddress>,
+  config: DecodeBlubberAccountConfig,
+  decodeOne: (acct: EncodedAccount<TAddress>) => TOut,
+): TOut | { readonly address: KitAddress<TAddress>; readonly exists: false } | (TOut & { readonly exists: true }) {
+  if ('exists' in encoded) {
+    if (!encoded.exists) return { address: encoded.address, exists: false };
+    assertOwnerAndNonExecutable(encoded, unwrapAddress(config.programAddress));
+    return { ...decodeOne(encoded), exists: true };
+  }
+  assertOwnerAndNonExecutable(encoded, unwrapAddress(config.programAddress));
+  return decodeOne(encoded);
+}
+
 /**
  * Synchronously authenticate (`programAddress`, `!executable`) and decode an `EncodedAccount` or `MaybeEncodedAccount`.
  * Preserves `BlubberError` (`0xB101`..`0xB121`, `offset`, `path`) and `.blubber` metadata; composes directly with
@@ -215,18 +230,47 @@ export function decodeBlubberAccount<
   schema: AccountSchema<Namespace, F>,
   config: DecodeBlubberAccountConfig,
 ): BlubberAccount<StructOut<F>, TAddress> | MaybeBlubberAccount<StructOut<F>, TAddress> {
-  if ('exists' in encoded) {
-    if (!encoded.exists) return { address: encoded.address, exists: false };
-    assertOwnerAndNonExecutable(encoded, unwrapAddress(config.programAddress));
-    const envelope = schema.decodeEnvelope(encoded.data, decodeOptsOf(config.maxDepth));
-    return {
-      ...buildAccount(encoded, envelope.data, envelope.usedLen, envelope.storageLen, envelope.spareLen),
-      exists: true,
-    };
-  }
-  assertOwnerAndNonExecutable(encoded, unwrapAddress(config.programAddress));
-  const envelope = schema.decodeEnvelope(encoded.data, decodeOptsOf(config.maxDepth));
-  return buildAccount(encoded, envelope.data, envelope.usedLen, envelope.storageLen, envelope.spareLen);
+  return decodeMaybe(encoded, config, (acct) => {
+    const env = schema.decodeEnvelope(acct.data, decodeOptsOf(config.maxDepth));
+    return buildAccount(acct, env.data, env.usedLen, env.storageLen, env.spareLen);
+  });
+}
+
+/**
+ * Synchronously authenticate (`programAddress`, `!executable`) and open a zero-copy `AccountView` over an
+ * `EncodedAccount` or `MaybeEncodedAccount`, avoiding decoding unaccessed fields or map entries.
+ */
+export function viewBlubberAccount<
+  Namespace extends string,
+  F extends FieldMap,
+  TAddress extends string = string,
+>(
+  encoded: EncodedAccount<TAddress>,
+  schema: AccountSchema<Namespace, F>,
+  config: DecodeBlubberAccountConfig,
+): BlubberAccount<AccountView<F>, TAddress>;
+export function viewBlubberAccount<
+  Namespace extends string,
+  F extends FieldMap,
+  TAddress extends string = string,
+>(
+  encoded: MaybeEncodedAccount<TAddress>,
+  schema: AccountSchema<Namespace, F>,
+  config: DecodeBlubberAccountConfig,
+): MaybeBlubberAccount<AccountView<F>, TAddress>;
+export function viewBlubberAccount<
+  Namespace extends string,
+  F extends FieldMap,
+  TAddress extends string = string,
+>(
+  encoded: EncodedAccount<TAddress> | MaybeEncodedAccount<TAddress>,
+  schema: AccountSchema<Namespace, F>,
+  config: DecodeBlubberAccountConfig,
+): BlubberAccount<AccountView<F>, TAddress> | MaybeBlubberAccount<AccountView<F>, TAddress> {
+  return decodeMaybe(encoded, config, (acct) => {
+    const view = viewAccount(schema, acct.data, decodeOptsOf(config.maxDepth));
+    return buildAccount(acct, view, view.usedLen, view.storageLen, view.spareLen);
+  });
 }
 
 /**
@@ -261,20 +305,13 @@ export function decodeBlubberFixedPrefix<
   schema: AccountSchema<Namespace, F>,
   config: DecodeBlubberAccountConfig,
 ): BlubberAccount<FixedFieldsOut<F>, TAddress> | MaybeBlubberAccount<FixedFieldsOut<F>, TAddress> {
-  const decodeOne = (acct: EncodedAccount<TAddress>): BlubberAccount<FixedFieldsOut<F>, TAddress> => {
-    assertOwnerAndNonExecutable(acct, unwrapAddress(config.programAddress));
-    const storageLen = Number(acct.space);
-    const envelope = schema.decodeFixedPrefix(acct.data, {
-      storageLen,
+  return decodeMaybe(encoded, config, (acct) => {
+    const env = schema.decodeFixedPrefix(acct.data, {
+      storageLen: Number(acct.space),
       ...(config.maxDepth !== undefined ? { maxDepth: config.maxDepth } : {}),
     });
-    return buildAccount(acct, envelope.data, envelope.usedLen, envelope.storageLen!, envelope.spareLen!);
-  };
-  if ('exists' in encoded) {
-    if (!encoded.exists) return { address: encoded.address, exists: false };
-    return { ...decodeOne(encoded), exists: true };
-  }
-  return decodeOne(encoded);
+    return buildAccount(acct, env.data, env.usedLen, env.storageLen!, env.spareLen!);
+  });
 }
 
 /**
@@ -304,29 +341,10 @@ export function decodeBlubberRegistryAccount<
   reg: AccountRegistry<A>,
   config: DecodeBlubberAccountConfig,
 ): BlubberRegistryAccount<A, TAddress> | MaybeBlubberRegistryAccount<A, TAddress> {
-  const decodeOne = (acct: EncodedAccount<TAddress>): BlubberRegistryAccount<A, TAddress> => {
-    assertOwnerAndNonExecutable(acct, unwrapAddress(config.programAddress));
-    const decoded = reg.decode(acct.data, decodeOptsOf(config.maxDepth));
-    return {
-      address: acct.address,
-      executable: acct.executable,
-      lamports: acct.lamports,
-      programAddress: acct.programAddress,
-      space: acct.space,
-      namespace: decoded.namespace,
-      data: decoded.data,
-      blubber: {
-        usedLen: decoded.usedLen,
-        storageLen: decoded.storageLen,
-        spareLen: decoded.spareLen,
-      },
-    };
-  };
-  if ('exists' in encoded) {
-    if (!encoded.exists) return { address: encoded.address, exists: false };
-    return { ...decodeOne(encoded), exists: true };
-  }
-  return decodeOne(encoded);
+  return decodeMaybe(encoded, config, (acct) => {
+    const d = reg.decode(acct.data, decodeOptsOf(config.maxDepth));
+    return { ...buildAccount(acct, d.data, d.usedLen, d.storageLen, d.spareLen), namespace: d.namespace };
+  });
 }
 
 /**
@@ -387,11 +405,8 @@ export async function fetchAllMaybeBlubberAccounts<
 }
 
 /**
- * Fetches a batch of accounts via `getMultipleAccounts`, enforcing owner and non-executable guards.
- *
- * Note: Returns `MaybeBlubberAccount[]` in `0.3.x` for backwards compatibility. Prefer
- * `fetchAllMaybeBlubberAccounts` if you rely on optional missing entries, as `0.4.0` will align
- * `fetchAllBlubberAccounts` with `@solana/kit` by asserting every requested account exists.
+ * Fetches a batch of accounts via `getMultipleAccounts`, asserting every requested account exists
+ * and enforcing owner and non-executable guards before decoding.
  */
 export async function fetchAllBlubberAccounts<
   Namespace extends string,
@@ -401,8 +416,72 @@ export async function fetchAllBlubberAccounts<
   addresses: readonly AddressLike[],
   schema: AccountSchema<Namespace, F>,
   config: FetchAllBlubberAccountsConfig,
-): Promise<MaybeBlubberAccount<StructOut<F>>[]> {
-  return fetchAllMaybeBlubberAccounts(rpcOrClient, addresses, schema, config);
+): Promise<BlubberAccount<StructOut<F>>[]> {
+  const fetched = await fetchEncodedAccounts(
+    unwrapRpc(rpcOrClient),
+    addresses.map(unwrapAddress),
+    toFetchConfig(config),
+  );
+  assertAccountsExist(fetched);
+  return fetched.map((encoded) => decodeBlubberAccount(encoded, schema, config));
+}
+
+/**
+ * Fetches only the contiguous fixed-width prefix (`dataSlice: schema.fixedPrefixDataSlice`) for an arbitrary
+ * list of account addresses via chunked `getMultipleAccounts` batches (100 addresses per RPC call).
+ *
+ * Returns `MaybeBlubberAccount[]` with `{ address, exists: false }` for missing accounts (unlike
+ * `fetchAllBlubberAccounts`, which throws if any requested account is missing).
+ */
+export async function fetchAllBlubberFixedPrefixes<
+  Namespace extends string,
+  F extends FieldMap,
+>(
+  rpcOrClient: RpcOrClient<GetMultipleAccountsApi>,
+  addresses: readonly AddressLike[],
+  schema: AccountSchema<Namespace, F>,
+  config: FetchAllBlubberAccountsConfig,
+): Promise<MaybeBlubberAccount<FixedFieldsOut<F>>[]> {
+  const rpc = unwrapRpc(rpcOrClient);
+  const addrs = addresses.map(unwrapAddress);
+  const rpcCfg: {
+    encoding: 'base64';
+    dataSlice: DataSlice;
+    commitment?: Commitment;
+    minContextSlot?: Slot;
+  } = { encoding: 'base64', dataSlice: schema.fixedPrefixDataSlice };
+  if (config.commitment !== undefined) rpcCfg.commitment = config.commitment;
+  if (config.minContextSlot !== undefined) rpcCfg.minContextSlot = config.minContextSlot;
+  const sendOpts = config.abortSignal !== undefined ? { abortSignal: config.abortSignal } : undefined;
+  const out: MaybeBlubberAccount<FixedFieldsOut<F>>[] = [];
+  for (let i = 0; i < addrs.length; i += 100) {
+    const batch = addrs.slice(i, i + 100);
+    const { value } = await rpc.getMultipleAccounts(batch, rpcCfg).send(sendOpts);
+    for (let j = 0; j < batch.length; j++) {
+      const info = value[j];
+      const addr = batch[j]!;
+      out.push(
+        !info
+          ? { address: addr, exists: false }
+          : {
+              ...decodeBlubberFixedPrefix(
+                {
+                  address: addr,
+                  data: BASE64_ENCODER.encode(info.data[0]),
+                  executable: info.executable,
+                  lamports: info.lamports,
+                  programAddress: info.owner,
+                  space: info.space,
+                },
+                schema,
+                config,
+              ),
+              exists: true,
+            },
+      );
+    }
+  }
+  return out;
 }
 
 /** Fetches a batch of mixed-type accounts via `getMultipleAccounts` and decodes them with a `b.registry(...)`. */

@@ -4,7 +4,8 @@ use blubber::identity::account_identity;
 #[cfg(feature = "alloc")]
 use blubber::OwnedSchema;
 use blubber::{
-    Entry, Error, ErrorKind, Fixed, Kind, List, Map, Resize, Result, Schema, SliceStore, Str, View,
+    Entry, Error, ErrorKind, Fixed, Kind, List, Map, Result, Schema, SliceStore, Str, View,
+    WriteStorage,
 };
 use blubber_core::{certify, validate, Layout, MAX_DEPTH};
 use sha2::{Digest, Sha256};

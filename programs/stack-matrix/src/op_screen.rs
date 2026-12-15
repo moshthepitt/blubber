@@ -177,7 +177,7 @@ op_fn!(op_option_set_none(o: &mut OptionMut<'_, u64>) -> Result<()> {
     o.set(None)
 });
 op_fn!(op_option_get_mut(o: OptionMut<'_, u64>) -> Result<()> {
-    if let Some(mut v) = o.get_mut()? {
+    if let Some(mut v) = o.into_get_mut()? {
         v.set(9)?;
     }
     Ok(())
@@ -242,7 +242,7 @@ op_fn!(op_list_fixed_insert(list: &mut ListMut<'_, u64>) -> Result<()> {
     list.insert(0, 99)
 });
 op_fn!(op_list_fixed_replace(list: &mut ListMut<'_, u64>) -> Result<()> {
-    list.replace(0, 99)
+    list.set(0, 99)
 });
 op_fn!(op_list_fixed_remove(list: &mut ListMut<'_, u64>) -> Result<()> {
     black_box(list.remove(0)?);
@@ -308,7 +308,7 @@ op_fn!(op_list_indexed_insert(list: &mut ListMut<'_, Str>) -> Result<()> {
     list.insert(0, "zero")
 });
 op_fn!(op_list_indexed_replace(list: &mut ListMut<'_, Str>) -> Result<()> {
-    list.replace(0, "first")
+    list.set(0, "first")
 });
 op_fn!(op_list_indexed_remove(list: &mut ListMut<'_, Str>) -> Result<()> {
     list.remove(0)

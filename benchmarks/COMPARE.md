@@ -2,23 +2,38 @@
 
 ## Reproduce the comparison
 
-Raw measurements are in [`compare/results/all.csv`](compare/results/all.csv). The benchmark receipt in [`compare/results/receipt.json`](compare/results/receipt.json) records the inputs, tools, binary hashes and evidence for this run setup. SBF is Solana's on-chain bytecode target; v3 is the primary target and v0 stays measured alongside it. Run `bash scripts/reproduce.sh cu compare` from the repository root to rebuild the whole-instruction, heap and calibration runs for both SBF architectures into the target directory's `reproduce` scratch area.
+Raw measurements are in [`compare/results/all.csv`](compare/results/all.csv). The benchmark receipt in [`compare/results/receipt.json`](compare/results/receipt.json) records the inputs, tools, binary hashes and evidence for this run setup. SBF is Solana's on-chain bytecode target; v3 is the primary target and v0 stays measured alongside it.
 
-<!-- compare-summary:start -->
+To reproduce the whole-instruction runs on SBF v3 from the repository root, build the three comparison programs into one output directory and run `compare-harness`:
 
-On SBF v3 at 1,000 items, Blubber lazy list sum costs 10,523 CU versus 10,294 for Bytemuck; map lookup costs 701 versus 425 for Zeropod. Growing every string in a list costs 48,747 CU versus 202,917 for Star Frame. Rewriting every string in a map from its old value costs 178,990 CU versus 878,112 for Zeropod. These are whole-instruction totals for the measured methods and load policies; SBF v0 totals sit alongside them in all.csv.
+```bash
+cargo-build-sbf --tools-version v1.53 --skip-tools-install --no-rustup-override --arch v3 \
+  --manifest-path benchmarks/compare/program/Cargo.toml --sbf-out-dir target/compare-sbf-v3 \
+  --features baselines,zeropod,wincode,pinapod,light,manifest -- --locked
+cargo-build-sbf --tools-version v1.53 --skip-tools-install --no-rustup-override --arch v3 \
+  --manifest-path benchmarks/compare/star/Cargo.toml --sbf-out-dir target/compare-sbf-v3 -- --locked
+cargo-build-sbf --tools-version v1.53 --skip-tools-install --no-rustup-override --arch v3 \
+  --manifest-path benchmarks/compare/slab/Cargo.toml --sbf-out-dir target/compare-sbf-v3 -- --locked
 
-<!-- compare-summary:end -->
+SBF_OUT_DIR=target/compare-sbf-v3 COMPARE_ARCH=v3 \
+  COMPARE_LIBS=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14 COMPARE_OUT=target/compare-v3.json \
+  cargo +1.100.0 run --manifest-path benchmarks/compare/Cargo.toml -p compare-harness \
+  --features competitors --release --locked
+```
+
+For SBF v0, pass `--arch v0`, `COMPARE_ARCH=v0` and a v0 output path. To measure heap watermarks, rebuild the three programs with the `heap` feature enabled (`--features baselines,zeropod,wincode,pinapod,light,manifest,heap` on `program` and `--features heap` on `star` and `slab`) and run `compare-harness` with `COMPARE_HEAP=1`. The calibration replay in `benchmarks/compare/harness/src/calibrate.rs` is not self-contained because it expects `traversal-mixed-v0.csv` and `traversal-mixed-v3.csv` baseline files under `benchmarks/` that are not shipped in this repository.
+
+On SBF v3 at 1,000 items, Blubber lazy list sum costs 10,529 CU versus 10,294 for Bytemuck; map lookup costs 666 versus 425 for Zeropod. Growing every string in a list costs 48,756 CU versus 202,917 for Star Frame. Rewriting every string in a map from its old value costs 172,971 CU versus 878,112 for Zeropod. These are whole-instruction totals for the measured methods and load policies; SBF v0 totals sit alongside them in [`compare/results/all.csv`](compare/results/all.csv).
 
 ## Method
 
-The harness runs on Mollusk 0.17.1<!-- num:cmp.environment.mollusk -->, Agave 4.4.1<!-- num:cmp.environment.agave --> and platform-tools 1.53<!-- num:cmp.environment.platform_tools -->. It configures an instruction meter of 40,000,000<!-- num:cmp.environment.cu_meter --> CU and a 256<!-- num:cmp.environment.heap_kib --> KiB heap so large rewrites finish instead of hitting the default 32<!-- num:runtime.default.heap_kib --> KiB production limit. Each run starts with one fresh, writable program-owned account with enough prepaid rent for growth, so no rent-transfer CPI runs. Mollusk enables all runtime features (`all_enabled()`) and uses the default rent rate of 6,960<!-- num:runtime.rent.default_lamports_per_byte --> lamports per byte; see [`benchmarks/CU.md#reproduce`](CU.md#reproduce) for the one-time mainnet feature check.
+The harness runs on Mollusk 0.17.1, Agave 4.4.1 and platform-tools 1.53. It configures an instruction meter of 40,000,000 CU and a 256 KiB heap so large rewrites finish instead of hitting the default 32 KiB production limit. Each run starts with one fresh, writable program-owned account with enough prepaid rent for growth, so no rent-transfer CPI runs. Mollusk enables all runtime features (`all_enabled()`) and uses the default rent rate of 6,960 lamports per byte; see [`benchmarks/CU.md#reproduce`](CU.md#reproduce) for the one-time mainnet feature check.
 
 Whole CU, idle and delta follow the definitions in [`docs/performance.md#measure-the-whole-handler`](../docs/performance.md#measure-the-whole-handler); see [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row) for column details. A separate diagnostic build measures dynamic heap memory as forward bump consumption before a sentinel; OOM means a run exhausted that heap.
 
-Calibration replays the primary traversal fixtures, whereas the comparison fixtures include their own dispatch and checksum work. String lists start with 8<!-- num:cmp.fixture.initial_string -->-byte hexadecimal strings, and constant fill replaces every item with one 17<!-- num:cmp.fixture.longer_string -->-byte string. Rewriting from the old value computes a distinct replacement per item.
+Calibration replays the primary traversal fixtures, while the comparison fixtures include their own dispatch and checksum work. String lists start with 8-byte hexadecimal strings, and constant fill replaces every item with one 17-byte string. Rewriting from the old value computes a distinct replacement per item.
 
-In the map rewrite, both [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) and [`blubber_checked_adapter.rs`](compare/program/src/blubber_checked_adapter.rs) call `MapMut<K, Str>::rewrite_values_with`. On SBF v0 at 1,000 items, lazy Blubber uses fewer whole CU than Zeropod (178,995<!-- num:cmp.v0.n1000.map_grow_from_old.lazy --> CU versus 878,116<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod --> CU), a lower delta (178,361<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.delta --> CU versus 452,564<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.delta --> CU), and less heap (17,000<!-- num:cmp.v0.n1000.map_grow_from_old.lazy.heap_bytes --> bytes versus 195,912<!-- num:cmp.v0.n1000.map_grow_from_old.zeropod.heap_bytes --> bytes). Borsh hits OOM on both v3 and v0. For the separate checked caller, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
+In the map rewrite, both [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) and [`blubber_checked_adapter.rs`](compare/program/src/blubber_checked_adapter.rs) call `MapMut<K, Str>::rewrite_values_with`. On SBF v0 at 1,000 items, lazy Blubber uses fewer whole CU than Zeropod (172,976 CU versus 878,116 CU), a lower delta (172,331 CU versus 452,564 CU), and less heap (17,000 bytes versus 195,912 bytes). Borsh hits OOM on both v3 and v0. For the separate checked caller, see [`benchmarks/TRAVERSAL.md#staging-and-heap`](TRAVERSAL.md#staging-and-heap).
 
 A sorted map stores keys in canonical order. Middle-key fixtures derive ordered keys from even ordinals and use an absent odd key for insertion, so a middle-key lookup hits Blubber's first binary-search probe. Critbit maps those fixture keys to a smaller integer representation. For other lookup positions and shared prefixes, see [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row).
 
@@ -26,15 +41,13 @@ An independent host oracle checks logical results, read checksums and full expec
 
 ## Load policy and scope
 
-A lazy load checks the account header up front and checks fields as you read them. A checked load scans all used bytes before returning a view or calling your edit closure. The Bytemuck fixture reserves all 1,000 slots up front (8,008<!-- num:cmp.v0.n100.list_sum.bytemuck.account_bytes --> bytes at 100 items, versus 816<!-- num:cmp.v0.n100.list_sum.lazy.account_bytes --> bytes for lazy Blubber) and fails when pushed past capacity.
+A lazy load checks the account header up front and checks fields as you read them. A checked load scans all used bytes before returning a view or calling your edit closure. The Bytemuck fixture reserves all 1,000 slots up front (8,008 bytes at 100 items, versus 816 bytes for lazy Blubber) and fails when pushed past capacity.
 
 The [`#source-inventory`](#source-inventory) table counts pre-expansion `unsafe` tokens in pinned `src/` files, excluding dependencies and expanded derives, and records the Apache-2.0 licence for both Blubber rows. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
 
 ## Find losses and failed runs
 
 Compare successful rows by whole CU. Unsupported cases have no result, and [`#failed-observations`](#failed-observations) lists recorded failures. Read each number alongside its load policy, account byte size and run status. For the loss shortlist within the same load policy, see [`benchmarks/compare/GAPS.md#gaps-within-the-same-load-policy`](compare/GAPS.md#gaps-within-the-same-load-policy).
-
-<!-- compare-tables:start -->
 
 ## Source inventory
 
@@ -43,8 +56,8 @@ The source review and measurements refer to the pinned commits. This comparison 
 | Library | Version | Pinned commit | Pinned date | Licence | Unsafe syntax |
 |---|---|---|---|---|---|
 | Borsh | 1.8.1 | [fe778bec428d](https://github.com/near/borsh-rs/tree/fe778bec428d5b44cd4922c896af0a7c39a863dd) | 2026-08-26 | MIT OR Apache-2.0 | 6 |
-| Blubber lazy | 0.3.0 | [dbc52a6e6fb8](../README.md) | 2026-12-07 | Apache-2.0 | 0 |
-| Blubber checked | 0.3.0 | [dbc52a6e6fb8](../README.md) | 2026-12-07 | Apache-2.0 | 0 |
+| Blubber lazy | 0.4.0 | [1747bc258293](../README.md) | 2026-12-14 | Apache-2.0 | 0 |
+| Blubber checked | 0.4.0 | [1747bc258293](../README.md) | 2026-12-14 | Apache-2.0 | 0 |
 | Star Frame | 0.30.0 | [6936d582a942](https://github.com/staratlasmeta/star_frame/tree/6936d582a942760b67728059be651473645ee099) | 2026-02-26 | Apache-2.0 | 164 |
 | Bytemuck | 1.25.2 | [f363643e951a](https://github.com/Lokathor/bytemuck/tree/f363643e951a7ac9e4b9921de982f2b0918902e3) | 2026-07-19 | Zlib OR Apache-2.0 OR MIT | 332 |
 | Sokoban | 0.3.3 | [f8ecce2c50c1](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094) | 2024-08-23 | MIT OR Apache-2.0 | 29 |
@@ -62,40 +75,40 @@ The source review and measurements refer to the pinned commits. This comparison 
 | Library | Storage | Normal load validation |
 |---|---|---|
 | Borsh | dynamic owned | whole decode; lengths and UTF-8; default BTreeMap does not enforce input key order |
-| Blubber lazy | unsized borrowed | O(1) header/discriminator; caller guarantees valid program-written bytes; touched paths checked lazily |
+| Blubber lazy | unsized borrowed | O(1) header and discriminator; caller guarantees valid program-written bytes; touched paths checked lazily |
 | Blubber checked | unsized borrowed | explicit checked reads and mutable loads: complete root, strict keys and UTF-8 |
-| Star Frame | unsized borrowed | fixed bit patterns and geometry; indexed children/UTF-8 checked on access; no map key-order scan |
-| Bytemuck | fixed 1000 | POD size/alignment; adapter length<=1000; u64 has no invalid bit patterns |
-| Sokoban | fixed 1000 | POD size/alignment; no tree-link, colour, or key-order validation |
+| Star Frame | unsized borrowed | fixed bit patterns and geometry; indexed children and UTF-8 checked on access; no map key-order scan |
+| Bytemuck | fixed 1000 | POD size and alignment; adapter length <= 1000; u64 has no invalid bit patterns |
+| Sokoban | fixed 1000 | POD size and alignment; no tree-link, colour, or key-order validation |
 | Zeropod | unsized borrowed | whole value lengths and UTF-8; map ordering not checked |
-| Wincode | dynamic owned/borrowed | checked lengths, allocation limits, UTF-8, alignment; borrowed numeric map assumes key order |
+| Wincode | dynamic owned and borrowed | checked lengths, allocation limits, UTF-8, alignment; borrowed numeric map assumes key order |
 | PinaPod | compact vector bound 1001; `List<Str>` fixed 17-byte strings | whole compact schema: lengths, allocation geometry and UTF-8 |
-| Light | fixed runtime 1000 | extent/alignment and length<=capacity; u64 has no invalid bit patterns |
-| Anchor slab | growable contiguous slab of fixed-size entries | owner, discriminator, header/tail extent and alignment, len<=capacity; genuine SDK exclusion; default guardrails on |
-| Critbit | fixed 1000 leaves + 2000 tree nodes; projected 128-bit keys | configured POD size/alignment; short inputs can panic; links and prefixes unchecked |
+| Light | fixed runtime 1000 | extent, alignment and length <= capacity; u64 has no invalid bit patterns |
+| Anchor slab | growable contiguous slab of fixed-size entries | owner, discriminator, header and tail extent and alignment, len <= capacity; genuine SDK exclusion; default guardrails on |
+| Critbit | fixed 1000 leaves + 2000 tree nodes; projected 128-bit keys | configured POD size and alignment; short inputs can panic; links and prefixes unchecked |
 | Manifest | growable arena; 56-byte slots, 32-byte caller header | caller header geometry only; native tree constructor assumes a well-formed graph |
-| Manifest checked | growable arena; 56-byte slots, 32-byte caller header | upstream reachable-graph bounds/alignment, cycles, parents, colours, black height, ordering and cached max; equal keys allowed; free list remains caller trust |
+| Manifest checked | growable arena; 56-byte slots, 32-byte caller header | upstream reachable-graph bounds and alignment, cycles, parents, colours, black height, ordering and cached max; equal keys allowed; free list remains caller trust |
 
 ## Verification, growth and integration
 
-The upstream entries describe source review at each pinned commit. The comparison ran the measured operations. Blubber verification is covered in the assurance document. "Raw bytes" means the caller supplies account ownership, discriminators, rent and borrow lifetimes.
+The upstream entries describe source review at each pinned commit. The comparison ran the measured operations. Blubber verification is covered in [`ASSURANCE.md`](../ASSURANCE.md). "Raw bytes" means the caller supplies account ownership, discriminators, rent and borrow lifetimes.
 
 | Library | Formal verification evidence | Reallocation handling | Account integration |
 |---|---|---|---|
-| Borsh | No proof inventory found in inspected crate | exact resize, encode on mutation | raw bytes / raw bytes |
+| Borsh | No proof inventory found in inspected crate | exact resize, encode on mutation | raw bytes |
 | Blubber lazy | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio lazy and checked managed lifecycle |
 | Blubber checked | Verus kernel; bounded Kani typed checks (repository gates) | default UpTo(0); these mutable rows explicitly select Max; commit trims | native Pinocchio lazy and checked managed lifecycle |
-| Star Frame | Miri tests present; no formal proof inventory found | native SDK resizes during edits; no reserve | native older SDK / custom integration |
-| Bytemuck | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes / raw bytes |
-| Sokoban | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes / raw bytes |
-| Zeropod | Kani field-move harness and Miri present; not rerun | owned replacement; exact resize before root edit | raw bytes / raw bytes |
-| Wincode | Audits/fuzzing documented; no formal proof inventory found | exact resize and encode; numeric slice set in place | raw bytes / raw bytes |
-| PinaPod | Kani including generated compact schemas; Miri present; not rerun | count changes resize; `List<Str>` String<17> has a fixed 18-byte slot | raw bytes / raw bytes |
-| Light | No container proof inventory found in inspected crate | none; capacity fixed at initialization | raw bytes / raw bytes |
-| Anchor slab | Kani capacity/length harnesses and Miri regression suites present; not rerun | resize_to_capacity(n+1) before push; truncate retains capacity; rent prepaid | native SDK / native Slab<H,T> |
-| Critbit | Fuzz targets present; no formal proof inventory found | none; full capacity reserved | raw bytes / raw bytes |
-| Manifest | Certora hypertree/RB specs with proof-build modeling; not rerun | exact one-slot realloc on exhaustion; free-list reuse; no shrink; rent prepaid | raw bytes / raw bytes |
-| Manifest checked | same Certora evidence; upstream graph validator measured | same exact slot growth/free-list policy as native view | raw bytes / raw bytes |
+| Star Frame | Miri tests present; no formal proof inventory found | native SDK resizes during edits; no reserve | native older SDK or custom integration |
+| Bytemuck | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes |
+| Sokoban | No formal proof inventory found in inspected crate | none; full capacity reserved | raw bytes |
+| Zeropod | Kani field-move harness and Miri present; not rerun | owned replacement; exact resize before root edit | raw bytes |
+| Wincode | Audits and fuzzing documented; no formal proof inventory found | exact resize and encode; numeric slice set in place | raw bytes |
+| PinaPod | Kani including generated compact schemas; Miri present; not rerun | count changes resize; `List<Str>` String<17> has a fixed 18-byte slot | raw bytes |
+| Light | No container proof inventory found in inspected crate | none; capacity fixed at initialisation | raw bytes |
+| Anchor slab | Kani capacity and length harnesses and Miri regression suites present; not rerun | resize_to_capacity(n+1) before push; truncate keeps capacity; rent prepaid | native SDK and native Slab<H,T> |
+| Critbit | Fuzz targets present; no formal proof inventory found | none; full capacity reserved | raw bytes |
+| Manifest | Certora hypertree and RB specs with proof-build modelling; not rerun | exact one-slot realloc on exhaustion; free-list reuse; no shrink; rent prepaid | raw bytes |
+| Manifest checked | same Certora evidence; upstream graph validator measured | same exact slot growth and free-list policy as native view | raw bytes |
 
 ## Lazy and checked columns
 
@@ -105,60 +118,60 @@ Blubber checked scans all used bytes on reads and edits. Blubber lazy checks tou
 
 | Workload | Operation | n | Checked | Lazy |
 |---|---|---|---|---|
-| List<u64> | read_all | 10 | 915 (+123) | 623 (+122) |
-| List<u64> | read_all | 100 | 1,815 (+1,023) | 1,523 (+1,022) |
-| List<u64> | read_all | 1000 | 10,815 (+10,023) | 10,523 (+10,022) |
-| List<u64> | get_middle | 10 | 833 (+41) | 543 (+42) |
-| List<u64> | get_middle | 100 | 833 (+41) | 543 (+42) |
-| List<u64> | get_middle | 1000 | 833 (+41) | 543 (+42) |
-| List<u64> | set_all | 10 | 1,249 (+286) | 920 (+286) |
-| List<u64> | set_all | 100 | 1,789 (+826) | 1,460 (+826) |
-| List<u64> | set_all | 1000 | 7,189 (+6,226) | 6,860 (+6,226) |
-| List<u64> | push | 10 | 1,677 (+714) | 1,348 (+714) |
-| List<u64> | push | 100 | 1,677 (+714) | 1,348 (+714) |
-| List<u64> | push | 1000 | 1,677 (+714) | 1,348 (+714) |
-| List<u64> | remove_front | 10 | 1,269 (+306) | 924 (+290) |
-| List<u64> | remove_front | 100 | 1,269 (+306) | 924 (+290) |
-| List<u64> | remove_front | 1000 | 1,617 (+654) | 1,272 (+638) |
-| Map<Address, u64> | lookup | 10 | 1,317 (+143) | 701 (+144) |
-| Map<Address, u64> | lookup | 100 | 3,207 (+143) | 701 (+144) |
-| Map<Address, u64> | lookup | 1000 | 22,107 (+143) | 701 (+144) |
-| Map<Address, u64> | insert_middle | 10 | 2,949 (+1,629) | 2,265 (+1,629) |
-| Map<Address, u64> | insert_middle | 100 | 5,188 (+1,978) | 2,614 (+1,978) |
-| Map<Address, u64> | insert_middle | 1000 | 25,324 (+3,214) | 3,850 (+3,214) |
-| Map<Address, u64> | remove | 10 | 2,433 (+1,113) | 1,734 (+1,098) |
-| Map<Address, u64> | remove | 100 | 4,318 (+1,108) | 1,729 (+1,093) |
-| Map<Address, u64> | remove | 1000 | 23,482 (+1,372) | 1,993 (+1,357) |
-| Map<Address, u64> | set_all | 10 | 1,979 (+659) | 1,295 (+659) |
-| Map<Address, u64> | set_all | 100 | 4,229 (+1,019) | 1,655 (+1,019) |
-| Map<Address, u64> | set_all | 1000 | 26,729 (+4,619) | 5,255 (+4,619) |
-| Map<Address, u64> | iterate_sum | 10 | 1,373 (+199) | 762 (+205) |
-| Map<Address, u64> | iterate_sum | 100 | 4,703 (+1,639) | 2,202 (+1,645) |
-| Map<Address, u64> | iterate_sum | 1000 | 38,003 (+16,039) | 16,602 (+16,045) |
-| List<Str> | read_all | 10 | 4,327 (+3,117) | 3,422 (+3,097) |
-| List<Str> | read_all | 100 | 30,938 (+28,587) | 28,622 (+28,297) |
-| List<Str> | read_all | 1000 | 298,913 (+283,287) | 280,622 (+280,297) |
-| List<Str> | set_equal | 10 | 3,230 (+1,670) | 2,331 (+1,701) |
-| List<Str> | set_equal | 100 | 4,371 (+1,670) | 2,331 (+1,701) |
-| List<Str> | set_equal | 1000 | 17,646 (+1,670) | 2,331 (+1,701) |
-| List<Str> | grow_one | 10 | 3,738 (+2,178) | 2,883 (+2,253) |
-| List<Str> | grow_one | 100 | 5,734 (+3,033) | 3,333 (+2,703) |
-| List<Str> | grow_one | 1000 | 27,772 (+11,796) | 8,046 (+7,416) |
-| List<Str> | grow_all | 10 | 2,833 (+1,273) | 2,217 (+1,587) |
-| List<Str> | grow_all | 100 | 7,214 (+4,513) | 6,447 (+5,817) |
-| List<Str> | grow_all | 1000 | 52,889 (+36,913) | 48,747 (+48,117) |
-| List<Str> | grow_all_old | 10 | 7,891 (+6,331) | 7,264 (+6,634) |
-| List<Str> | grow_all_old | 100 | 51,359 (+48,658) | 50,401 (+49,771) |
-| List<Str> | grow_all_old | 1000 | 487,048 (+471,072) | 480,915 (+480,285) |
-| Map<Address, Str> | lookup | 10 | 2,096 (+579) | 895 (+569) |
-| Map<Address, Str> | lookup | 100 | 5,307 (+579) | 895 (+569) |
-| Map<Address, Str> | lookup | 1000 | 39,282 (+579) | 895 (+569) |
-| Map<Address, Str> | insert_middle | 10 | 6,151 (+4,286) | 4,579 (+3,948) |
-| Map<Address, Str> | insert_middle | 100 | 11,244 (+6,168) | 6,416 (+5,785) |
-| Map<Address, Str> | insert_middle | 1000 | 62,071 (+23,020) | 22,818 (+22,187) |
-| Map<Address, Str> | grow_all_old | 10 | 5,114 (+3,249) | 4,588 (+3,957) |
-| Map<Address, Str> | grow_all_old | 100 | 21,066 (+15,990) | 20,389 (+19,758) |
-| Map<Address, Str> | grow_all_old | 1000 | 183,042 (+143,991) | 178,990 (+178,359) |
+| List<u64> | read_all | 10 | 930 (+122) | 629 (+120) |
+| List<u64> | read_all | 100 | 1,830 (+1,022) | 1,529 (+1,020) |
+| List<u64> | read_all | 1000 | 10,830 (+10,022) | 10,529 (+10,020) |
+| List<u64> | get_middle | 10 | 839 (+31) | 533 (+24) |
+| List<u64> | get_middle | 100 | 839 (+31) | 533 (+24) |
+| List<u64> | get_middle | 1000 | 839 (+31) | 533 (+24) |
+| List<u64> | set_all | 10 | 1,255 (+277) | 923 (+277) |
+| List<u64> | set_all | 100 | 1,795 (+817) | 1,463 (+817) |
+| List<u64> | set_all | 1000 | 7,195 (+6,217) | 6,863 (+6,217) |
+| List<u64> | push | 10 | 1,671 (+693) | 1,339 (+693) |
+| List<u64> | push | 100 | 1,671 (+693) | 1,339 (+693) |
+| List<u64> | push | 1000 | 1,671 (+693) | 1,339 (+693) |
+| List<u64> | remove_front | 10 | 1,258 (+280) | 911 (+265) |
+| List<u64> | remove_front | 100 | 1,258 (+280) | 911 (+265) |
+| List<u64> | remove_front | 1000 | 1,343 (+365) | 996 (+350) |
+| Map<Address, u64> | lookup | 10 | 1,304 (+123) | 666 (+128) |
+| Map<Address, u64> | lookup | 100 | 3,194 (+123) | 666 (+128) |
+| Map<Address, u64> | lookup | 1000 | 22,094 (+123) | 666 (+128) |
+| Map<Address, u64> | insert_middle | 10 | 2,855 (+1,520) | 2,164 (+1,517) |
+| Map<Address, u64> | insert_middle | 100 | 5,228 (+2,003) | 2,647 (+2,000) |
+| Map<Address, u64> | insert_middle | 1000 | 24,681 (+2,556) | 3,200 (+2,553) |
+| Map<Address, u64> | remove | 10 | 2,541 (+1,206) | 1,847 (+1,200) |
+| Map<Address, u64> | remove | 100 | 4,431 (+1,206) | 1,847 (+1,200) |
+| Map<Address, u64> | remove | 1000 | 23,607 (+1,482) | 2,123 (+1,476) |
+| Map<Address, u64> | set_all | 10 | 1,800 (+465) | 1,109 (+462) |
+| Map<Address, u64> | set_all | 100 | 4,050 (+825) | 1,469 (+822) |
+| Map<Address, u64> | set_all | 1000 | 26,550 (+4,425) | 5,069 (+4,422) |
+| Map<Address, u64> | iterate_sum | 10 | 1,320 (+139) | 682 (+144) |
+| Map<Address, u64> | iterate_sum | 100 | 4,110 (+1,039) | 1,582 (+1,044) |
+| Map<Address, u64> | iterate_sum | 1000 | 32,010 (+10,039) | 10,582 (+10,044) |
+| List<Str> | read_all | 10 | 4,164 (+3,143) | 3,430 (+3,107) |
+| List<Str> | read_all | 100 | 31,157 (+28,883) | 28,720 (+28,397) |
+| List<Str> | read_all | 1000 | 301,157 (+286,283) | 281,620 (+281,297) |
+| List<Str> | set_equal | 10 | 2,302 (+916) | 1,557 (+916) |
+| List<Str> | set_equal | 100 | 3,555 (+916) | 1,557 (+916) |
+| List<Str> | set_equal | 1000 | 16,155 (+916) | 1,557 (+916) |
+| List<Str> | grow_one | 10 | 3,679 (+2,293) | 2,965 (+2,324) |
+| List<Str> | grow_one | 100 | 5,788 (+3,149) | 3,416 (+2,775) |
+| List<Str> | grow_one | 1000 | 27,009 (+11,770) | 7,989 (+7,348) |
+| List<Str> | grow_all | 10 | 2,661 (+1,275) | 2,226 (+1,585) |
+| List<Str> | grow_all | 100 | 7,154 (+4,515) | 6,456 (+5,815) |
+| List<Str> | grow_all | 1000 | 52,154 (+36,915) | 48,756 (+48,115) |
+| List<Str> | grow_all_old | 10 | 7,636 (+6,250) | 7,175 (+6,534) |
+| List<Str> | grow_all_old | 100 | 51,306 (+48,667) | 50,222 (+49,581) |
+| List<Str> | grow_all_old | 1000 | 487,220 (+471,981) | 479,836 (+479,195) |
+| Map<Address, Str> | lookup | 10 | 1,883 (+555) | 872 (+548) |
+| Map<Address, Str> | lookup | 100 | 5,206 (+555) | 872 (+548) |
+| Map<Address, Str> | lookup | 1000 | 38,506 (+555) | 872 (+548) |
+| Map<Address, Str> | insert_middle | 10 | 5,521 (+3,830) | 4,019 (+3,377) |
+| Map<Address, Str> | insert_middle | 100 | 10,687 (+5,673) | 5,772 (+5,130) |
+| Map<Address, Str> | insert_middle | 1000 | 60,009 (+21,695) | 20,898 (+20,256) |
+| Map<Address, Str> | grow_all_old | 10 | 4,847 (+3,156) | 4,509 (+3,867) |
+| Map<Address, Str> | grow_all_old | 100 | 20,371 (+15,357) | 19,770 (+19,128) |
+| Map<Address, Str> | grow_all_old | 1000 | 176,272 (+137,958) | 172,971 (+172,329) |
 
 ## SBF v3, n=10
 
@@ -169,8 +182,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 642 (+107) | 545 (+10) | 990 (+466) | 1,134 (+610) | 956 (+432) |
-| Blubber lazy | 623 (+122) | 543 (+42) | 920 (+286) | 1,348 (+714) | 924 (+290) |
-| Blubber checked | 915 (+123) | 833 (+41) | 1,249 (+286) | 1,677 (+714) | 1,269 (+306) |
+| Blubber lazy | 629 (+120) | 533 (+24) | 923 (+277) | 1,339 (+693) | 911 (+265) |
+| Blubber checked | 930 (+122) | 839 (+31) | 1,255 (+277) | 1,671 (+693) | 1,258 (+280) |
 | Star Frame | 511 (+178) | 343 (+10) | 482 (+50) | 539 (+107) | 564 (+132) |
 | Bytemuck | 394 (+117) | 285 (+8) | 321 (+42) | 288 (+9) | 304 (+25) |
 | Zeropod | 415 (+118) | 305 (+8) | 547 (+189) | 719 (+361) | 588 (+230) |
@@ -184,8 +197,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 2,472 (+158) | 3,824 (+1,526) | 3,570 (+1,272) | 3,616 (+1,318) | 2,617 (+303) |
-| Blubber lazy | 701 (+144) | 2,265 (+1,629) | 1,734 (+1,098) | 1,295 (+659) | 762 (+205) |
-| Blubber checked | 1,317 (+143) | 2,949 (+1,629) | 2,433 (+1,113) | 1,979 (+659) | 1,373 (+199) |
+| Blubber lazy | 666 (+128) | 2,164 (+1,517) | 1,847 (+1,200) | 1,109 (+462) | 682 (+144) |
+| Blubber checked | 1,304 (+123) | 2,855 (+1,520) | 2,541 (+1,206) | 1,800 (+465) | 1,320 (+139) |
 | Star Frame | 537 (+199) | 955 (+520) | 758 (+323) | 502 (+67) | 515 (+177) |
 | Sokoban | 353 (+85) | 548 (+278) | 730 (+460) | 1,280 (+1,010) | 1,350 (+1,082) |
 | Zeropod | 425 (+127) | 4,235 (+1,344) | 4,020 (+1,129) | 3,996 (+1,105) | 419 (+121) |
@@ -199,8 +212,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 4,275 (+1,075) | 4,146 (+964) | 4,188 (+1,006) | 4,457 (+1,275) | 5,456 (+2,274) |
-| Blubber lazy | 3,422 (+3,097) | 2,331 (+1,701) | 2,883 (+2,253) | 2,217 (+1,587) | 7,264 (+6,634) |
-| Blubber checked | 4,327 (+3,117) | 3,230 (+1,670) | 3,738 (+2,178) | 2,833 (+1,273) | 7,891 (+6,331) |
+| Blubber lazy | 3,430 (+3,107) | 1,557 (+916) | 2,965 (+2,324) | 2,226 (+1,585) | 7,175 (+6,534) |
+| Blubber checked | 4,164 (+3,143) | 2,302 (+916) | 3,679 (+2,293) | 2,661 (+1,275) | 7,636 (+6,250) |
 | Star Frame | 3,154 (+2,795) | 847 (+368) | 1,212 (+733) | 2,857 (+2,378) | 6,329 (+5,850) |
 | Zeropod | 2,937 (+1,157) | 5,446 (+2,621) | 5,546 (+2,721) | 5,815 (+2,990) | 6,814 (+3,989) |
 | Wincode | 2,772 (+1,084) | 4,607 (+1,491) | 4,649 (+1,533) | 4,918 (+1,802) | 5,917 (+2,801) |
@@ -211,8 +224,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 5,895 (+250) | 7,737 (+2,103) | 8,730 (+3,096) |
-| Blubber lazy | 895 (+569) | 4,579 (+3,948) | 4,588 (+3,957) |
-| Blubber checked | 2,096 (+579) | 6,151 (+4,286) | 5,114 (+3,249) |
+| Blubber lazy | 872 (+548) | 4,019 (+3,377) | 4,509 (+3,867) |
+| Blubber checked | 1,883 (+555) | 5,521 (+3,830) | 4,847 (+3,156) |
 | Star Frame | 759 (+402) | 1,679 (+1,198) | 9,057 (+8,576) |
 | Zeropod | 2,119 (+307) | 8,570 (+3,781) | 9,588 (+4,799) |
 | Wincode | 3,794 (+278) | 8,077 (+2,458) | 9,043 (+3,424) |
@@ -226,8 +239,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 3,072 (+1,007) | 2,075 (+10) | 5,850 (+3,796) | 5,634 (+3,580) | 5,456 (+3,402) |
-| Blubber lazy | 1,523 (+1,022) | 543 (+42) | 1,460 (+826) | 1,348 (+714) | 924 (+290) |
-| Blubber checked | 1,815 (+1,023) | 833 (+41) | 1,789 (+826) | 1,677 (+714) | 1,269 (+306) |
+| Blubber lazy | 1,529 (+1,020) | 533 (+24) | 1,463 (+817) | 1,339 (+693) | 911 (+265) |
+| Blubber checked | 1,830 (+1,022) | 839 (+31) | 1,795 (+817) | 1,671 (+693) | 1,258 (+280) |
 | Star Frame | 2,041 (+1,708) | 343 (+10) | 842 (+410) | 539 (+107) | 564 (+132) |
 | Bytemuck | 1,294 (+1,017) | 285 (+8) | 681 (+402) | 288 (+9) | 304 (+25) |
 | Zeropod | 1,405 (+1,108) | 305 (+8) | 907 (+549) | 719 (+361) | 588 (+230) |
@@ -241,8 +254,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 19,814 (+218) | 30,754 (+11,174) | 30,132 (+10,552) | 32,141 (+12,561) | 22,632 (+3,036) |
-| Blubber lazy | 701 (+144) | 2,614 (+1,978) | 1,729 (+1,093) | 1,655 (+1,019) | 2,202 (+1,645) |
-| Blubber checked | 3,207 (+143) | 5,188 (+1,978) | 4,318 (+1,108) | 4,229 (+1,019) | 4,703 (+1,639) |
+| Blubber lazy | 666 (+128) | 2,647 (+2,000) | 1,847 (+1,200) | 1,469 (+822) | 1,582 (+1,044) |
+| Blubber checked | 3,194 (+123) | 5,228 (+2,003) | 4,431 (+1,206) | 4,050 (+825) | 4,110 (+1,039) |
 | Star Frame | 537 (+199) | 1,210 (+775) | 758 (+323) | 1,042 (+607) | 2,045 (+1,707) |
 | Sokoban | 495 (+227) | 670 (+400) | 1,197 (+927) | 9,049 (+8,779) | 9,749 (+9,481) |
 | Zeropod | 425 (+127) | 33,706 (+8,583) | 33,111 (+7,988) | 35,050 (+9,927) | 1,409 (+1,111) |
@@ -256,8 +269,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 39,375 (+10,705) | 37,086 (+8,434) | 37,128 (+8,476) | 40,097 (+11,445) | 50,096 (+21,444) |
-| Blubber lazy | 28,622 (+28,297) | 2,331 (+1,701) | 3,333 (+2,703) | 6,447 (+5,817) | 50,401 (+49,771) |
-| Blubber checked | 30,938 (+28,587) | 4,371 (+1,670) | 5,734 (+3,033) | 7,214 (+4,513) | 51,359 (+48,658) |
+| Blubber lazy | 28,720 (+28,397) | 1,557 (+916) | 3,416 (+2,775) | 6,456 (+5,815) | 50,222 (+49,581) |
+| Blubber checked | 31,157 (+28,883) | 3,555 (+916) | 5,788 (+3,149) | 7,154 (+4,515) | 51,306 (+48,667) |
 | Star Frame | 28,174 (+27,815) | 847 (+368) | 1,518 (+1,039) | 21,037 (+20,558) | 54,839 (+54,360) |
 | Zeropod | 26,607 (+11,507) | 49,186 (+23,951) | 49,286 (+24,051) | 52,255 (+27,020) | 62,254 (+37,019) |
 | Wincode | 23,742 (+10,714) | 40,067 (+13,191) | 40,109 (+13,233) | 43,078 (+16,202) | 53,077 (+26,201) |
@@ -268,8 +281,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 52,911 (+310) | 68,913 (+16,323) | 82,613 (+30,023) |
-| Blubber lazy | 895 (+569) | 6,416 (+5,785) | 20,389 (+19,758) |
-| Blubber checked | 5,307 (+579) | 11,244 (+6,168) | 21,066 (+15,990) |
+| Blubber lazy | 872 (+548) | 5,772 (+5,130) | 19,770 (+19,128) |
+| Blubber checked | 5,206 (+555) | 10,687 (+5,673) | 20,371 (+15,357) |
 | Star Frame | 789 (+432) | 2,354 (+1,873) | 106,465 (+105,984) |
 | Zeropod | 16,699 (+1,297) | 75,275 (+31,801) | 88,987 (+45,513) |
 | Wincode | 55,880 (+276) | 95,770 (+18,807) | 110,019 (+33,056) |
@@ -283,8 +296,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 27,480 (+10,007) | 17,483 (+10) | 54,558 (+37,096) | 50,641 (+33,179) | 50,585 (+33,123) |
-| Blubber lazy | 10,523 (+10,022) | 543 (+42) | 6,860 (+6,226) | 1,348 (+714) | 1,272 (+638) |
-| Blubber checked | 10,815 (+10,023) | 833 (+41) | 7,189 (+6,226) | 1,677 (+714) | 1,617 (+654) |
+| Blubber lazy | 10,529 (+10,020) | 533 (+24) | 6,863 (+6,217) | 1,339 (+693) | 996 (+350) |
+| Blubber checked | 10,830 (+10,022) | 839 (+31) | 7,195 (+6,217) | 1,671 (+693) | 1,343 (+365) |
 | Star Frame | 17,341 (+17,008) | 343 (+10) | 4,442 (+4,010) | 539 (+107) | 585 (+153) |
 | Bytemuck | 10,294 (+10,017) | 285 (+8) | 4,281 (+4,002) | full | 325 (+46) |
 | Zeropod | 11,305 (+11,008) | 305 (+8) | 4,551 (+4,171) | 785 (+405) | 652 (+272) |
@@ -298,8 +311,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 188,940 (+458) | 292,445 (+103,979) | 291,440 (+102,974) | 313,377 (+124,911) | 218,818 (+30,336) |
-| Blubber lazy | 701 (+144) | 3,850 (+3,214) | 1,993 (+1,357) | 5,255 (+4,619) | 16,602 (+16,045) |
-| Blubber checked | 22,107 (+143) | 25,324 (+3,214) | 23,482 (+1,372) | 26,729 (+4,619) | 38,003 (+16,039) |
+| Blubber lazy | 666 (+128) | 3,200 (+2,553) | 2,123 (+1,476) | 5,069 (+4,422) | 10,582 (+10,044) |
+| Blubber checked | 22,094 (+123) | 24,681 (+2,556) | 23,607 (+1,482) | 26,550 (+4,425) | 32,010 (+10,039) |
 | Star Frame | 537 (+199) | 1,535 (+1,100) | 827 (+392) | 6,442 (+6,007) | 17,345 (+17,007) |
 | Sokoban | 582 (+314) | full | 1,524 (+1,254) | 85,668 (+85,398) | 92,668 (+92,400) |
 | Zeropod | 425 (+127) | 319,828 (+77,175) | 318,838 (+76,185) | 340,705 (+98,052) | 11,309 (+11,011) |
@@ -313,8 +326,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 390,945 (+107,005) | 367,056 (+83,134) | 367,098 (+83,176) | 397,093 (+113,171) | 497,092 (+213,170) |
-| Blubber lazy | 280,622 (+280,297) | 2,331 (+1,701) | 8,046 (+7,416) | 48,747 (+48,117) | 480,915 (+480,285) |
-| Blubber checked | 298,913 (+283,287) | 17,646 (+1,670) | 27,772 (+11,796) | 52,889 (+36,913) | 487,048 (+471,072) |
+| Blubber lazy | 281,620 (+281,297) | 1,557 (+916) | 7,989 (+7,348) | 48,756 (+48,115) | 479,836 (+479,195) |
+| Blubber checked | 301,157 (+286,283) | 16,155 (+916) | 27,009 (+11,770) | 52,154 (+36,915) | 487,220 (+471,981) |
 | Star Frame | 278,374 (+278,015) | 847 (+368) | 4,268 (+3,789) | 202,917 (+202,438) | 540,019 (+539,540) |
 | Zeropod | 263,307 (+115,007) | 486,586 (+237,251) | 486,686 (+237,351) | 516,681 (+267,346) | 616,680 (+367,345) |
 | Wincode | 233,442 (+107,014) | 394,667 (+130,191) | 394,709 (+130,233) | 424,704 (+160,228) | 524,703 (+260,227) |
@@ -325,8 +338,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 516,914 (+550) | 670,744 (+154,391) | heap exhausted |
-| Blubber lazy | 895 (+569) | 22,818 (+22,187) | 178,990 (+178,359) |
-| Blubber checked | 39,282 (+579) | 62,071 (+23,020) | 183,042 (+143,991) |
+| Blubber lazy | 872 (+548) | 20,898 (+20,256) | 172,971 (+172,329) |
+| Blubber checked | 38,506 (+555) | 60,009 (+21,695) | 176,272 (+137,958) |
 | Star Frame | 843 (+486) | 8,003 (+7,522) | 1,287,238 (+1,286,757) |
 | Zeropod | 161,350 (+10,048) | 733,279 (+307,731) | 878,112 (+452,564) |
 | Wincode | 783,388 (+491) | 1,181,954 (+182,659) | 1,328,840 (+329,545) |
@@ -335,24 +348,24 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 
 | Workload | Operation | n | Checked | Lazy |
 |---|---|---|---|---|
-| List<u64> | read_all | 1000 | 10,818 (+10,023) | 10,526 (+10,022) |
-| List<u64> | get_middle | 1000 | 836 (+41) | 546 (+42) |
-| List<u64> | set_all | 1000 | 7,192 (+6,226) | 6,863 (+6,226) |
-| List<u64> | push | 1000 | 1,680 (+714) | 1,351 (+714) |
-| List<u64> | remove_front | 1000 | 1,614 (+648) | 1,270 (+633) |
-| Map<Address, u64> | lookup | 1000 | 22,110 (+143) | 704 (+144) |
-| Map<Address, u64> | insert_middle | 1000 | 25,337 (+3,224) | 3,863 (+3,224) |
-| Map<Address, u64> | remove | 1000 | 23,495 (+1,382) | 2,006 (+1,367) |
-| Map<Address, u64> | set_all | 1000 | 26,732 (+4,619) | 5,258 (+4,619) |
-| Map<Address, u64> | iterate_sum | 1000 | 38,006 (+16,039) | 16,605 (+16,045) |
-| List<Str> | read_all | 1000 | 298,913 (+283,287) | 280,625 (+280,297) |
-| List<Str> | set_equal | 1000 | 17,651 (+1,675) | 2,339 (+1,706) |
-| List<Str> | grow_one | 1000 | 27,779 (+11,803) | 8,059 (+7,426) |
-| List<Str> | grow_all | 1000 | 48,894 (+32,918) | 44,758 (+44,125) |
-| List<Str> | grow_all_old | 1000 | 487,049 (+471,073) | 480,918 (+480,285) |
-| Map<Address, Str> | lookup | 1000 | 39,282 (+579) | 898 (+569) |
-| Map<Address, Str> | insert_middle | 1000 | 62,096 (+23,045) | 22,834 (+22,200) |
-| Map<Address, Str> | grow_all_old | 1000 | 183,048 (+143,997) | 178,995 (+178,361) |
+| List<u64> | read_all | 1000 | 10,833 (+10,022) | 10,532 (+10,020) |
+| List<u64> | get_middle | 1000 | 842 (+31) | 536 (+24) |
+| List<u64> | set_all | 1000 | 7,198 (+6,217) | 6,866 (+6,217) |
+| List<u64> | push | 1000 | 1,677 (+696) | 1,345 (+696) |
+| List<u64> | remove_front | 1000 | 1,346 (+365) | 1,005 (+356) |
+| Map<Address, u64> | lookup | 1000 | 22,097 (+123) | 669 (+128) |
+| Map<Address, u64> | insert_middle | 1000 | 24,689 (+2,561) | 3,208 (+2,558) |
+| Map<Address, u64> | remove | 1000 | 23,613 (+1,485) | 2,129 (+1,479) |
+| Map<Address, u64> | set_all | 1000 | 26,553 (+4,425) | 5,072 (+4,422) |
+| Map<Address, u64> | iterate_sum | 1000 | 32,013 (+10,039) | 10,585 (+10,044) |
+| List<Str> | read_all | 1000 | 301,162 (+286,283) | 281,623 (+281,297) |
+| List<Str> | set_equal | 1000 | 16,162 (+918) | 1,562 (+918) |
+| List<Str> | grow_one | 1000 | 27,019 (+11,775) | 8,000 (+7,356) |
+| List<Str> | grow_all | 1000 | 48,171 (+32,927) | 44,771 (+44,127) |
+| List<Str> | grow_all_old | 1000 | 487,225 (+471,981) | 479,840 (+479,196) |
+| Map<Address, Str> | lookup | 1000 | 38,511 (+555) | 875 (+548) |
+| Map<Address, Str> | insert_middle | 1000 | 60,051 (+21,732) | 20,915 (+20,270) |
+| Map<Address, Str> | grow_all_old | 1000 | 176,277 (+137,958) | 172,976 (+172,331) |
 
 ## SBF v0, n=1000
 
@@ -363,8 +376,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | get_middle | set_all | push | remove_front |
 |---|---|---|---|---|---|
 | Borsh | 27,481 (+10,007) | 17,484 (+10) | 54,559 (+37,096) | 50,642 (+33,179) | 50,586 (+33,123) |
-| Blubber lazy | 10,526 (+10,022) | 546 (+42) | 6,863 (+6,226) | 1,351 (+714) | 1,270 (+633) |
-| Blubber checked | 10,818 (+10,023) | 836 (+41) | 7,192 (+6,226) | 1,680 (+714) | 1,614 (+648) |
+| Blubber lazy | 10,532 (+10,020) | 536 (+24) | 6,866 (+6,217) | 1,345 (+696) | 1,005 (+356) |
+| Blubber checked | 10,833 (+10,022) | 842 (+31) | 7,198 (+6,217) | 1,677 (+696) | 1,346 (+365) |
 | Star Frame | 17,341 (+17,008) | 343 (+10) | 4,442 (+4,010) | 539 (+107) | 585 (+153) |
 | Bytemuck | 10,295 (+10,017) | 286 (+8) | 4,282 (+4,002) | full | 326 (+46) |
 | Zeropod | 11,306 (+11,008) | 306 (+8) | 4,552 (+4,171) | 786 (+405) | 653 (+272) |
@@ -378,8 +391,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | remove | set_all | iterate_sum |
 |---|---|---|---|---|---|
 | Borsh | 188,944 (+458) | 292,449 (+103,979) | 291,444 (+102,974) | 313,381 (+124,911) | 218,822 (+30,336) |
-| Blubber lazy | 704 (+144) | 3,863 (+3,224) | 2,006 (+1,367) | 5,258 (+4,619) | 16,605 (+16,045) |
-| Blubber checked | 22,110 (+143) | 25,337 (+3,224) | 23,495 (+1,382) | 26,732 (+4,619) | 38,006 (+16,039) |
+| Blubber lazy | 669 (+128) | 3,208 (+2,558) | 2,129 (+1,479) | 5,072 (+4,422) | 10,585 (+10,044) |
+| Blubber checked | 22,097 (+123) | 24,689 (+2,561) | 23,613 (+1,485) | 26,553 (+4,425) | 32,013 (+10,039) |
 | Star Frame | 537 (+199) | 1,535 (+1,100) | 827 (+392) | 6,442 (+6,007) | 17,345 (+17,007) |
 | Sokoban | 583 (+314) | full | 1,525 (+1,254) | 85,669 (+85,398) | 92,669 (+92,400) |
 | Zeropod | 426 (+127) | 319,832 (+77,175) | 318,842 (+76,185) | 340,709 (+98,052) | 11,310 (+11,011) |
@@ -393,8 +406,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
 |---|---|---|---|---|---|
 | Borsh | 390,946 (+107,005) | 367,057 (+83,134) | 367,099 (+83,176) | 397,094 (+113,171) | 497,093 (+213,170) |
-| Blubber lazy | 280,625 (+280,297) | 2,339 (+1,706) | 8,059 (+7,426) | 44,758 (+44,125) | 480,918 (+480,285) |
-| Blubber checked | 298,913 (+283,287) | 17,651 (+1,675) | 27,779 (+11,803) | 48,894 (+32,918) | 487,049 (+471,073) |
+| Blubber lazy | 281,623 (+281,297) | 1,562 (+918) | 8,000 (+7,356) | 44,771 (+44,127) | 479,840 (+479,196) |
+| Blubber checked | 301,162 (+286,283) | 16,162 (+918) | 27,019 (+11,775) | 48,171 (+32,927) | 487,225 (+471,981) |
 | Star Frame | 278,374 (+278,015) | 847 (+368) | 4,268 (+3,789) | 202,917 (+202,438) | 540,019 (+539,540) |
 | Zeropod | 263,308 (+115,007) | 486,587 (+237,251) | 486,687 (+237,351) | 516,682 (+267,346) | 616,681 (+367,345) |
 | Wincode | 233,443 (+107,014) | 394,668 (+130,191) | 394,710 (+130,233) | 424,705 (+160,228) | 524,704 (+260,227) |
@@ -405,8 +418,8 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 | Library | lookup | insert_middle | grow_all_old |
 |---|---|---|---|
 | Borsh | 516,918 (+550) | 670,748 (+154,391) | heap exhausted |
-| Blubber lazy | 898 (+569) | 22,834 (+22,200) | 178,995 (+178,361) |
-| Blubber checked | 39,282 (+579) | 62,096 (+23,045) | 183,048 (+143,997) |
+| Blubber lazy | 875 (+548) | 20,915 (+20,270) | 172,976 (+172,331) |
+| Blubber checked | 38,511 (+555) | 60,051 (+21,732) | 176,277 (+137,958) |
 | Star Frame | 843 (+486) | 8,003 (+7,522) | 1,287,238 (+1,286,757) |
 | Zeropod | 161,351 (+10,048) | 733,283 (+307,731) | 878,116 (+452,564) |
 | Wincode | 783,389 (+491) | 1,181,955 (+182,659) | 1,328,841 (+329,545) |
@@ -415,12 +428,12 @@ Cells are whole CU (signed operation delta from the matching load-only idle). "F
 
 The main `List<u64>` `set_all` row uses the callback setter. `fill` remains a separate measured operation with the same logical output; the table records which method is cheaper.
 
-| Arch | n | Callback whole CU | Fill whole CU | Fill / callback |
+| Arch | n | Callback whole CU | Fill whole CU | Fill versus callback |
 |---|---|---|---|---|
-| v3 | 100 | 1,460 | 1,101 | 0.75x |
-| v3 | 1000 | 6,860 | 4,701 | 0.69x |
-| v0 | 100 | 1,463 | 1,104 | 0.75x |
-| v0 | 1000 | 6,863 | 4,704 | 0.69x |
+| v3 | 100 | 1,463 | 1,116 | 0.76x |
+| v3 | 1000 | 6,863 | 4,716 | 0.69x |
+| v0 | 100 | 1,466 | 1,122 | 0.77x |
+| v0 | 1000 | 6,866 | 4,722 | 0.69x |
 
 ## Account bytes and format limits
 
@@ -503,20 +516,20 @@ These replay the original published mixed fixture, including its original inputs
 
 | Arch | Published case | Published CU | Observed CU | Difference |
 |---|---|---|---|---|
-| v3 | list_fixed_n1000_ref_iter_plain | 10,826 | 10,826 | 0.000% |
-| v3 | list_fixed_n1000_callback_equal_set_plain | 6,967 | 6,967 | 0.000% |
-| v3 | map_fixed_n1000_ref_iter_plain | 75,025 | 75,025 | 0.000% |
-| v3 | map_fixed_n1000_callback_equal_set_plain | 62,700 | 62,700 | 0.000% |
-| v3 | list_indexed_n1000_fill_plain | 52,811 | 52,811 | 0.000% |
-| v3 | map_indexed_n1000_fill_plain | 73,942 | 73,942 | 0.000% |
-| v3 | map_indexed_n1000_map_grow_from_old_values_plain | 481,453 | 481,453 | 0.000% |
-| v0 | list_fixed_n1000_ref_iter_plain | 10,826 | 10,826 | 0.000% |
-| v0 | list_fixed_n1000_callback_equal_set_plain | 6,968 | 6,968 | 0.000% |
-| v0 | map_fixed_n1000_ref_iter_plain | 75,028 | 75,028 | 0.000% |
-| v0 | map_fixed_n1000_callback_equal_set_plain | 62,701 | 62,701 | 0.000% |
-| v0 | list_indexed_n1000_fill_plain | 48,819 | 48,819 | 0.000% |
-| v0 | map_indexed_n1000_fill_plain | 73,946 | 73,946 | 0.000% |
-| v0 | map_indexed_n1000_map_grow_from_old_values_plain | 481,457 | 481,457 | 0.000% |
+| v3 | list_fixed_n1000_ref_iter_plain | 10,833 | 10,833 | 0.000% |
+| v3 | list_fixed_n1000_callback_equal_set_plain | 6,943 | 6,943 | 0.000% |
+| v3 | map_fixed_n1000_ref_iter_plain | 75,020 | 75,020 | 0.000% |
+| v3 | map_fixed_n1000_callback_equal_set_plain | 63,723 | 63,723 | 0.000% |
+| v3 | list_indexed_n1000_fill_plain | 52,048 | 52,048 | 0.000% |
+| v3 | map_indexed_n1000_fill_plain | 73,172 | 73,172 | 0.000% |
+| v3 | map_indexed_n1000_map_grow_from_old_values_plain | 476,719 | 476,719 | 0.000% |
+| v0 | list_fixed_n1000_ref_iter_plain | 10,837 | 10,837 | 0.000% |
+| v0 | list_fixed_n1000_callback_equal_set_plain | 6,947 | 6,947 | 0.000% |
+| v0 | map_fixed_n1000_ref_iter_plain | 75,023 | 75,023 | 0.000% |
+| v0 | map_fixed_n1000_callback_equal_set_plain | 63,727 | 63,727 | 0.000% |
+| v0 | list_indexed_n1000_fill_plain | 48,064 | 48,064 | 0.000% |
+| v0 | map_indexed_n1000_fill_plain | 73,182 | 73,182 | 0.000% |
+| v0 | map_indexed_n1000_map_grow_from_old_values_plain | 476,728 | 476,728 | 0.000% |
 
 ## Failed observations
 
@@ -532,5 +545,3 @@ These replay the original published mixed fixture, including its original inputs
 | v3 | Sokoban | Map<Address, u64> | 1000 | insert_middle | capacity_exhausted |
 | v3 | Light | List<u64> | 1000 | push | capacity_exhausted |
 | v3 | Critbit | Map<Address, u64> | 1000 | insert_middle | capacity_exhausted |
-
-<!-- compare-tables:end -->

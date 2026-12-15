@@ -10,7 +10,7 @@
         }
 
         /// Returned foreign editors retain the account lease through a temporary entry.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Collections::load_mut(store)?;
             let mut record = account.map_mut().into_entry(1)?.or_insert(foreign::RecordInit { text: "x" })?;
             record.text_mut().push_str(" growth")?;

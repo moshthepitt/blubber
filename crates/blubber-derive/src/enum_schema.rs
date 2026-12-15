@@ -219,8 +219,13 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                     [quote!(payload.read::<#payload>()?)],
                     false,
                 );
-                let project_value =
-                    variant.arm(quote!(#projected::), [quote!(self.#accessor()?)], false);
+                let project_value = variant.arm(
+                    quote!(#projected::),
+                    [quote!(<#payload as #library::Schema>::project(
+                        active.finish::<#tag>()?
+                    ))],
+                    false,
+                );
                 let pattern = variant.arm(quote!(#read::), [quote!(read)], false);
                 let converted = variant.arm(
                     quote!(#owned::),
@@ -282,7 +287,9 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                     quote!(#ident(#payload_ref<#lifetime>)),
                     quote!(#ident(#payload_mut<#lifetime>)),
                     quote!(#read::#ident(payload.read::<#payload>()?)),
-                    quote!(#projected::#ident(self.#accessor()?)),
+                    quote!(#projected::#ident(<#payload as #library::Schema>::project(
+                        active.finish::<#tag>()?
+                    ))),
                     quote!(#read::#ident(read) => read.to_owned()),
                     quote! {
                         let #backing_owned { #(#fields),* } =
@@ -298,10 +305,15 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
         let read_helper = format_ident!("__read_tag_{tag}");
         let project_helper = format_ident!("__project_tag_{tag}");
         let decode_helper = format_ident!("__decode_tag_{tag}");
+        let helper_inline = if variants.len() > 4 {
+            quote!(#[inline(never)])
+        } else {
+            quote!(#[inline(always)])
+        };
         read_arms.push(
             quote!(#tag => Self::#read_helper(payload.ok_or(#library::ErrorKind::InvalidSchema)?)),
         );
-        project_arms.push(quote!(#tag => self.#project_helper()));
+        project_arms.push(quote!(#tag => Self::#project_helper(active)));
         decode_arms.push(quote!(#tag => Self::#decode_helper(payload.ok_or(#library::ErrorKind::InvalidSchema)?)));
         methods.extend(quote! {
             /// Borrows the payload of this variant after checking its tag and extent.
@@ -309,19 +321,19 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
                 self.edit.select_variant_mut::<#tag>().map(<#payload as #library::Schema>::project)
             }
 
-            #[inline(never)]
-            fn #project_helper(&mut self) -> #library::Result<#projected<'_>> {
+            #helper_inline
+            fn #project_helper(active: #library::__private::ActiveVariant<'_, #name>) -> #library::Result<#projected<'_>> {
                 ::core::result::Result::Ok(#project_value)
             }
         });
         helpers.extend(quote! {
-            #[inline(never)]
+            #helper_inline
             fn #read_helper<#lifetime>(payload: #library::View<#lifetime>) -> #library::Result<#read<#lifetime>> {
                 ::core::result::Result::Ok(#read_value)
             }
         });
         owned_helpers.extend(quote! {
-            #[inline(never)]
+            #helper_inline
             fn #decode_helper(payload: #library::View<'_>) -> #library::Result<#owned> {
                 #owned_from_view
             }
@@ -503,13 +515,10 @@ fn generate(names: &Names<'_>, variants: &[Variant<'_>]) -> syn::Result<TokenStr
             pub fn try_get(&self) -> #library::Result<#read #borrowed> {
                 self.edit.view()?.read::<#name>()
             }
-            /// Reads the active variant.
-            pub fn try_read(&self) -> #library::Result<#read #borrowed> { self.try_get() }
-            /// Borrows a checked view of the active variant.
-            pub fn as_ref(&self) -> #library::Result<#read #borrowed> { self.try_get() }
             /// Exclusively borrows the active variant.
             pub fn variant_mut(&mut self) -> #library::Result<#projected #borrowed> {
-                match self.edit.variant_tag_mut()? {
+                let active = self.edit.__active_variant_mut()?;
+                match active.tag() {
                     #(#project_arms,)*
                     _ => ::core::result::Result::Err(#library::ErrorKind::InvalidSchema.into()),
                 }

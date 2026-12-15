@@ -1,7 +1,7 @@
 //! checked and authenticated SDK ingress with explicit feature controls.
 use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
-    ErrorKind, List, Map, Resize, Str,
+    ErrorKind, List, Map, Str, WriteStorage,
 };
 use pinocchio::{AccountView, Address, ProgramResult};
 
@@ -59,7 +59,7 @@ pub fn run(owner: &Address, accounts: &mut [AccountView], op: u8) -> ProgramResu
                 store.load::<PolicyState>()?
             } else {
                 // The public trait-object route must retain SDK provenance.
-                let backend: &mut dyn Resize = &mut store;
+                let backend: &mut dyn WriteStorage = &mut store;
                 PolicyState::load_mut(backend)?
             };
             root.commit()?;

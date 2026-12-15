@@ -9,7 +9,7 @@
             record.text_mut().set("helper")
         }
         /// Retained parent handles permit repeated child edits and short reads.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Account::load_mut(store)?;
             account.text_mut().set("root")?;
             let mut record = account.nested_mut();

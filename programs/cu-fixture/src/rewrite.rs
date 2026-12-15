@@ -4,7 +4,7 @@ use crate::{
     schemas::{KeyWords, Words},
     Funding, Store,
 };
-use blubber::raw::Resize;
+use blubber::raw::Backend;
 use blubber::{AccountSchema, ReadStorage, Schema, Str};
 use blubber_core::raw::{InlinePath, RewritePlan};
 use blubber_core::Layout;

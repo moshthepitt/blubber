@@ -53,12 +53,16 @@ export type PathSegment = string | number;
 
 /** Format a structured `BlubberError.path` as a JSONPath-like string (for example `$.balances[2][1]`). */
 export const formatPath = (path: readonly PathSegment[]): string =>
-  '$' +
-  path
-    .map((seg) =>
-      typeof seg === 'number' ? `[${seg}]` : /^[A-Z_$][\w$]*$/i.test(seg) ? `.${seg}` : `[${JSON.stringify(seg)}]`,
-    )
-    .join('');
+  path.reduce<string>(
+    (out, seg) =>
+      out +
+      (typeof seg === 'number'
+        ? `[${seg}]`
+        : /^[A-Z_$][\w$]*$/i.test(seg)
+          ? `.${seg}`
+          : `[${JSON.stringify(seg)}]`),
+    '$',
+  );
 
 const formatMessage = (
   kind: BlubberErrorKind,
@@ -73,25 +77,22 @@ const formatMessage = (
  * plus structured `path` and human-readable `detail` diagnostics.
  */
 export class BlubberError extends Error {
-  readonly name = 'BlubberError' as const;
-  readonly kind: BlubberErrorKind;
-  readonly code: BlubberErrorCodeMap[BlubberErrorKind];
-  readonly offset: number | null;
-  readonly path: readonly PathSegment[];
+  readonly name!: 'BlubberError';
+  readonly kind!: BlubberErrorKind;
+  readonly code!: BlubberErrorCodeMap[BlubberErrorKind];
+  readonly offset!: number | null;
+  readonly path!: readonly PathSegment[];
   readonly detail: string | undefined;
 
   constructor(
-    kind: BlubberErrorKind,
+    kind: BlubberErrorKind | number,
     offset: number | null = null,
     detail?: string,
     path: readonly PathSegment[] = [],
   ) {
-    super(formatMessage(kind, offset, path, detail));
-    this.kind = kind;
-    this.code = BlubberErrorCode[kind];
-    this.offset = offset;
-    this.path = path.slice();
-    this.detail = detail;
+    const resolved = typeof kind === 'number' ? ERROR_NAMES[kind]! : kind;
+    super(formatMessage(resolved, offset, path, detail));
+    Object.assign(this, { name: 'BlubberError', kind: resolved, code: BlubberErrorCode[resolved], offset, path: path.slice(), detail });
   }
 }
 
@@ -99,24 +100,23 @@ export class BlubberError extends Error {
 export function prependErrorPath(error: unknown, ...segments: (PathSegment | undefined)[]): never {
   if (error instanceof BlubberError) {
     const path = error.path as PathSegment[];
-    path.unshift(...segments.filter((s): s is PathSegment => s !== undefined));
+    for (let i = segments.length; i--; ) if (segments[i] != null) path.unshift(segments[i]!);
     error.message = formatMessage(error.kind, error.offset, path, error.detail);
   }
   throw error;
 }
 
-/** Run `fn`, prepending `segments` onto any thrown `BlubberError`. */
-export function withErrorPath<T>(fn: () => T, ...segments: (PathSegment | undefined)[]): T {
+export const withPath = <T>(fn: () => T, seg?: PathSegment): T => {
   try {
     return fn();
-  } catch (error) {
-    prependErrorPath(error, ...segments);
+  } catch (e) {
+    prependErrorPath(e, seg);
   }
-}
+};
 
 /** Type guard that narrows an unknown error to `BlubberError` (optionally matching a specific `kind`). */
 export const isBlubberError = (error: unknown, kind?: BlubberErrorKind): error is BlubberError =>
-  error instanceof BlubberError && (kind === undefined || error.kind === kind);
+  error instanceof BlubberError && (!kind || error.kind === kind);
 
 /** Convert an on-chain Solana `ProgramError::Custom(code)` (`0xB101`..`0xB121`) back to its symbolic name. */
 export const errorKindFromCustomCode = (code: number): BlubberErrorKind | null => ERROR_NAMES[code - 0xb101] ?? null;

@@ -38,8 +38,8 @@ fn removal_returns_large_fixed_values_through_the_large_preparation_path() {
     assert!(!store.is_poisoned());
 }
 
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, Map, ReadStorage, SliceStore, Str, View};
 use record::{RecordInit, Records, RecordsInit};
 
@@ -72,7 +72,7 @@ fn fixed_edits_return_copied_values_and_preserve_outer_suffixes() {
     list.insert(0, 1).unwrap();
     list.insert(2, 3).unwrap();
     list.insert(5, 7).unwrap();
-    list.replace(1, 11).unwrap();
+    list.set(1, 11).unwrap();
     assert_eq!(list.iter().collect::<Vec<_>>(), [1, 11, 3, 20, 65535, 7]);
     assert_eq!(list.remove(2), Ok(3));
     assert_eq!(list.remove(0), Ok(1));
@@ -99,9 +99,9 @@ fn variable_edits_resize_values_and_discard_removed_views() {
     list.insert(0, "first").unwrap();
     list.insert(2, "middle").unwrap();
     list.insert(6, "").unwrap();
-    list.replace(1, "long replacement 🦀").unwrap();
-    list.replace(2, "").unwrap();
-    list.replace(4, "xy").unwrap();
+    list.set(1, "long replacement 🦀").unwrap();
+    list.set(2, "").unwrap();
+    list.set(4, "xy").unwrap();
     assert_eq!(
         list.iter().collect::<Vec<_>>(),
         ["first", "long replacement 🦀", "", "", "xy", "last", ""]
@@ -201,7 +201,7 @@ fn borrowed_records_and_retained_handles_survive_nested_list_growth() {
         )
         .unwrap();
     records
-        .replace(
+        .set(
             1,
             RecordInit {
                 name: "replacement",
@@ -214,7 +214,7 @@ fn borrowed_records_and_retained_handles_survive_nested_list_growth() {
     let mut tags = record.tags_mut();
     tags.push(8).unwrap();
     tags.insert(0, 2).unwrap();
-    tags.replace(1, 4).unwrap();
+    tags.set(1, 4).unwrap();
     assert_eq!(tags.remove(0), Ok(2));
     assert_eq!(tags.pop(), Ok(Some(8)));
     tags.truncate(1).unwrap();
@@ -298,7 +298,7 @@ fn nested_collection_and_option_inputs_are_borrowed_and_measured_before_writes()
     );
     root.options_mut().push(Some("é")).unwrap();
     root.options_mut().push(None).unwrap();
-    root.options_mut().replace(1, Some("")).unwrap();
+    root.options_mut().set(1, Some("")).unwrap();
     assert_eq!(root.options_mut().pop(), Ok(Some(())));
     root.maps_mut().push(&[(1, "one"), (256, "")]).unwrap();
     let used = root.used_len();
@@ -307,7 +307,7 @@ fn nested_collection_and_option_inputs_are_borrowed_and_measured_before_writes()
         Err(fault(ErrorKind::UnsortedKeys))
     );
     assert_eq!(
-        root.maps_mut().replace(0, &[(1, "a"), (1, "b")]),
+        root.maps_mut().set(0, &[(1, "a"), (1, "b")]),
         Err(fault(ErrorKind::DuplicateKey))
     );
     assert_eq!(root.used_len(), used);
@@ -337,7 +337,7 @@ fn oversized_indices_and_truncation_follow_usize_collection_semantics() {
                 Err(fault(ErrorKind::IndexOutOfBounds))
             );
             assert_eq!(
-                root.numbers_mut().replace(index, 7),
+                root.numbers_mut().set(index, 7),
                 Err(fault(ErrorKind::IndexOutOfBounds))
             );
         }
@@ -360,10 +360,7 @@ fn capacity_failures_preserve_bytes_and_the_bound_list_can_retry() {
         let mut strings = root.strings_mut();
         assert_eq!(strings.push("x"), Err(fault(ErrorKind::Capacity)));
         assert_eq!(strings.insert(0, ""), Err(fault(ErrorKind::Capacity)));
-        assert_eq!(
-            strings.replace(0, "longer"),
-            Err(fault(ErrorKind::Capacity))
-        );
+        assert_eq!(strings.set(0, "longer"), Err(fault(ErrorKind::Capacity)));
         assert_eq!(strings.get(0), Some("a"));
     }
     assert_eq!(store.bytes(), before);
@@ -399,7 +396,7 @@ fn corrupt_removed_values_fail_with_absolute_offsets_before_compaction() {
         if error == ErrorKind::Poisoned.into()));
     store.bytes_mut()[base] = original;
     let mut root = Lists::load_checked_mut(&mut store).unwrap();
-    root.strings_mut().replace(0, "repaired").unwrap();
+    root.strings_mut().set(0, "repaired").unwrap();
     root.validate().unwrap();
 }
 
@@ -543,7 +540,7 @@ fn list_plans_patch_option_map_and_maximum_depth_ancestors() {
         .some_mut()
         .unwrap();
     list.insert(0, "a longer value").unwrap();
-    list.replace(1, "").unwrap();
+    list.set(1, "").unwrap();
     list.remove(0).unwrap();
     assert_eq!(list.pop(), Ok(Some(())));
     list.extend_from_slice(&["retained", "second"]).unwrap();
@@ -578,7 +575,7 @@ fn closed_sessions_reject_every_list_operation() {
     );
     assert_eq!(list.push(1), Err(fault(ErrorKind::Closed)));
     assert_eq!(list.insert(0, 1), Err(fault(ErrorKind::Closed)));
-    assert_eq!(list.replace(0, 1), Err(fault(ErrorKind::Closed)));
+    assert_eq!(list.set(0, 1), Err(fault(ErrorKind::Closed)));
     assert_eq!(list.remove(0), Err(fault(ErrorKind::Closed)));
     assert_eq!(list.pop(), Err(fault(ErrorKind::Closed)));
     assert_eq!(list.truncate(0), Err(fault(ErrorKind::Closed)));
@@ -669,7 +666,7 @@ fn encoder_unwind_poison_rejects_all_list_methods_until_validated_recovery() {
         assert!(panic.is_err());
         assert_eq!(list.push(1), Err(fault(ErrorKind::Poisoned)));
         assert_eq!(list.insert(0, 1), Err(fault(ErrorKind::Poisoned)));
-        assert_eq!(list.replace(0, 1), Err(fault(ErrorKind::Poisoned)));
+        assert_eq!(list.set(0, 1), Err(fault(ErrorKind::Poisoned)));
         assert_eq!(list.remove(0), Err(fault(ErrorKind::Poisoned)));
         assert_eq!(list.pop(), Err(fault(ErrorKind::Poisoned)));
         assert_eq!(list.truncate(0), Err(fault(ErrorKind::Poisoned)));
@@ -860,7 +857,7 @@ fn vec_growth_and_compaction_keep_bound_list_paths_current() {
     }
     records.remove(0).unwrap();
     records
-        .replace(
+        .set(
             1,
             RecordInit {
                 name: "x",

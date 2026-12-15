@@ -5,8 +5,8 @@ mod kernel;
 
 use blubber::__private::{MeasuredInit, Projection};
 #[cfg(not(feature = "verify-on-load"))]
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
+use blubber::WriteStorage as _;
 use blubber::{
     Error, ErrorKind, List, Map, ReadStorage, RootSchema, Schema, SliceStore, Str, View,
 };

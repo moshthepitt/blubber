@@ -2,13 +2,13 @@ import {
   addU32,
   allocBytes,
   asUint8Array,
+  bufView,
   checkU32,
   concatBytes,
   encodeBase58,
   encodeBase64,
   fail,
   inRange,
-  readInt,
   readU32LE,
   req,
   toHex,
@@ -18,10 +18,10 @@ import {
   type ReadonlyUint8Array,
 } from './codec-primitives.js';
 import { computeAccountIdentity, encodeWireDescriptor } from './descriptor.js';
-import { BlubberError, withErrorPath } from './errors.js';
+import { BlubberError, withPath } from './errors.js';
 import {
   DEFAULT_MAX_DEPTH,
-  getStructLayout,
+  getMeta,
   struct,
   type AnySchema,
   type FieldMap,
@@ -29,6 +29,7 @@ import {
   type InferInput,
   type Simplify,
   type StructIn,
+  type StructLayout,
   type StructOut,
   type StructSchema,
   type TYPE_BRAND,
@@ -39,7 +40,7 @@ import { checkDepth, decodeFixedFields, decodeNode, encodeNode, type DecodeOptio
 export interface AccountOptions {
   /** Schema epoch mixed into the layout-bound SHA-256 discriminator (default `0`). */
   readonly epoch?: number;
-  /** Explicit 8-byte non-zero discriminator override (`#[blubber::account(discriminator = ...)]`). */
+  /** Explicit 8-byte non-zero discriminator override (`#[blubber::schema(account, discriminator = ...)]`). */
   readonly discriminator?: ReadonlyUint8Array | Uint8Array;
   /** Default maximum container nesting depth for this account (`1..16`, default `8`). */
   readonly maxDepth?: number;
@@ -150,6 +151,7 @@ export interface AccountSchema<Namespace extends string = string, F extends Fiel
   readonly [TYPE_BRAND]?: { readonly out: StructOut<F>; readonly in: StructIn<F> };
   readonly namespace: Namespace;
   readonly epoch: number;
+  readonly maxDepth: number;
   readonly schema: StructSchema<F>;
   /** Fresh 8-byte copy of this account's Format 1 discriminator. */
   readonly discriminator: Uint8Array;
@@ -224,7 +226,7 @@ export interface AccountRegistry<A extends readonly AnyAccountSchema[]> {
   tryDecode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): DecodeResult<RegistryDecoded<A[number]>>;
 }
 
-const discKey = (bytes: Uint8Array): bigint => readInt(bytes, 0, 8, false) as bigint;
+const discKey = (bytes: Uint8Array): bigint => bufView(bytes).getBigUint64(bytes.byteOffset, true);
 
 const tryFn =
   <A extends readonly unknown[], R>(fn: (...args: A) => R) =>
@@ -246,58 +248,50 @@ export function account<Namespace extends string, F extends FieldMap>(
   const epoch = opts?.epoch ?? 0;
   const defaultDepth = checkDepth(opts?.maxDepth ?? DEFAULT_MAX_DEPTH);
   const root = struct(fields);
-  const [fixedFields, , fixedBytes] = getStructLayout(root);
+  const [fixedFields, , fixedBytes] = getMeta<StructLayout>(root);
   const descriptorBytes = encodeWireDescriptor(root);
-  const disc =
-    opts?.discriminator !== undefined
-      ? asUint8Array(opts.discriminator).slice()
-      : computeAccountIdentity(namespace, epoch, descriptorBytes);
-  req(disc.length === 8 && disc.some(Boolean));
+  const disc = opts?.discriminator
+    ? asUint8Array(opts.discriminator).slice()
+    : computeAccountIdentity(namespace, epoch, descriptorBytes);
+  req(disc.length === 8);
+  const discId = discKey(disc);
+  req(discId);
   const minLen = addU32(12, root.minSize);
   const fixedPrefixLen = addU32(12, fixedBytes);
   const discHex = toHex(disc);
-  const key = discKey(disc);
 
   const parse = (
     input: ReadonlyUint8Array | Uint8Array,
     decodeOpts: FixedPrefixDecodeOptions | undefined,
-    fixedOnly: boolean,
-  ): AccountEnvelope<StructOut<F>> | FixedPrefixEnvelope<FixedFieldsOut<F>> => {
+    mode: 0 | 1 | 2,
+  ): unknown => {
     const md = checkDepth(decodeOpts?.maxDepth ?? defaultDepth);
     const bytes = asUint8Array(input);
-    const storageLen = !fixedOnly
+    checkU32(bytes.length);
+    const storageLen = mode < 2
       ? bytes.length
-      : decodeOpts?.storageLen === undefined
+      : decodeOpts?.storageLen == null
         ? null
         : checkU32(decodeOpts.storageLen);
     req(storageLen === null || storageLen >= bytes.length, 'InvalidBoundary');
     req(bytes.length >= 12, 'Truncated', 0);
-    req(discKey(bytes) === key, 'Discriminator', 0);
+    const dv = bufView(bytes);
+    req(dv.getBigUint64(bytes.byteOffset, true) === discId, 'Discriminator', 0);
     const usedLen = readU32LE(bytes, 8);
     req(usedLen >= minLen && (storageLen === null || usedLen <= storageLen), 'UsedLength', 8);
-    const data = fixedOnly
-      ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), decodeFixedFields(fixedFields, bytes.subarray(12), 12, md - 1))
-      : decodeNode(root, bytes.subarray(12, usedLen), 12, md);
-    return {
-      data: data as StructOut<F>,
-      discriminator: disc.slice(),
-      usedLen,
-      storageLen: storageLen as number,
-      spareLen: (storageLen === null ? null : storageLen - usedLen) as number,
-    };
+    const data = mode > 1
+      ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), decodeFixedFields(fixedFields, bytes, 12, 12, md - 1, dv))
+      : decodeNode(root, bytes.subarray(12, usedLen), 12, md, dv);
+    return mode
+      ? { data, discriminator: disc.slice(), usedLen, storageLen, spareLen: storageLen === null ? null : storageLen - usedLen }
+      : data;
   };
 
   const decodeEnvelope = (input: ReadonlyUint8Array | Uint8Array, decodeOpts?: DecodeOptions): AccountEnvelope<StructOut<F>> =>
-    parse(input, decodeOpts, false) as AccountEnvelope<StructOut<F>>;
+    parse(input, decodeOpts, 1) as AccountEnvelope<StructOut<F>>;
 
   const decode = (input: ReadonlyUint8Array | Uint8Array, decodeOpts?: DecodeOptions): StructOut<F> =>
-    decodeEnvelope(input, decodeOpts).data;
-
-  const decodeFixedPrefix = (
-    input: ReadonlyUint8Array | Uint8Array,
-    decodeOpts?: FixedPrefixDecodeOptions,
-  ): FixedPrefixEnvelope<FixedFieldsOut<F>> =>
-    parse(input, decodeOpts, true) as FixedPrefixEnvelope<FixedFieldsOut<F>>;
+    parse(input, decodeOpts, 0) as StructOut<F>;
 
   const encode = (value: StructIn<F>, encodeOpts?: AccountEncodeOptions): Uint8Array<ArrayBuffer> => {
     const body = encodeNode(root, value, checkDepth(encodeOpts?.maxDepth ?? defaultDepth), !!encodeOpts?.strictKeyOrder);
@@ -305,7 +299,7 @@ export function account<Namespace extends string, F extends FieldMap>(
     const storageLen = checkU32(encodeOpts?.storageLen ?? usedLen);
     req(storageLen >= usedLen, 'Capacity');
     const out = allocBytes(storageLen);
-    out.set(disc, 0);
+    out.set(disc);
     writeU32LE(out, 8, usedLen);
     out.set(body, 12);
     return out;
@@ -315,10 +309,8 @@ export function account<Namespace extends string, F extends FieldMap>(
     const hit = fixedFields.find(([n]) => n === field);
     return hit
       ? [hit[1], 12 + hit[2]]
-      : fail('InvalidSchema', null, `not fixed: ${field} (${fixedFields.map(([n]) => n).join(', ')})`);
+      : fail('InvalidSchema', null, `${field} (${fixedFields.map(([n]) => n).join(', ')})`);
   };
-
-  const fieldOffset = <K extends FixedFieldKeys<F>>(field: K): number => lookupFixedField(field)[1];
 
   const makeFilter = (offset: number, bytes: Uint8Array, encoding: 'base64' | 'base58'): MemcmpFilter =>
     ({
@@ -331,7 +323,7 @@ export function account<Namespace extends string, F extends FieldMap>(
 
   const encodeFixedField = (field: string, value: unknown): readonly [number, Uint8Array] => {
     const [fieldSchema, offset] = lookupFixedField(field);
-    return [offset, withErrorPath(() => encodeNode(fieldSchema, value, defaultDepth, false), field)];
+    return [offset, withPath(() => encodeNode(fieldSchema, value, defaultDepth, false), field)];
   };
 
   const memcmp = ((fieldOrOpts?: string | MemcmpOptions, value?: unknown, filterOpts?: MemcmpOptions): MemcmpFilter => {
@@ -349,8 +341,8 @@ export function account<Namespace extends string, F extends FieldMap>(
     spans.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < spans.length; ) {
       let [start, cur] = spans[i++]!;
-      while (i < spans.length && spans[i]![0] === start + cur.length && cur.length + spans[i]![1].length <= 128) {
-        cur = concatBytes([cur, spans[i++]![1]]);
+      for (let next; (next = spans[i]) && next[0] === start + cur.length && cur.length + next[1].length <= 128; i++) {
+        cur = concatBytes([cur, next[1]]);
       }
       for (let off = 0; off < cur.length; off += 128) {
         out.push(makeFilter(start + off, cur.subarray(off, off + 128), enc));
@@ -364,7 +356,7 @@ export function account<Namespace extends string, F extends FieldMap>(
     read: (bytes, offset) => {
       const raw = asUint8Array(bytes);
       req(inRange(offset, 0, raw.length), 'InvalidBoundary', offset);
-      return [decode(offset ? raw.subarray(offset) : raw), raw.length];
+      return [decode(raw.subarray(offset)), raw.length];
     },
     encode,
     write: (value, bytes, offset) => {
@@ -379,6 +371,7 @@ export function account<Namespace extends string, F extends FieldMap>(
   const api: AccountSchema<Namespace, F> = {
     namespace,
     epoch,
+    maxDepth: defaultDepth,
     schema: root,
     get discriminator() {
       return disc.slice();
@@ -399,7 +392,7 @@ export function account<Namespace extends string, F extends FieldMap>(
     tryDecode: tryFn(decode),
     decodeEnvelope,
     tryDecodeEnvelope: tryFn(decodeEnvelope),
-    decodeFixedPrefix,
+    decodeFixedPrefix: (input, decodeOpts) => parse(input, decodeOpts, 2) as FixedPrefixEnvelope<FixedFieldsOut<F>>,
     encode,
     assertContract: (expected) => {
       const h = expected.discriminatorHex.toLowerCase();
@@ -411,7 +404,7 @@ export function account<Namespace extends string, F extends FieldMap>(
       );
       return api;
     },
-    fieldOffset,
+    fieldOffset: (field) => lookupFixedField(field)[1],
     memcmp,
     memcmpFilters,
   };
@@ -432,9 +425,8 @@ export function registry<const A extends readonly AnyAccountSchema[]>(accounts: 
     const bytes = asUint8Array(input);
     req(bytes.length >= 8, 'Truncated', 0);
     const acct = find(bytes);
-    return acct
-      ? ({ namespace: acct.namespace, ...acct.decodeEnvelope(bytes, decodeOpts) } as RegistryDecoded<A[number]>)
-      : fail('Discriminator', 0);
+    req(acct, 'Discriminator', 0);
+    return { namespace: acct.namespace, ...acct.decodeEnvelope(bytes, decodeOpts) } as RegistryDecoded<A[number]>;
   };
   return {
     accounts,

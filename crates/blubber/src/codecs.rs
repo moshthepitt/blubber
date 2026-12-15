@@ -104,13 +104,53 @@ pub trait MapKey: Fixed + Ord {
     /// Encodes a key so lexicographic comparison agrees with [`Ord`].
     fn encode_key(self) -> Self::KeyBytes;
 
+    /// Borrows canonical key bytes directly without copying when the native
+    /// representation already matches the canonical big-endian wire encoding.
+    #[inline(always)]
+    fn as_key_bytes(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// Decodes an exact canonical key region, with [`Fixed::decode`] errors.
     fn decode_key(bytes: &[u8]) -> Result<Self>;
 }
 
+/// Canonical key bytes, borrowing inline when the native representation already
+/// matches the wire encoding and otherwise holding the encoded byte array.
+pub(crate) enum KeyBytes<'a, K: MapKey> {
+    Borrowed(&'a [u8]),
+    Owned(K::KeyBytes),
+}
+
+impl<'a, K: MapKey> KeyBytes<'a, K> {
+    #[inline(always)]
+    pub(crate) fn encode(key: &'a K) -> Self {
+        match key.as_key_bytes() {
+            Some(bytes) => Self::Borrowed(bytes),
+            None => Self::Owned(key.encode_key()),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Owned(bytes) => bytes.as_ref(),
+        }
+    }
+}
+
+/// Returns whether every byte sequence of length `K::SIZE` is a valid canonical key
+/// produced by an audited key encoder (excludes `bool` and custom unaudited keys).
+#[inline(always)]
+pub(crate) const fn is_unrestricted_key<K: MapKey>() -> bool {
+    K::__KEY_ENCODER_AUDITED && !matches!(K::KEY_LAYOUT.domain, KeyDomain::Bool)
+}
+
 #[cold]
 #[inline(never)]
-fn exact_array_error(len: usize, expected: usize) -> Error {
+#[doc(hidden)]
+pub fn exact_array_error(len: usize, expected: usize) -> Error {
     let (kind, offset) = if len < expected {
         (ErrorKind::Truncated, len)
     } else {
@@ -119,15 +159,12 @@ fn exact_array_error(len: usize, expected: usize) -> Error {
     Error::new(kind, u32::try_from(offset).unwrap_or(Error::NO_OFFSET))
 }
 
+#[inline(always)]
 fn exact_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N]> {
-    bytes.try_into().map_err(|_| {
-        let (kind, offset) = if bytes.len() < N {
-            (ErrorKind::Truncated, bytes.len())
-        } else {
-            (ErrorKind::InvalidBoundary, N)
-        };
-        Error::new(kind, u32::try_from(offset).unwrap_or(Error::NO_OFFSET))
-    })
+    match bytes.try_into() {
+        Ok(array) => Ok(array),
+        Err(_) => Err(exact_array_error(bytes.len(), N)),
+    }
 }
 
 macro_rules! integer {
@@ -136,6 +173,7 @@ macro_rules! integer {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
 
+            #[inline(always)]
             fn decode(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
             }
@@ -147,10 +185,7 @@ macro_rules! integer {
 
             #[inline(always)]
             fn encode_into(self, destination: &mut [u8]) {
-                blubber_core::encoding_leaf::encode_array(
-                    &blubber_core::encoding_leaf::array_bytes(self.to_le_bytes()),
-                    destination,
-                );
+                destination.copy_from_slice(&self.to_le_bytes());
             }
         }
 
@@ -170,7 +205,7 @@ macro_rules! integer {
 
             #[inline(always)]
             fn encode_key(self) -> Self::KeyBytes {
-                blubber_core::encoding_leaf::array_bytes(self.to_be_bytes())
+                self.to_be_bytes()
             }
 
             #[inline(always)]
@@ -183,6 +218,7 @@ macro_rules! integer {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
 
+            #[inline(always)]
             fn decode(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
             }
@@ -194,10 +230,7 @@ macro_rules! integer {
 
             #[inline(always)]
             fn encode_into(self, destination: &mut [u8]) {
-                blubber_core::encoding_leaf::encode_array(
-                    &blubber_core::encoding_leaf::array_bytes(self.to_le_bytes()),
-                    destination,
-                );
+                destination.copy_from_slice(&self.to_le_bytes());
             }
         }
 
@@ -242,6 +275,7 @@ impl Fixed for bool {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 1;
 
+    #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
         match exact_array::<1>(bytes)?[0] {
             0 => Ok(false),
@@ -252,10 +286,7 @@ impl Fixed for bool {
 
     #[inline(always)]
     fn encode_into(self, destination: &mut [u8]) {
-        blubber_core::encoding_leaf::encode_array(
-            &blubber_core::encoding_leaf::bool_bytes(self),
-            destination,
-        );
+        destination.copy_from_slice(&[u8::from(self)]);
     }
 }
 
@@ -274,7 +305,7 @@ impl MapKey for bool {
 
     #[inline(always)]
     fn encode_key(self) -> Self::KeyBytes {
-        blubber_core::encoding_leaf::bool_bytes(self)
+        [u8::from(self)]
     }
 
     #[inline(always)]
@@ -291,6 +322,7 @@ impl<const N: usize> Fixed for [u8; N] {
         N as u32
     };
 
+    #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
         let _ = Self::SIZE;
         exact_array(bytes)
@@ -299,7 +331,7 @@ impl<const N: usize> Fixed for [u8; N] {
     #[inline(always)]
     fn encode_into(self, destination: &mut [u8]) {
         let _ = Self::SIZE;
-        blubber_core::encoding_leaf::encode_array(&self, destination);
+        destination.copy_from_slice(&self);
     }
 }
 
@@ -319,7 +351,13 @@ impl<const N: usize> MapKey for [u8; N] {
     #[inline(always)]
     fn encode_key(self) -> Self::KeyBytes {
         let _ = Self::SIZE;
-        blubber_core::encoding_leaf::array_bytes(self)
+        self
+    }
+
+    #[inline(always)]
+    fn as_key_bytes(&self) -> Option<&[u8]> {
+        let _ = Self::SIZE;
+        Some(self.as_slice())
     }
 
     #[inline(always)]
@@ -342,7 +380,7 @@ impl Fixed for crate::Address {
 
     #[inline(always)]
     fn encode_into(self, destination: &mut [u8]) {
-        blubber_core::encoding_leaf::encode_array(self.as_array(), destination);
+        destination.copy_from_slice(self.as_array());
     }
 }
 
@@ -358,7 +396,12 @@ impl MapKey for crate::Address {
 
     #[inline(always)]
     fn encode_key(self) -> Self::KeyBytes {
-        blubber_core::encoding_leaf::array_bytes(*self.as_array())
+        *self.as_array()
+    }
+
+    #[inline(always)]
+    fn as_key_bytes(&self) -> Option<&[u8]> {
+        Some(self.as_array().as_slice())
     }
 
     #[inline(always)]
@@ -371,6 +414,7 @@ impl Fixed for f32 {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 4;
 
+    #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
         let exact = exact_array::<4>(bytes)?;
         if !blubber_core::is_valid_f32_bytes(&exact) {
@@ -387,7 +431,7 @@ impl Fixed for f32 {
         } else {
             raw
         };
-        blubber_core::encoding_leaf::encode_array(&bits.to_le_bytes(), destination);
+        destination.copy_from_slice(&bits.to_le_bytes());
     }
 }
 
@@ -395,6 +439,7 @@ impl Fixed for f64 {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = 8;
 
+    #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
         let exact = exact_array::<8>(bytes)?;
         if !blubber_core::is_valid_f64_bytes(&exact) {
@@ -411,7 +456,7 @@ impl Fixed for f64 {
         } else {
             raw
         };
-        blubber_core::encoding_leaf::encode_array(&bits.to_le_bytes(), destination);
+        destination.copy_from_slice(&bits.to_le_bytes());
     }
 }
 

@@ -12,7 +12,7 @@
             list.try_for_each_mut(f)
         }
         /// Explicit scalar, list, cursor and generated child annotations compile.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut root = FixedLoans::load_mut(store)?;
             let list: wire::ListMut<'_, u64> = root.numbers_mut();
             let mut cursor: wire::ListCursorMut<'_, u64> = list.cursor_mut()?;

@@ -1,8 +1,8 @@
 //! Exact-count operations, independent bytes and invalid-input codec controls.
 #![forbid(unsafe_code)]
 
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str};
 
 #[blubber::schema(account)]

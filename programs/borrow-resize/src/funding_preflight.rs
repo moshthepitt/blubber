@@ -34,7 +34,7 @@ pub struct TailMap {
 
 /// Applies a route through the appropriate authenticated or checked root load.
 #[inline(never)]
-pub fn apply(store: &mut dyn blubber::Resize, operation: u8) -> blubber::Result<()> {
+pub fn apply(store: &mut dyn blubber::WriteStorage, operation: u8) -> blubber::Result<()> {
     match operation {
         20 => TailList::load_mut(store)?.items_mut().push(42),
         22 => FundingState::load_mut(store)?.items_mut().at_mut(0)?.set(7),
@@ -49,7 +49,7 @@ pub fn apply(store: &mut dyn blubber::Resize, operation: u8) -> blubber::Result<
 /// Completes the appropriate root after checking the operation's frame.
 #[inline(never)]
 pub fn complete(
-    store: &mut dyn blubber::Resize,
+    store: &mut dyn blubber::WriteStorage,
     operation: u8,
 ) -> blubber::Result<blubber::CommitInfo> {
     match operation {
@@ -206,7 +206,7 @@ pub fn run(
 ) -> pinocchio::ProgramResult {
     use blubber::{
         pinocchio::{Funding, Headroom, Store},
-        ErrorKind, ReadStorage, Resize,
+        ErrorKind, ReadStorage, WriteStorage,
     };
     use pinocchio::error::ProgramError;
     let [_, operation, funding, mode] = *ix else {
@@ -266,7 +266,7 @@ pub fn run_initialize(
 ) -> pinocchio::ProgramResult {
     use blubber::{
         pinocchio::{Funding, Headroom, Store},
-        ErrorKind, ReadStorage, Resize,
+        ErrorKind, ReadStorage, WriteStorage,
     };
     let [account, payer, system] = accounts else {
         return Err(pinocchio::error::ProgramError::NotEnoughAccountKeys);
@@ -304,6 +304,6 @@ pub fn run_initialize(
 fn initialize_tail(
     store: &mut blubber::pinocchio::Store<'_>,
 ) -> blubber::Result<blubber::CommitInfo> {
-    blubber::raw::Resize::shrink_to_fit(store, 0)?;
+    blubber::raw::Backend::shrink_to_fit(store, 0)?;
     TailList::initialize(store, TailListInit { items: &[42] })?.commit()
 }

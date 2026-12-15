@@ -1,6 +1,6 @@
 //! Lazy map patch frames and visited-only walk admission.
 
-use blubber::{Error, ErrorKind, Map, ReadStorage, Resize, SliceStore, Str, View};
+use blubber::{Error, ErrorKind, Map, ReadStorage, SliceStore, Str, View, WriteStorage};
 
 #[blubber::schema(account)]
 struct PatchMaps {

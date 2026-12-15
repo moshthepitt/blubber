@@ -1,6 +1,0 @@
-Rust SBF v1.53; v3; source-identical host/MSRV/SBF fixed public types
-PASS45 FAIL0: representation and fixed generated slots n=0,1,10,100,1000; complete-byte/read-result oracles
-Q5 generated get/set/empty callback: common delta<=30*n+300; both whole slopes<=30
-source-sha256=3def818ffa7add89a13fbf09f052b8a89b8a2b25f25005fd593cc5c23f923c76
-elf-sha256=1b555e0efe413e9116047d4dbcdac00694063eb8983008e55e7813e299a5b3fc
-raw-sha256=0d7aa42fccc8114e546d2fb61155777e77307572b764c84916abe1a4f6dfdd8e

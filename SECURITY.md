@@ -19,17 +19,17 @@ Your handler still checks who may act, and a lazy load skips untouched bytes by 
 
 ## Supported versions
 
-Only the active minor release line (`0.3.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`) are out of support and receive no backports; upgrade to the current line.
+Only the active minor release line (`0.4.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`, `0.3.x`) are out of support and receive no backports; upgrade to the current line.
 
 ## Response, advisories and yanking
 
 I maintain Blubber on a best-effort basis with the following targets:
 
-- **Acknowledgement:** within 72 hours; initial reproduction and severity triage within 7 days.
-- **Coordinated disclosure:** within 90 days, or earlier once a patched release is published.
-- **Advisories:** High and Critical findings - soundness failures, checked-load bypasses, silent corruption, rent or lamport accounting errors, or authorisation bypasses - receive a GitHub Security Advisory (GHSA) with a CVE request. Rust crate findings also receive a RustSec advisory (`rustsec/advisory-db`), and TypeScript findings receive an npm advisory naming the full affected semver range.
-- **Yanking and deprecation:** Affected crate versions on crates.io are yanked, and affected `blubber-client` versions on npm are deprecated, when a bug can cause silent corruption, soundness failure or fund loss. Git tags are never silently deleted or rewritten; update `Cargo.lock` or `package-lock.json` and run `cargo deny` or `npm audit` to catch affected versions.
+- **Acknowledgement** - Within 72 hours; initial reproduction and severity triage within 7 days.
+- **Coordinated disclosure** - Within 90 days, or earlier once a patched release is published.
+- **Advisories** - High and Critical findings (soundness failures, checked-load bypasses, silent corruption, rent or lamport accounting errors, or authorisation bypasses) receive a GitHub Security Advisory (GHSA) with a CVE request. Rust crate findings also receive a RustSec advisory (`rustsec/advisory-db`), and TypeScript findings receive an npm advisory naming the full affected semver range.
+- **Yanking and deprecation** - Affected crate versions on crates.io are yanked, and affected `blubber-client` versions on npm are deprecated, when a bug can cause silent corruption, soundness failure or fund loss. Git tags are never silently deleted or rewritten; update `Cargo.lock` or `package-lock.json` and run `cargo deny` or `npm audit` to catch affected versions.
 
 ## External review
 
-Blubber has not had an external audit yet. I plan to arrange one for the `0.3.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).
+Blubber has not had an external audit yet. I plan to arrange one for the `0.4.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).

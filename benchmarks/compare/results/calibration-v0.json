@@ -2,50 +2,50 @@
   {
     "arch": "v0",
     "case": "list_fixed_n1000_ref_iter_plain",
-    "observed_cu": 10826,
-    "published_cu": 10826,
+    "observed_cu": 10837,
+    "published_cu": 10837,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "list_fixed_n1000_callback_equal_set_plain",
-    "observed_cu": 6968,
-    "published_cu": 6968,
+    "observed_cu": 6947,
+    "published_cu": 6947,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "map_fixed_n1000_ref_iter_plain",
-    "observed_cu": 75028,
-    "published_cu": 75028,
+    "observed_cu": 75023,
+    "published_cu": 75023,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "map_fixed_n1000_callback_equal_set_plain",
-    "observed_cu": 62701,
-    "published_cu": 62701,
+    "observed_cu": 63727,
+    "published_cu": 63727,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "list_indexed_n1000_fill_plain",
-    "observed_cu": 48819,
-    "published_cu": 48819,
+    "observed_cu": 48064,
+    "published_cu": 48064,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "map_indexed_n1000_fill_plain",
-    "observed_cu": 73946,
-    "published_cu": 73946,
+    "observed_cu": 73182,
+    "published_cu": 73182,
     "relative_error": 0.0
   },
   {
     "arch": "v0",
     "case": "map_indexed_n1000_map_grow_from_old_values_plain",
-    "observed_cu": 481457,
-    "published_cu": 481457,
+    "observed_cu": 476728,
+    "published_cu": 476728,
     "relative_error": 0.0
   }
 ]

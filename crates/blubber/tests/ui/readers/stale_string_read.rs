@@ -5,7 +5,7 @@
 #[wire::schema(account)] pub struct Account { pub text: wire::Str, pub nested: foreign::Record }
 
 /// Reject conflicting access while an old view or projection lives.
-pub fn bad(store: &mut dyn wire::Resize) -> wire::Result<()> {
+pub fn bad(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
 let mut account = Account::load_mut(store)?;
 
             let mut text = account.text_mut();

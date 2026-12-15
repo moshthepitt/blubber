@@ -5,7 +5,7 @@
 blubber::__root_schema!(__ConcreteRoot0, Map<u16, Str>);
 
 use blubber::raw::Edit;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{Entry, ErrorKind, Map, SliceStore, Str};
 
 const DISCRIMINATOR: [u8; 8] = *b"mapproof";

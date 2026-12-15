@@ -1,6 +1,6 @@
 //! Matching typed writers and explicit raw re-admission.
 
-use blubber::{ReadStorage, Resize, Schema, SliceStore};
+use blubber::{ReadStorage, Schema, SliceStore, WriteStorage};
 
 #[blubber::schema]
 pub struct Generic<T> {

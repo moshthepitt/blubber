@@ -3,8 +3,8 @@
 use crate::demo;
 
 #[cfg(not(feature = "verify-on-load"))]
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str, View};
 use demo::{MyAccount, Record, RecordInit, RecordRef};
 

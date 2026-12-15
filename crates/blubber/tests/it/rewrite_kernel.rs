@@ -6,8 +6,8 @@ mod cases;
 #[path = "../support/fixed_fill.rs"]
 mod fixed_fill;
 
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
+use blubber::WriteStorage as _;
 use blubber::{ReadStorage, SliceStore};
 use blubber_core::raw::{InlinePath, RewritePlan};
 use blubber_core::{ErrorKind, Layout, VariableField};
@@ -235,11 +235,11 @@ static TAIL_ROOT: Layout = Layout::Struct {
 
 // Exercise the boundary around the byte kernel without adding Q9's typed API.
 // All preflight completes before reserve; no account address survives it.
-fn run(store: &mut dyn Resize, fault: u8) -> blubber::Result<()> {
+fn run(store: &mut dyn Backend, fault: u8) -> blubber::Result<()> {
     run_selected(store, fault, false)
 }
 
-fn run_selected(store: &mut dyn Resize, fault: u8, tail: bool) -> blubber::Result<()> {
+fn run_selected(store: &mut dyn Backend, fault: u8, tail: bool) -> blubber::Result<()> {
     #[cfg(feature = "derive")]
     let tail_layout = Layout::Flat {
         checked: <CheckedTail as blubber::RootSchema>::__layout(),

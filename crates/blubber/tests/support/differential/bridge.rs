@@ -603,7 +603,7 @@ impl<T: Bridge> Bridge for List<T> {
     ) -> blubber::Result<Observed> {
         if let Some((Segment::Index(index), rest)) = path.split_first() {
             if let ([], ModelEdit::Set(value)) = (rest, edit) {
-                handle.replace_owned(*index, &T::owned(value))?;
+                handle.set_owned(*index, &T::owned(value))?;
                 return Ok(Observed::Unit);
             }
             return T::apply(handle.at_mut(*index)?, rest, edit);

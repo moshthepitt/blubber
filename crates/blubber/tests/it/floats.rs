@@ -595,7 +595,7 @@ fn derive_containers_views_and_mutations_work_end_to_end() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn invalid_float_poison_and_overwrite_semantics() {
-    use blubber::{raw, ReadStorage, Resize};
+    use blubber::{raw, ReadStorage, WriteStorage};
     #[blubber::schema(account, namespace = "test:poison")]
     struct TwoFloats {
         first: f32,
@@ -731,7 +731,7 @@ fn invalid_float_poison_and_overwrite_semantics() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn removing_a_corrupt_optional_float_poisons_before_writing() {
-    use blubber::{ReadStorage, Resize};
+    use blubber::{ReadStorage, WriteStorage};
 
     #[blubber::schema(account, namespace = "test:float_options")]
     struct FloatOptions {

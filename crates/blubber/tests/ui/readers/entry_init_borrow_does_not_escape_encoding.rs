@@ -5,7 +5,7 @@
 
         wire::__root_schema!(MapRoot, wire::Map<u16, foreign::Record>);
         /// Borrowed Init expires before the returned value editor.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<foreign::RecordMut<'_>> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<foreign::RecordMut<'_>> {
             let input = [b'x'];
             let text = ::core::str::from_utf8(&input).unwrap();
             let edit = wire::raw::Edit::load::<MapRoot>(wire::raw::backend(store), *b"mapproof")?;

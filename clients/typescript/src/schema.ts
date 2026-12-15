@@ -36,9 +36,12 @@ export type StructLayout = readonly [
   number,
 ];
 
-const STRUCT_LAYOUTS = /* @__PURE__ */ new WeakMap<StructSchema, StructLayout>();
+const META = Symbol();
 
-export const getStructLayout = (schema: StructSchema): StructLayout => STRUCT_LAYOUTS.get(schema)!;
+export type EnumLookup = readonly [readonly (ResolvedVariantDef | undefined)[], ReadonlyMap<string, ResolvedVariantDef>];
+
+export const getMeta = <T>(schema: StructSchema | EnumSchema): T =>
+  (schema as unknown as Record<symbol, T>)[META]!;
 
 export interface SchemaBase<TOut, TIn = TOut> {
   readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn };
@@ -53,14 +56,16 @@ export interface KeySchemaBase<TOut, TIn = TOut> extends SchemaBase<TOut, TIn> {
   readonly width: number;
 }
 
-export interface UnsignedSchema<T extends number | bigint> extends KeySchemaBase<T, T> {
+export interface UnsignedSchema<T extends number | bigint, W extends 1 | 2 | 4 | 8 | 16 = 1 | 2 | 4 | 8 | 16>
+  extends KeySchemaBase<T, T> {
   readonly kind: 'unsigned';
-  readonly width: 1 | 2 | 4 | 8 | 16;
+  readonly width: W;
 }
 
-export interface SignedSchema<T extends number | bigint> extends KeySchemaBase<T, T> {
+export interface SignedSchema<T extends number | bigint, W extends 1 | 2 | 4 | 8 | 16 = 1 | 2 | 4 | 8 | 16>
+  extends KeySchemaBase<T, T> {
   readonly kind: 'signed';
-  readonly width: 1 | 2 | 4 | 8 | 16;
+  readonly width: W;
 }
 
 export interface BoolSchema extends KeySchemaBase<boolean> {
@@ -306,12 +311,16 @@ function makeLeaf<S>(kind: string, fixedWidth: number | null, extra?: object): (
   return () => schema;
 }
 
-const makeInt = <K extends 'unsigned' | 'signed', T extends number | bigint>(kind: K, width: 1 | 2 | 4 | 8 | 16) =>
-  makeLeaf<K extends 'unsigned' ? UnsignedSchema<T> : SignedSchema<T>>(kind, width, { width, domain: kind });
+const makeInt = <K extends 'unsigned' | 'signed', T extends number | bigint, W extends 1 | 2 | 4 | 8 | 16>(
+  width: W,
+  signed?: 1,
+) => {
+  const kind = (signed ? 'signed' : 'unsigned') as K;
+  return makeLeaf<K extends 'unsigned' ? UnsignedSchema<T, W> : SignedSchema<T, W>>(kind, width, { width, domain: kind });
+};
 
 function makeOption<S>(fixed: boolean, child: AnySchema, tagged: boolean): S {
-  req(!fixed || child.fixedWidth !== null);
-  req(tagged || (child.kind !== 'option' && child.kind !== 'fixedOption') || child.tagged);
+  req((!fixed || child.fixedWidth !== null) && (tagged || (child.kind !== 'option' && child.kind !== 'fixedOption') || child.tagged));
   const w = fixed ? addU32(1, child.fixedWidth!) : null;
   return makeNode(fixed ? 'fixedOption' : 'option', w, w ?? 1, child.depth + 1, { child, tagged });
 }
@@ -340,7 +349,7 @@ export function struct<F extends FieldMap>(fields: F): StructSchema<F, AllFixed<
   const schema = makeNode<StructSchema<F, AllFixed<F>>>('struct', varCount > 0 ? null : fixedBytes, minSize, maxDepth + 1, {
     fields,
   });
-  STRUCT_LAYOUTS.set(schema, [fixedFields, varFields, fixedBytes]);
+  (schema as unknown as Record<symbol, StructLayout>)[META] = [fixedFields, varFields, fixedBytes];
   return schema;
 }
 
@@ -359,15 +368,16 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
       return { ...variant, tag };
     })
     .sort((a, b) => a.tag - b.tag);
-  const seenNames = new Set<string>();
+  const byTag: ResolvedVariantDef[] = [];
+  const byName = new Map<string, ResolvedVariantDef>();
   let maxDepth = 0;
   let minSize = Infinity;
   let minWidth = Infinity;
   let maxWidth = -1;
-  for (let i = 0; i < sorted.length; i++) {
-    const variant = sorted[i]!;
-    req((!i || sorted[i - 1]!.tag !== variant.tag) && !seenNames.has(variant.name));
-    seenNames.add(variant.name);
+  for (const variant of sorted) {
+    req(!byTag[variant.tag] && !byName.has(variant.name));
+    byTag[variant.tag] = variant;
+    byName.set(variant.name, variant);
     const payload = variant.payload;
     const pw = payload ? payload.fixedWidth : 0;
     if (payload) maxDepth = Math.max(maxDepth, payload.depth);
@@ -378,11 +388,14 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
       maxWidth = Math.max(maxWidth, pw);
     }
   }
-  if (!fixed) return makeNode('enum', null, minSize, maxDepth + 1, { rule: 1, variants: sorted });
-  const total = addU32(1, maxWidth);
-  req(total <= 128);
-  req(padded ? minWidth < maxWidth : minWidth === maxWidth);
-  return makeNode('enum', total, total, maxDepth + 1, { rule: padded ? 3 : 2, variants: sorted });
+  const total = fixed ? addU32(1, maxWidth) : null;
+  if (fixed) req(total! <= 128 && (minWidth < maxWidth) === padded);
+  const built = makeNode<EnumSchema<V, Fixed>>('enum', total, total ?? minSize, maxDepth + 1, {
+    rule: fixed ? (padded ? 3 : 2) : 1,
+    variants: sorted,
+  });
+  (built as unknown as Record<symbol, EnumLookup>)[META] = [byTag, byName];
+  return built;
 }
 
 const splitTag = <T>(tagOrPayload: number | T, maybePayload?: T): readonly [number | undefined, T] => {
@@ -393,37 +406,34 @@ const splitTag = <T>(tagOrPayload: number | T, maybePayload?: T): readonly [numb
 };
 
 /** Convert primitive-key sorted map entries into a `ReadonlyMap` (compile-time rejects `Uint8Array` keys). */
-export function mapToJsMap<K extends string | number | bigint | boolean, V>(
+export const mapToJsMap = <K extends string | number | bigint | boolean, V>(
   entries: readonly (readonly [K, V])[],
-): ReadonlyMap<K, V> {
-  return new Map(entries);
-}
+): ReadonlyMap<K, V> => new Map(entries);
 
-const makeU = <T extends number | bigint>(width: 1 | 2 | 4 | 8 | 16) => makeInt<'unsigned', T>('unsigned', width);
-const makeS = <T extends number | bigint>(width: 1 | 2 | 4 | 8 | 16) => makeInt<'signed', T>('signed', width);
+const U8 = /* @__PURE__ */ makeInt<'unsigned', number, 1>(1);
 
 /** Core Blubber schema builder functions (re-exported on `b`). */
 export const schemaBuilders = {
   /** Unsigned 8-bit integer (`number`). */
-  u8: /* @__PURE__ */ makeU<number>(1),
+  u8: U8,
   /** Unsigned 16-bit integer (`number`). */
-  u16: /* @__PURE__ */ makeU<number>(2),
+  u16: /* @__PURE__ */ makeInt<'unsigned', number, 2>(2),
   /** Unsigned 32-bit integer (`number`). */
-  u32: /* @__PURE__ */ makeU<number>(4),
+  u32: /* @__PURE__ */ makeInt<'unsigned', number, 4>(4),
   /** Unsigned 64-bit integer (`bigint`). */
-  u64: /* @__PURE__ */ makeU<bigint>(8),
+  u64: /* @__PURE__ */ makeInt<'unsigned', bigint, 8>(8),
   /** Unsigned 128-bit integer (`bigint`). */
-  u128: /* @__PURE__ */ makeU<bigint>(16),
+  u128: /* @__PURE__ */ makeInt<'unsigned', bigint, 16>(16),
   /** Signed 8-bit integer (`number`). */
-  i8: /* @__PURE__ */ makeS<number>(1),
+  i8: /* @__PURE__ */ makeInt<'signed', number, 1>(1, 1),
   /** Signed 16-bit integer (`number`). */
-  i16: /* @__PURE__ */ makeS<number>(2),
+  i16: /* @__PURE__ */ makeInt<'signed', number, 2>(2, 1),
   /** Signed 32-bit integer (`number`). */
-  i32: /* @__PURE__ */ makeS<number>(4),
+  i32: /* @__PURE__ */ makeInt<'signed', number, 4>(4, 1),
   /** Signed 64-bit integer (`bigint`). */
-  i64: /* @__PURE__ */ makeS<bigint>(8),
+  i64: /* @__PURE__ */ makeInt<'signed', bigint, 8>(8, 1),
   /** Signed 128-bit integer (`bigint`). */
-  i128: /* @__PURE__ */ makeS<bigint>(16),
+  i128: /* @__PURE__ */ makeInt<'signed', bigint, 16>(16, 1),
   /** Strict boolean (`0` or `1` on wire). */
   bool: /* @__PURE__ */ makeLeaf<BoolSchema>('bool', 1, { width: 1, domain: 'bool' }),
   /** IEEE-754 32-bit float with canonical quiet NaN (`0x7fc00000`). */
@@ -494,7 +504,7 @@ export const schemaBuilders = {
   variant: ((name: string, tagOrFields: number | FieldMap, maybeFields?: FieldMap) => {
     const [tag, fields] = splitTag(tagOrFields, maybeFields);
     const entries = Object.entries(fields);
-    req(entries.length > 0 && !entries.some(([key]) => key === '__kind'));
+    req(entries.length > 0 && !Object.hasOwn(fields, '__kind'));
     return {
       name,
       tag,

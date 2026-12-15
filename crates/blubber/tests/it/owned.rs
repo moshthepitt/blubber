@@ -4,7 +4,7 @@ use crate::demo;
 
 blubber::__root_schema!(__ConcreteRoot0, List<demo::Limits>);
 
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{
     Address, Error, ErrorKind, List, Map, OwnedSchema, ReadStorage, Schema, SliceStore, Str, View,
 };
@@ -203,7 +203,7 @@ fn owned_list_edits_borrow_source_and_return_independent_values() {
     let mut records = root.records_mut();
     records.push_owned(&value).unwrap();
     records.insert_owned(0, &value).unwrap();
-    records.replace_owned(1, &value).unwrap();
+    records.set_owned(1, &value).unwrap();
     value.name.clear(); // insertion borrowed the source without retaining it.
     assert_eq!(records.get(1).unwrap().name(), "owned é");
     let old: RecordOwned = records.remove_owned(1).unwrap();
@@ -367,7 +367,7 @@ fn failed_owned_insertion_preserves_storage_capacity_poison_and_input() {
             Err(ErrorKind::IndexOutOfBounds.into())
         );
         assert_eq!(
-            root.records_mut().replace_owned(1, &value),
+            root.records_mut().set_owned(1, &value),
             Err(ErrorKind::IndexOutOfBounds.into())
         );
         assert_eq!(
@@ -451,7 +451,7 @@ fn native_owned_list_edits_and_maximum_depth_values_round_trip() {
     let mut list = blubber::raw::project::<List<demo::Limits>>(edit.reborrow());
     list.push_owned(&value).unwrap();
     list.insert_owned(0, &value).unwrap();
-    list.replace_owned(1, &value).unwrap();
+    list.set_owned(1, &value).unwrap();
     assert_eq!(list.remove_owned(0), Ok(value));
     assert_eq!(list.pop_owned(), Ok(Some(value)));
     assert_eq!(list.pop_owned(), Ok(None));

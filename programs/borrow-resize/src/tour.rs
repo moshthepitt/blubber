@@ -2,7 +2,7 @@
 
 use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
-    ErrorKind, ReadStorage, Resize,
+    ErrorKind, ReadStorage, WriteStorage,
 };
 use pinocchio::{
     cpi::invoke,

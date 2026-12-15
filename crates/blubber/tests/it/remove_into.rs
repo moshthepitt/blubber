@@ -1,9 +1,9 @@
 //! Allocation-free encoded extraction with atomic failures in both buffers.
 
-use blubber::raw::Resize;
+use blubber::raw::Backend;
 #[cfg(not(feature = "verify-on-load"))]
 use blubber::Error;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str, View};
 
 #[blubber::schema]

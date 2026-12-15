@@ -1,7 +1,7 @@
 //! Lazy empty-list publication and retained indexed-list admission frames.
 #![forbid(unsafe_code)]
 
-use blubber::{Error, ErrorKind, List, ReadStorage, Resize, SliceStore, Str, View};
+use blubber::{Error, ErrorKind, List, ReadStorage, SliceStore, Str, View, WriteStorage};
 
 #[blubber::schema(account)]
 struct PatchLists {
@@ -365,7 +365,7 @@ fn lazy_list_later_words_fail_with_poison_before_used_publication() {
             let result = match route {
                 0 => list.insert(0, "new"),
                 1 => list.remove(0),
-                2 => list.replace(0, "longer"),
+                2 => list.set(0, "longer"),
                 3 => list.insert_from_slice(0, &["new", "slots"]),
                 _ => list.remove_into(0, &mut [0; 8]).map(|_| ()),
             };
@@ -406,7 +406,7 @@ fn lazy_selected_span_errors_precede_writes_and_poison() {
             let result = match route {
                 0 => list.insert(1, "new"),
                 1 => list.remove(0),
-                2 => list.replace(0, "new"),
+                2 => list.set(0, "new"),
                 3 => list.pop().map(|_| ()),
                 4 => list.truncate(2),
                 5 => list.insert_from_slice(1, &["new"]),
@@ -554,7 +554,7 @@ fn small_tail_lists_skip_stationary_movement_and_publish_correctly() {
                 let mut list = root.values_mut();
                 match route {
                     0 if !values.is_empty() => {
-                        list.replace(0, "longer replacement").unwrap();
+                        list.set(0, "longer replacement").unwrap();
                         expected[0] = "longer replacement";
                     }
                     0 => {

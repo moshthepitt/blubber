@@ -620,7 +620,7 @@ fn run_rich(
     mode: u8,
     commands: &[u8],
 ) -> ProgramResult {
-    use blubber::{pinocchio::ReadStore, ReadStorage, Resize};
+    use blubber::{pinocchio::ReadStore, ReadStorage, WriteStorage};
     let [account, trace] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
@@ -675,7 +675,7 @@ fn run_rich(
 /// well-formed used length, and volatile poison does not survive. Command 15
 /// also invokes this program on the account before the new session opens.
 pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
-    use blubber::{pinocchio::ReadStore, ReadStorage, Resize};
+    use blubber::{pinocchio::ReadStore, ReadStorage, WriteStorage};
     let [mode, commands @ ..] = ix else {
         return Err(ProgramError::InvalidInstructionData);
     };
@@ -793,7 +793,7 @@ pub fn code(result: blubber::Result<()>) -> u64 {
 /// Simulates a returned custom encoder error after its first exact slot write.
 /// Raw publication ends approved history; only explicit checked recovery may
 /// admit it again. No panic or unwind is intercepted by the corrupt target.
-pub fn interrupt(store: &mut dyn blubber::raw::Resize) -> blubber::Result<()> {
+pub fn interrupt(store: &mut dyn blubber::raw::Backend) -> blubber::Result<()> {
     use blubber_core::raw::{InlinePath, RewritePlan};
     blubber::raw::rewrite_collection(
         store,

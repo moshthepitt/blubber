@@ -181,7 +181,7 @@ pub closed spec fn path_capacity(result: bool, path: InlinePath) -> bool {
 
 impl InlinePath {
     /// Creates a path selecting the root encoding.
-    pub fn new() -> (result: Self)
+    pub const fn new() -> (result: Self)
         ensures path_empty(result),
     {
         Self { steps: [Step::Variant(1); MAX_DEPTH], len: 0, overflow: false }
@@ -3046,98 +3046,6 @@ proof fn ancestors_reframe(original: Seq<u8>, before: Seq<u8>, after: Seq<u8>, p
     }
 }
 
-/// Clears one short block through safe constant-index stores.
-#[inline(always)]
-fn zero_8(bytes: &mut [u8])
-    requires old(bytes).len() == 8,
-    ensures final(bytes).len() == 8, forall|p: int| 0 <= p < 8 ==> final(bytes)@[p] == 0,
-    no_unwind
-{
-    bytes[0] = 0;
-    bytes[1] = 0;
-    bytes[2] = 0;
-    bytes[3] = 0;
-    bytes[4] = 0;
-    bytes[5] = 0;
-    bytes[6] = 0;
-    bytes[7] = 0;
-    assert forall|p: int| 0 <= p < 8 implies bytes@[p] == 0 by { }
-}
-
-/// Clears one fixed block through safe constant-index stores.
-#[inline(always)]
-fn zero_32(bytes: &mut [u8])
-    requires old(bytes).len() == 32,
-    ensures final(bytes).len() == 32, forall|p: int| 0 <= p < 32 ==> final(bytes)@[p] == 0,
-    no_unwind
-{
-    bytes[0] = 0;
-    bytes[1] = 0;
-    bytes[2] = 0;
-    bytes[3] = 0;
-    bytes[4] = 0;
-    bytes[5] = 0;
-    bytes[6] = 0;
-    bytes[7] = 0;
-    bytes[8] = 0;
-    bytes[9] = 0;
-    bytes[10] = 0;
-    bytes[11] = 0;
-    bytes[12] = 0;
-    bytes[13] = 0;
-    bytes[14] = 0;
-    bytes[15] = 0;
-    bytes[16] = 0;
-    bytes[17] = 0;
-    bytes[18] = 0;
-    bytes[19] = 0;
-    bytes[20] = 0;
-    bytes[21] = 0;
-    bytes[22] = 0;
-    bytes[23] = 0;
-    bytes[24] = 0;
-    bytes[25] = 0;
-    bytes[26] = 0;
-    bytes[27] = 0;
-    bytes[28] = 0;
-    bytes[29] = 0;
-    bytes[30] = 0;
-    bytes[31] = 0;
-    assert forall|p: int| 0 <= p < 32 implies bytes@[p] == 0 by { }
-}
-
-/// Clears one larger block through safe constant-index stores.
-#[inline(always)]
-fn zero_128(bytes: &mut [u8])
-    requires old(bytes).len() == 128,
-    ensures final(bytes).len() == 128, forall|p: int| 0 <= p < 128 ==> final(bytes)@[p] == 0,
-    no_unwind
-{
-    let destination = borrow_destination(bytes, 0, 32);
-    zero_32(destination);
-    assert forall|p: int| 0 <= p < 32 implies bytes@[p] == 0 by {
-        assert(bytes@.subrange(0, 32)[p - 0] == 0);
-    }
-    let destination = borrow_destination(bytes, 32, 32);
-    zero_32(destination);
-    assert forall|p: int| 32 <= p < 64 implies bytes@[p] == 0 by {
-        assert(bytes@.subrange(32, 64)[p - 32] == 0);
-    }
-    let destination = borrow_destination(bytes, 64, 32);
-    zero_32(destination);
-    assert forall|p: int| 64 <= p < 96 implies bytes@[p] == 0 by {
-        assert(bytes@.subrange(64, 96)[p - 64] == 0);
-    }
-    let destination = borrow_destination(bytes, 96, 32);
-    zero_32(destination);
-    assert forall|p: int| 96 <= p < 128 implies bytes@[p] == 0 by {
-        assert(bytes@.subrange(96, 128)[p - 96] == 0);
-    }
-    assert forall|p: int| 0 <= p < 128 implies bytes@[p] == 0 by {
-        if p < 32 { } else if p < 64 { } else if p < 96 { }
-    }
-}
-
 #[inline(always)]
 pub(crate) fn clear_tail_slice(bytes: &mut [u8], start: usize, len: usize)
     requires start as int + len <= old(bytes).len(),
@@ -3177,63 +3085,8 @@ fn clear_tail(bytes: &mut [u8], start: u32, end: u32)
             == if start <= p < end { 0u8 } else { old(bytes)@[p] },
     no_unwind
 {
-    if start >= end { return; }
-    let ghost before = bytes@;
-    let mut at = start as usize;
-    let end = end as usize;
-    while at < end && end - at >= 128
-        invariant start <= at, at <= end || at == start,
-            start <= bytes.len(), end <= bytes.len(), bytes.len() == before.len(),
-            forall|p: int| 0 <= p < bytes.len() ==> bytes@[p] == if start <= p < at { 0u8 } else { before[p] },
-        decreases if at < end { end - at } else { 0int },
-    {
-        let next = at + 128;
-        let (_, suffix) = bytes.split_at_mut(at);
-        let (destination, _) = suffix.split_at_mut(128);
-        zero_128(destination);
-        assert forall|p: int| at <= p < next implies bytes@[p] == 0 by {
-            assert(bytes@.subrange(at as int, next as int)[p - at] == 0);
-        }
-        at = next;
-    }
-    while at < end && end - at >= 32
-        invariant start <= at, at <= end || at == start,
-            start <= bytes.len(), end <= bytes.len(), bytes.len() == before.len(),
-            forall|p: int| 0 <= p < bytes.len() ==> bytes@[p] == if start <= p < at { 0u8 } else { before[p] },
-        decreases if at < end { end - at } else { 0int },
-    {
-        let next = at + 32;
-        let (_, suffix) = bytes.split_at_mut(at);
-        let (destination, _) = suffix.split_at_mut(32);
-        zero_32(destination);
-        assert forall|p: int| at <= p < next implies bytes@[p] == 0 by {
-            assert(bytes@.subrange(at as int, next as int)[p - at] == 0);
-        }
-        at = next;
-    }
-    while at < end && end - at >= 8
-        invariant start <= at, at <= end || at == start,
-            start <= bytes.len(), end <= bytes.len(), bytes.len() == before.len(),
-            forall|p: int| 0 <= p < bytes.len() ==> bytes@[p] == if start <= p < at { 0u8 } else { before[p] },
-        decreases if at < end { end - at } else { 0int },
-    {
-        let next = at + 8;
-        let (_, suffix) = bytes.split_at_mut(at);
-        let (destination, _) = suffix.split_at_mut(8);
-        zero_8(destination);
-        assert forall|p: int| at <= p < next implies bytes@[p] == 0 by {
-            assert(bytes@.subrange(at as int, next as int)[p - at] == 0);
-        }
-        at = next;
-    }
-    while at < end
-        invariant start <= at, at <= end || at == start,
-            start <= bytes.len(), end <= bytes.len(), bytes.len() == before.len(),
-            forall|p: int| 0 <= p < bytes.len() ==> bytes@[p] == if start <= p < at { 0u8 } else { before[p] },
-        decreases if at < end { end - at } else { 0int },
-    {
-        bytes[at] = 0;
-        at += 1;
+    if start < end {
+        clear_tail_slice(bytes, start as usize, (end - start) as usize);
     }
 }
 
@@ -3709,7 +3562,7 @@ fn move_planned_regions(bytes: &mut [u8], plan: &Plan, Ghost(original): Ghost<Se
         indexed_insert::move_insert(bytes, plan);
     } else if plan.delta != 0 && region.end < plan.old_used {
         let dst = (region.end as i64 + plan.delta) as u32;
-        match crate::move_bytes(bytes, Span { start: region.end, end: plan.old_used }, dst) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: region.end, end: plan.old_used }, dst) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     proof { fixed_map::occupied_key(original, *plan); }
     let ghost moved = bytes@;

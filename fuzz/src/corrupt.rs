@@ -1,5 +1,5 @@
 //! SDK-backed policy-program histories. Model decoding/encoding shares no production codec.
-use blubber::{Error, ErrorKind, ReadStorage, Resize, SliceStore};
+use blubber::{Error, ErrorKind, ReadStorage, SliceStore, WriteStorage};
 use blubber_model::{
     EnumKind, EnumVariant, Error as ModelError, IntWidth, Key, KeySchema, Schema, Value,
 };

@@ -46,3 +46,6 @@ pub use edit::{Edit, Model, PathSegment};
 
 mod api;
 pub use api::{ApiEdit, ApiOutcome, ApiReturn, Callbacks, EntryMode, Patch, Selector};
+
+mod v04;
+pub use v04::{V04Edit, V04Return};

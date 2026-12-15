@@ -4,7 +4,7 @@ use crate::record as records;
 
 blubber::__root_schema!(__ConcreteRoot0, Option<Interrupt>);
 
-use blubber::raw::{Edit, Resize};
+use blubber::raw::{Backend, Edit};
 use blubber::{Error, ErrorKind, List, Map, Schema, SliceStore, Str, View};
 use records::{Record, RecordInit};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -65,7 +65,7 @@ macro_rules! backends {
     };
 }
 
-fn readers_then_resize(store: &mut dyn Resize) {
+fn readers_then_resize(store: &mut dyn Backend) {
     let mut root = Root::initialize(store, init()).unwrap();
     for round in 0..3 {
         // These references survive the temporary Ref, iterator and projection.
@@ -153,7 +153,7 @@ fn vec_physical_shrink_relocates_before_fresh_reads_and_regrowth() {
     assert_eq!(root.records().get(0).unwrap().name(), "oneééé");
 }
 
-fn callback_unwind(store: &mut dyn Resize) {
+fn callback_unwind(store: &mut dyn Backend) {
     {
         let mut root = Root::initialize(store, init()).unwrap();
         let panic = catch_unwind(AssertUnwindSafe(|| {
@@ -200,7 +200,7 @@ backends!(slice_callback_unwind, vec_callback_unwind, callback_unwind);
     clippy::forget_non_drop,
     reason = "Exercise forgotten lending handles and iterators"
 )]
-fn swap_forget(left: &mut dyn Resize, right: &mut dyn Resize) {
+fn swap_forget(left: &mut dyn Backend, right: &mut dyn Backend) {
     let mut a = Root::initialize(left, init()).unwrap();
     let mut b = Root::initialize(right, init()).unwrap();
     let mut first = a.records_mut().cursor_mut().unwrap();
@@ -358,7 +358,7 @@ impl blubber::OwnedSchema for Interrupt {
     }
 }
 
-fn interrupt(store: &mut dyn Resize) {
+fn interrupt(store: &mut dyn Backend) {
     let edit = Edit::initialize::<__ConcreteRoot0>(store, *b"unwind35", Some(1)).unwrap();
     let mut value = blubber::raw::project::<Option<Interrupt>>(edit);
     assert!(catch_unwind(AssertUnwindSafe(|| value.set(Some(99)))).is_err());
@@ -366,7 +366,7 @@ fn interrupt(store: &mut dyn Resize) {
     assert_eq!(value.set(None), Err(ErrorKind::Poisoned.into()));
 }
 
-fn poison_recovery(store: &mut dyn Resize) {
+fn poison_recovery(store: &mut dyn Backend) {
     interrupt(store);
     let before = store.bytes().to_vec();
     assert!(store.is_poisoned());
@@ -395,7 +395,7 @@ fn poison_recovery(store: &mut dyn Resize) {
 
 backends!(slice_poison_recovery, vec_poison_recovery, poison_recovery);
 
-fn poison_commit(store: &mut dyn Resize) {
+fn poison_commit(store: &mut dyn Backend) {
     interrupt(store);
     assert_eq!(store.commit(14), Err(ErrorKind::Poisoned.into()));
     assert!(store.is_closed());
@@ -413,7 +413,7 @@ struct InterruptedRoot {
     value: Option<Interrupt>,
 }
 
-fn typed_poison_commit(store: &mut dyn Resize) {
+fn typed_poison_commit(store: &mut dyn Backend) {
     let mut root =
         InterruptedRoot::initialize(store, InterruptedRootInit { value: Some(1) }).unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| root.value_mut().set(Some(99)))).is_err());

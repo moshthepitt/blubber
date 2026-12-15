@@ -108,14 +108,19 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
                 ::core::result::Result::Ok(#decoded)
             }
         };
-        // Keep each payload codec in its own frame, even when dispatch has many arms.
+        // Keep large enum payload codecs in separate frames; inline tiny enums (<= 4 variants).
+        let helper_inline = if variants.len() > 4 {
+            quote!(#[inline(never)])
+        } else {
+            quote!(#[inline(always)])
+        };
         helpers.extend(quote! {
-            #[inline(never)]
+            #helper_inline
             fn #decode_helper(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
                 #decode_body
             }
 
-            #[inline(never)]
+            #helper_inline
             fn #encode_helper(destination: &mut [::core::primitive::u8], #(#bindings: #field_types),*) {
                 #library::__private::encode_padded_fixed(#tag, #encoded, destination);
             }

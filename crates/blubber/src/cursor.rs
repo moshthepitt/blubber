@@ -89,6 +89,30 @@ impl<'a, T: Schema> ListCursorMut<'a, T> {
             )))
         }))
     }
+
+    /// Lends the next checked element from the back of a fixed-width list, or returns exhaustion.
+    ///
+    /// Supported on fixed-width lists (`T::FIXED_SIZE.is_some()`). Calling on a
+    /// non-empty variable-width list returns `Err(ErrorKind::InvalidSchema)`.
+    #[inline(always)]
+    pub fn next_back(&mut self) -> Result<Option<T::Mut<'_>>> {
+        match &mut self.walk {
+            ListWalk::Empty => Ok(None),
+            ListWalk::Fixed(walk) => {
+                if walk.bytes.is_empty() {
+                    return Ok(None);
+                }
+                if *walk.poisoned {
+                    walk.bytes = &mut [];
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(Some(T::project(crate::projection::Projection::new(
+                    walk.child_back::<T>(),
+                ))))
+            }
+            ListWalk::Indexed(_) => Err(ErrorKind::InvalidSchema.into()),
+        }
+    }
 }
 
 /// An exclusive map cursor which lends values with copied keys.
@@ -166,10 +190,12 @@ impl<'a, K: MapKey, V: Schema> MapCursorMut<'a, K, V> {
                 walk.walk.bytes = &mut [];
                 return Err(ErrorKind::Poisoned.into());
             }
-            let (key, slot) = walk.native_entry::<K, V>()?;
+            let (key, region) = walk.native_entry::<K, V>()?;
             return Ok(Some((
                 key,
-                V::project(crate::projection::Projection::new(Edit::from_slot(slot))),
+                V::project(crate::projection::Projection::new(Edit::from_region(
+                    region,
+                ))),
             )));
         }
         let walk = match &mut self.walk {
@@ -187,6 +213,34 @@ impl<'a, K: MapKey, V: Schema> MapCursorMut<'a, K, V> {
                 child,
             ))),
         )))
+    }
+
+    /// Lends the next checked `(key, value)` from the back of a fixed-value map, or returns exhaustion.
+    ///
+    /// Supported on fixed-value maps (`V::FIXED_SIZE.is_some()`). Calling on a
+    /// non-empty variable-value map returns `Err(ErrorKind::InvalidSchema)`.
+    #[inline(always)]
+    pub fn next_back(&mut self) -> Result<Option<(K, V::Mut<'_>)>> {
+        match &mut self.walk {
+            MapWalk::Empty => Ok(None),
+            MapWalk::Fixed(walk) => {
+                if walk.walk.bytes.is_empty() {
+                    return Ok(None);
+                }
+                if *walk.walk.poisoned {
+                    walk.walk.bytes = &mut [];
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                let (key, region) = walk.native_entry_back::<K, V>()?;
+                Ok(Some((
+                    key,
+                    V::project(crate::projection::Projection::new(Edit::from_region(
+                        region,
+                    ))),
+                )))
+            }
+            MapWalk::Indexed(_) => Err(ErrorKind::InvalidSchema.into()),
+        }
     }
 }
 

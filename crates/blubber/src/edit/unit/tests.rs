@@ -35,7 +35,7 @@ fn preparation_errors_preserve_origin_and_full_sdk_codes() {
 
 #[test]
 fn detached_readiness_failure_keeps_poison_and_old_used_length() {
-    use crate::{ReadStorage, Resize as _};
+    use crate::{ReadStorage, WriteStorage as _};
     let mut bytes = [0u8; 32];
     bytes[..8].copy_from_slice(b"patchend");
     bytes[8..12].copy_from_slice(&16u32.to_le_bytes());
@@ -72,7 +72,7 @@ fn detached_readiness_failure_keeps_poison_and_old_used_length() {
 
 #[test]
 fn grow_tagged_maps_post_resize_selector_and_source_faults() {
-    use crate::{List, ReadStorage, Resize as _, Str};
+    use crate::{List, ReadStorage, Str, WriteStorage as _};
     type Root = List<Option<Str>>;
     let checked = crate::__layout_of!(Root);
     let mut path = InlinePath::new();
@@ -111,12 +111,11 @@ fn grow_tagged_maps_post_resize_selector_and_source_faults() {
             layout: checked,
             minimum: <Root as crate::Schema>::MIN_SIZE,
             selected: crate::__layout_of!(Option<Str>),
-            root: false,
+            flags: OffsetKind::Unknown as u8,
             lazy,
-            ingress: None,
             path,
             path_error: None,
-            fixed_offset: Offset::Unknown,
+            offset_value: 0,
             exact_end: 0,
         };
         let required = plan.required_storage_len() as usize;
@@ -140,7 +139,7 @@ fn grow_tagged_maps_post_resize_selector_and_source_faults() {
 #[cfg(all(feature = "alloc", feature = "derive", not(feature = "verify-on-load")))]
 #[test]
 fn growing_tagged_replacement_rejects_an_invalid_old_tag() {
-    use crate::{List, ReadStorage, Resize as _, Str, VecStore};
+    use crate::{List, ReadStorage, Str, VecStore, WriteStorage as _};
 
     #[crate::schema(account)]
     struct TaggedList {
@@ -203,6 +202,7 @@ fn capacity_profiles_reject_before_decoding_and_detach_at_the_exact_limit() {
                 Ok(())
             }),
         };
+        let mut detached = None;
         let result = stage_selected::<false, _, _, _>(
             false,
             (prepared.into(), ()),
@@ -213,6 +213,7 @@ fn capacity_profiles_reject_before_decoding_and_detach_at_the_exact_limit() {
                 #[cfg(feature = "pinocchio")]
                 preflight: crate::storage::private::Preflight::default(),
             },
+            &mut detached,
             |_, _, _| {
                 decoded.set(true);
                 Ok(())
@@ -222,7 +223,8 @@ fn capacity_profiles_reject_before_decoding_and_detach_at_the_exact_limit() {
             assert_eq!(result.err(), Some(kind.into()));
             assert!(!decoded.get());
         } else {
-            assert_eq!(result.unwrap().unwrap().required_storage_len(), 36);
+            result.unwrap();
+            assert_eq!(detached.unwrap().required_storage_len(), 36);
             assert!(decoded.get());
             assert!(stage.input.is_some());
         }
@@ -274,10 +276,10 @@ fn index_path_requires_room_and_a_collection() {
 mod fast_limits {
     #![forbid(unsafe_code)]
     use crate::storage::private::{self, Write};
-    use crate::storage::Backend as Resize;
-    use crate::Resize as _;
+    use crate::storage::Backend as WriteStorage;
     #[cfg(feature = "alloc")]
     use crate::RootSchema;
+    use crate::WriteStorage as _;
     use crate::{CommitInfo, List, Map, ReadStorage, Result, SliceStore, Str, View};
     use crate::{Error, ErrorKind};
     #[cfg(feature = "alloc")]
@@ -291,8 +293,8 @@ mod fast_limits {
         hard: usize,
         limit: usize,
     }
-    impl<S: Resize> private::Sealed for LimitedStore<S> {}
-    impl<S: Resize> ReadStorage for LimitedStore<S> {
+    impl<S: WriteStorage> private::Sealed for LimitedStore<S> {}
+    impl<S: WriteStorage> ReadStorage for LimitedStore<S> {
         fn is_closed(&self) -> bool {
             self.inner.is_closed()
         }
@@ -300,9 +302,9 @@ mod fast_limits {
             self.inner.bytes()
         }
     }
-    impl<S: Resize> Write for LimitedStore<S> {
+    impl<S: WriteStorage> Write for LimitedStore<S> {
         fn check_initialize_resize(&self, needed: usize) -> Result<()> {
-            <Self as crate::Resize>::check_resize(self, needed)
+            <Self as crate::WriteStorage>::check_resize(self, needed)
         }
 
         fn fixed_access(&mut self) -> Result<private::FixedAccess<'_>> {
@@ -317,7 +319,7 @@ mod fast_limits {
             access
         }
     }
-    impl<S: Resize> crate::Resize for LimitedStore<S> {
+    impl<S: WriteStorage> crate::WriteStorage for LimitedStore<S> {
         fn storage_len(&self) -> usize {
             self.inner.storage_len()
         }
@@ -341,7 +343,7 @@ mod fast_limits {
             self
         }
     }
-    impl<S: Resize> Resize for LimitedStore<S> {
+    impl<S: WriteStorage> WriteStorage for LimitedStore<S> {
         fn bytes_mut(&mut self) -> &mut [u8] {
             self.inner.bytes_mut()
         }
@@ -1018,7 +1020,7 @@ mod fast_limits {
                 .field(0);
                 // Retire the checked ingress after an external source change.
                 edit.store.bytes_mut()[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-                edit.ingress = None;
+                edit.clear_ingress();
                 let before = edit.store.bytes().to_vec();
                 let result = if mode == 0 {
                     edit.replace_bytes_generic(b"grower")
@@ -1117,7 +1119,7 @@ mod fast_limits {
 #[cfg(feature = "derive")]
 mod verification_tests {
     use super::super::*;
-    use crate::{raw, ReadStorage as _, Resize as _, SliceStore};
+    use crate::{raw, ReadStorage as _, SliceStore, WriteStorage as _};
 
     #[crate::schema(account)]
     struct Flag {
@@ -1337,7 +1339,7 @@ mod verification_tests {
         }
     }
 
-    impl crate::Resize for SpeculativeStore<'_> {
+    impl crate::WriteStorage for SpeculativeStore<'_> {
         fn storage_len(&self) -> usize {
             self.bytes.len()
         }
@@ -1442,9 +1444,9 @@ fn account_edit_and_edit_sizes_do_not_grow() {
     #[cfg(target_pointer_width = "64")]
     {
         let expected_account_edit = if blubber_core::MAX_DEPTH == 16 {
-            264
+            248
         } else {
-            200
+            184
         };
         let expected_edit = expected_account_edit + 8;
         assert_eq!(
@@ -1461,7 +1463,7 @@ fn rent_check_size_and_prepaid_cache_invariants() {
     use crate::pinocchio::{next_prepaid_cache, prepaid_cache_covers, RentCheck, MAX_STORAGE};
 
     #[cfg(target_pointer_width = "64")]
-    assert!(core::mem::size_of::<RentCheck<'_>>() <= 88);
+    assert!(core::mem::size_of::<RentCheck>() <= 88);
 
     // Empty sentinel (paid_len == 0) never covers any length, including 0.
     assert!(!prepaid_cache_covers(0, 0, 0, u64::MAX));
@@ -1531,18 +1533,18 @@ mod stage2b_perf_tests {
                 };
                 // Equal-size ASCII overwrite (repeated twice on same StrMut).
                 {
-                    let mut s = root.values_mut().get_mut(0).unwrap().unwrap();
+                    let mut s = root.values_mut().into_get_mut(0).unwrap().unwrap();
                     s.set("BRAVO002").unwrap();
                     s.set("CHARLIE3").unwrap();
                 }
                 // Equal-size empty overwrite.
                 {
-                    let mut s = root.values_mut().get_mut(1).unwrap().unwrap();
+                    let mut s = root.values_mut().into_get_mut(1).unwrap().unwrap();
                     s.set("").unwrap();
                 }
                 // Equal-size multi-byte UTF-8 overwrite (7 bytes -> 7 bytes).
                 {
-                    let mut s = root.values_mut().get_mut(2).unwrap().unwrap();
+                    let mut s = root.values_mut().into_get_mut(2).unwrap().unwrap();
                     assert_eq!("café!!".len(), 7);
                     s.set("naïve!").unwrap(); // 7 bytes
                 }
@@ -1615,7 +1617,7 @@ mod stage2b_perf_tests {
                     Words::load_mut(&mut store).unwrap()
                 };
                 {
-                    let mut s = root.values_mut().get_mut(0).unwrap().unwrap();
+                    let mut s = root.values_mut().into_get_mut(0).unwrap().unwrap();
                     match mode {
                         // Reborrowed child grows -> parent Exact MUST be invalidated.
                         0 => s.reborrow().set("much longer string here").unwrap(),
@@ -1673,7 +1675,7 @@ mod stage2b_perf_tests {
     fn pf4_corrupt_and_poisoned_exact_span_rejection() {
         #[cfg(not(feature = "verify-on-load"))]
         for lazy in [false, true] {
-            use crate::Resize as _;
+            use crate::WriteStorage as _;
             let mut bytes = [0u8; 128];
             {
                 let mut store = SliceStore::new(&mut bytes);
@@ -1860,5 +1862,318 @@ mod stage2b_perf_tests {
         assert_eq!(map.get(&k2), Some("two"));
         root.validate().unwrap();
         root.commit().unwrap();
+    }
+
+    #[test]
+    fn bitfield_flags_preserve_root_and_revoke_ingress() {
+        #[crate::schema(account)]
+        struct FixedPair {
+            a: u32,
+            b: u64,
+        }
+        let mut bytes = [0u8; 64];
+        {
+            let mut store = SliceStore::new(&mut bytes);
+            FixedPair::initialize(&mut store, FixedPairInit { a: 7, b: 9 })
+                .unwrap()
+                .commit()
+                .unwrap();
+        }
+        let mut store = SliceStore::new(&mut bytes);
+        let mut edit =
+            AccountEdit::load::<FixedPair>(&mut store, FixedPair::DISCRIMINATOR).unwrap();
+        assert!(edit.is_root());
+        assert!(edit.has_ingress());
+
+        // clear_exact must switch OffsetKind::Exact -> Unknown while preserving FLAG_ROOT and FLAG_INGRESS.
+        edit.set_fixed_offset(Offset::Exact(12));
+        edit.clear_exact();
+        assert!(edit.is_root(), "clear_exact must preserve FLAG_ROOT");
+        assert!(edit.has_ingress(), "clear_exact must preserve FLAG_INGRESS");
+        assert!(matches!(edit.fixed_offset(), Offset::Unknown));
+
+        // take_offset_for_reborrow must switch Exact -> Unknown while preserving FLAG_ROOT and FLAG_INGRESS.
+        edit.set_fixed_offset(Offset::Exact(16));
+        let (kind, value) = edit.take_offset_for_reborrow();
+        assert!(matches!(kind, OffsetKind::Exact));
+        assert_eq!(value, 16);
+        assert!(
+            edit.is_root(),
+            "take_offset_for_reborrow must preserve FLAG_ROOT"
+        );
+        assert!(
+            edit.has_ingress(),
+            "take_offset_for_reborrow must preserve FLAG_INGRESS"
+        );
+        assert!(matches!(edit.fixed_offset(), Offset::Unknown));
+
+        // borrow_fixed_bytes_mut on fixed offset must revoke FLAG_INGRESS while preserving FLAG_ROOT.
+        let sub = AccountEdit::load::<FixedPair>(&mut store, FixedPair::DISCRIMINATOR).unwrap();
+        assert!(sub.has_ingress());
+        let mut field_a = sub.field(0);
+        assert!(field_a.has_ingress());
+        let raw = field_a.borrow_fixed_bytes_mut(4).unwrap();
+        raw.copy_from_slice(&42u32.to_le_bytes());
+        assert!(
+            !field_a.has_ingress(),
+            "borrow_fixed_bytes_mut must revoke FLAG_INGRESS"
+        );
+
+        // with_destination (via set_fixed) must revoke FLAG_INGRESS.
+        let sub2 = AccountEdit::load::<FixedPair>(&mut store, FixedPair::DISCRIMINATOR).unwrap();
+        let mut field_b = sub2.field(1);
+        assert!(field_b.has_ingress());
+        field_b.set_fixed(&99u64).unwrap().unwrap();
+        assert!(
+            !field_b.has_ingress(),
+            "with_destination must revoke FLAG_INGRESS"
+        );
+    }
+
+    #[test]
+    fn bug1_extend_sorted_post_resize_short_buffer_and_corrupt_header_reject_without_panic() {
+        use crate::{Map, WriteStorage as _};
+        #[crate::schema(account)]
+        struct TailMapU64 {
+            entries: Map<u64, u64>,
+        }
+        struct FaultingResizeStore {
+            bytes: alloc::vec::Vec<u8>,
+            poisoned: bool,
+            closed: bool,
+            corrupt_count_on_resize: bool,
+        }
+        impl crate::storage::private::Sealed for FaultingResizeStore {}
+        impl crate::ReadStorage for FaultingResizeStore {
+            fn is_closed(&self) -> bool {
+                self.closed
+            }
+            fn bytes(&self) -> &[u8] {
+                &self.bytes
+            }
+        }
+        impl crate::WriteStorage for FaultingResizeStore {
+            fn storage_len(&self) -> usize {
+                self.bytes.len()
+            }
+            fn growth_limit(&self) -> usize {
+                u32::MAX as usize
+            }
+            fn check_resize(&self, _new_len: usize) -> Result<()> {
+                Ok(())
+            }
+            fn is_poisoned(&self) -> bool {
+                self.poisoned
+            }
+            fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn crate::storage::Backend {
+                self
+            }
+        }
+        impl crate::storage::private::Write for FaultingResizeStore {
+            fn check_initialize_resize(&self, _needed: usize) -> Result<()> {
+                Ok(())
+            }
+            fn read_open(&self, allow_poison: bool) -> Result<&[u8]> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned && !allow_poison {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(&self.bytes)
+            }
+            fn exact_access(&mut self) -> crate::storage::private::FixedAccess<'_> {
+                crate::storage::private::FixedAccess {
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                }
+            }
+            fn fixed_access(&mut self) -> Result<crate::storage::private::FixedAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(crate::storage::private::FixedAccess {
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                })
+            }
+            fn edit_access(&mut self) -> crate::storage::private::EditAccess<'_> {
+                crate::storage::private::EditAccess {
+                    limit: u32::MAX as usize,
+                    hard_limit: u32::MAX as usize,
+                    limit_error: ErrorKind::Capacity,
+                    #[cfg(feature = "pinocchio")]
+                    preflight: crate::storage::private::Preflight::default(),
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                }
+            }
+            fn edit_access_open(&mut self) -> Result<crate::storage::private::EditAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(self.edit_access())
+            }
+        }
+        impl crate::storage::Backend for FaultingResizeStore {
+            fn bytes_mut(&mut self) -> &mut [u8] {
+                &mut self.bytes
+            }
+            fn resize(&mut self, new_len: usize) -> Result<()> {
+                if self.corrupt_count_on_resize {
+                    if new_len > self.bytes.len() {
+                        self.bytes.resize(new_len, 0);
+                    }
+                    self.bytes[12..16].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+                    Ok(())
+                } else {
+                    Ok(())
+                }
+            }
+            fn set_poisoned(&mut self, value: bool) {
+                self.poisoned = value;
+            }
+            fn commit(&mut self, used: u32) -> Result<crate::CommitInfo> {
+                self.closed = true;
+                Ok(crate::CommitInfo {
+                    used_len: used,
+                    storage_len: self.bytes.len() as u32,
+                    topped_up: 0,
+                    refunded: 0,
+                    shrink_error: None,
+                })
+            }
+        }
+
+        let init_pairs: alloc::vec::Vec<(u64, u64)> = (0..80u64).map(|i| (i * 10, i)).collect();
+        let exact_len = 12 + 4 + 80 * 16;
+        let mut exact = alloc::vec![0u8; exact_len];
+        {
+            let mut store = SliceStore::new(&mut exact);
+            TailMapU64::initialize(
+                &mut store,
+                TailMapU64Init {
+                    entries: &init_pairs,
+                },
+            )
+            .unwrap()
+            .commit()
+            .unwrap();
+        }
+        for (lazy, corrupt_hdr) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut store = FaultingResizeStore {
+                bytes: exact.clone(),
+                poisoned: false,
+                closed: false,
+                corrupt_count_on_resize: corrupt_hdr,
+            };
+            let mut acc = if lazy {
+                TailMapU64::load_trusted_mut(&mut store).unwrap()
+            } else {
+                TailMapU64::load_mut(&mut store).unwrap()
+            };
+            assert!(
+                matches!(
+                    acc.entries_mut().extend_sorted(&[(9999, 1)]),
+                    Err(Error::Fault {
+                        kind: ErrorKind::InvalidPlan,
+                        ..
+                    })
+                ),
+                "lazy={lazy}, corrupt_hdr={corrupt_hdr} must return InvalidPlan without panicking"
+            );
+            if corrupt_hdr {
+                assert!(store.is_poisoned());
+            }
+        }
+    }
+
+    #[test]
+    fn bug2_checked_mode_tail_list_fast_paths_enforce_ingress_guard() {
+        use crate::List;
+        #[crate::schema(account)]
+        struct SiblingBoolAndTailList {
+            flag: bool,
+            items: List<u64>,
+        }
+
+        let mut base = [0u8; 256];
+        {
+            let mut store = SliceStore::new(&mut base);
+            SiblingBoolAndTailList::initialize(
+                &mut store,
+                SiblingBoolAndTailListInit {
+                    flag: true,
+                    items: &[10, 20, 30, 40],
+                },
+            )
+            .unwrap()
+            .commit()
+            .unwrap();
+        }
+
+        // In strict checked mode (`!lazy`) with `FLAG_INGRESS` cleared (`!has_ingress()`),
+        // ALL 8 `try_fixed_tail_list_*` fast paths MUST bail out (`Ok(false)` / `Ok(None)`)
+        // without mutating storage!
+        let mut buf = base;
+        let mut store = SliceStore::new(&mut buf);
+        fn mk_edit<'a>(store: &'a mut SliceStore<'_>) -> AccountEdit<'a> {
+            let edit = AccountEdit::new::<SiblingBoolAndTailList>(
+                store,
+                SiblingBoolAndTailList::DISCRIMINATOR,
+                false,
+            );
+            assert!(!edit.lazy && !edit.has_ingress());
+            edit.field(1)
+        }
+
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_push::<u64>(&50)
+            .unwrap());
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_bulk_insert::<u64>(None, &[50, 60])
+            .unwrap());
+        assert!(mk_edit(&mut store)
+            .try_fixed_tail_list_swap_remove::<u64>(1)
+            .unwrap()
+            .is_none());
+        let mut pop_cb = Some(|_: Option<View<'_>>| Ok(()));
+        assert!(mk_edit(&mut store)
+            .try_fixed_tail_list_pop(8, &mut pop_cb)
+            .unwrap()
+            .is_none());
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_replace::<u64>(1, 8, &99)
+            .unwrap());
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_insert::<u64>(1, 8, &15)
+            .unwrap());
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_truncate(2, 8)
+            .unwrap());
+        assert!(!mk_edit(&mut store)
+            .try_fixed_tail_list_remove_range(1, 3, 8)
+            .unwrap());
+        assert_eq!(buf, base, "bailed-out fast paths must not mutate bytes");
+
+        // Conversely, when strict `load` has `FLAG_INGRESS` set, the first fast-path call
+        // succeeds and revokes `FLAG_INGRESS` so a second call bails out!
+        let mut store2 = SliceStore::new(&mut buf);
+        let mut list_edit = AccountEdit::load::<SiblingBoolAndTailList>(
+            &mut store2,
+            SiblingBoolAndTailList::DISCRIMINATOR,
+        )
+        .unwrap()
+        .field(1);
+        assert!(list_edit.has_ingress());
+        assert!(list_edit.try_fixed_tail_list_push::<u64>(&50).unwrap());
+        assert!(!list_edit.has_ingress());
+        assert!(!list_edit.try_fixed_tail_list_push::<u64>(&60).unwrap());
     }
 }

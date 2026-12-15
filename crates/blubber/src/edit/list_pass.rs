@@ -72,18 +72,19 @@ impl AccountEdit<'_> {
         read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
         encode: impl FnOnce(&mut [u8]),
     ) -> Result<R> {
-        check_state(self.store, false)?;
         if self.path_error.is_some() {
+            check_state(self.store, false)?;
             self.root_view()?;
             self.check_path()?;
         }
-        self.ingress = None;
+        self.clear_ingress();
         let mut stage = ListStage {
             removed: Err(ErrorKind::InvalidPlan.into()),
             encode: Some(encode),
         };
         let mut callbacks = (Some(measure), Some(read_removed));
-        let detached = stage_checked_list(self, &operation, &mut callbacks, &mut stage)?;
+        let mut detached = None;
+        stage_checked_list(self, &operation, &mut callbacks, &mut stage, &mut detached)?;
         if let Some(plan) = detached.as_ref() {
             let encode = stage.encode.take().expect("one detached list encoder");
             self.apply_detached_list(plan, encode)?;
@@ -103,14 +104,14 @@ impl AccountEdit<'_> {
             plan.check_detached_error(access.bytes, access.poisoned)?;
             return Err(error);
         }
-        self.store.set_poisoned(true);
-        let mut poisoned = true;
+        let access = self.store.edit_access();
+        *access.poisoned = true;
         let result = complete_list_pass(
-            plan.begin(&mut self.store.bytes_mut()[..required], &mut poisoned),
-            &mut poisoned,
+            plan.begin(&mut access.bytes[..required], access.poisoned),
+            access.poisoned,
             encode,
         );
-        self.store.set_poisoned(result.is_err());
+        *access.poisoned = result.is_err();
         result
     }
 }
@@ -228,12 +229,12 @@ impl AccountEdit<'_> {
         read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
         encode: impl FnOnce(&mut [u8]),
     ) -> Result<R> {
-        check_state(self.store, false)?;
         if self.path_error.is_some() {
+            check_state(self.store, false)?;
             self.root_view()?;
             self.check_path()?;
         }
-        self.ingress = None;
+        self.clear_ingress();
         let mut stage = ListStage {
             removed: Err(ErrorKind::InvalidPlan.into()),
             encode: Some(encode),
@@ -244,8 +245,14 @@ impl AccountEdit<'_> {
             hint,
         };
         let mut callbacks = (Some(measure), Some(read_removed));
-        let detached =
-            stage_checked_map::<ENTRY, _, _, _, _>(self, &op, &mut callbacks, &mut stage)?;
+        let mut detached = None;
+        stage_checked_map::<ENTRY, _, _, _, _>(
+            self,
+            &op,
+            &mut callbacks,
+            &mut stage,
+            &mut detached,
+        )?;
         if let Some(plan) = detached.as_ref() {
             let encode = stage.encode.take().expect("one detached map encoder");
             self.apply_detached_list(plan, encode)?;
@@ -273,8 +280,9 @@ fn stage_checked_map<
     op: &CheckedMapOp<'key>,
     callbacks: &mut (Option<M>, Option<F>),
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
-    let access = edit.store.edit_access();
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'key>>,
+) -> Result<()> {
+    let access = edit.store.edit_access_open()?;
     let layout = Layout::Flat {
         checked: edit.layout,
     };
@@ -311,6 +319,7 @@ fn stage_checked_map<
             access.poisoned,
             read_removed,
             stage,
+            detached,
         ),
         _ => finish_checked_list(
             prepared,
@@ -320,6 +329,7 @@ fn stage_checked_map<
             access.poisoned,
             read_removed,
             stage,
+            detached,
         ),
     }
 }
@@ -336,7 +346,8 @@ fn finish_checked_map_small<'key, const ENTRY: bool, R, E: FnOnce(&mut [u8])>(
     poisoned: &mut bool,
     read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'key>>,
+) -> Result<()> {
     // Exported values need a separate publication frame; unit Removed stays local.
     if core::mem::size_of::<R>() > 1 {
         return finish_checked_list(
@@ -347,6 +358,7 @@ fn finish_checked_map_small<'key, const ENTRY: bool, R, E: FnOnce(&mut [u8])>(
             poisoned,
             read_removed,
             stage,
+            detached,
         );
     }
     if ENTRY {
@@ -358,6 +370,7 @@ fn finish_checked_map_small<'key, const ENTRY: bool, R, E: FnOnce(&mut [u8])>(
             poisoned,
             read_removed,
             stage,
+            detached,
         );
     }
     finish_list_body::<false, _, _>(
@@ -368,6 +381,7 @@ fn finish_checked_map_small<'key, const ENTRY: bool, R, E: FnOnce(&mut [u8])>(
         poisoned,
         read_removed,
         stage,
+        detached,
     )
 }
 
@@ -385,7 +399,8 @@ fn finish_checked_entry_map<'key, R, E: FnOnce(&mut [u8])>(
     poisoned: &mut bool,
     read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'key>>,
+) -> Result<()> {
     finish_list_body::<false, _, _>(
         prepared,
         limits,
@@ -394,6 +409,7 @@ fn finish_checked_entry_map<'key, R, E: FnOnce(&mut [u8])>(
         poisoned,
         read_removed,
         stage,
+        detached,
     )
 }
 
@@ -457,8 +473,9 @@ fn stage_checked_list<
     operation: &ListRequest,
     callbacks: &mut (Option<M>, Option<F>),
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'static>>> {
-    let access = edit.store.edit_access();
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'static>>,
+) -> Result<()> {
+    let access = edit.store.edit_access_open()?;
     let layout = Layout::Flat {
         checked: edit.layout,
     };
@@ -503,6 +520,7 @@ fn stage_checked_list<
             access.poisoned,
             read_removed,
             stage,
+            detached,
         ),
         _ => finish_checked_list(
             prepared,
@@ -512,6 +530,7 @@ fn stage_checked_list<
             access.poisoned,
             read_removed,
             stage,
+            detached,
         ),
     }
 }
@@ -524,7 +543,8 @@ fn finish_checked_list<'key, R, E: FnOnce(&mut [u8])>(
     poisoned: &mut bool,
     read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'key>>,
+) -> Result<()> {
     finish_list_body::<true, _, _>(
         prepared,
         limits,
@@ -533,6 +553,7 @@ fn finish_checked_list<'key, R, E: FnOnce(&mut [u8])>(
         poisoned,
         read_removed,
         stage,
+        detached,
     )
 }
 
@@ -544,7 +565,8 @@ fn finish_list_body<'key, const SPLIT: bool, R, E: FnOnce(&mut [u8])>(
     poisoned: &mut bool,
     read_removed: impl FnOnce(Option<Span>, &[u8]) -> Result<R>,
     stage: &mut ListStage<R, E>,
-) -> Result<Option<blubber_core::raw::CheckedListPlan<'key>>> {
+    detached: &mut Option<blubber_core::raw::CheckedListPlan<'key>>,
+) -> Result<()> {
     #[cfg(feature = "max-depth-16")]
     let prepared = prepared.0?;
     #[cfg(not(feature = "max-depth-16"))]
@@ -575,7 +597,8 @@ fn finish_list_body<'key, const SPLIT: bool, R, E: FnOnce(&mut [u8])>(
         return Err(error);
     }
     if required > prepared.inspect().len() {
-        return Ok(Some(prepared.detach()));
+        *detached = Some(prepared.detach());
+        return Ok(());
     }
     *poisoned = true;
     let encode = stage.encode.take().expect("one immediate list encoder");
@@ -585,7 +608,7 @@ fn finish_list_body<'key, const SPLIT: bool, R, E: FnOnce(&mut [u8])>(
         complete_list_pass(prepared.begin_immediate(), poisoned, encode)?;
     }
     *poisoned = false;
-    Ok(None)
+    Ok(())
 }
 
 // Keep a wide decoded value out of the frame that owns the movement plan.

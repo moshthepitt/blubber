@@ -8,9 +8,9 @@ If you are setting up your first schema or loading an account, start with [`docs
 
 You want to call `push("new")` on a `List<Str>` that already holds `"old"`. How much headroom do you request in `EditOptions`?
 
-Variable-width collections store a 4<!-- num:wire.list.end_bytes -->-byte end offset for every item except the last; see [`docs/guide.md#how-the-bytes-are-laid-out`](guide.md#how-the-bytes-are-laid-out). Appending `"new"` after `"old"` takes 7<!-- num:recipe.indexed_append.encoded_growth_bytes --> encoded bytes: 3<!-- num:recipe.indexed_append.payload_bytes --> bytes for `"new"` plus 4<!-- num:wire.list.end_bytes --> bytes for `"old"`'s new end offset.
+Variable-width collections store a 4-byte end offset for every item except the last; see [`docs/guide.md#how-the-bytes-are-laid-out`](guide.md#how-the-bytes-are-laid-out). Appending `"new"` after `"old"` takes 7 encoded bytes: 3 bytes for `"new"` plus 4 bytes for `"old"`'s new end offset.
 
-To budget extra allocation, subtract existing spare bytes from peak encoded growth, floored at zero. The default is `Headroom::UpTo(0)`<!-- num-code:"Headroom::UpTo({{num:runtime.headroom.default_bytes}})" -->. If your account opens with 4<!-- num:recipe.indexed_append.opening_spare_bytes --> spare bytes, appending `"new"` needs 3<!-- num:recipe.indexed_append.additional_room_bytes --> more physical bytes, so pass `Headroom::UpTo(3)`<!-- num-code:"Headroom::UpTo({{num:recipe.indexed_append.additional_room_bytes}})" -->.
+To budget extra allocation, subtract existing spare bytes from peak encoded growth, floored at zero. The default is `Headroom::UpTo(0)`. If your account opens with 4 spare bytes, appending `"new"` needs 3 more physical bytes, so pass `Headroom::UpTo(3)`.
 
 <!-- code:indexed-append -->
 ```rust
@@ -39,18 +39,18 @@ fn indexed_append_preserves_sibling() -> blubber::Result<()> {
 }
 ```
 
-In this host test, `SliceStore` opens with 7<!-- num:recipe.indexed_append.host_spare_bytes --> spare bytes, so the append fits inside `Headroom::UpTo(0)`<!-- num-code:"Headroom::UpTo({{num:runtime.headroom.default_bytes}})" --> on-chain.
+In this host test, `SliceStore` opens with 7 spare bytes, so the append fits inside `Headroom::UpTo(0)` on-chain.
 
 ## Pay rent or refund excess
 
 Pinocchio queries the current rent rate from the runtime with `Rent::get()?.try_minimum_balance(len)?`. When an account grows, its lamports must cover the new rent-exempt minimum. When it does not grow, both `Funding::TopUp` and `Funding::Prepaid` keep the lower of the current minimum and the account's opening lamports, so a network rent hike cannot break shrinks or same-size edits.
 
-Build `EditOptions` from `EditOptions::new(funding)` (default `Headroom::UpTo(0)`<!-- num-code:"Headroom::UpTo({{num:runtime.headroom.default_bytes}})" --> and no refund recipient):
+Build `EditOptions` from `EditOptions::new(funding)` (default `Headroom::UpTo(0)` and no refund recipient):
 
-- **`Funding::Prepaid`** uses existing account lamports and rejects growth before changing the payload if the balance is short.
-- **`Funding::TopUp { payer, system_program }`** transfers any net rent deficit from a writable, signing, System-owned, data-empty `payer` in at most one transfer.
-- **`.with_refund(recipient)`** returns rent freed when the account shrinks physically. Passing the same account for `payer` and `recipient` is allowed. Your handler checks that `recipient` is authorised to receive those funds; Blubber checks writability and aliasing.
-- **`.with_sweep_surplus(true)`** also sweeps any surplus lamports above the final rent requirement to `recipient`.
+- **`Funding::Prepaid`** - uses existing account lamports and rejects growth before changing the payload if the balance is short.
+- **`Funding::TopUp { payer, system_program }`** - transfers any net rent deficit from a writable, signing, System-owned, data-empty `payer` in at most one transfer.
+- **`.with_refund(recipient)`** - returns rent freed when the account shrinks physically. Passing the same account for `payer` and `recipient` is allowed. Your handler checks that `recipient` is authorised to receive those funds; Blubber checks writability and aliasing.
+- **`.with_sweep_surplus(true)`** - also sweeps any surplus lamports above the final rent requirement to `recipient`.
 
 Shrinking a collection only frees logical `used_len` into spare capacity. Commit keeps at least the opening physical length by default, so **`.with_refund(recipient)` refunds nothing unless your edit calls `shrink_to_fit()`**:
 
@@ -157,7 +157,7 @@ fn append_with_spare(
 
 Blubber intentionally omits a program-owned payer from `Funding`. A System-owned payer (`TopUp` or `TopUpSigned`) relies on the System Program checking the payer's signature or PDA seeds. A program-owned account has no such System check, so blindly debiting a caller-supplied program-owned account could drain an unrelated account owned by your program.
 
-When your protocol pays rent from a program-owned treasury PDA, authenticate the treasury yourself (check owner, PDA seeds, writability, authority and no aliasing with `state`, keeping it above its rent-exempt minimum), move the lamports in your handler, and then run Blubber with `Funding::Prepaid`:
+When your protocol pays rent from a program-owned treasury PDA, authenticate the treasury yourself (check owner, PDA seeds, writability, authority, no aliasing with `state`, and that it stays above its rent-exempt minimum), move the lamports in your handler, and then run Blubber with `Funding::Prepaid`:
 
 ```rust,no_run
 use blubber::{
@@ -195,9 +195,9 @@ fn fund_from_program_treasury(
 
 ## Close an account safely
 
-Use `T::with_close` when the authority lives inside the account, or `T::close` when you already verified authority externally. `with_close` checks the account owner, `!executable`, nonzero lamports and destination validity (writable, not `state`, not the System Program, not executable). It runs your closure on a typed view, and only on `Ok` zeroes the 12<!-- num:wire.account.header_bytes -->-byte header, drops the borrow guard, closes the account and credits `destination`. If your closure returns `Err`, the account stays untouched.
+Use `T::with_close` when the authority lives inside the account, or `T::close` when you already verified authority externally. `with_close` checks the account owner, `!executable`, nonzero lamports and destination validity (writable, not `state`, not the System Program, not executable). It runs your closure on a typed view, and only on `Ok` zeroes the 12-byte header, drops the borrow guard, closes the account and credits `destination`. If your closure returns `Err`, the account stays untouched.
 
-Authenticated loads (`ReadStore`, `Store`, `with_read`, `with_edit`, `close` and `with_close`) reject zero-lamport accounts with `ErrorKind::Closed`, blocking same-transaction reuse even if another instruction re-credits lamports to a scrubbed account.
+Authenticated loads (`ReadStore`, `Store`, `with_read`, `with_edit`, `close` and `with_close`) reject zero-lamport accounts with `ErrorKind::Closed`, so another instruction cannot revive a scrubbed account in the same transaction.
 
 ```rust,no_run
 use blubber::{pinocchio_sdk::AccountView, Address, ErrorKind, List};
@@ -232,10 +232,11 @@ fn close_queue(
 
 `Map<K, V>` keeps keys sorted, and both lists and maps support in-place pruning without heap allocation:
 
-- **Sorted allowlist or set:** Model a set as `Map<Address, bool>`. Check membership with `contains_key`, delete single entries with `remove`, or prune ranges and predicates in place with `remove_range` and `retain` (or fallible `try_retain`).
-- **Back-deletion and avoiding stale handles:** Removing from the back of a `List` (`pop`, `truncate` or `remove_range` at the tail) avoids shifting every remaining element, unlike `remove(0)`. Never hold an index across a shifting edit; re-query through `try_read` or `try_get`, walk with `cursor_mut`, or batch removals with `remove_range` and `retain`.
-- **Descending order books:** Because `Map<K, V>` sorts keys ascending, either read and pop from the high end with `try_last_key_value`, `pop_last`, `last_entry` and `.rev()` on `try_iter`, or store inverted keys (`!price`) so the highest bid sits at the front (`try_first_key_value`, `pop_first`, `try_range`).
-- **Multi-part composite keys:** Pack fixed big-endian fields into `[u8; N]`. For signed integers, XOR the leading big-endian byte with `0x80` so byte order matches signed order. For example, `[u8; 16]` packs `(market_id: u64, !price: u64)` so entries sort by market first and highest price second.
+- **Sorted allowlist or set** - Model a set as `Map<Address, bool>`. Check membership with `contains_key`, delete single entries with `remove`, or prune ranges and predicates in place with `remove_range`, `retain` and `try_retain`. Batch sorted inserts or deletions in one pass with `extend_sorted` and `remove_sorted` (both require strictly ascending unique keys).
+- **Tail removal and swaps** - Removing from the tail (`pop`, `truncate` or `remove_range` on a `List`, or `pop_last` and `pop_last_n` on a `Map`) avoids shifting every remaining element, unlike `remove(0)`. On fixed-width lists, when element order does not matter, call `swap_remove` to replace the removed slot with the last item in O(1); it returns `InvalidSchema` on variable-width lists.
+- **Random access and cursor walks** - Never hold an index across a shifting edit at the front or middle of a collection. Re-query through `try_read` or `try_get`, or walk with `cursor_mut` (which also supports `next_back` on fixed lists and maps). For repeated random-access reads, in-place field writes and disjoint `get_two_mut` swaps without re-walking the account header, open `fixed_mut()` (`FixedListMut` or `FixedMapMut`).
+- **Descending order books** - Because `Map<K, V>` sorts keys ascending, you can work from the high end or invert keys so the highest bid sits at the front. For reads on `MapRef` (or via `try_read()?` on `MapMut`), use `try_last_key_value` and `.rev()` on `try_iter` at the high end, or `try_first_key_value` and `try_range` with inverted keys (`!price`). For edits on `MapMut`, use `pop_last`, `pop_last_n` and `last_entry` at the high end, or `pop_first` and `pop_first_n` with inverted keys.
+- **Multi-part composite keys** - Pack fixed big-endian fields into `[u8; N]`. For signed integers, XOR the leading big-endian byte with `0x80` so byte order matches signed order. For example, `[u8; 16]` packs `(market_id: u64, !price: u64)` so entries sort by market first and highest price second.
 
 ```rust
 use blubber::{Map, SliceStore};
@@ -296,8 +297,8 @@ acct.records_mut().at_mut(1)?.name_mut().set("longer")?;
 
 Pick your selector based on whether a missing item is normal or an error:
 
-- `get_mut` returns `Ok(None)` when an index or key is absent, as does `into_get_mut` for a missing map key. `with_mut` on a list skips its closure and returns `Ok(None)` when the index is out of bounds.
-- `at_mut` requires the target to exist, returning `IndexOutOfBounds` for a list or `MissingKey` for a map.
+- `get_mut(&mut self)` borrows and returns `Ok(None)` when an index, key or `Option` payload is absent; `into_get_mut(self)` does the same while consuming the parent handle. `with_mut` on a list skips its closure and returns `Ok(None)` when the index is out of bounds.
+- `at_mut(self)` and `some_mut(self)` consume the handle and require the target to exist, returning `IndexOutOfBounds` for a list, `MissingKey` for a map or `MissingValue` for an option.
 
 If a callback edits the account and then returns `Err`, the bytes written before the error stay in the buffer until transaction rollback. `try_for_each_mut` also stops on the first error and leaves earlier item writes in storage:
 
@@ -335,14 +336,14 @@ Always propagate callback errors with `?` so the runtime rolls back partial writ
 
 Replacing variable-width items in a loop shifts the tail on every length change. Use a bulk method to lay out the collection in one pass:
 
-- **`fill` (`ListMut`) / `fill_values` (`MapMut`)**: set every existing item to the same value.
-- **`rewrite_from` (`ListMut`) / `rewrite_values` (`MapMut`)**: pass a slice of replacement inputs matching the existing count. Both verify the slice length before writing.
-- **`rewrite_values_from` (`MapMut`)**: pass `(K, V::Init<'_>)` pairs; verifies count and canonical key order before writing.
-- **`rewrite_values_with` (`MapMut<K, Str>`, requires `alloc`)**: compute each new string from its old string without overwriting unread bytes.
+- **`fill` (`ListMut`) and `fill_values` (`MapMut`)** - set every existing item to the same value.
+- **`rewrite_from` (`ListMut`) and `rewrite_values` (`MapMut`)** - pass a slice of replacement inputs matching the existing count. Both verify the slice length before writing.
+- **`rewrite_values_from` (`MapMut`)** - pass `(K, V::Init<'_>)` pairs; verifies count and canonical key order before writing.
+- **`rewrite_with` (`ListMut<Str>`, requires `alloc`) and `rewrite_values_with` (`MapMut<K, Str>`, requires `alloc`)** - compute each new string from its old string without overwriting unread bytes. For same-length in-place UTF-8 edits on a single `StrMut`, call `as_str_mut` instead of copying and calling `set`.
 
-`rewrite_values_with` stages new strings in a heap buffer of `output_capacity` bytes before updating the account. Your closure `FnMut(&str, &mut [u8]) -> Result<usize>` receives each old string and the remaining staging slice in key order, writes the replacement at the start of the slice and returns the length written. If lengths change, Blubber also allocates a temporary end-offset buffer on the heap.
+`rewrite_values_with` stages new strings in a heap buffer of `output_capacity` bytes before updating the account. Your closure `FnMut(&str, &mut [u8]) -> Result<usize>` receives each old string and the remaining staging slice in key order, writes the replacement at the start of the slice and returns the length written. If the replacement strings have unequal byte lengths, Blubber also allocates a temporary end-offset buffer on the heap.
 
-Budget staging heap (`output_capacity`) and account headroom (`Headroom` / spare bytes) separately:
+Budget staging heap (`output_capacity`) and account headroom (`Headroom` and spare bytes) separately:
 
 <!-- code:map-transform -->
 ```rust
@@ -377,7 +378,7 @@ fn doc_map_transform_and_short_output() -> blubber::Result<()> {
 }
 ```
 
-If the callback returns an error, writes invalid UTF-8 or exceeds `output_capacity` (`ErrorKind::Capacity`), `rewrite_values_with` stops before changing account bytes and leaves the session unpoisoned. On a lazy mutable path, finding corrupt bytes already in the account poisons the session and blocks commit. See [`docs/performance.md#replace-many-values`](performance.md#replace-many-values) and [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](../benchmarks/TRAVERSAL.md#ordinary-caller-costs).
+If the callback returns an error, writes invalid UTF-8 or exceeds `output_capacity` (`ErrorKind::Capacity`), `rewrite_values_with` stops before changing account bytes and leaves the session unpoisoned. On a lazy mutable path, finding corrupt bytes already in the account poisons the session and blocks commit. See [`docs/performance.md#replace-many-values`](performance.md#replace-many-values) and [`benchmarks/TRAVERSAL.md#staging-and-heap`](../benchmarks/TRAVERSAL.md#staging-and-heap).
 
 ## Migrate a Borsh account
 
@@ -416,26 +417,26 @@ fn migrate(
 
 The caller passes four accounts in order: the writable queue, the signing authority, a writable signing payer and the System Program. The queue address does not sign. The handler validates and charges `payer` only when rent increases; when it does, `payer` must be a signing, System-owned account with empty data.
 
-A queue with `n` values grows from `44 + 8n` bytes to `48 + 8n` bytes: 4<!-- num:wire.account.used_len_bytes --> extra bytes for `used_len`, well inside Solana's 10,240<!-- num:runtime.invocation.growth_bytes -->-byte per-instruction growth window. Moving the payload costs CU proportional to its length; see [`docs/performance.md`](performance.md).
+A queue with `n` values grows from `44 + 8n` bytes to `48 + 8n` bytes: 4 extra bytes for `used_len`, well inside Solana's 10,240-byte per-instruction growth window. Moving the payload costs CU proportional to its length; see [`docs/performance.md`](performance.md).
 
 The handler runs in this order so a failure leaves no bad state:
 
 1. Check authority signature, writability, account owner, old discriminator and exact Borsh length before writing.
 2. Compute the new length and verify `payer` can cover the rent deficit before resizing.
 3. Resize the account and transfer any rent deficit.
-4. Shift the validated payload 4<!-- num:wire.account.used_len_bytes --> bytes, write `used_len` and validate the destination payload.
+4. Shift the validated payload 4 bytes, write `used_len` and validate the destination payload.
 5. Write the new discriminator last so no normal handler can load half-migrated bytes.
 6. Reopen with a checked load and return any error so the instruction rolls back.
 
 Running migration twice fails the old-discriminator check. The address and PDA seeds stay unchanged; off-chain clients must switch to decoding Blubber's layout.
 
-### When your layout differs
+### Stage a differing layout
 
 An in-place shift only works when wire layouts match. Borsh strings carry a length prefix while Blubber stores a directory of end offsets, map key encodings can differ, and Borsh enums differ from Blubber's variable and padded fixed enums.
 
-For differing layouts, decode and validate the old bytes, build the new schema's input and write into a staging buffer sized with `encoded_len_of`. See [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) for a fixed-buffer staging example. On-chain, check growth and funding before writing, copy the verified encoding from byte 8<!-- num:wire.account.discriminator_bytes --> onward under an exclusive borrow, validate the destination, write the new discriminator last and reopen with a checked load.
+For differing layouts, decode and validate the old bytes, build the new schema's input and write into a staging buffer sized with `encoded_len_of`. See [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) for a fixed-buffer staging example. On-chain, check growth and funding before writing, copy the verified encoding from byte 8 onward under an exclusive borrow, validate the destination, write the new discriminator last and reopen with a checked load.
 
-Blubber 0.3.0<!-- num:release.blubber.version --> has no allocator-free general converter; your program supplies the old decoder and staging space. Larger conversions may need an allocator or a multi-instruction migration; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
+Blubber 0.4.0 has no allocator-free general converter; your program supplies the old decoder and staging space. Larger conversions may need an allocator or a multi-instruction migration; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
 
 ## Call another program
 
@@ -447,11 +448,11 @@ A live Blubber editor conflicts with a CPI that reads or writes the same account
 
 If the callee could have modified the account, reopen with a checked load (`ReadStore::load_checked` or `with_edit_checked`) so Blubber scans all used bytes before you touch it again; see [`docs/trust-model.md#reopen-after-a-handoff-or-error`](trust-model.md#reopen-after-a-handoff-or-error).
 
-Closing, trimming or calling a CPI does not reset Solana's per-invocation growth budget. [`tests/mollusk/tests/tour.rs`](../tests/mollusk/tests/tour.rs) and [`tests/mollusk/tests/invocation_boundaries.rs`](../tests/mollusk/tests/invocation_boundaries.rs) test the 10,240<!-- num:runtime.invocation.growth_bytes -->-byte window above the account's length at top-level instruction entry (and the separate 10<!-- num:runtime.account.max_mib --> MiB account cap).
+Closing, trimming or calling a CPI does not reset Solana's per-invocation growth budget. [`tests/mollusk/tests/tour.rs`](../tests/mollusk/tests/tour.rs) and [`tests/mollusk/tests/invocation_boundaries.rs`](../tests/mollusk/tests/invocation_boundaries.rs) test the 10,240-byte window above the account's length at top-level instruction entry (and the separate 10 MiB account cap).
 
 ## Decode accounts in TypeScript or Rust indexers
 
-Blubber accounts are plain byte buffers with a fixed 12<!-- num:wire.account.header_bytes -->-byte header. In TypeScript, generate `schema.ts` from your Rust structs with [`blubber-codegen`](../tools/blubber-codegen/README.md):
+Blubber accounts are plain byte buffers with a fixed 12-byte header. In TypeScript, generate `schema.ts` from your Rust structs with [`blubber-codegen`](../tools/blubber-codegen/README.md):
 
 ```bash
 blubber-codegen --kit --out-ts ts/schema.ts src/
@@ -474,15 +475,15 @@ const Queue = b.account('account:Queue', {
 const account = await fetchBlubberAccount(rpc, queueAddress, Queue, { programAddress });
 ```
 
-In off-chain Rust clients, pass `&[u8]` to `Queue::load(bytes)` after verifying address, owner and `!executable`; see [`docs/guide.md#read-an-account-from-a-rust-client`](guide.md#read-an-account-from-a-rust-client).
+In off-chain Rust clients, pass `&[u8]` to `Queue::load(bytes)` after verifying address, owner and `!executable` (or `Queue::load_fixed_prefix(bytes)` when reading only fixed fields); see [`docs/guide.md#read-an-account-from-a-rust-client`](guide.md#read-an-account-from-a-rust-client). In TypeScript, see [`blubber-client/view`](../clients/typescript/README.md#lazy-zero-copy-views-blubber-clientview) for reading large accounts without decoding every item, and [`blubber-client/kit`](../clients/typescript/README.md#fetch-accounts-with-solanakit) for chunked multi-account fixed-prefix fetches.
 
 ### Index accounts in Carbon or Yellowstone Vixen
 
-Off-chain Rust indexers such as SevenLabs Carbon and Triton Yellowstone Vixen can decode Blubber accounts by depending on `blubber` with `features = ["alloc", "derive"]` (no `pinocchio` feature needed). Match the owner and the 8<!-- num:wire.account.discriminator_bytes -->-byte `AccountSchema::DISCRIMINATOR` prefix, validate with `T::load` and call `to_owned` to forward owned structs:
+Off-chain Rust indexers such as SevenLabs Carbon and Triton Yellowstone Vixen can decode Blubber accounts by depending on `blubber` with `features = ["alloc", "derive"]` (no `pinocchio` feature needed). Match the owner and the 8-byte `AccountSchema::DISCRIMINATOR` prefix, validate with `T::load` and call `to_owned` to forward owned structs:
 
 <!-- doctest-ignore: demonstrates integration with external Carbon or Yellowstone Vixen indexer traits -->
 ```rust,ignore
-use blubber::{AccountSchema, Address, List, OwnedSchema};
+use blubber::{AccountSchema, Address, List};
 
 #[blubber::schema(account)]
 pub struct Queue {

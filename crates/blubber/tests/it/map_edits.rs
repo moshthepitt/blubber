@@ -5,10 +5,10 @@ use crate::shared_exhaustive_typed_plan as exhaustive;
 blubber::__root_schema!(__ConcreteRoot0, Map<u8, Interrupt>);
 
 #[cfg(not(feature = "verify-on-load"))]
-use blubber::raw::Resize;
+use blubber::raw::Backend;
 #[cfg(not(feature = "verify-on-load"))]
 use blubber::Error;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, ReadStorage, SliceStore, Str, View};
 
 #[blubber::schema(account)]

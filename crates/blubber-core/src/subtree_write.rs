@@ -106,7 +106,7 @@ impl<'a> SubtreeWrite<'a> {
         self.phase = 3;
         if self.delta != 0 && self.region.end < self.old_used {
             let dest = (self.region.end as i64 + self.delta) as u32;
-            match crate::move_bytes(self.bytes, Span { start: self.region.end, end: self.old_used }, dest) {
+            match crate::moves::move_bytes_prefer_large(self.bytes, Span { start: self.region.end, end: self.old_used }, dest) {
                 Ok(()) => (), Err(_) => panic!("checked subtree movement"),
             };
         }

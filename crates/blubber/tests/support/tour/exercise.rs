@@ -47,7 +47,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
             tags: &[],
         },
     )?;
-    acct.records_mut().replace(
+    acct.records_mut().set(
         0,
         RecordInit {
             name: "replaced",
@@ -63,7 +63,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
     tags.insert_from_slice(0, &[99])?;
     tags.reborrow().at_mut(0)?.set(98)?;
     assert_eq!(tags.remove(0)?, 98);
-    tags.replace(0, 7)?;
+    tags.set(0, 7)?;
     tags.truncate(1)?;
     tags.clear()?;
 
@@ -109,7 +109,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
     acct.note_mut().push_str("done")?;
     acct.attachment_mut().extend_from_slice(&[0xaa])?;
     acct.attachment_mut().insert(0, 0xbb)?;
-    acct.attachment_mut().replace(0, 0xcc)?;
+    acct.attachment_mut().set(0, 0xcc)?;
     assert_eq!(acct.attachment_mut().remove(0)?, 0xcc);
     assert_eq!(acct.attachment_mut().pop()?, Some(0xaa));
     acct.attachment_mut().truncate(0)?;

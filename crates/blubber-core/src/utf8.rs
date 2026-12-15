@@ -111,6 +111,72 @@ fn ascii8(bytes:&[u8],at:usize)->(result:bool)
     ascii
 }
 
+proof fn ascii_word_bytes(w: u64, chunk: Seq<u8>)
+    requires chunk.len() == 8, w == vstd::bytes::spec_u64_from_le_bytes(chunk),
+    ensures ((w & 0x8080808080808080u64) == 0) == (forall|i:int| 0<=i<8 ==> #[trigger] chunk[i]<=0x7f),
+{
+    vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+    vstd::bytes::spec_u64_to_le_bytes_to_open(w);
+    assert(vstd::bytes::spec_u64_to_le_bytes_open(w) == chunk);
+    assert(((w & 0x8080808080808080u64) == 0) == (
+        (w & 0xff) as u8<=0x7f && ((w>>8)&0xff) as u8<=0x7f
+        && ((w>>16)&0xff) as u8<=0x7f && ((w>>24)&0xff) as u8<=0x7f
+        && ((w>>32)&0xff) as u8<=0x7f && ((w>>40)&0xff) as u8<=0x7f
+        && ((w>>48)&0xff) as u8<=0x7f && ((w>>56)&0xff) as u8<=0x7f
+    )) by(bit_vector);
+}
+
+#[inline(always)]
+fn ascii32(bytes:&[u8])->(result:bool)
+    requires bytes.len()>=32,
+    ensures result == (forall|i:int| 0<=i<32 ==> #[trigger] bytes@[i]<=0x7f),
+{
+    let c0=&bytes[0..8];
+    let c1=&bytes[8..16];
+    let c2=&bytes[16..24];
+    let c3=&bytes[24..32];
+    let w0=crate::words::key_word64(c0);
+    let w1=crate::words::key_word64(c1);
+    let w2=crate::words::key_word64(c2);
+    let w3=crate::words::key_word64(c3);
+    let ascii=((w0 | w1 | w2 | w3) & 0x8080808080808080u64) == 0;
+    proof {
+        assert((((w0 | w1 | w2 | w3) & 0x8080808080808080u64) == 0) == (
+            ((w0 & 0x8080808080808080u64) == 0)
+            && ((w1 & 0x8080808080808080u64) == 0)
+            && ((w2 & 0x8080808080808080u64) == 0)
+            && ((w3 & 0x8080808080808080u64) == 0)
+        )) by(bit_vector);
+        ascii_word_bytes(w0, c0@);
+        ascii_word_bytes(w1, c1@);
+        ascii_word_bytes(w2, c2@);
+        ascii_word_bytes(w3, c3@);
+        if ascii {
+            assert forall|i:int| 0<=i<32 implies #[trigger] bytes@[i]<=0x7f by {
+                if i<8 { assert(c0@[i]<=0x7f); }
+                else if i<16 { assert(c1@[i-8]<=0x7f); }
+                else if i<24 { assert(c2@[i-16]<=0x7f); }
+                else { assert(c3@[i-24]<=0x7f); }
+            }
+        } else {
+            if (w0 & 0x8080808080808080u64) != 0 {
+                let k = choose|k:int| 0<=k<8 && c0@[k]>0x7f;
+                assert(bytes@[k] == c0@[k]);
+            } else if (w1 & 0x8080808080808080u64) != 0 {
+                let k = choose|k:int| 0<=k<8 && c1@[k]>0x7f;
+                assert(bytes@[8+k] == c1@[k]);
+            } else if (w2 & 0x8080808080808080u64) != 0 {
+                let k = choose|k:int| 0<=k<8 && c2@[k]>0x7f;
+                assert(bytes@[16+k] == c2@[k]);
+            } else {
+                let k = choose|k:int| 0<=k<8 && c3@[k]>0x7f;
+                assert(bytes@[24+k] == c3@[k]);
+            }
+        }
+    }
+    ascii
+}
+
 /// Certifies ASCII payloads in word blocks; a false result uses the full decoder.
 #[inline(never)]
 pub(crate) fn all_ascii(bytes:&[u8])->(result:bool)
@@ -125,14 +191,7 @@ pub(crate) fn all_ascii(bytes:&[u8])->(result:bool)
         decreases remaining.len(),
     {
         let block=&remaining[..32];
-        let a=ascii8(block,0);
-        if !a {return false;}
-        let b=ascii8(block,8);
-        if !b {return false;}
-        let c=ascii8(block,16);
-        if !c {return false;}
-        let d=ascii8(block,24);
-        if !d {return false;}
+        if !ascii32(block) {return false;}
         proof {
             assert forall|i:int| at<=i<at+32 implies #[trigger] bytes@[i]<=0x7f by {
                 assert(block@[i-at]==bytes@[i]);
@@ -140,6 +199,21 @@ pub(crate) fn all_ascii(bytes:&[u8])->(result:bool)
         }
         remaining=&remaining[32..];
         proof {at=at+32;}
+    }
+    while remaining.len()>=8
+        invariant 0<=at<=bytes.len(),remaining@==bytes@.subrange(at,bytes.len() as int),
+            remaining.len()==bytes.len()-at,
+            forall|i:int| 0<=i<at ==> #[trigger] bytes@[i]<=0x7f,
+        decreases remaining.len(),
+    {
+        if !ascii8(remaining,0) {return false;}
+        proof {
+            assert forall|i:int| at<=i<at+8 implies #[trigger] bytes@[i]<=0x7f by {
+                assert(remaining@[i-at]==bytes@[i]);
+            }
+        }
+        remaining=&remaining[8..];
+        proof {at=at+8;}
     }
     while !remaining.is_empty()
         invariant 0<=at<=bytes.len(),remaining@==bytes@.subrange(at,bytes.len() as int),

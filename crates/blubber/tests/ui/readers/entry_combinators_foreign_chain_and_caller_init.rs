@@ -10,7 +10,7 @@
         }
 
         /// Callback borrows end before the retained entry is used again.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let input = [b'x'];
             let text = ::core::str::from_utf8(&input).unwrap();
             struct Token;

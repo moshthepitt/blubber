@@ -6,7 +6,7 @@
 #[wire::schema(account)] pub struct Parent { pub child: Child }
 
         /// Bind the intermediate Mut before retaining a nested field.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut acct = Parent::load_mut(store)?;
             let mut child = acct.child_mut();
             let mut tags = child.tags_mut();

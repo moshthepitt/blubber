@@ -1,5 +1,5 @@
 //! corrupt admission, physical frames and interrupted codec publication.
-use blubber::{Error, ErrorKind, List, Map, ReadStorage, Resize, SliceStore, Str, View};
+use blubber::{Error, ErrorKind, List, Map, ReadStorage, SliceStore, Str, View, WriteStorage};
 
 #[blubber::schema(account)]
 struct Probe {
@@ -242,7 +242,7 @@ fn lazy_list_splices_poison_on_a_malformed_selected_end_without_writing() {
             let result = match route {
                 0 => words.insert(1, "x"),
                 1 => words.remove(0),
-                2 => words.replace(0, "x"),
+                2 => words.set(0, "x"),
                 3 => words.pop().map(|_| ()),
                 4 => words.truncate(2),
                 _ => words.insert_from_slice(1, &["x"]),

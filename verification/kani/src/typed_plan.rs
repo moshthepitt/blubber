@@ -7,7 +7,7 @@ blubber::__root_schema!(__ConcreteRoot0, Map<u8, u8>);
 blubber::__root_schema!(__ConcreteRoot1, Map<u8, [u8; 32]>);
 
 use blubber::raw::Edit;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, Map, SliceStore};
 
 const ID: [u8; 8] = *b"mapproof";

@@ -39,30 +39,30 @@ fn downstream_writer_authority() {
     )
     .unwrap();
     let cases = [
-        ("typed", r#"pub fn run(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        ("typed", r#"pub fn run(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut root = foreign::Flag::load_mut(store)?;
             root.value_mut().set(true)?;
             root.commit()?;
             Ok(())
         }"#, None),
-        ("generic", r#"pub fn run(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        ("generic", r#"pub fn run(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut root = foreign::Nested::load_mut(store)?;
             root.child_mut().value_mut().set(false)?;
             root.commit()?;
             Ok(())
         }"#, None),
-        ("explicit_raw", r#"pub fn run(store: &mut dyn wire::Resize) {
+        ("explicit_raw", r#"pub fn run(store: &mut dyn wire::WriteStorage) {
             wire::raw::backend(store).bytes_mut().fill(0);
             let _ = core_wire::raw::write_u32(&mut [0; 4], 0, 1);
         }"#, None),
-        ("commit", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.commit(12); }", Some("no method named `commit`")),
-        ("poison", "pub fn bad(s: &mut dyn wire::Resize) { s.set_poisoned(false); }", Some("no method named `set_poisoned`")),
-        ("bytes", "pub fn bad(s: &mut dyn wire::Resize) { s.bytes_mut()[0] = 1; }", Some("no method named `bytes_mut`")),
-        ("resize", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.resize(12); }", Some("no method named `resize`")),
-        ("reserve", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.reserve(12, 4); }", Some("no method named `reserve`")),
-        ("trim", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.shrink_to_fit(12); }", Some("no method named `shrink_to_fit`")),
-        ("backend_loan", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.edit_access(); }", Some("no method named `edit_access`")),
-        ("backend_token", "pub fn bad(s: &mut dyn wire::Resize) { let _ = s.__backend(wire::__private::Writer { _private: () }); }", Some("is private")),
+        ("commit", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.commit(12); }", Some("no method named `commit`")),
+        ("poison", "pub fn bad(s: &mut dyn wire::WriteStorage) { s.set_poisoned(false); }", Some("no method named `set_poisoned`")),
+        ("bytes", "pub fn bad(s: &mut dyn wire::WriteStorage) { s.bytes_mut()[0] = 1; }", Some("no method named `bytes_mut`")),
+        ("resize", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.resize(12); }", Some("no method named `resize`")),
+        ("reserve", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.reserve(12, 4); }", Some("no method named `reserve`")),
+        ("trim", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.shrink_to_fit(12); }", Some("no method named `shrink_to_fit`")),
+        ("backend_loan", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.edit_access(); }", Some("no method named `edit_access`")),
+        ("backend_token", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = s.__backend(wire::__private::Writer { _private: () }); }", Some("is private")),
         ("bool_as_u8", "pub fn bad(s: wire::__private::Projection<'_, bool>) { let _ = wire::ScalarMut::<u8>::from_edit(s); }", Some("mismatched types")),
         ("foreign_schema", "pub fn bad(s: wire::__private::Projection<'_, foreign::Flag>) { let _ = <foreign::Counter as wire::Schema>::project(s); }", Some("mismatched types")),
         ("foreign_field", "pub fn bad(mut s: wire::__private::Projection<'_, foreign::Flag>) { let _: wire::__private::Projection<'_, u8> = s.field::<0>(); }", Some("mismatched types")),
@@ -74,11 +74,11 @@ fn downstream_writer_authority() {
         ("slot_writer", "pub fn bad() { let _ = wire::__private::encode_rewrite_slot::<u8>; }", Some("cannot find value")),
         ("core_destination", "pub fn bad() { let _ = core_wire::begin_apply; }", Some("cannot find value `begin_apply`")),
         ("core_word", "pub fn bad() { let _ = core_wire::write_u32; }", Some("is private")),
-        ("foreign_identity_init", "pub fn bad(s: &mut dyn wire::Resize) { let _ = wire::__private::Projection::<foreign::Flag>::initialize(s, foreign::Counter::DISCRIMINATOR, foreign::FlagInit { value: true }); }", Some("takes 2 arguments")),
-        ("foreign_identity_load", "pub fn bad(s: &mut dyn wire::Resize) { let _ = wire::__private::Projection::<foreign::Flag>::load(s, foreign::Counter::DISCRIMINATOR); }", Some("takes 1 argument")),
-        ("unbound_identity", "pub fn bad(s: &mut dyn wire::Resize) { let _ = wire::__private::Projection::<u8>::initialize(s, 2); }", Some("trait bounds were not satisfied")),
-        ("measured_foreign_schema", "pub fn bad(s: &mut dyn wire::Resize, m: wire::__private::MeasuredInit<'_, foreign::Flag>) { let _ = wire::__private::Projection::<foreign::Counter>::initialize_measured(s, m); }", Some("mismatched types")),
-        ("measured_foreign_identity", "pub fn bad(s: &mut dyn wire::Resize, m: wire::__private::MeasuredInit<'_, foreign::Flag>) { let _ = wire::__private::Projection::<foreign::Flag>::initialize_measured(s, foreign::Counter::DISCRIMINATOR, m); }", Some("takes 2 arguments")),
+        ("foreign_identity_init", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = wire::__private::Projection::<foreign::Flag>::initialize(s, foreign::Counter::DISCRIMINATOR, foreign::FlagInit { value: true }); }", Some("takes 2 arguments")),
+        ("foreign_identity_load", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = wire::__private::Projection::<foreign::Flag>::load(s, foreign::Counter::DISCRIMINATOR); }", Some("takes 1 argument")),
+        ("unbound_identity", "pub fn bad(s: &mut dyn wire::WriteStorage) { let _ = wire::__private::Projection::<u8>::initialize(s, 2); }", Some("trait bounds were not satisfied")),
+        ("measured_foreign_schema", "pub fn bad(s: &mut dyn wire::WriteStorage, m: wire::__private::MeasuredInit<'_, foreign::Flag>) { let _ = wire::__private::Projection::<foreign::Counter>::initialize_measured(s, m); }", Some("mismatched types")),
+        ("measured_foreign_identity", "pub fn bad(s: &mut dyn wire::WriteStorage, m: wire::__private::MeasuredInit<'_, foreign::Flag>) { let _ = wire::__private::Projection::<foreign::Flag>::initialize_measured(s, foreign::Counter::DISCRIMINATOR, m); }", Some("takes 2 arguments")),
         ("measured_private_input", "pub fn bad(m: wire::__private::MeasuredInit<'_, foreign::Flag>) { let _ = m.prepared; }", Some("is private")),
         ("owned_mapping", r#"
             #[wire::schema] pub struct Local { pub flag: bool }

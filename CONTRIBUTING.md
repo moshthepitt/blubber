@@ -10,12 +10,18 @@ For a gap in a proof or test claim, use the [Proof or assurance gap form](https:
 
 ## Check a patch
 
-Run these checks before opening a pull request, and paste the commands and results into the description:
+Run `bash scripts/reproduce.sh test` for the fast local loop (`scripts/verify.py dev`, which needs Node for `clients/typescript`) or `bash scripts/reproduce.sh ci` for the full CI matrix. Paste the commands and results into the pull request description:
 
 ```bash
 bash scripts/reproduce.sh test
+```
+
+If Node is not installed, run the Rust checks directly instead:
+
+```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 If you change `clients/typescript/`, also run:
@@ -35,7 +41,7 @@ cargo test --manifest-path tools/blubber-codegen/Cargo.toml --locked
 
 Keep `#![forbid(unsafe_code)]` in crate roots, because shipped crates stay in safe Rust.
 
-If you change `blubber-core`, run `bash scripts/reproduce.sh verus` (`cargo verus verify -p blubber-core --locked --fwd-verus-args-to roots -- --no-cheating --rlimit 60`) with `--no-cheating` kept, so Verus rejects unproven assumptions. See [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce).
+If you change `blubber-core`, run `bash scripts/reproduce.sh verus` (`cargo verus verify -p blubber-core --locked --fwd-verus-args-to roots -- --no-cheating --rlimit 60`). Keep `--no-cheating` enabled so Verus rejects unproven assumptions. See [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce).
 
 To reproduce a byte or edit mismatch, replay a fuzz input via [`fuzz/README.md#run-a-target`](fuzz/README.md#run-a-target) or run the differential suite using [its README](crates/blubber/tests/support/differential/README.md). A differential test feeds the same edits to an independent reference model and to production storage, then compares the bytes.
 

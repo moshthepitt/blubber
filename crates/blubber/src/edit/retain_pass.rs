@@ -9,16 +9,16 @@ impl AccountEdit<'_> {
         &mut self,
         mut keep: impl FnMut(T::Read<'_>) -> Result<bool>,
     ) -> Result<usize> {
-        check_state(self.store, false)?;
         if self.path_error.is_some() {
+            check_state(self.store, false)?;
             self.root_view()?;
             self.check_path()?;
         }
         let child = self.collection_child()?;
-        self.ingress = None;
-        self.fixed_offset.clear_exact();
+        self.clear_ingress();
+        self.clear_exact();
         let lazy = self.lazy;
-        let access = self.store.edit_access();
+        let access = self.store.edit_access_open()?;
         let mut session = blubber_core::raw::prepare_retain(
             access.bytes,
             self.discriminator,
@@ -62,16 +62,16 @@ impl AccountEdit<'_> {
         &mut self,
         mut keep: impl FnMut(K, V::Read<'_>) -> Result<bool>,
     ) -> Result<usize> {
-        check_state(self.store, false)?;
         if self.path_error.is_some() {
+            check_state(self.store, false)?;
             self.root_view()?;
             self.check_path()?;
         }
         let child = self.collection_child()?;
-        self.ingress = None;
-        self.fixed_offset.clear_exact();
+        self.clear_ingress();
+        self.clear_exact();
         let lazy = self.lazy;
-        let access = self.store.edit_access();
+        let access = self.store.edit_access_open()?;
         let mut session = blubber_core::raw::prepare_retain(
             access.bytes,
             self.discriminator,

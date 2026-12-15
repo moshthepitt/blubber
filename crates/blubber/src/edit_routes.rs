@@ -18,7 +18,7 @@ mod counters {
         COUNTS.with(|c| c.get()[index])
     }
 }
-use blubber::{List, Map, ReadStorage, Resize, Schema, SliceStore, Str};
+use blubber::{List, Map, ReadStorage, Schema, SliceStore, Str, WriteStorage};
 pub(crate) use counters::hit;
 #[blubber::schema]
 struct Wrap<T: Schema> {

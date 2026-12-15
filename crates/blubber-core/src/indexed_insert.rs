@@ -206,18 +206,18 @@ pub(super) fn move_insert(bytes: &mut [u8], plan: &Plan)
     let split = c.payload + c.offset;
     // Protect the original payload suffix and all outer suffix bytes first.
     if plan.delta != 0 && split < plan.old_used {
-        match crate::move_bytes(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     let ghost suffix_moved = bytes@;
     // The enlarged directory may overwrite the old payload prefix only now.
     if c.table_growth != 0 && c.offset != 0 {
-        match crate::move_bytes(bytes, Span { start: c.payload, end: split }, c.payload + c.table_growth) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, c.payload + c.table_growth) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     let ghost prefix_moved = bytes@;
     // These sources lie below the old payload and survived both payload moves.
     if c.index + 1 < c.count {
         let start = plan.region.start + 4 + 4 * c.index;
-        match crate::move_bytes(bytes, Span { start, end: c.payload }, start + 4) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start, end: c.payload }, start + 4) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     proof {
         assert forall|j: int| 0 <= j < c.count implies #[trigger] ready_end(original, bytes@, *plan, j) by {

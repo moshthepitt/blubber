@@ -38,7 +38,7 @@ pub fn edit(account: &mut AccountMut<'_>) -> wire::Result<()> {
     tags.extend_from_slice(&[8])?;
     tags.insert_from_slice(0, &[])?;
     tags.reborrow().at_mut(0)?.set(9)?;
-    tags.replace(1, 10)?;
+    tags.set(1, 10)?;
     account
         .labels_mut()
         .entry(1)?

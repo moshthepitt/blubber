@@ -1,10 +1,10 @@
 //! Raw lifecycle measurements through the production safe account adapter.
 
 use crate::mark;
-use blubber::raw::Resize as _;
+use blubber::raw::Backend as _;
 use blubber::{
     pinocchio::{Funding, Headroom, ReadStore, Store},
-    ErrorKind, Resize,
+    ErrorKind, WriteStorage,
 };
 use pinocchio::{
     account::MAX_PERMITTED_DATA_INCREASE, error::ProgramError, AccountView, Address, ProgramResult,

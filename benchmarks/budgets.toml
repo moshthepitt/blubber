@@ -1,0 +1,50 @@
+# Blubber headline SBF v3 CU, SBF v3/v0 stack frame, and .text budgets.
+# Replaces 64,000+ rows of legacy TSV churn with one auditable file.
+
+[stack]
+# Solana SBF hardware stack frame limit is 4,096 B; enforce 3,840 B headroom on BOTH v3 and v0.
+max_frame_bytes = 3840
+# Thin-LTO consumer profile canary ceiling (non-fat LTO downstream builds).
+thin_lto_max_frame_bytes = 3840
+
+# Unstripped ELF targets checked on BOTH v3 and v0 (Anti-Trap #7: v0 has larger frames on 33 symbols).
+[stack.programs]
+blubber-quickstart = { manifest = "programs/blubber-quickstart/Cargo.toml", package = "blubber-quickstart", elf = "blubber_quickstart.so", arches = ["v3", "v0"], max_text_bytes = 600000 }
+blubber-demo = { manifest = "programs/blubber-demo/Cargo.toml", package = "blubber-demo", elf = "blubber_demo.so", arches = ["v3", "v0"], max_text_bytes = 3200000 }
+borrow-resize = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", arches = ["v3", "v0"], max_text_bytes = 5242880 }
+stack-matrix-16-wide = { manifest = "programs/stack-matrix/Cargo.toml", package = "blubber-stack-matrix", elf = "blubber_stack_matrix.so", features = "depth16,wide", arches = ["v3", "v0"], max_text_bytes = 10485760 }
+
+# Additional v3 ELFs built once for Mollusk runtime & CU checks.
+[sbf_v3.extra_programs]
+borrow-resize-alloc = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", out_name = "blubber_borrow_resize_alloc.so", features = "alloc" }
+borrow-resize-runtime = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", out_name = "blubber_borrow_resize_runtime.so", features = "runtime" }
+cu-fixture = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_fixture.so" }
+cu-fixture-enums = { manifest = "programs/cu-fixture-enums/Cargo.toml", package = "blubber-cu-fixture-enums", elf = "blubber_cu_fixture_enums.so", out_name = "blubber_cu_fixture_enums.so" }
+cu-fixture-matrix = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_matrix.so", features = "matrix" }
+cu-fixture-matrix-alloc = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_matrix_alloc.so", features = "matrix,alloc" }
+
+# Headline uninstrumented SBF v3 whole-instruction CU ceilings (compute_units bench).
+# ~5% safety headroom over observed v0.4.0 v3 measurements to prevent compiler noise flakes
+# while catching real regressions immediately.
+[cu.v3]
+scalar = 260
+string_same8 = 370
+string_grow32 = 680
+string_shrink1 = 410
+list100_push = 1080
+pubkey100_append = 1320
+pubkey100_middle = 2500
+pubkey100_front = 1400
+pubkey100_common_prefix = 1340
+address100_append = 1320
+address100_middle = 2500
+address100_front = 1400
+address100_common_prefix = 1340
+patch100 = 2050
+validated_scalar = 650
+validated_string_same8 = 600
+lease_prepaid_same = 850
+lease_topup_grow200 = 2500
+lease_refund_shrink64 = 1150
+lease_retained32 = 2550
+tour = 152000

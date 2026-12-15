@@ -1,6 +1,6 @@
 //! Fixed fill call counts, frames, metadata rejection and poison controls.
 
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, ReadStorage, Schema, SliceStore};
 use core::cell::Cell;
 
@@ -197,7 +197,7 @@ fn fixed_calls_wrong_lengths_errors_and_unwinds_keep_poison() {
                     }
                 }
                 assert_eq!(
-                    blubber::raw::Resize::commit(blubber::raw::backend(&mut store), used as u32)
+                    blubber::raw::Backend::commit(blubber::raw::backend(&mut store), used as u32)
                         .is_ok(),
                     !poisoned
                 );

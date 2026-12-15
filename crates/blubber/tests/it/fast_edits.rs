@@ -242,7 +242,7 @@ fn direct_tail_corrupted_headers_and_fallbacks_preserve_all_bytes() {
 }
 
 use blubber::ReadStorage;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{List, Map, SliceStore, Str};
 #[blubber::schema(account)]
 struct ScalarRoot {
@@ -1005,8 +1005,8 @@ struct TailBoolMap {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn tail_removed_decode_failure_and_poison_preserve_every_byte() {
-    use blubber::raw::Resize as _;
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::raw::Backend as _;
+    use blubber::{ReadStorage as _, WriteStorage as _};
     for map in [false, true] {
         let mut bytes = [0; 40];
         let mut store = blubber::SliceStore::new(&mut bytes);
@@ -1142,7 +1142,7 @@ struct FixedRemoval {
 
 #[test]
 fn fixed_u64_removal_crosses_buffer_boundaries_with_an_exact_spare_frame() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     let counts: &[u32] = if cfg!(miri) {
         &[2]
     } else {
@@ -1197,7 +1197,7 @@ fn fixed_u64_removal_crosses_buffer_boundaries_with_an_exact_spare_frame() {
 
 #[test]
 fn fixed_u64_removal_matches_generic_at_every_position_and_preserves_strict_reads() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     let layout = Layout::Flat {
         checked: <FixedRemoval as blubber::RootSchema>::__layout(),
     };
@@ -1253,6 +1253,9 @@ fn fixed_u64_removal_matches_generic_at_every_position_and_preserves_strict_read
                 }
                 assert!(!store.is_poisoned());
                 assert_eq!(store.bytes(), expected);
+                let new_used = used(store.bytes()) as usize;
+                assert!(store.bytes()[new_used..live].iter().all(|&b| b == 0));
+                assert!(store.bytes()[live..].iter().all(|&b| b == 0xa5));
             }
         }
     }
@@ -1260,7 +1263,7 @@ fn fixed_u64_removal_matches_generic_at_every_position_and_preserves_strict_read
 
 #[test]
 fn fixed_u64_large_removal_matches_generic_through_multi_chunk_tail_remove() {
-    use blubber::{ReadStorage as _, Resize as _};
+    use blubber::{ReadStorage as _, WriteStorage as _};
     let layout = Layout::Flat {
         checked: <FixedRemoval as blubber::RootSchema>::__layout(),
     };
@@ -1318,7 +1321,7 @@ fn fixed_u64_large_removal_matches_generic_through_multi_chunk_tail_remove() {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn lazy_fixed_u64_removal_matches_generic_on_malformed_counts_and_key_order() {
-    use blubber::{raw::Resize as _, ReadStorage as _, Resize as _};
+    use blubber::{raw::Backend as _, ReadStorage as _, WriteStorage as _};
     use blubber_core::raw::resolve_account_edit;
     let layout = Layout::Flat {
         checked: <FixedRemoval as blubber::RootSchema>::__layout(),

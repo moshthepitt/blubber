@@ -3,12 +3,12 @@
 #![forbid(unsafe_code)]
 
 use super::{api_oracle, bridge::Bridge, check, matches_error, oracle, Model, Stats};
-use blubber::raw::{Edit, Resize};
+use blubber::raw::{Backend, Edit};
 use blubber::SliceStore;
 use blubber_model::{ApiEdit, ApiReturn, Callbacks, PathSegment as Segment};
 
 fn one<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &mut Model,
     path: &[Segment],
@@ -119,7 +119,7 @@ fn one<S: Bridge + blubber::RootSchema>(
 }
 
 pub(super) fn execute<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &mut Model,
     path: &[Segment],
@@ -153,7 +153,7 @@ pub(super) fn execute<S: Bridge + blubber::RootSchema>(
 }
 
 pub(super) fn directed<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &Model,
     stats: &mut Stats,
@@ -185,7 +185,7 @@ pub(super) fn directed<S: Bridge + blubber::RootSchema>(
                 // Every API route also sees a pre-existing sticky poison bit.
                 let mut poisoned_bytes = store.bytes().to_vec();
                 let mut poisoned = SliceStore::new(&mut poisoned_bytes);
-                Resize::set_poisoned(&mut poisoned, true);
+                Backend::set_poisoned(&mut poisoned, true);
                 one::<S>(
                     &mut poisoned,
                     discriminator,
@@ -211,7 +211,7 @@ struct MapSource {
 
 #[test]
 fn api_source_admission_preserves_bytes_and_obeys_poison_policy() {
-    use blubber::{Error, ErrorKind, ReadStorage as _, Resize as _};
+    use blubber::{Error, ErrorKind, ReadStorage as _, WriteStorage as _};
     use blubber_model::{IntWidth, Key, KeySchema, Schema, Value};
     // One variable root field starts at byte 12. Fixed child geometry is exact:
     // count=2 cannot describe a single encoded element/entry. No production

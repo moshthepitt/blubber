@@ -73,7 +73,8 @@ fn library_path() -> syn::Result<proc_macro2::TokenStream> {
 /// Accepts nonempty, named, nongeneric structs that implement `Copy`. Every
 /// field must implement Blubber's `Fixed` and fixed-kind `Schema` contracts.
 /// Fields encode in declaration order; native padding is not encoded.
-/// Enums require `#[repr(u8)]`, explicit byte tags and equal fixed payload widths.
+/// Enums require `#[repr(u8)]`, explicit byte tags and either equal fixed payload widths
+/// or `#[blubber(padded)]` to zero-pad shorter variants.
 /// The total enum width, including its tag, is limited to 128 bytes.
 /// Inside field macros, spell the owner type explicitly instead of `Self`.
 #[proc_macro_derive(Fixed, attributes(blubber))]
@@ -94,7 +95,7 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// A schema describes the fields and how to encode them. Use `#[blubber::schema]` on a nested schema, which implements `Schema` and may take type and const generics. Concrete schemas also implement `RootSchema`. Use `#[blubber::schema(account)]` on a concrete account root to also implement `AccountSchema`, compute its canonical identity by default and generate `space`, `encoded_len_of`, `initialize` and `load`.
 ///
-/// For an account root `Queue`, the macro generates `QueueInit`, `QueueRef` and `QueueMut`, plus `QueueOwned` when `alloc` is enabled on `blubber`. Enabling `pinocchio` on `blubber` adds the on-chain `create`, `create_pda`, `allocate_account`, `allocate_pda`, `with_read` and `with_edit` methods in the tables below. On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/latest/blubber/example_generated/index.html) shows the full expansion for `Queue`; that module is built only for documentation. See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
+/// For an account root `Queue`, the macro generates `QueueInit`, `QueueRef` and `QueueMut`, plus `QueueOwned` when `alloc` is enabled on `blubber`. Enabling `pinocchio` on `blubber` adds the on-chain `create`, `create_pda`, `create_with_options`, `close`, `with_close`, `with_read` and `with_edit` methods in the tables below. On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/latest/blubber/example_generated/index.html) shows the full expansion for `Queue`; that module is built only for documentation. See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
 ///
 /// Concrete `#[repr(u8)]` enums with explicit byte tags are nested schemas.
 /// They also generate a borrowed variant editor enum.
@@ -150,6 +151,7 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | [`Queue::SEMANTIC_EPOCH`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.SEMANTIC_EPOCH) | Application version used for account identity. |
 /// | [`Queue::WIRE_DESCRIPTOR_BYTES`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.WIRE_DESCRIPTOR_BYTES) | Canonical wire descriptor. |
 /// | [`Queue::MIN_ACCOUNT_LEN`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.MIN_ACCOUNT_LEN) | Minimum encoded size including the envelope. |
+/// | [`Queue::FIXED_PREFIX_LEN`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.FIXED_PREFIX_LEN) | Byte length of the envelope plus all fixed-width fields. |
 /// | [`Queue::space`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.space) | Add spare capacity to the minimum size. |
 /// | [`Queue::encoded_len_of`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.encoded_len_of) | Measure and validate a specific initializer. |
 ///
@@ -159,6 +161,7 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | --- | --- |
 /// | [`Queue::initialize`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.initialize) | Write an initializer to zero-identity storage. |
 /// | [`Queue::load`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load) | Read bytes after validating the complete encoding. |
+/// | [`Queue::load_fixed_prefix`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_fixed_prefix) | Validate the envelope and fixed-width prefix only, skipping variable payloads. |
 /// | [`Queue::load_trusted`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_trusted) | Read bytes lazily under the caller's current-schema writer obligation. |
 /// | [`Queue::load_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_mut) | Edit storage with the backend's default load policy. |
 /// | [`Queue::load_checked_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_checked_mut) | Validate and open an editor, recovering valid poisoned storage. |

@@ -30,10 +30,10 @@ pub(in crate::replace_plan) fn move_checked(bytes: &mut [u8], plan: &Plan, poiso
     if matches!(c.change.operation, MapEdit::Insert) && !c.change.found {
         // Preserve B and the outside suffix, then A, before enlarging D.
         if split < plan.old_used {
-            match crate::move_bytes(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(error) => return Err(error) };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(error) => return Err(error) };
         }
         if c.offset != 0 {
-            match crate::move_bytes(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(error) => return Err(error) };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(error) => return Err(error) };
         }
         let ghost payload = bytes@;
         proof { assert(payload_preserved(original, payload, *plan)); assert(payload_frame(original, payload, *plan)); }
@@ -77,11 +77,11 @@ pub(in crate::replace_plan) fn move_checked(bytes: &mut [u8], plan: &Plan, poiso
             assert forall|p: int| q <= p < original.len() implies #[trigger] directory[p] == original[p] by { }
         }
         if c.table_delta != 0 && c.offset != 0 {
-            match crate::move_bytes(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(error) => return Err(error) };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(error) => return Err(error) };
         }
         let ghost prefix = bytes@;
         if plan.delta != 0 && end < plan.old_used {
-            match crate::move_bytes(bytes, Span { start: end, end: plan.old_used }, q + c.offset + c.input_len) { Ok(value) => value, Err(error) => return Err(error) };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: end, end: plan.old_used }, q + c.offset + c.input_len) { Ok(value) => value, Err(error) => return Err(error) };
         }
         proof {
             directory_reframe(original, directory, bytes@, *plan, c.new_count as int);

@@ -442,7 +442,7 @@ fn prepare_mode(bytes: &[u8], region: Span, layout: &Layout, operation: MapEdit,
         },
         _ => match hint {
             Some(hint) => crate::search::search_selected(local, layout, key, hint).map_err(|e: Error| e.rebase(region.start))?,
-            None => if local_edit { crate::search::search_map_local(local, layout, key).map_err(|e: Error| e.rebase(region.start))? } else { crate::search_map(local, layout, key)? },
+            None => crate::search::search_map_local(local, layout, key).map_err(|e: Error| e.rebase(region.start))?,
         },
     };
     proof {
@@ -715,7 +715,7 @@ fn shift_directory(bytes: &mut [u8], plan: &Plan)
                     c.new_count == c.count - removed,
                     shift_u32 == removed * c.stride;
         }
-        match crate::move_bytes(bytes, Span { start: at_u32 + shift_u32, end: c.payload }, at_u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: at_u32 + shift_u32, end: c.payload }, at_u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     proof {
         assert forall|i: int| #![trigger bytes@.subrange(plan.region.start + 4 + i * c.stride, plan.region.start + 4 + i * c.stride + c.stride)]
@@ -1015,13 +1015,9 @@ fn write_query(bytes: &mut [u8], at: u32, key: &[u8])
         forall|p: int| 0 <= p < old(bytes).len() && !(at <= p < at + key.len()) ==> final(bytes)@[p] == old(bytes)@[p],
     no_unwind
 {
-    let mut i = 0usize;
-    while i < key.len()
-        invariant i <= key.len(), at as int + key.len() <= bytes.len(), bytes.len() == old(bytes).len(),
-            forall|j: int| 0 <= j < i ==> bytes@[at + j] == key@[j],
-            forall|p: int| 0 <= p < old(bytes).len() && !(at <= p < at + i) ==> bytes@[p] == old(bytes)@[p],
-        decreases key.len() - i,
-    { bytes[at as usize + i] = key[i]; i += 1; }
+    let (_, suffix) = bytes.split_at_mut(at as usize);
+    let (destination, _) = suffix.split_at_mut(key.len());
+    crate::encoding_text::encode_bytes(key, destination);
     assert(bytes@.subrange(at as int, at + key.len()) =~= key@);
 }
 
@@ -1096,10 +1092,10 @@ pub(super) fn move_map(bytes: &mut [u8], plan: &Plan)
     if matches!(c.change.operation, MapEdit::Insert) && !c.change.found {
         // Preserve B and the outside suffix, then A, before enlarging D.
         if split < plan.old_used {
-            match crate::move_bytes(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: split, end: plan.old_used }, (split as i64 + plan.delta) as u32) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
         }
         if c.offset != 0 {
-            match crate::move_bytes(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
         }
         let ghost payload = bytes@;
         proof { assert(payload_preserved(original, payload, *plan)); assert(payload_frame(original, payload, *plan)); }
@@ -1156,11 +1152,11 @@ pub(super) fn move_map(bytes: &mut [u8], plan: &Plan)
             assert forall|p: int| q <= p < original.len() implies #[trigger] directory[p] == original[p] by { }
         }
         if c.table_delta != 0 && c.offset != 0 {
-            match crate::move_bytes(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.payload, end: split }, q) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
         }
         let ghost prefix = bytes@;
         if plan.delta != 0 && end < plan.old_used {
-            match crate::move_bytes(bytes, Span { start: end, end: plan.old_used }, q + c.offset + c.input_len) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+            match crate::moves::move_bytes_prefer_large(bytes, Span { start: end, end: plan.old_used }, q + c.offset + c.input_len) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
         }
         proof {
             directory_reframe(original, directory, bytes@, *plan, c.new_count as int);
@@ -1205,7 +1201,7 @@ fn shift_ready_directory(bytes: &mut [u8], plan: &Plan, Ghost(original): Ghost<S
     proof { table_index(plan.region.start + 4, c.stride, c.count, c.change.index as int); }
     let at = (plan.region.start as u64 + 4 + c.change.index as u64 * c.stride as u64) as u32;
     if c.change.index < c.count {
-        match crate::move_bytes(bytes, Span { start: at, end: c.payload }, at + c.stride) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: at, end: c.payload }, at + c.stride) { Ok(value) => value, Err(_) => panic!("checked edit operation") };
     }
     proof {
         assert forall|i: int| #![trigger bytes@.subrange(plan.region.start + 4 + i * c.stride, plan.region.start + 4 + i * c.stride + c.stride)]

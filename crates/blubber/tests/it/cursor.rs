@@ -10,8 +10,8 @@ blubber::__root_schema!(__ConcreteRoot1, Map<CheckedKey, u16>);
 blubber::__root_schema!(__ConcreteRoot2, List<List<Interrupt>>);
 blubber::__root_schema!(__ConcreteRoot3, Map<u16, List<Interrupt>>);
 
-use blubber::raw::{Edit, Resize};
-use blubber::Resize as _;
+use blubber::raw::{Backend, Edit};
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, Map, ReadStorage, Schema, SliceStore, Str, View};
 use records::{Record, RecordInit};
 
@@ -1658,7 +1658,7 @@ fn fixed_slot_exact_width_rejects_short_codecs_from_wrong_typed_handles() {
                 reject(walk.next().unwrap().unwrap());
                 assert!(walk.next().unwrap().is_none());
             } else {
-                reject(list.get_mut(0).unwrap().unwrap());
+                reject(list.into_get_mut(0).unwrap().unwrap());
             }
         }
         assert_eq!(store.bytes(), before);

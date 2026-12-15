@@ -14,10 +14,12 @@ An account has a valid **writer history** when your program created or migrated 
 | --- | --- | --- |
 | Valid writer history under this schema | `with_read`, `with_edit`, `with_edit_options` | Owner, `!executable`, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), writability for edits, header and borrow exclusion up front. Checks fields as touched. |
 | Unknown writer, raw write, recovery, or modifying CPI | `with_read_checked`, `with_edit_checked`, `with_edit_checked_options`, `ReadStore::load_checked`, `Store::load_checked` | Everything above, plus a full scan of all used bytes before your code runs. |
-| Raw byte slice or host store (`&[u8]` or `&mut dyn Resize`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of all used bytes before returning. |
+| Raw byte slice or host store (`&[u8]`, `SliceStore` or `VecStore`) | `T::load`, `View::load`, `T::load_mut`, `T::load_checked_mut` | Full scan of all used bytes before returning. |
+| Fixed prefix bytes only (`&[u8]`) | `T::load_fixed_prefix` | Checks discriminator, minimum `used_len`, prefix length and fixed-prefix leaf domains (`used_len <= full_storage_len` is not checked). Fallible `try_*` variable getters return `Truncated` (infallible ones panic) and `verify()` returns `InvalidBoundary`. |
 | Explicit trusted byte slice or host store where you vouch for writer history | `T::load_trusted`, `T::load_trusted_mut` | Header only by default. You guarantee the bytes match the schema and come from valid writers. |
 
-**Watch the `load_mut` asymmetry across host and Pinocchio:**
+Watch the `load_mut` asymmetry across host and Pinocchio.
+
 - On host stores (`SliceStore`, `VecStore`), `T::load_mut` runs a **full checked scan**. Call `T::load_trusted_mut` for a lazy host load.
 - On a Pinocchio `Store`, `T::load_mut` and `Store::load` are **lazy**. Call `T::load_checked_mut` or `Store::load_checked` for a full scan.
 
@@ -48,18 +50,18 @@ If an edit fails because of bad input, too little capacity or too few lamports, 
 
 Always return callback and commit errors with `?` so the Solana runtime rolls the whole transaction back. If you catch an error and return `Ok(())`, any bytes written before the error stay on-chain.
 
-In recoverable host storage, neither a fresh lazy session nor `verify()` fixes corrupt bytes: `verify()` preserves poison, and dropping a `Store` clears the in-memory poison flag without repairing storage. Restore or repair the bytes, then reopen with an explicit checked mutable load (`with_edit_checked`, `Store::load_checked` or `load_checked_mut`). `verify-on-load` does not replace an explicit checked reopen for recovery. See [`SPEC.md#typed-edits-and-atomicity`](../SPEC.md#typed-edits-and-atomicity).
+In recoverable host storage, neither a fresh lazy session nor `verify()` fixes corrupt bytes: `verify()` preserves poison, and dropping a store (`SliceStore`, `VecStore` or `Store`) clears the in-memory poison flag without repairing storage. Restore or repair the bytes, then reopen with an explicit checked mutable load (`with_edit_checked`, `Store::load_checked` or `load_checked_mut`). `verify-on-load` does not replace an explicit checked reopen for recovery. See [`SPEC.md#typed-edits-and-atomicity`](../SPEC.md#typed-edits-and-atomicity).
 
 ## Account identity
 
-Rename a struct or swap two `u64` fields, and deployed accounts either stop loading or decode with the wrong meaning. Blubber prevents silent misreads with a layout-bound 8<!-- num:wire.account.discriminator_bytes -->-byte discriminator at the start of every account.
+Rename a struct or swap two `u64` fields, and deployed accounts either stop loading or decode with the wrong meaning. Blubber prevents silent misreads with a layout-bound 8-byte discriminator at the start of every account.
 
-By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`<!-- num-code:"{{num:schema.identity.default_epoch}}" -->. The automatic discriminator hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH` and `AccountSchema::WIRE_DESCRIPTOR_BYTES` (a canonical description of the field layout).
+By default, `#[blubber::schema(account)]` sets `AccountSchema::NAMESPACE` to `account:<Name>` and `AccountSchema::SEMANTIC_EPOCH` to `0`. The automatic discriminator hashes the wire format version, `NAMESPACE`, `SEMANTIC_EPOCH` and `AccountSchema::WIRE_DESCRIPTOR_BYTES`. That byte slice is a canonical description of the field layout.
 
-- **Same struct name in two modules:** two account structs with the same Rust name and identical layout collide unless you set distinct `namespace = "..."` strings.
-- **Renaming a struct:** keep the old `namespace = "..."` so deployed accounts keep matching.
-- **Swapping meaning without changing types** (such as swapping `debit: u64` and `credit: u64`): bump `semantic_epoch` so old accounts fail load instead of decoding backwards.
-- **Explicit discriminator override:** opts out of automatic layout hashing, so you own manual versioning whenever the layout or meaning changes.
+- **Same struct name in two modules** - two account structs with the same Rust name and identical layout collide unless you set distinct `namespace = "..."` strings.
+- **Renaming a struct** - keep the old `namespace = "..."` so deployed accounts keep matching.
+- **Swapping meaning without changing types** - bump `semantic_epoch` so old accounts fail load instead of decoding backwards. For example, bump the epoch if you swap `debit: u64` and `credit: u64`.
+- **Explicit discriminator override** - opts out of automatic layout hashing, so you own manual versioning whenever the layout or meaning changes.
 
 See [`SPEC.md#layout-bound-identity`](../SPEC.md#layout-bound-identity).
 
@@ -90,7 +92,7 @@ Verus checks that `blubber-core` preserves untouched bytes and keeps layouts val
 
 Writing account bytes directly outside Blubber's typed editor ends valid writer history. Restore a valid layout and reopen with a checked load before using lazy readers or editors again.
 
-Under `alloc`, owned conversion methods live on `OwnedSchema` (a subtrait of `Schema`) so handwritten `no_std` codecs still compile when another crate enables `alloc`. If you implement `Schema`, `OwnedSchema`, `Fixed` or `MapKey` by hand, uphold these rules:
+Under `alloc`, owned conversion methods live on `OwnedSchema`, which extends `Schema`, so handwritten `no_std` codecs still compile when another crate enables `alloc`. If you implement `Schema`, `OwnedSchema`, `Fixed` or `MapKey` by hand, uphold these rules:
 
 - Measure exact byte length, reject bad input before writing, fill the entire selected region (`Fixed::encode_into` writes directly into the supplied slice) and replay deterministically.
 - Return the exact child byte range for selected fields.

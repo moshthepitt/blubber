@@ -66,27 +66,37 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
     let count = fields.len();
     let boundaries = count + 1;
     let mut decode = Vec::with_capacity(count);
+    let mut encode = Vec::with_capacity(count);
     for (index, field) in fields.iter().enumerate() {
         let ty = &field.ty;
         let ident = field.ident.as_ref().expect("named field");
         let end = index + 1;
         decode.push(quote_spanned! { ty.span()=>
-            #ident: <#ty as #library::Fixed>::decode(
+            #ident: <#ty as #library::Fixed>::__decode_region(
                 &bytes[#offsets[#index] as ::core::primitive::usize..#offsets[#end] as ::core::primitive::usize],
             ).map_err(|error| error.rebase(#offsets[#index]))?
+        });
+        encode.push(quote_spanned! { ty.span()=>
+            <#ty as #library::Fixed>::encode_into(
+                self.#ident,
+                &mut destination[#offsets[#index] as ::core::primitive::usize..#offsets[#end] as ::core::primitive::usize],
+            );
         });
     }
     let field_refs = fields.iter().collect::<Vec<_>>();
     let field_types = field_refs.iter().map(|field| &field.ty).collect::<Vec<_>>();
     let representation = crate::product::types(&field_types, library);
-    let projection =
-        crate::product::project(&field_refs, quote!(self), quote!(native), library, true);
 
     let children = crate::schema::children(field_types.iter().copied(), library);
     let root = crate::schema::root(name, library);
     let schema = scalar_schema(&lifetime, library);
     let owned_schema = scalar_owned_schema(name, library);
     let check_width = check_width(library);
+    let inline_attr = if count <= 8 {
+        quote!(#[inline(always)])
+    } else {
+        quote!(#[inline])
+    };
     Ok(quote! {
         // Keep generated constants out of the application's item namespace.
         #[forbid(unsafe_code)]
@@ -103,16 +113,24 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 const __ENCODER_AUDITED: ::core::primitive::bool = <#representation as #library::__private::product::NativeTypes>::AUDITED;
                 const SIZE: ::core::primitive::u32 = #offsets[#count];
 
+                #inline_attr
                 fn decode(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
                     #check_width
                     ::core::result::Result::Ok(Self { #(#decode),* })
                 }
 
+                #inline_attr
+                fn __decode_region(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
+                    #check_width
+                    ::core::result::Result::Ok(Self { #(#decode),* })
+                }
+
+                #inline_attr
                 fn encode_into(self, destination: &mut [::core::primitive::u8]) {
                     if destination.len() != #offsets[#count] as ::core::primitive::usize {
                         ::core::panic!("Fixed destination length mismatch");
                     }
-                    #library::__private::product::pack::<#representation>(&#projection, destination);
+                    #(#encode)*
                 }
             }
 
@@ -151,13 +169,9 @@ pub(crate) fn check_width(library: &TokenStream) -> TokenStream {
     quote! {
         let size = <Self as #library::Fixed>::SIZE as ::core::primitive::usize;
         if bytes.len() != size {
-            let (kind, offset) = if bytes.len() < size {
-                (#library::ErrorKind::Truncated, bytes.len())
-            } else {
-                (#library::ErrorKind::InvalidBoundary, size)
-            };
-            return ::core::result::Result::Err(#library::Error::new(
-                kind, offset as ::core::primitive::u32,
+            return ::core::result::Result::Err(#library::__private::exact_array_error(
+                bytes.len(),
+                size,
             ));
         }
     }

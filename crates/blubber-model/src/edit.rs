@@ -58,9 +58,9 @@ pub enum Edit {
 /// `()`. The oracle models logical effects, not moves, poison, or rent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Model {
-    schema: Schema,
-    value: Value,
-    max_depth: usize,
+    pub(crate) schema: Schema,
+    pub(crate) value: Value,
+    pub(crate) max_depth: usize,
 }
 
 impl Model {

@@ -23,7 +23,7 @@ fn account_store_lifetimes_and_mode_features() {
         } else {
             "Headroom::UpTo(0)"
         };
-        let header = "#![no_std]\n#![forbid(unsafe_code)]\n#![deny(warnings)]\nuse pinocchio::{AccountView, Address};\n#[allow(unused_imports)]\nuse wire::{pinocchio::{Store, Headroom, Funding}, ReadStorage, Resize};\n#[allow(unused_imports)]\nuse wire::raw::Resize as _;\n";
+        let header = "#![no_std]\n#![forbid(unsafe_code)]\n#![deny(warnings)]\nuse pinocchio::{AccountView, Address};\n#[allow(unused_imports)]\nuse wire::{pinocchio::{Store, Headroom, Funding}, ReadStorage, WriteStorage};\n#[allow(unused_imports)]\nuse wire::raw::Backend as _;\n";
         for (name, body, expected) in [
             ("valid", format!("pub fn valid(a: &mut AccountView, owner: &Address) -> wire::Result<()> {{ let mut s = Store::new_with_headroom(a, owner, Funding::Prepaid, {mode})?; let _ = s.bytes().len(); s.resize(16)?; s.commit(16)?; Ok(()) }}"), None),
             ("funding_valid", format!("pub fn valid(a: &mut AccountView, p: &AccountView, sys: &AccountView, r: &mut AccountView, owner: &Address) -> wire::Result<()> {{ let mut s = Store::new_with_headroom(a, owner, Funding::TopUp {{ payer: p, system_program: sys }}, {mode})?.with_refund(r)?; let _ = s.bytes().len(); s.resize(16)?; s.commit(16)?; Ok(()) }}"), None),

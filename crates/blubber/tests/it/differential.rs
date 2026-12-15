@@ -15,8 +15,8 @@ mod persistence;
 #[path = "../support/differential/phases.rs"]
 mod phases;
 
-use blubber::raw::{Edit, Resize};
-use blubber::Resize as _;
+use blubber::raw::{Backend, Edit};
+use blubber::WriteStorage as _;
 use blubber::{
     Address, Error, ErrorKind, FixedOption, List, Map, ReadStorage, Schema, SliceStore, Str,
     VecStore, View,
@@ -88,7 +88,7 @@ fn region<S: Schema>(bytes: &[u8], model: &Model, path: &[Segment]) -> std::ops:
 }
 
 fn check<S: Bridge + blubber::RootSchema>(
-    store: &dyn Resize,
+    store: &dyn Backend,
     discriminator: [u8; 8],
     model: &Model,
 ) {
@@ -111,7 +111,7 @@ fn check<S: Bridge + blubber::RootSchema>(
 }
 
 fn apply<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     path: &[Segment],
     edit: &ModelEdit,
@@ -216,7 +216,7 @@ fn check_frames<S: Bridge + blubber::RootSchema>(
 }
 
 fn execute<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &mut Model,
     path: Path,
@@ -310,7 +310,7 @@ fn execute<S: Bridge + blubber::RootSchema>(
 }
 
 fn directed<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &mut Model,
     stats: &mut Stats,
@@ -459,7 +459,7 @@ fn directed<S: Bridge + blubber::RootSchema>(
 }
 
 fn poison_control<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &Model,
     stats: &mut Stats,
@@ -482,7 +482,7 @@ fn poison_control<S: Bridge + blubber::RootSchema>(
 }
 
 fn execute_v4<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     discriminator: [u8; 8],
     model: &mut Model,
     path: &[Segment],
@@ -592,7 +592,7 @@ fn execute_v4<S: Bridge + blubber::RootSchema>(
 }
 
 fn directed_v4<S: Bridge + blubber::RootSchema>(
-    store: &dyn Resize,
+    store: &dyn Backend,
     discriminator: [u8; 8],
     model: &Model,
     stats: &mut Stats,
@@ -637,7 +637,7 @@ fn history<S: Bridge + blubber::RootSchema>(
         let mut model = model.clone();
         let mut slice;
         let mut vector;
-        let store: &mut dyn Resize = if relocating {
+        let store: &mut dyn Backend = if relocating {
             vector = VecStore::new(&mut bytes);
             &mut vector
         } else {
@@ -741,7 +741,7 @@ fn replay<S: Bridge + blubber::RootSchema>(id: usize, discriminator: [u8; 8], st
         let mut model = Model::new(S::schema(), initial.value).unwrap();
         let mut vector;
         let mut slice;
-        let store: &mut dyn Resize = if tape["relocating"].as_bool().unwrap() {
+        let store: &mut dyn Backend = if tape["relocating"].as_bool().unwrap() {
             vector = VecStore::new(&mut bytes);
             &mut vector
         } else {

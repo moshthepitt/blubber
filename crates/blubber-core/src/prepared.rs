@@ -148,20 +148,7 @@ pub fn resolve_account_edit<'a>(bytes: &'a mut [u8], discriminator: [u8; 8], min
             words::le_word(old(bytes)@, 8) as u32, *layout, *path)
             && account_identity(old(bytes)@, discriminator, minimum),
 {
-    if discriminator == [0u8; 8] { return Err(ErrorKind::InvalidSchema.into()); }
-    checked_u32(bytes.len())?;
-    if bytes.len() < 12 { return Err(Error::new(ErrorKind::Truncated, 0)); }
-    if bytes[0] != discriminator[0] || bytes[1] != discriminator[1]
-        || bytes[2] != discriminator[2] || bytes[3] != discriminator[3]
-        || bytes[4] != discriminator[4] || bytes[5] != discriminator[5]
-        || bytes[6] != discriminator[6] || bytes[7] != discriminator[7] {
-        return Err(Error::new(ErrorKind::Discriminator, 0));
-    }
-    let minimum_used = checked_delta(12, minimum as i64)?;
-    let used = read_u32(bytes, 8)?;
-    if used < minimum_used || used as usize > bytes.len() {
-        return Err(Error::new(ErrorKind::UsedLength, 8));
-    }
+    let used = crate::raw::account_used(bytes, discriminator, minimum)?;
     let trail = trace_local(bytes, used, layout, path)?;
     let original = Ghost(bytes@);
     Ok(Resolved { bytes, trail, path: *path, used, original })

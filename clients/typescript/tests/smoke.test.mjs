@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 describe('Package smoke, bundle size, and runtime hygiene', () => {
   it('keeps core dist/ gzipped size strictly under 8 KB and optional subpaths compact', () => {
     const coreFiles = readdirSync(DIST_DIR)
-      .filter((f) => f.endsWith('.js') && f !== 'kit.js' && f !== 'json.js')
+      .filter((f) => f.endsWith('.js') && f !== 'kit.js' && f !== 'json.js' && f !== 'view.js')
       .sort();
     assert.ok(coreFiles.length >= 1, `expected core dist files, found ${coreFiles.join(', ')}`);
     const combined = Buffer.concat(coreFiles.map((f) => readFileSync(new URL(f, DIST_DIR))));
@@ -25,6 +25,9 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
 
     const jsonGz = gzipSync(readFileSync(new URL('json.js', DIST_DIR)), { level: 9 }).length;
     assert.ok(jsonGz < 2560, `json.js gzipped size ${jsonGz} B exceeds 2560 B budget`);
+
+    const viewGz = gzipSync(readFileSync(new URL('view.js', DIST_DIR)), { level: 9 }).length;
+    assert.ok(viewGz < 3072, `view.js gzipped size ${viewGz} B exceeds 3072 B budget`);
   });
 
   it('ships JSDoc in .d.ts files and zero dangling .d.ts.map files', () => {
@@ -71,6 +74,11 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     const cjsJson = require('blubber-client/json');
     assert.equal(typeof esmJson.toJsonValue, 'function');
     assert.equal(typeof cjsJson.fromJsonValue, 'function');
+
+    const esmView = await import('blubber-client/view');
+    const cjsView = require('blubber-client/view');
+    assert.equal(typeof esmView.viewAccount, 'function');
+    assert.equal(typeof cjsView.viewValue, 'function');
   });
 
   it('bundles cleanly for browser platform via esbuild with zero Node polyfills', async () => {

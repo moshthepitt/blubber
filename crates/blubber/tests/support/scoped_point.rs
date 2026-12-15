@@ -1,6 +1,6 @@
 //! Scoped point edits share the ordinary child selection and failure frames.
 
-use blubber::{ErrorKind, List, Resize, SliceStore, Str};
+use blubber::{ErrorKind, List, SliceStore, Str, WriteStorage};
 
 #[blubber::schema(account)]
 struct Words {

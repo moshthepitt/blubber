@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::storage::private::{self, Write};
-use crate::{CommitInfo, ReadStorage, Resize as _, SliceStore, Str, VecStore};
+use crate::{CommitInfo, ReadStorage, SliceStore, Str, VecStore, WriteStorage as _};
 use core::cell::Cell;
 
 struct Probed<'a, S> {
@@ -11,8 +11,8 @@ struct Probed<'a, S> {
     probe: &'a dyn Fn(usize) -> Result<()>,
 }
 
-impl<S: Resize> private::Sealed for Probed<'_, S> {}
-impl<S: Resize> ReadStorage for Probed<'_, S> {
+impl<S: WriteStorage> private::Sealed for Probed<'_, S> {}
+impl<S: WriteStorage> ReadStorage for Probed<'_, S> {
     fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }
@@ -20,7 +20,7 @@ impl<S: Resize> ReadStorage for Probed<'_, S> {
         self.inner.bytes()
     }
 }
-impl<S: Resize> Write for Probed<'_, S> {
+impl<S: WriteStorage> Write for Probed<'_, S> {
     fn check_initialize_resize(&self, needed: usize) -> Result<()> {
         self.inner.check_initialize_resize(needed)
     }
@@ -33,7 +33,7 @@ impl<S: Resize> Write for Probed<'_, S> {
         self.inner.fixed_access()
     }
 }
-impl<S: Resize> crate::Resize for Probed<'_, S> {
+impl<S: WriteStorage> crate::WriteStorage for Probed<'_, S> {
     fn storage_len(&self) -> usize {
         self.inner.storage_len()
     }
@@ -46,11 +46,11 @@ impl<S: Resize> crate::Resize for Probed<'_, S> {
     fn is_poisoned(&self) -> bool {
         self.inner.is_poisoned()
     }
-    fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn Resize {
+    fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn WriteStorage {
         self
     }
 }
-impl<S: Resize> Resize for Probed<'_, S> {
+impl<S: WriteStorage> WriteStorage for Probed<'_, S> {
     fn bytes_mut(&mut self) -> &mut [u8] {
         self.inner.bytes_mut()
     }
@@ -246,6 +246,7 @@ fn funding_preflight_selected_growth_checks_exact_rent_before_decode_or_encode()
                 Ok(())
             }),
         };
+        let mut detached = None;
         let result = stage_selected::<LIST_FRAME, _, _, _>(
             false,
             (prepared.into(), ()),
@@ -258,6 +259,7 @@ fn funding_preflight_selected_growth_checks_exact_rent_before_decode_or_encode()
                     probe: Some(&probe),
                 },
             },
+            &mut detached,
             |_, _, _| {
                 decoded.set(true);
                 if decode_fails {
@@ -286,7 +288,8 @@ fn funding_preflight_selected_growth_checks_exact_rent_before_decode_or_encode()
             assert!(!encoded.get());
             assert_eq!(bytes, before);
         } else {
-            assert!(result.unwrap().is_none());
+            result.unwrap();
+            assert!(detached.is_none());
             assert!(decoded.get());
             assert!(encoded.get());
             assert_eq!(Text::load(&bytes).unwrap().text(), input);
@@ -322,8 +325,8 @@ struct Window<'a, S> {
     limit: usize,
     resizes: &'a Cell<usize>,
 }
-impl<S: Resize> private::Sealed for Window<'_, S> {}
-impl<S: Resize> ReadStorage for Window<'_, S> {
+impl<S: WriteStorage> private::Sealed for Window<'_, S> {}
+impl<S: WriteStorage> ReadStorage for Window<'_, S> {
     fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }
@@ -331,7 +334,7 @@ impl<S: Resize> ReadStorage for Window<'_, S> {
         self.inner.bytes()
     }
 }
-impl<S: Resize> Write for Window<'_, S> {
+impl<S: WriteStorage> Write for Window<'_, S> {
     fn check_initialize_resize(&self, needed: usize) -> Result<()> {
         self.check_resize(needed)
     }
@@ -346,7 +349,7 @@ impl<S: Resize> Write for Window<'_, S> {
         access
     }
 }
-impl<S: Resize> crate::Resize for Window<'_, S> {
+impl<S: WriteStorage> crate::WriteStorage for Window<'_, S> {
     fn storage_len(&self) -> usize {
         self.inner.storage_len()
     }
@@ -366,11 +369,11 @@ impl<S: Resize> crate::Resize for Window<'_, S> {
     fn is_poisoned(&self) -> bool {
         self.inner.is_poisoned()
     }
-    fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn Resize {
+    fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn WriteStorage {
         self
     }
 }
-impl<S: Resize> Resize for Window<'_, S> {
+impl<S: WriteStorage> WriteStorage for Window<'_, S> {
     fn bytes_mut(&mut self) -> &mut [u8] {
         self.inner.bytes_mut()
     }
@@ -406,11 +409,11 @@ fn patch_route(root: &mut PatchFundingMut<'_>, route: usize) -> Result<()> {
     let mut list = root.values_mut();
     match route {
         0 => list.insert(0, "new"),
-        1 => list.replace(0, "longer"),
+        1 => list.set(0, "longer"),
         2 => list.insert_from_slice(0, &["a", "bb"]),
         3 => list.extend_from_slice(&["a", "bb"]),
         4 => list.pop().map(|_| ()),
-        5 => list.replace(0, "old"),
+        5 => list.set(0, "old"),
         6 => list.truncate(1),
         7 => list.insert_from_slice(0, &[]),
         _ => list.extend_from_slice(&[]),
@@ -545,7 +548,7 @@ fn checked_list_faults_keep_the_strict_prewrite_frame() {
         let base = edit.view().unwrap().base() as usize;
         // Fault injection also retires the retained validation evidence.
         edit.store.bytes_mut()[base + 4..base + 8].copy_from_slice(&u32::MAX.to_le_bytes());
-        edit.ingress = None;
+        edit.clear_ingress();
         let before = edit.store.bytes().to_vec();
         let result = if route == 3 {
             edit.try_bulk_insert::<Str>(Some(0), &["new"])
@@ -692,7 +695,7 @@ fn checked_map_faults_keep_the_strict_prewrite_frame() {
         let base = edit.view().unwrap().base() as usize;
         // Fault injection retires the retained ingress evidence.
         edit.store.bytes_mut()[base + 10..base + 14].copy_from_slice(&u32::MAX.to_le_bytes());
-        edit.ingress = None;
+        edit.clear_ingress();
         let before = edit.store.bytes().to_vec();
         let operation = [
             blubber_core::raw::MapEdit::Insert,

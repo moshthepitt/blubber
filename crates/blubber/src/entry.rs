@@ -30,6 +30,7 @@ impl<'a, K: MapKey, V: Schema> Entry<'a, K, V> {
     ///
     /// Occupied entries leave the unused input unmeasured and unencoded. The
     /// returned editor retains the exclusive account borrow through relocation.
+    #[cfg_attr(target_os = "solana", inline(never))]
     pub fn or_insert(self, value: V::Init<'_>) -> Result<V::Mut<'a>> {
         match self {
             Self::Occupied(entry) => Ok(entry.into_mut()),
@@ -135,7 +136,7 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
     /// Reads the current value at this selected entry.
     #[cfg_attr(target_os = "solana", inline(never))]
     pub fn try_get(&self) -> Result<V::Read<'_>> {
-        let view = self.edit.view()?;
+        let view = self.edit.read_view()?;
         let header = view.map_header()?;
         V::read(header.value(view, self.index)?)
     }
@@ -147,16 +148,16 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
 
     /// Borrows this entry to edit its value without consuming the entry.
     pub fn get_mut(&mut self) -> V::Mut<'_> {
-        V::project(crate::projection::Projection::new(
-            self.edit.reborrow().index(self.index),
-        ))
+        let mut edit = self.edit.reborrow();
+        edit.select_map_value_in_place(self.index);
+        V::project(crate::projection::Projection::new(edit))
     }
 
     /// Consumes the entry to edit its value, preserving every map key.
-    pub fn into_mut(self) -> V::Mut<'a> {
-        V::project(crate::projection::Projection::new(
-            self.edit.index(self.index),
-        ))
+    #[inline(always)]
+    pub fn into_mut(mut self) -> V::Mut<'a> {
+        self.edit.select_map_value_in_place(self.index);
+        V::project(crate::projection::Projection::new(self.edit))
     }
 
     /// Replaces the value and returns its checked copied or discarded old value.
@@ -164,10 +165,22 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
     /// Measurement, capacity checks and old-value decoding precede all writes.
     #[cfg_attr(target_os = "solana", inline(never))]
     pub fn insert(mut self, value: V::Init<'_>) -> Result<V::Removed> {
-        let query = self.key.encode_key();
+        let encoded = crate::codecs::KeyBytes::encode(&self.key);
+        let query = encoded.as_slice();
+        if V::FIXED_SIZE.is_some()
+            && self.edit.is_tail()
+            && core::mem::size_of::<V::Removed>() <= 32
+        {
+            if let Some(removed) = self
+                .edit
+                .try_fixed_tail_map_entry_replace::<K, V>(self.index, query, &value)?
+            {
+                return Ok(removed);
+            }
+        }
         self.edit.map_entry::<V, _>(
             MapEdit::Replace,
-            query.as_ref(),
+            query,
             blubber_core::Search {
                 index: self.index,
                 found: true,
@@ -180,10 +193,10 @@ impl<'a, K: MapKey, V: Schema> OccupiedEntry<'a, K, V> {
     /// Removes the entry, checking and copying its old value before compaction.
     #[cfg_attr(target_os = "solana", inline(never))]
     pub fn remove(mut self) -> Result<V::Removed> {
-        let query = self.key.encode_key();
+        let encoded = crate::codecs::KeyBytes::encode(&self.key);
         self.edit.map_entry::<V, _>(
             MapEdit::Remove,
-            query.as_ref(),
+            encoded.as_slice(),
             blubber_core::Search {
                 index: self.index,
                 found: true,
@@ -227,26 +240,34 @@ impl<'a, K: MapKey, V: Schema> VacantEntry<'a, K, V> {
     ///
     /// The key is written by the core planner, outside the value destination.
     /// No reference into storage survives growth or movement.
+    #[cfg_attr(target_os = "solana", inline(never))]
     pub fn insert(mut self, value: V::Init<'_>) -> Result<V::Mut<'a>> {
-        let query = self.key.encode_key();
-        self.edit.map_entry::<V, _>(
-            MapEdit::Insert,
-            query.as_ref(),
-            blubber_core::Search {
-                index: self.index,
-                found: false,
-            },
-            Some(&value),
-            |view| {
-                if view.is_some() {
-                    return Err(ErrorKind::InvalidPlan.into());
-                }
-                Ok(())
-            },
-        )?;
-        Ok(V::project(crate::projection::Projection::new(
-            self.edit.index(self.index),
-        )))
+        let encoded = crate::codecs::KeyBytes::encode(&self.key);
+        let query = encoded.as_slice();
+        if !(V::FIXED_SIZE.is_some()
+            && self.edit.is_tail()
+            && self
+                .edit
+                .try_fixed_tail_map_entry_insert::<K, V>(self.index, query, &value)?)
+        {
+            self.edit.map_entry::<V, _>(
+                MapEdit::Insert,
+                query,
+                blubber_core::Search {
+                    index: self.index,
+                    found: false,
+                },
+                Some(&value),
+                |view| {
+                    if view.is_some() {
+                        return Err(ErrorKind::InvalidPlan.into());
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        self.edit.select_map_value_in_place(self.index);
+        Ok(V::project(crate::projection::Projection::new(self.edit)))
     }
 }
 

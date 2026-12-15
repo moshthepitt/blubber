@@ -6,7 +6,7 @@
         #[wire::schema(account)]
         pub struct Leaves { pub scalar: u32, pub text: wire::Str, pub choice: ::core::option::Option<wire::Str>, pub bytes: wire::List<u8> }
         /// Leaf getters have copied/borrowed outputs; bulk inputs can expire after encoding.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Leaves::load_mut(store)?;
             let _: u32 = account.scalar_mut().get();
             let _: wire::Result<u32> = account.scalar_mut().try_get();

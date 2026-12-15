@@ -106,6 +106,29 @@ fn copy_disjoint(bytes: &mut [u8], src: usize, dst: usize, count: usize)
 /// Maximum strip count for bufferless large overlapping copies before falling back to a buffer.
 const STRIP_CUTOFF: u64 = 4;
 
+/// Copies up to 64 overlapping bytes inline within `move_bytes`'s frame.
+#[inline(always)]
+fn copy_64(bytes: &mut [u8], src: usize, dst: usize, count: usize)
+    requires
+        count <= 64,
+        src as int + count <= old(bytes).len(),
+        dst as int + count <= old(bytes).len(),
+    ensures
+        final(bytes).len() == old(bytes).len(),
+        forall|p: int| 0 <= p < old(bytes).len() ==> final(bytes)@[p] ==
+            if dst <= p < dst as int + count { old(bytes)@[src + p - dst] }
+            else { old(bytes)@[p] },
+    no_unwind
+{
+    let mut chunk: [u8; 64] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    ];
+    copy_fixed_chunk(bytes, src, dst, count, &mut chunk);
+}
+
 /// Copies up to 1,024 overlapping bytes through a single inline stack buffer pass.
 #[inline(always)]
 fn copy_kib(bytes: &mut [u8], src: usize, dst: usize, count: usize)
@@ -202,6 +225,7 @@ fn copy_kib(bytes: &mut [u8], src: usize, dst: usize, count: usize)
 ///
 /// Empty moves still check both positions. An empty move at the slice end is
 /// valid. No alignment is required, and the slice length need not fit `u32`.
+#[inline(never)]
 pub fn move_bytes(bytes: &mut [u8], src: Span, dst: u32) -> (result: Result<()>)
     ensures
         match result {
@@ -232,6 +256,8 @@ pub fn move_bytes(bytes: &mut [u8], src: Span, dst: u32) -> (result: Result<()>)
     let gap = high - low;
     if gap >= len {
         copy_disjoint(bytes, src.start as usize, dst as usize, len as usize);
+    } else if len <= 64 {
+        copy_64(bytes, src.start as usize, dst as usize, len as usize);
     } else if bytes.len() <= 1024 || len <= 1024 {
         copy_kib(bytes, src.start as usize, dst as usize, len as usize);
     } else if gap >= 1024 || (len as u64) <= (gap as u64) * STRIP_CUTOFF {
@@ -539,8 +565,8 @@ fn move_overlap_kib(bytes: &mut [u8], src_start: u32, dst: u32, len: u32)
     move_overlap_chunk(bytes, src_start, dst, len, &mut chunk);
 }
 
-/// Copies overlapping regions in 3,072-byte chunks inside `move_bytes_prefer_large`'s frame.
-#[inline(always)]
+/// Copies overlapping regions in 3,072-byte chunks in its own frame so callers reserve zero scratch stack.
+#[inline(never)]
 fn move_overlap_large(bytes: &mut [u8], src_start: u32, dst: u32, len: u32)
     requires
         len > 0,
@@ -656,8 +682,8 @@ fn move_overlap_large(bytes: &mut [u8], src_start: u32, dst: u32, len: u32)
     move_overlap_chunk(bytes, src_start, dst, len, &mut chunk);
 }
 
-/// Moves checked spans via 3,072-byte chunks for large small-gap overlaps; shallow callers avoid extra frames on deep paths.
-#[inline(never)]
+/// Dispatches checked spans directly to 3,072-byte large overlap moves or `move_bytes` without adding a call frame.
+#[inline(always)]
 pub(crate) fn move_bytes_prefer_large(bytes: &mut [u8], src: Span, dst: u32) -> (result: Result<()>)
     ensures
         match result {

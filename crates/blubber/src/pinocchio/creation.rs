@@ -26,31 +26,59 @@ pub fn create_with_options(
 ) -> Result<()> {
     check_funding(state, owner, options.funding)?;
     preflight_accounts(state, space)?;
-    let state_seeds_buf;
-    let state_signer = if let Some(group) = options.state_seeds {
-        state_seeds_buf = signer_seeds(state, owner, group)?;
-        Some(Signer::from(&state_seeds_buf[..group.len()]))
-    } else {
-        if !state.is_signer() {
-            return Err(ProgramError::MissingRequiredSignature.into());
-        }
-        None
-    };
+    if let Some(group) = options.state_seeds {
+        verify_pda_seeds(state, owner, group)?;
+    } else if !state.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature.into());
+    }
     let payer = match options.funding {
         Funding::Prepaid => None,
         Funding::TopUp { payer, .. } => Some(payer),
         Funding::TopUpSigned(pda) => Some(pda.payer),
     };
     let lamports = funding_amount(state, payer, space)?;
-    let payer_seeds_buf;
-    let payer_signer = match options.funding {
-        Funding::TopUpSigned(pda) if lamports != 0 => {
-            payer_seeds_buf = signer_seeds(pda.payer, owner, pda.seeds)?;
-            Some(Signer::from(&payer_seeds_buf[..pda.seeds.len()]))
-        }
+    let payer_seeds = match options.funding {
+        Funding::TopUpSigned(pda) if lamports != 0 => Some(pda.seeds),
         _ => None,
     };
-    let invoke = |signers: &[Signer]| match payer {
+    match (options.state_seeds, payer_seeds) {
+        (None, None) => invoke_create(state, payer, owner, lamports, space, &[])?,
+        (Some(group), None) | (None, Some(group)) => {
+            let buf = build_signer_seeds(group);
+            invoke_create(
+                state,
+                payer,
+                owner,
+                lamports,
+                space,
+                &[Signer::from(&buf[..group.len()])],
+            )?;
+        }
+        (Some(state_group), Some(payer_group)) => {
+            invoke_create_dual_pda(
+                state,
+                payer,
+                owner,
+                lamports,
+                space,
+                state_group,
+                payer_group,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn invoke_create(
+    state: &AccountView,
+    payer: Option<&AccountView>,
+    owner: &Address,
+    lamports: u64,
+    space: u32,
+    signers: &[Signer],
+) -> core::result::Result<(), ProgramError> {
+    match payer {
         Some(payer) if state.lamports() == 0 => CreateAccount {
             from: payer,
             to: state,
@@ -67,13 +95,33 @@ pub fn create_with_options(
                 .and_then(|from| (lamports != 0).then_some(SystemFunding { from, lamports })),
         }
         .invoke_signed(signers),
-    };
-    match (state_signer, payer_signer) {
-        (None, None) => invoke(&[])?,
-        (Some(a), None) | (None, Some(a)) => invoke(&[a])?,
-        (Some(a), Some(b)) => invoke(&[a, b])?,
     }
-    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn invoke_create_dual_pda(
+    state: &AccountView,
+    payer: Option<&AccountView>,
+    owner: &Address,
+    lamports: u64,
+    space: u32,
+    state_group: &[&[u8]],
+    payer_group: &[&[u8]],
+) -> core::result::Result<(), ProgramError> {
+    let state_buf = build_signer_seeds(state_group);
+    let payer_buf = build_signer_seeds(payer_group);
+    invoke_create(
+        state,
+        payer,
+        owner,
+        lamports,
+        space,
+        &[
+            Signer::from(&state_buf[..state_group.len()]),
+            Signer::from(&payer_buf[..payer_group.len()]),
+        ],
+    )
 }
 
 /// Legacy creation helper forwarding to [`create_with_options`].
@@ -160,18 +208,12 @@ pub(crate) fn verify_pda_seeds(
     Ok(())
 }
 
-pub(crate) fn signer_seeds<'a>(
-    account: &AccountView,
-    owner: &Address,
-    seeds: &[&'a [u8]],
-) -> Result<[Seed<'a>; MAX_SEEDS]> {
-    verify_pda_seeds(account, owner, seeds)?;
-    // Address derivation above checks the SDK's 16-seed/32-byte limits.
+pub(crate) fn build_signer_seeds<'a>(seeds: &[&'a [u8]]) -> [Seed<'a>; MAX_SEEDS] {
     let mut signer = core::array::from_fn(|_| Seed::from(&[][..]));
     for (out, bytes) in signer.iter_mut().zip(seeds) {
         *out = Seed::from(*bytes);
     }
-    Ok(signer)
+    signer
 }
 
 #[cfg(test)]

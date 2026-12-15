@@ -1,8 +1,8 @@
 # Comparison gaps
 
-Several single-item lookups, inserts and removals cost more with Blubber than with the fastest other library. At 1,000<!-- num:compare.gaps.large_entries --> items on SBF v0, lazy Blubber leads on 3<!-- num:cmp.v0.n1000.summary.other_wins --> of 18<!-- num:cmp.v0.n1000.summary.operations --> operations and trails on 15<!-- num:cmp.v0.n1000.summary.other_losses --> (SBF v3 shows the same split across both architectures below). Which library is fastest depends on the operation and setup. I plan to make single lookups cheaper; see [`README.md#what-is-missing-and-next`](../../README.md#what-is-missing-and-next).
+Several single-item lookups, inserts and removals cost more with Blubber than with the fastest other library. At 1,000 items, lazy Blubber leads on 3 of 18 operations and trails on 15 on both SBF v3 and SBF v0. Which library is fastest depends on the operation and setup. I plan to make single lookups cheaper; see [`README.md#what-is-missing-and-next`](../../README.md#what-is-missing-and-next).
 
-All rows report whole CU, the total runtime work for the instruction. The comparison checks lazy and checked Blubber at 100<!-- num:compare.gaps.small_entries --> and 1,000<!-- num:compare.gaps.large_entries --> entries against successful non-Blubber runs with the same architecture, workload, size and operation. It lists only rows strictly above 1.5<!-- num:compare.gaps.threshold -->x the fastest successful peer in each comparison group. Raw rows are in [`results/all.csv`](results/all.csv), the run receipt is in [`results/receipt.json`](results/receipt.json), and the package inventory is in [`../COMPARE.md#source-inventory`](../COMPARE.md#source-inventory).
+All rows report whole CU, the total runtime work for the instruction. The comparison checks lazy and checked Blubber at 100 and 1,000 entries against successful non-Blubber runs with the same architecture, workload, size and operation. It lists only rows strictly above 1.5x the fastest successful peer in each comparison group. Raw rows are in [`results/all.csv`](results/all.csv), the run receipt is in [`results/receipt.json`](results/receipt.json), and the package inventory is in [`../COMPARE.md#source-inventory`](../COMPARE.md#source-inventory).
 
 ## Load policy
 
@@ -10,167 +10,167 @@ A lazy load checks the account header up front and checks fields as you read the
 
 ## Gaps within the same load policy
 
-A sorted map stores keys in one canonical order so lookups can search in place. Inserting one fixed value into a map of 1,000<!-- num:compare.gaps.large_entries --> items on v0 takes 3,863<!-- num:cmp.v0.n1000.map_insert.lazy --> CU with lazy Blubber and 812<!-- num:cmp.v0.n1000.map_insert.manifest --> CU with Manifest (4.8<!-- num:cmp.v0.n1000.derived.map_insert_manifest_ratio -->x). Inserting one string takes 22,834<!-- num:cmp.v0.n1000.map_insert_string.lazy --> CU with lazy Blubber and 8,003<!-- num:cmp.v0.n1000.map_insert_string.star_frame --> CU with Star Frame, which I helped build.
-
-<!-- gaps-same-class:start -->
+A sorted map stores keys in one canonical order so lookups can search in place. Inserting one fixed value into a map of 1,000 items on v0 takes 3,208 CU with lazy Blubber and 812 CU with Manifest (4.0x). Inserting one string takes 20,915 CU with lazy Blubber and 8,003 CU with Star Frame, which I helped build.
 
 | Blubber row | Arch | Operation | n | Blubber CU | Best same-class CU | Ratio |
 |---|---|---|---|---|---|---|
-| Blubber lazy | v0 | List<u64> get_middle | 100 | 546 | Anchor slab 278 | 1.96x |
-| Blubber lazy | v0 | List<u64> set_all | 100 | 1,463 | Wincode 682 | 2.15x |
-| Blubber lazy | v0 | List<u64> push | 100 | 1,351 | Anchor slab 356 | 3.79x |
-| Blubber lazy | v0 | List<u64> remove_front | 100 | 931 | Anchor slab 329 | 2.83x |
-| Blubber lazy | v0 | List<u64> get_middle | 1000 | 546 | Anchor slab 278 | 1.96x |
-| Blubber lazy | v0 | List<u64> set_all | 1000 | 6,863 | Wincode 4,282 | 1.60x |
-| Blubber lazy | v0 | List<u64> push | 1000 | 1,351 | Anchor slab 356 | 3.79x |
-| Blubber lazy | v0 | List<u64> remove_front | 1000 | 1,270 | Anchor slab 350 | 3.63x |
-| Blubber lazy | v0 | Map<Address, u64> lookup | 100 | 704 | Zeropod 426 | 1.65x |
-| Blubber lazy | v0 | Map<Address, u64> insert_middle | 100 | 2,630 | Manifest 755 | 3.48x |
-| Blubber lazy | v0 | Map<Address, u64> remove | 100 | 1,742 | Star Frame 758 | 2.30x |
-| Blubber lazy | v0 | Map<Address, u64> set_all | 100 | 1,658 | Wincode 744 | 2.23x |
-| Blubber lazy | v0 | Map<Address, u64> iterate_sum | 100 | 2,205 | Wincode 1,374 | 1.60x |
-| Blubber lazy | v0 | Map<Address, u64> lookup | 1000 | 704 | Zeropod 426 | 1.65x |
-| Blubber lazy | v0 | Map<Address, u64> insert_middle | 1000 | 3,863 | Manifest 812 | 4.76x |
-| Blubber lazy | v0 | Map<Address, u64> remove | 1000 | 2,006 | Star Frame 827 | 2.43x |
-| Blubber lazy | v0 | Map<Address, u64> iterate_sum | 1000 | 16,605 | Wincode 10,374 | 1.60x |
-| Blubber lazy | v0 | List<Str> set_equal | 100 | 2,339 | Star Frame 847 | 2.76x |
-| Blubber lazy | v0 | List<Str> grow_one | 100 | 3,346 | Star Frame 1,518 | 2.20x |
-| Blubber lazy | v0 | List<Str> set_equal | 1000 | 2,339 | Star Frame 847 | 2.76x |
-| Blubber lazy | v0 | List<Str> grow_one | 1000 | 8,059 | Star Frame 4,268 | 1.89x |
-| Blubber lazy | v0 | Map<Address, Str> insert_middle | 100 | 6,435 | Star Frame 2,354 | 2.73x |
-| Blubber lazy | v0 | Map<Address, Str> insert_middle | 1000 | 22,834 | Star Frame 8,003 | 2.85x |
-| Blubber checked | v0 | List<u64> get_middle | 100 | 836 | Anchor slab 278 | 3.01x |
-| Blubber checked | v0 | List<u64> set_all | 100 | 1,792 | Wincode 682 | 2.63x |
-| Blubber checked | v0 | List<u64> push | 100 | 1,680 | Anchor slab 356 | 4.72x |
-| Blubber checked | v0 | List<u64> remove_front | 100 | 1,275 | Anchor slab 329 | 3.88x |
-| Blubber checked | v0 | List<u64> get_middle | 1000 | 836 | Anchor slab 278 | 3.01x |
-| Blubber checked | v0 | List<u64> set_all | 1000 | 7,192 | Wincode 4,282 | 1.68x |
-| Blubber checked | v0 | List<u64> push | 1000 | 1,680 | Anchor slab 356 | 4.72x |
-| Blubber checked | v0 | List<u64> remove_front | 1000 | 1,614 | Anchor slab 350 | 4.61x |
-| Blubber lazy | v3 | List<u64> get_middle | 100 | 543 | Anchor slab 278 | 1.95x |
-| Blubber lazy | v3 | List<u64> set_all | 100 | 1,460 | Wincode 681 | 2.14x |
-| Blubber lazy | v3 | List<u64> push | 100 | 1,348 | Anchor slab 356 | 3.79x |
-| Blubber lazy | v3 | List<u64> remove_front | 100 | 924 | Anchor slab 329 | 2.81x |
-| Blubber lazy | v3 | List<u64> get_middle | 1000 | 543 | Anchor slab 278 | 1.95x |
-| Blubber lazy | v3 | List<u64> set_all | 1000 | 6,860 | Wincode 4,281 | 1.60x |
-| Blubber lazy | v3 | List<u64> push | 1000 | 1,348 | Anchor slab 356 | 3.79x |
-| Blubber lazy | v3 | List<u64> remove_front | 1000 | 1,272 | Anchor slab 350 | 3.63x |
-| Blubber lazy | v3 | Map<Address, u64> lookup | 100 | 701 | Zeropod 425 | 1.65x |
-| Blubber lazy | v3 | Map<Address, u64> insert_middle | 100 | 2,614 | Manifest 754 | 3.47x |
-| Blubber lazy | v3 | Map<Address, u64> remove | 100 | 1,729 | Star Frame 758 | 2.28x |
-| Blubber lazy | v3 | Map<Address, u64> set_all | 100 | 1,655 | Wincode 743 | 2.23x |
-| Blubber lazy | v3 | Map<Address, u64> iterate_sum | 100 | 2,202 | Wincode 1,373 | 1.60x |
-| Blubber lazy | v3 | Map<Address, u64> lookup | 1000 | 701 | Zeropod 425 | 1.65x |
-| Blubber lazy | v3 | Map<Address, u64> insert_middle | 1000 | 3,850 | Manifest 811 | 4.75x |
-| Blubber lazy | v3 | Map<Address, u64> remove | 1000 | 1,993 | Star Frame 827 | 2.41x |
-| Blubber lazy | v3 | Map<Address, u64> iterate_sum | 1000 | 16,602 | Wincode 10,373 | 1.60x |
-| Blubber lazy | v3 | List<Str> set_equal | 100 | 2,331 | Star Frame 847 | 2.75x |
-| Blubber lazy | v3 | List<Str> grow_one | 100 | 3,333 | Star Frame 1,518 | 2.20x |
-| Blubber lazy | v3 | List<Str> set_equal | 1000 | 2,331 | Star Frame 847 | 2.75x |
-| Blubber lazy | v3 | List<Str> grow_one | 1000 | 8,046 | Star Frame 4,268 | 1.89x |
-| Blubber lazy | v3 | Map<Address, Str> insert_middle | 100 | 6,416 | Star Frame 2,354 | 2.73x |
-| Blubber lazy | v3 | Map<Address, Str> insert_middle | 1000 | 22,818 | Star Frame 8,003 | 2.85x |
-| Blubber checked | v3 | List<u64> get_middle | 100 | 833 | Anchor slab 278 | 3.00x |
-| Blubber checked | v3 | List<u64> set_all | 100 | 1,789 | Wincode 681 | 2.63x |
-| Blubber checked | v3 | List<u64> push | 100 | 1,677 | Anchor slab 356 | 4.71x |
-| Blubber checked | v3 | List<u64> remove_front | 100 | 1,269 | Anchor slab 329 | 3.86x |
-| Blubber checked | v3 | List<u64> get_middle | 1000 | 833 | Anchor slab 278 | 3.00x |
-| Blubber checked | v3 | List<u64> set_all | 1000 | 7,189 | Wincode 4,281 | 1.68x |
-| Blubber checked | v3 | List<u64> push | 1000 | 1,677 | Anchor slab 356 | 4.71x |
-| Blubber checked | v3 | List<u64> remove_front | 1000 | 1,617 | Anchor slab 350 | 4.62x |
-
-<!-- gaps-same-class:end -->
+| Blubber lazy | v0 | List<u64> get_middle | 100 | 536 | Anchor slab 278 | 1.93x |
+| Blubber lazy | v0 | List<u64> set_all | 100 | 1,466 | Wincode 682 | 2.15x |
+| Blubber lazy | v0 | List<u64> push | 100 | 1,345 | Anchor slab 356 | 3.78x |
+| Blubber lazy | v0 | List<u64> remove_front | 100 | 924 | Anchor slab 329 | 2.81x |
+| Blubber lazy | v0 | List<u64> get_middle | 1000 | 536 | Anchor slab 278 | 1.93x |
+| Blubber lazy | v0 | List<u64> set_all | 1000 | 6,866 | Wincode 4,282 | 1.60x |
+| Blubber lazy | v0 | List<u64> push | 1000 | 1,345 | Anchor slab 356 | 3.78x |
+| Blubber lazy | v0 | List<u64> remove_front | 1000 | 1,005 | Anchor slab 350 | 2.87x |
+| Blubber lazy | v0 | Map<Address, u64> lookup | 100 | 669 | Zeropod 426 | 1.57x |
+| Blubber lazy | v0 | Map<Address, u64> insert_middle | 100 | 2,658 | Manifest 755 | 3.52x |
+| Blubber lazy | v0 | Map<Address, u64> remove | 100 | 1,853 | Star Frame 758 | 2.44x |
+| Blubber lazy | v0 | Map<Address, u64> set_all | 100 | 1,472 | Wincode 744 | 1.98x |
+| Blubber lazy | v0 | Map<Address, u64> lookup | 1000 | 669 | Zeropod 426 | 1.57x |
+| Blubber lazy | v0 | Map<Address, u64> insert_middle | 1000 | 3,208 | Manifest 812 | 3.95x |
+| Blubber lazy | v0 | Map<Address, u64> remove | 1000 | 2,129 | Star Frame 827 | 2.57x |
+| Blubber lazy | v0 | List<Str> set_equal | 100 | 1,562 | Star Frame 847 | 1.84x |
+| Blubber lazy | v0 | List<Str> grow_one | 100 | 3,432 | Star Frame 1,518 | 2.26x |
+| Blubber lazy | v0 | List<Str> set_equal | 1000 | 1,562 | Star Frame 847 | 1.84x |
+| Blubber lazy | v0 | List<Str> grow_one | 1000 | 8,000 | Star Frame 4,268 | 1.87x |
+| Blubber lazy | v0 | Map<Address, Str> insert_middle | 100 | 5,800 | Star Frame 2,354 | 2.46x |
+| Blubber lazy | v0 | Map<Address, Str> insert_middle | 1000 | 20,915 | Star Frame 8,003 | 2.61x |
+| Blubber checked | v0 | List<u64> get_middle | 100 | 842 | Anchor slab 278 | 3.03x |
+| Blubber checked | v0 | List<u64> set_all | 100 | 1,798 | Wincode 682 | 2.64x |
+| Blubber checked | v0 | List<u64> push | 100 | 1,677 | Anchor slab 356 | 4.71x |
+| Blubber checked | v0 | List<u64> remove_front | 100 | 1,266 | Anchor slab 329 | 3.85x |
+| Blubber checked | v0 | List<u64> get_middle | 1000 | 842 | Anchor slab 278 | 3.03x |
+| Blubber checked | v0 | List<u64> set_all | 1000 | 7,198 | Wincode 4,282 | 1.68x |
+| Blubber checked | v0 | List<u64> push | 1000 | 1,677 | Anchor slab 356 | 4.71x |
+| Blubber checked | v0 | List<u64> remove_front | 1000 | 1,346 | Anchor slab 350 | 3.85x |
+| Blubber lazy | v3 | List<u64> get_middle | 100 | 533 | Anchor slab 278 | 1.92x |
+| Blubber lazy | v3 | List<u64> set_all | 100 | 1,463 | Wincode 681 | 2.15x |
+| Blubber lazy | v3 | List<u64> push | 100 | 1,339 | Anchor slab 356 | 3.76x |
+| Blubber lazy | v3 | List<u64> remove_front | 100 | 911 | Anchor slab 329 | 2.77x |
+| Blubber lazy | v3 | List<u64> get_middle | 1000 | 533 | Anchor slab 278 | 1.92x |
+| Blubber lazy | v3 | List<u64> set_all | 1000 | 6,863 | Wincode 4,281 | 1.60x |
+| Blubber lazy | v3 | List<u64> push | 1000 | 1,339 | Anchor slab 356 | 3.76x |
+| Blubber lazy | v3 | List<u64> remove_front | 1000 | 996 | Anchor slab 350 | 2.85x |
+| Blubber lazy | v3 | Map<Address, u64> lookup | 100 | 666 | Zeropod 425 | 1.57x |
+| Blubber lazy | v3 | Map<Address, u64> insert_middle | 100 | 2,647 | Manifest 754 | 3.51x |
+| Blubber lazy | v3 | Map<Address, u64> remove | 100 | 1,847 | Star Frame 758 | 2.44x |
+| Blubber lazy | v3 | Map<Address, u64> set_all | 100 | 1,469 | Wincode 743 | 1.98x |
+| Blubber lazy | v3 | Map<Address, u64> lookup | 1000 | 666 | Zeropod 425 | 1.57x |
+| Blubber lazy | v3 | Map<Address, u64> insert_middle | 1000 | 3,200 | Manifest 811 | 3.95x |
+| Blubber lazy | v3 | Map<Address, u64> remove | 1000 | 2,123 | Star Frame 827 | 2.57x |
+| Blubber lazy | v3 | List<Str> set_equal | 100 | 1,557 | Star Frame 847 | 1.84x |
+| Blubber lazy | v3 | List<Str> grow_one | 100 | 3,416 | Star Frame 1,518 | 2.25x |
+| Blubber lazy | v3 | List<Str> set_equal | 1000 | 1,557 | Star Frame 847 | 1.84x |
+| Blubber lazy | v3 | List<Str> grow_one | 1000 | 7,989 | Star Frame 4,268 | 1.87x |
+| Blubber lazy | v3 | Map<Address, Str> insert_middle | 100 | 5,772 | Star Frame 2,354 | 2.45x |
+| Blubber lazy | v3 | Map<Address, Str> insert_middle | 1000 | 20,898 | Star Frame 8,003 | 2.61x |
+| Blubber checked | v3 | List<u64> get_middle | 100 | 839 | Anchor slab 278 | 3.02x |
+| Blubber checked | v3 | List<u64> set_all | 100 | 1,795 | Wincode 681 | 2.64x |
+| Blubber checked | v3 | List<u64> push | 100 | 1,671 | Anchor slab 356 | 4.69x |
+| Blubber checked | v3 | List<u64> remove_front | 100 | 1,258 | Anchor slab 329 | 3.82x |
+| Blubber checked | v3 | List<u64> get_middle | 1000 | 839 | Anchor slab 278 | 3.02x |
+| Blubber checked | v3 | List<u64> set_all | 1000 | 7,195 | Wincode 4,281 | 1.68x |
+| Blubber checked | v3 | List<u64> push | 1000 | 1,671 | Anchor slab 356 | 4.69x |
+| Blubber checked | v3 | List<u64> remove_front | 1000 | 1,343 | Anchor slab 350 | 3.84x |
 
 ## Other load or storage policies
 
 The second table lists faster peers outside the same class, such as fixed-capacity arrays or libraries with a different validation policy. They are context, not equivalent work.
 
-<!-- gaps-other-policy:start -->
-
 | Blubber row | Arch | Operation | n | Blubber CU | Best context CU | Ratio |
 |---|---|---|---|---|---|---|
-| Blubber lazy | v0 | List<u64> get_middle | 100 | 546 | Bytemuck 286 | 1.91x |
-| Blubber lazy | v0 | List<u64> set_all | 100 | 1,463 | Bytemuck 682 | 2.15x |
-| Blubber lazy | v0 | List<u64> push | 100 | 1,351 | Bytemuck 289 | 4.67x |
-| Blubber lazy | v0 | List<u64> remove_front | 100 | 931 | Bytemuck 305 | 3.05x |
-| Blubber lazy | v0 | List<u64> get_middle | 1000 | 546 | Bytemuck 286 | 1.91x |
-| Blubber lazy | v0 | List<u64> set_all | 1000 | 6,863 | Bytemuck 4,282 | 1.60x |
-| Blubber lazy | v0 | List<u64> remove_front | 1000 | 1,270 | Bytemuck 326 | 3.90x |
-| Blubber lazy | v0 | Map<Address, u64> insert_middle | 100 | 2,630 | Sokoban 671 | 3.92x |
-| Blubber lazy | v0 | Map<Address, u64> remove | 100 | 1,742 | Critbit 886 | 1.97x |
-| Blubber lazy | v0 | Map<Address, u64> remove | 1000 | 2,006 | Critbit 1,063 | 1.89x |
-| Blubber checked | v0 | List<u64> get_middle | 100 | 836 | Bytemuck 286 | 2.92x |
-| Blubber checked | v0 | List<u64> set_all | 100 | 1,792 | Bytemuck 682 | 2.63x |
-| Blubber checked | v0 | List<u64> push | 100 | 1,680 | Bytemuck 289 | 5.81x |
-| Blubber checked | v0 | List<u64> remove_front | 100 | 1,275 | Bytemuck 305 | 4.18x |
-| Blubber checked | v0 | List<u64> get_middle | 1000 | 836 | Bytemuck 286 | 2.92x |
-| Blubber checked | v0 | List<u64> set_all | 1000 | 7,192 | Bytemuck 4,282 | 1.68x |
-| Blubber checked | v0 | List<u64> remove_front | 1000 | 1,614 | Bytemuck 326 | 4.95x |
-| Blubber checked | v0 | Map<Address, u64> lookup | 100 | 3,210 | Zeropod 426 | 7.54x |
-| Blubber checked | v0 | Map<Address, u64> insert_middle | 100 | 5,204 | Sokoban 671 | 7.76x |
-| Blubber checked | v0 | Map<Address, u64> remove | 100 | 4,331 | Star Frame 758 | 5.71x |
-| Blubber checked | v0 | Map<Address, u64> set_all | 100 | 4,232 | Wincode 744 | 5.69x |
-| Blubber checked | v0 | Map<Address, u64> iterate_sum | 100 | 4,706 | Wincode 1,374 | 3.43x |
-| Blubber checked | v0 | Map<Address, u64> lookup | 1000 | 22,110 | Zeropod 426 | 51.90x |
-| Blubber checked | v0 | Map<Address, u64> insert_middle | 1000 | 25,337 | Manifest 812 | 31.20x |
-| Blubber checked | v0 | Map<Address, u64> remove | 1000 | 23,495 | Star Frame 827 | 28.41x |
-| Blubber checked | v0 | Map<Address, u64> set_all | 1000 | 26,732 | Wincode 4,344 | 6.15x |
-| Blubber checked | v0 | Map<Address, u64> iterate_sum | 1000 | 38,006 | Wincode 10,374 | 3.66x |
-| Blubber checked | v0 | List<Str> set_equal | 100 | 4,376 | Star Frame 847 | 5.17x |
-| Blubber checked | v0 | List<Str> grow_one | 100 | 5,741 | Star Frame 1,518 | 3.78x |
-| Blubber checked | v0 | List<Str> set_equal | 1000 | 17,651 | Star Frame 847 | 20.84x |
-| Blubber checked | v0 | List<Str> grow_one | 1000 | 27,779 | Star Frame 4,268 | 6.51x |
-| Blubber checked | v0 | Map<Address, Str> lookup | 100 | 5,307 | Star Frame 789 | 6.73x |
-| Blubber checked | v0 | Map<Address, Str> insert_middle | 100 | 11,272 | Star Frame 2,354 | 4.79x |
-| Blubber checked | v0 | Map<Address, Str> lookup | 1000 | 39,282 | Star Frame 843 | 46.60x |
-| Blubber checked | v0 | Map<Address, Str> insert_middle | 1000 | 62,096 | Star Frame 8,003 | 7.76x |
-| Blubber lazy | v3 | List<u64> get_middle | 100 | 543 | Bytemuck 285 | 1.91x |
-| Blubber lazy | v3 | List<u64> set_all | 100 | 1,460 | Bytemuck 681 | 2.14x |
-| Blubber lazy | v3 | List<u64> push | 100 | 1,348 | Bytemuck 288 | 4.68x |
-| Blubber lazy | v3 | List<u64> remove_front | 100 | 924 | Bytemuck 304 | 3.04x |
-| Blubber lazy | v3 | List<u64> get_middle | 1000 | 543 | Bytemuck 285 | 1.91x |
-| Blubber lazy | v3 | List<u64> set_all | 1000 | 6,860 | Bytemuck 4,281 | 1.60x |
-| Blubber lazy | v3 | List<u64> remove_front | 1000 | 1,272 | Bytemuck 325 | 3.91x |
-| Blubber lazy | v3 | Map<Address, u64> insert_middle | 100 | 2,614 | Sokoban 670 | 3.90x |
-| Blubber lazy | v3 | Map<Address, u64> remove | 100 | 1,729 | Critbit 885 | 1.95x |
-| Blubber lazy | v3 | Map<Address, u64> remove | 1000 | 1,993 | Critbit 1,062 | 1.88x |
-| Blubber checked | v3 | List<u64> get_middle | 100 | 833 | Bytemuck 285 | 2.92x |
-| Blubber checked | v3 | List<u64> set_all | 100 | 1,789 | Bytemuck 681 | 2.63x |
-| Blubber checked | v3 | List<u64> push | 100 | 1,677 | Bytemuck 288 | 5.82x |
-| Blubber checked | v3 | List<u64> remove_front | 100 | 1,269 | Bytemuck 304 | 4.17x |
-| Blubber checked | v3 | List<u64> get_middle | 1000 | 833 | Bytemuck 285 | 2.92x |
-| Blubber checked | v3 | List<u64> set_all | 1000 | 7,189 | Bytemuck 4,281 | 1.68x |
-| Blubber checked | v3 | List<u64> remove_front | 1000 | 1,617 | Bytemuck 325 | 4.98x |
-| Blubber checked | v3 | Map<Address, u64> lookup | 100 | 3,207 | Zeropod 425 | 7.55x |
-| Blubber checked | v3 | Map<Address, u64> insert_middle | 100 | 5,188 | Sokoban 670 | 7.74x |
-| Blubber checked | v3 | Map<Address, u64> remove | 100 | 4,318 | Star Frame 758 | 5.70x |
-| Blubber checked | v3 | Map<Address, u64> set_all | 100 | 4,229 | Wincode 743 | 5.69x |
-| Blubber checked | v3 | Map<Address, u64> iterate_sum | 100 | 4,703 | Wincode 1,373 | 3.43x |
-| Blubber checked | v3 | Map<Address, u64> lookup | 1000 | 22,107 | Zeropod 425 | 52.02x |
-| Blubber checked | v3 | Map<Address, u64> insert_middle | 1000 | 25,324 | Manifest 811 | 31.23x |
-| Blubber checked | v3 | Map<Address, u64> remove | 1000 | 23,482 | Star Frame 827 | 28.39x |
-| Blubber checked | v3 | Map<Address, u64> set_all | 1000 | 26,729 | Wincode 4,343 | 6.15x |
-| Blubber checked | v3 | Map<Address, u64> iterate_sum | 1000 | 38,003 | Wincode 10,373 | 3.66x |
-| Blubber checked | v3 | List<Str> set_equal | 100 | 4,371 | Star Frame 847 | 5.16x |
-| Blubber checked | v3 | List<Str> grow_one | 100 | 5,734 | Star Frame 1,518 | 3.78x |
-| Blubber checked | v3 | List<Str> set_equal | 1000 | 17,646 | Star Frame 847 | 20.83x |
-| Blubber checked | v3 | List<Str> grow_one | 1000 | 27,772 | Star Frame 4,268 | 6.51x |
-| Blubber checked | v3 | Map<Address, Str> lookup | 100 | 5,307 | Star Frame 789 | 6.73x |
-| Blubber checked | v3 | Map<Address, Str> insert_middle | 100 | 11,244 | Star Frame 2,354 | 4.78x |
-| Blubber checked | v3 | Map<Address, Str> lookup | 1000 | 39,282 | Star Frame 843 | 46.60x |
-| Blubber checked | v3 | Map<Address, Str> insert_middle | 1000 | 62,071 | Star Frame 8,003 | 7.76x |
-
-<!-- gaps-other-policy:end -->
+| Blubber lazy | v0 | List<u64> get_middle | 100 | 536 | Bytemuck 286 | 1.87x |
+| Blubber lazy | v0 | List<u64> set_all | 100 | 1,466 | Bytemuck 682 | 2.15x |
+| Blubber lazy | v0 | List<u64> push | 100 | 1,345 | Bytemuck 289 | 4.65x |
+| Blubber lazy | v0 | List<u64> remove_front | 100 | 924 | Bytemuck 305 | 3.03x |
+| Blubber lazy | v0 | List<u64> get_middle | 1000 | 536 | Bytemuck 286 | 1.87x |
+| Blubber lazy | v0 | List<u64> set_all | 1000 | 6,866 | Bytemuck 4,282 | 1.60x |
+| Blubber lazy | v0 | List<u64> remove_front | 1000 | 1,005 | Bytemuck 326 | 3.08x |
+| Blubber lazy | v0 | Map<Address, u64> insert_middle | 100 | 2,658 | Sokoban 671 | 3.96x |
+| Blubber lazy | v0 | Map<Address, u64> remove | 100 | 1,853 | Critbit 886 | 2.09x |
+| Blubber lazy | v0 | Map<Address, u64> remove | 1000 | 2,129 | Critbit 1,063 | 2.00x |
+| Blubber checked | v0 | List<u64> get_middle | 100 | 842 | Bytemuck 286 | 2.94x |
+| Blubber checked | v0 | List<u64> set_all | 100 | 1,798 | Bytemuck 682 | 2.64x |
+| Blubber checked | v0 | List<u64> push | 100 | 1,677 | Bytemuck 289 | 5.80x |
+| Blubber checked | v0 | List<u64> remove_front | 100 | 1,266 | Bytemuck 305 | 4.15x |
+| Blubber checked | v0 | List<u64> get_middle | 1000 | 842 | Bytemuck 286 | 2.94x |
+| Blubber checked | v0 | List<u64> set_all | 1000 | 7,198 | Bytemuck 4,282 | 1.68x |
+| Blubber checked | v0 | List<u64> remove_front | 1000 | 1,346 | Bytemuck 326 | 4.13x |
+| Blubber checked | v0 | Map<Address, u64> lookup | 100 | 3,197 | Zeropod 426 | 7.50x |
+| Blubber checked | v0 | Map<Address, u64> insert_middle | 100 | 5,239 | Sokoban 671 | 7.81x |
+| Blubber checked | v0 | Map<Address, u64> remove | 100 | 4,437 | Star Frame 758 | 5.85x |
+| Blubber checked | v0 | Map<Address, u64> set_all | 100 | 4,053 | Wincode 744 | 5.45x |
+| Blubber checked | v0 | Map<Address, u64> iterate_sum | 100 | 4,113 | Wincode 1,374 | 2.99x |
+| Blubber checked | v0 | Map<Address, u64> lookup | 1000 | 22,097 | Zeropod 426 | 51.87x |
+| Blubber checked | v0 | Map<Address, u64> insert_middle | 1000 | 24,689 | Manifest 812 | 30.41x |
+| Blubber checked | v0 | Map<Address, u64> remove | 1000 | 23,613 | Star Frame 827 | 28.55x |
+| Blubber checked | v0 | Map<Address, u64> set_all | 1000 | 26,553 | Wincode 4,344 | 6.11x |
+| Blubber checked | v0 | Map<Address, u64> iterate_sum | 1000 | 32,013 | Wincode 10,374 | 3.09x |
+| Blubber checked | v0 | List<Str> set_equal | 100 | 3,562 | Star Frame 847 | 4.21x |
+| Blubber checked | v0 | List<Str> grow_one | 100 | 5,803 | Star Frame 1,518 | 3.82x |
+| Blubber checked | v0 | List<Str> set_equal | 1000 | 16,162 | Star Frame 847 | 19.08x |
+| Blubber checked | v0 | List<Str> grow_one | 1000 | 27,019 | Star Frame 4,268 | 6.33x |
+| Blubber checked | v0 | Map<Address, Str> lookup | 100 | 5,211 | Star Frame 789 | 6.60x |
+| Blubber checked | v0 | Map<Address, Str> insert_middle | 100 | 10,741 | Star Frame 2,354 | 4.56x |
+| Blubber checked | v0 | Map<Address, Str> lookup | 1000 | 38,511 | Star Frame 843 | 45.68x |
+| Blubber checked | v0 | Map<Address, Str> insert_middle | 1000 | 60,051 | Star Frame 8,003 | 7.50x |
+| Blubber lazy | v3 | List<u64> get_middle | 100 | 533 | Bytemuck 285 | 1.87x |
+| Blubber lazy | v3 | List<u64> set_all | 100 | 1,463 | Bytemuck 681 | 2.15x |
+| Blubber lazy | v3 | List<u64> push | 100 | 1,339 | Bytemuck 288 | 4.65x |
+| Blubber lazy | v3 | List<u64> remove_front | 100 | 911 | Bytemuck 304 | 3.00x |
+| Blubber lazy | v3 | List<u64> get_middle | 1000 | 533 | Bytemuck 285 | 1.87x |
+| Blubber lazy | v3 | List<u64> set_all | 1000 | 6,863 | Bytemuck 4,281 | 1.60x |
+| Blubber lazy | v3 | List<u64> remove_front | 1000 | 996 | Bytemuck 325 | 3.06x |
+| Blubber lazy | v3 | Map<Address, u64> insert_middle | 100 | 2,647 | Sokoban 670 | 3.95x |
+| Blubber lazy | v3 | Map<Address, u64> remove | 100 | 1,847 | Critbit 885 | 2.09x |
+| Blubber lazy | v3 | Map<Address, u64> remove | 1000 | 2,123 | Critbit 1,062 | 2.00x |
+| Blubber checked | v3 | List<u64> get_middle | 100 | 839 | Bytemuck 285 | 2.94x |
+| Blubber checked | v3 | List<u64> set_all | 100 | 1,795 | Bytemuck 681 | 2.64x |
+| Blubber checked | v3 | List<u64> push | 100 | 1,671 | Bytemuck 288 | 5.80x |
+| Blubber checked | v3 | List<u64> remove_front | 100 | 1,258 | Bytemuck 304 | 4.14x |
+| Blubber checked | v3 | List<u64> get_middle | 1000 | 839 | Bytemuck 285 | 2.94x |
+| Blubber checked | v3 | List<u64> set_all | 1000 | 7,195 | Bytemuck 4,281 | 1.68x |
+| Blubber checked | v3 | List<u64> remove_front | 1000 | 1,343 | Bytemuck 325 | 4.13x |
+| Blubber checked | v3 | Map<Address, u64> lookup | 100 | 3,194 | Zeropod 425 | 7.52x |
+| Blubber checked | v3 | Map<Address, u64> insert_middle | 100 | 5,228 | Sokoban 670 | 7.80x |
+| Blubber checked | v3 | Map<Address, u64> remove | 100 | 4,431 | Star Frame 758 | 5.85x |
+| Blubber checked | v3 | Map<Address, u64> set_all | 100 | 4,050 | Wincode 743 | 5.45x |
+| Blubber checked | v3 | Map<Address, u64> iterate_sum | 100 | 4,110 | Wincode 1,373 | 2.99x |
+| Blubber checked | v3 | Map<Address, u64> lookup | 1000 | 22,094 | Zeropod 425 | 51.99x |
+| Blubber checked | v3 | Map<Address, u64> insert_middle | 1000 | 24,681 | Manifest 811 | 30.43x |
+| Blubber checked | v3 | Map<Address, u64> remove | 1000 | 23,607 | Star Frame 827 | 28.55x |
+| Blubber checked | v3 | Map<Address, u64> set_all | 1000 | 26,550 | Wincode 4,343 | 6.11x |
+| Blubber checked | v3 | Map<Address, u64> iterate_sum | 1000 | 32,010 | Wincode 10,373 | 3.09x |
+| Blubber checked | v3 | List<Str> set_equal | 100 | 3,555 | Star Frame 847 | 4.20x |
+| Blubber checked | v3 | List<Str> grow_one | 100 | 5,788 | Star Frame 1,518 | 3.81x |
+| Blubber checked | v3 | List<Str> set_equal | 1000 | 16,155 | Star Frame 847 | 19.07x |
+| Blubber checked | v3 | List<Str> grow_one | 1000 | 27,009 | Star Frame 4,268 | 6.33x |
+| Blubber checked | v3 | Map<Address, Str> lookup | 100 | 5,206 | Star Frame 789 | 6.60x |
+| Blubber checked | v3 | Map<Address, Str> insert_middle | 100 | 10,687 | Star Frame 2,354 | 4.54x |
+| Blubber checked | v3 | Map<Address, Str> lookup | 1000 | 38,506 | Star Frame 843 | 45.68x |
+| Blubber checked | v3 | Map<Address, Str> insert_middle | 1000 | 60,009 | Star Frame 8,003 | 7.50x |
 
 ## Enum workloads
 
-Run `bash scripts/reproduce.sh cu compare-enums` from the repository root for
-whole-instruction CU on v0 and v3. The harness writes `rows.json` under the
-target directory's `reproduce` scratch area (`compare-v0-enums/rows.json` and
-`compare-v3-enums/rows.json`). It checks the return value, exact account bytes
-and allocation length, and absence of CPI for each row.
+To measure whole-instruction CU for enum workloads on SBF v3 from the repository root, build `compare-program` and `compare-star` with enum support and run `compare-harness` with `COMPARE_ENUMS=1`:
 
-| Shape | Read/match | Update | Switch |
+```bash
+cargo-build-sbf --tools-version v1.53 --skip-tools-install --no-rustup-override --arch v3 \
+  --manifest-path benchmarks/compare/program/Cargo.toml --sbf-out-dir target/compare-enums-v3 \
+  --features enums,zeropod,pinapod -- --locked
+cargo-build-sbf --tools-version v1.53 --skip-tools-install --no-rustup-override --arch v3 \
+  --manifest-path benchmarks/compare/star/Cargo.toml --sbf-out-dir target/compare-enums-v3 \
+  --features enums -- --locked
+
+SBF_OUT_DIR=target/compare-enums-v3 COMPARE_ARCH=v3 COMPARE_ENUMS=1 \
+  COMPARE_OUT=target/compare-v3-enums.json \
+  cargo +1.100.0 run --manifest-path benchmarks/compare/Cargo.toml -p compare-harness \
+  --features enums --release --locked
+```
+
+For SBF v0, pass `--arch v0`, `COMPARE_ARCH=v0` and a v0 output path. The harness checks the return value, exact account bytes and allocation length, and absence of CPI for each row.
+
+| Shape | Read or match | Update | Switch |
 |---|---|---|---|
 | Variable | Sum the bytes of `Label("resting")` | Grow the label to `"replacement"` | Replace the label with the unit arm |
 | Fixed width | Read the amount in `Bid(42)` | Replace it with `Bid(89)` | Replace it with `Ask(89)` |

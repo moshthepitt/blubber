@@ -199,25 +199,36 @@ describe('Tier 3: Live LiteSVM E2E against compiled blubber_demo.so', () => {
       () => fetchBlubberAccount(client.rpc, missing.address, MyAccount, { programAddress: DEMO_PROGRAM_ID }),
     );
 
+    await assert.rejects(
+      () => fetchAllBlubberAccounts(
+        client,
+        [state, missing, state2],
+        MyAccount,
+        { programAddress: DEMO_PROGRAM_ID },
+      ),
+    );
     const allRes = await fetchAllBlubberAccounts(
       client,
-      [state, missing, state2],
+      [state, state2],
       MyAccount,
       { programAddress: DEMO_PROGRAM_ID },
     );
+    assert.equal(allRes.length, 2);
+    assert.equal(allRes[0]!.data.counter, 1n);
+    assert.equal(allRes[1]!.data.counter, 0n);
+
     const allMaybeRes = await fetchAllMaybeBlubberAccounts(
       client,
       [state, missing, state2],
       MyAccount,
       { programAddress: DEMO_PROGRAM_ID },
     );
-    assert.deepEqual(allRes, allMaybeRes);
-    assert.equal(allRes.length, 3);
-    assert.equal(allRes[0]!.exists, true);
-    assert.equal(allRes[0]!.data.counter, 1n);
-    assert.equal(allRes[1]!.exists, false);
-    assert.equal(allRes[2]!.exists, true);
-    assert.equal(allRes[2]!.data.counter, 0n);
+    assert.equal(allMaybeRes.length, 3);
+    assert.equal(allMaybeRes[0]!.exists, true);
+    assert.equal(allMaybeRes[0]!.data.counter, 1n);
+    assert.equal(allMaybeRes[1]!.exists, false);
+    assert.equal(allMaybeRes[2]!.exists, true);
+    assert.equal(allMaybeRes[2]!.data.counter, 0n);
 
     const progAll = await fetchProgramBlubberAccounts(client, DEMO_PROGRAM_ID, MyAccount);
     assert.equal(progAll.length, 2);

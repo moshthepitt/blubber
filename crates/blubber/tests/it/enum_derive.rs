@@ -199,11 +199,11 @@ fn nested_payload_and_collection_editors_share_the_wire() -> Result<()> {
         .get_mut(&7)?
         .unwrap()
         .set(LabelInit::HTTPReady { value: "mapped" })?;
-    let mut state = payload.state_mut().get_mut()?.unwrap();
+    let mut state = payload.state_mut().into_get_mut()?.unwrap();
     state.v2_order_mut()?.set(18)?;
     assert!(matches!(payload.try_state()?, Some(LabelRef::V2Order(18))));
     payload.validate()?;
-    assert!(matches!(shelf.as_ref()?, ShelfRef::Record(_)));
+    assert!(matches!(shelf.try_get()?, ShelfRef::Record(_)));
     shelf.reborrow().validate()?;
     inventory
         .labels_mut()
@@ -212,7 +212,7 @@ fn nested_payload_and_collection_editors_share_the_wire() -> Result<()> {
     inventory
         .labels_mut()
         .with_mut(0, |label| label.set(LabelInit::HTTPReady { value: "list" }))?;
-    let mut label = inventory.optional_mut().get_mut()?.unwrap();
+    let mut label = inventory.optional_mut().into_get_mut()?.unwrap();
     assert_eq!(label.text_mut().err(), Some(ErrorKind::WrongVariant.into()));
     assert!(label.is_missing()?);
     label.set(LabelInit::HTTPReady { value: "" })?;
@@ -332,7 +332,7 @@ fn wide_dispatch_executes_outlined_payload_arms() -> Result<()> {
         panic!("expected arm 31");
     };
     items.push("after")?;
-    let ManyRef::Arm31(items) = choice.try_read()? else {
+    let ManyRef::Arm31(items) = choice.try_get()? else {
         panic!("expected arm 31");
     };
     assert_eq!(items.try_get(1)?, Some("after"));
@@ -360,7 +360,7 @@ fn owned_round_trip_copies_only_the_active_variant() -> Result<()> {
     )?;
     let mut shelf = account.shelf_mut();
     let first = shelf.to_owned()?;
-    let second = shelf.try_read()?.to_owned()?;
+    let second = shelf.try_get()?.to_owned()?;
     let third = shelf.record_mut()?.to_owned()?;
     shelf.set(ShelfInit::Lists(&[]))?;
     let expected = encode::<Shelf>(&ShelfInit::Record {
@@ -395,7 +395,7 @@ fn owned_round_trip_copies_only_the_active_variant() -> Result<()> {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn lazy_enum_dispatch_preserves_error_precedence_and_poison() -> Result<()> {
-    use blubber::Resize;
+    use blubber::WriteStorage;
     for (payload, expected) in [
         (&[99][..], Error::new(ErrorKind::InvalidTag, 12)),
         (&[0, 255][..], Error::new(ErrorKind::InvalidBoundary, 13)),
@@ -707,7 +707,7 @@ fn padded_fixed_enums_in_accounts_overwrite_stale_bytes_and_poison_on_lazy_fault
 
     #[cfg(not(feature = "verify-on-load"))]
     {
-        use blubber::Resize;
+        use blubber::WriteStorage;
         // Lazy mutable fixed-slot overwrite repairs corrupt padding without poisoning.
         let mut repair_buf = corrupt;
         let mut repair_store = SliceStore::new(&mut repair_buf);

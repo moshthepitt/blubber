@@ -8,18 +8,18 @@ impl AccountEdit<'_> {
         measure: impl FnOnce(&[u8], Layout, u32, &mut bool) -> Result<(u32, I)>,
         encode: impl FnOnce(I, &mut [u8], &mut bool) -> Result<()>,
     ) -> Result<()> {
-        check_state(self.store, false)?;
         if self.path_error.is_some() {
+            check_state(self.store, false)?;
             self.root_view()?;
             self.check_path()?;
         }
-        self.ingress = None;
+        self.clear_ingress();
         let mut stage = BulkStage {
             input: None,
             encode: Some(encode),
         };
         let detached = stage_bulk(
-            self.store.edit_access(),
+            self.store.edit_access_open()?,
             (self.discriminator, self.minimum),
             &Layout::Flat {
                 checked: self.layout,
@@ -42,11 +42,13 @@ impl AccountEdit<'_> {
                 )?;
                 return Err(error);
             }
-            self.store.set_poisoned(true);
             let (input, len) = stage.input.take().expect("one detached bulk input");
             let encode = stage.encode.take().expect("one detached bulk encoder");
-            let result = complete_bulk(
-                self.store.edit_access(),
+            let access = self.store.edit_access();
+            *access.poisoned = true;
+            complete_bulk(
+                access.bytes,
+                access.poisoned,
                 (self.discriminator, self.minimum, len, required),
                 &Layout::Flat {
                     checked: self.layout,
@@ -54,9 +56,8 @@ impl AccountEdit<'_> {
                 &self.path,
                 input,
                 encode,
-            );
-            self.store.set_poisoned(result.is_err());
-            result?;
+            )?;
+            *access.poisoned = false;
         }
         Ok(())
     }
@@ -193,7 +194,8 @@ fn stage_bulk<I, E: FnOnce(I, &mut [u8], &mut bool) -> Result<()>>(
 
 #[cfg_attr(target_os = "solana", inline(never))]
 fn complete_bulk<I>(
-    access: crate::storage::private::EditAccess<'_>,
+    bytes: &mut [u8],
+    poisoned: &mut bool,
     (discriminator, minimum, len, required): ([u8; 8], u32, u32, usize),
     layout: &Layout,
     path: &InlinePath,
@@ -201,34 +203,31 @@ fn complete_bulk<I>(
     encode: impl FnOnce(I, &mut [u8], &mut bool) -> Result<()>,
 ) -> Result<()> {
     let resolved = list_pass::source(
-        blubber_core::raw::resolve_account_edit(access.bytes, discriminator, minimum, layout, path),
-        access.poisoned,
+        blubber_core::raw::resolve_account_edit(bytes, discriminator, minimum, layout, path),
+        poisoned,
     )?;
     if !resolved.has_ancestor_words() {
-        let mut write = list_pass::source_at(resolved.prepare_subtree(len), access.poisoned)?;
+        let mut write = list_pass::source_at(resolved.prepare_subtree(len), poisoned)?;
         if write.required_len() as usize != required {
             return Err(ErrorKind::InvalidPlan.into());
         }
-        encode(input, write.destination(), access.poisoned)?;
+        encode(input, write.destination(), poisoned)?;
         write.finish();
         return Ok(());
     }
-    let write = list_pass::source_at(
-        resolved.prepare_subtree_checked(len, access.poisoned),
-        access.poisoned,
-    )?;
+    let write = list_pass::source_at(resolved.prepare_subtree_checked(len, poisoned), poisoned)?;
     if write.required_len() as usize != required {
         return Err(ErrorKind::InvalidPlan.into());
     }
-    let mut write = write.move_regions(access.poisoned).destination();
-    encode(input, write.bytes(), access.poisoned)?;
-    write.finish(access.poisoned)
+    let mut write = write.move_regions(poisoned).destination();
+    encode(input, write.bytes(), poisoned)?;
+    write.finish(poisoned)
 }
 
 #[cfg(all(test, feature = "derive"))]
 mod tests {
     use super::*;
-    use crate::{ReadStorage, Resize, Schema, SliceStore};
+    use crate::{ReadStorage, Schema, SliceStore, WriteStorage};
     use core::cell::Cell;
 
     #[crate::schema(account)]
@@ -279,8 +278,10 @@ mod tests {
                 let called = Cell::new(false);
                 let backend = crate::raw::backend(&mut store);
                 backend.set_poisoned(true);
+                let access = backend.edit_access();
                 let result = complete_bulk(
-                    backend.edit_access(),
+                    access.bytes,
+                    access.poisoned,
                     (discriminator, minimum, 12, expected),
                     layout,
                     &path,

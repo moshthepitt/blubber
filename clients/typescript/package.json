@@ -1,6 +1,6 @@
 {
   "name": "blubber-client",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "TypeScript decoder, encoder and @solana/kit client for Blubber Solana accounts",
   "license": "Apache-2.0",
   "repository": {
@@ -44,6 +44,11 @@
       "types": "./dist/json.d.ts",
       "import": "./dist/json.js",
       "default": "./dist/json.js"
+    },
+    "./view": {
+      "types": "./dist/view.d.ts",
+      "import": "./dist/view.js",
+      "default": "./dist/view.js"
     },
     "./package.json": "./package.json"
   },

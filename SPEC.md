@@ -6,7 +6,7 @@ This document defines Format 1, the wire contract for Blubber accounts, along wi
 
 A schema describes the fields and how to encode them: the account root describes the whole account payload, and a nested schema describes an item or field. The account envelope contains identity and used length, while a codec reads and writes a type's encoding. A stable schema namespace and a semantic epoch contribute to the default identity, and the discriminator stores the chosen identity in the account bytes.
 
-Source-level declarations such as `Schema`, `AccountSchema`, `MapKey` and `Resize` are listed in [`verification/public-api.txt`](verification/public-api.txt), with the item inventory in [`verification/public-api.tsv`](verification/public-api.tsv). For the methods generated for a specific account struct, read the macro documentation in [`crates/blubber-derive/src/lib.rs`](crates/blubber-derive/src/lib.rs) and its `Queue` example. Keep the tour markers in this file intact: [`crates/blubber/tests/it/tour.rs`](crates/blubber/tests/it/tour.rs) checks that the marked tour matches its compiled source, and the test fails if they drift.
+Source-level declarations such as `Schema`, `AccountSchema`, `MapKey` and `WriteStorage` are documented in rustdoc (`cargo doc --no-deps --workspace --all-features`). For the methods generated for a specific account struct, read the macro documentation in [`crates/blubber-derive/src/lib.rs`](crates/blubber-derive/src/lib.rs) and its `Queue` example. Keep the tour markers in this file intact: [`crates/blubber/tests/it/tour.rs`](crates/blubber/tests/it/tour.rs) checks that the marked tour matches its compiled source, and the test fails if they drift.
 
 ## Find a contract
 
@@ -18,7 +18,7 @@ Source-level declarations such as `Schema`, `AccountSchema`, `MapKey` and `Resiz
 | In-place borrowed edits, byte movement, and outside-byte preservation | [`#typed-edits-and-atomicity`](#typed-edits-and-atomicity), [`#physical-splice-and-publication`](#physical-splice-and-publication) |
 | Raw byte gateways and custom codec obligations | [`#strict-raw-gateways`](#strict-raw-gateways) |
 | Error kinds, byte offsets, poisoning, and rollback expectations | [`#errors-and-offsets`](#errors-and-offsets) |
-| Runtime headroom, `Resize` limits, commit, and rent settlement | [`#runtime-headroom-and-settlement`](#runtime-headroom-and-settlement) |
+| Runtime headroom, `WriteStorage` limits, commit, and rent settlement | [`#runtime-headroom-and-settlement`](#runtime-headroom-and-settlement) |
 
 ## Find supporting evidence
 
@@ -49,7 +49,7 @@ the demo and lifecycle program copies, and compare all three files with these
 examples. The comparison ignores documentation and indentation while preserving
 literal contents and executable statements.
 
-The dispatcher creates and initializes on opcode 0, reads under a shared guard
+The dispatcher creates and initialises on opcode 0, reads under a shared guard
 on opcode 1, and authorises and commits the edit exercise on opcode 2.
 Application authorisation remains in the program. The complete instruction
 includes account opening, validation and completion; separate operation and
@@ -182,7 +182,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
             tags: &[],
         },
     )?;
-    acct.records_mut().replace(
+    acct.records_mut().set(
         0,
         RecordInit {
             name: "replaced",
@@ -198,7 +198,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
     tags.insert_from_slice(0, &[99])?;
     tags.reborrow().at_mut(0)?.set(98)?;
     assert_eq!(tags.remove(0)?, 98);
-    tags.replace(0, 7)?;
+    tags.set(0, 7)?;
     tags.truncate(1)?;
     tags.clear()?;
 
@@ -244,7 +244,7 @@ pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
     acct.note_mut().push_str("done")?;
     acct.attachment_mut().extend_from_slice(&[0xaa])?;
     acct.attachment_mut().insert(0, 0xbb)?;
-    acct.attachment_mut().replace(0, 0xcc)?;
+    acct.attachment_mut().set(0, 0xcc)?;
     assert_eq!(acct.attachment_mut().remove(0)?, 0xcc);
     assert_eq!(acct.attachment_mut().pop()?, Some(0xaa));
     acct.attachment_mut().truncate(0)?;
@@ -450,7 +450,7 @@ every inactive padding byte after tag `00` to be `0x00`; any nonzero padding byt
 The only admitted NaN at either float width is the positive quiet NaN with only the quiet
 bit set in the fraction. Every other NaN bit pattern is invalid, including a negative quiet
 NaN and every signaling NaN. All non-NaN patterns are valid, including both zeros,
-subnormals and both infinities. Encoders canonicalize every native NaN to the specified bit
+subnormals and both infinities. Encoders canonicalise every native NaN to the specified bit
 pattern and preserve the bits of every other input. This rule applies to borrowed, owned
 and fixed encoding. A decoder does not repair non-canonical wire bytes.
 
@@ -590,15 +590,15 @@ keys. `insert` replaces an existing value; it does not create a duplicate.
 
 Require `12 + root_min <= used_len <= storage_len <= u32::MAX`. The Pinocchio backend
 further limits storage to 10,485,760 bytes. Spare bytes are excluded from validation and
-root equality; their contents are unspecified on load. Initialization and growth
-initialize all newly exposed storage to zero, and deletion clears the newly vacated used
+root equality; their contents are unspecified on load. Initialisation and growth
+initialise all newly exposed storage to zero, and deletion clears the newly vacated used
 suffix. No spare byte can become logical data without an explicit write.
 
 The [layout-bound identity](#layout-bound-identity) is computed at compile time from
 canonical wire descriptor, stable namespace, format version and manual semantic epoch.
 `#[blubber::schema(account, discriminator = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 0x08])]` retains its explicit override, with a documented versioning obligation. Exactly
-eight bytes are required; all-zero remains reserved for uninitialized storage and is
+eight bytes are required; all-zero remains reserved for uninitialised storage and is
 invalid as a schema identity. A rename preserves identity only when its namespace is
 preserved. Discriminators authenticate neither authority nor data integrity.
 
@@ -622,8 +622,8 @@ keeps physical storage until completion. Commit reports physical shrink failure 
 
 The schema vocabulary is `List<T>`, `Map<K,V>`, `Str`, `Option<T>`, `FixedOption<T>`,
 fixed scalars including `f32` and `f64`, native `Fixed` structs and enums (including
-`#[blubber(padded)]`), and derived schema structs and enums. Layout metadata, rather than
-a textual type-name list, selects fixed or indexed storage. Aliases, module-qualified
+`#[blubber(padded)]`), and derived schema structs and enums. Layout metadata selects fixed
+or indexed storage; type-name matching is never used. Aliases, module-qualified
 types and cross-crate generated schemas resolve normally.
 
 `#[blubber::schema]` consumes a declaration and emits a marker, borrowed `Init`,
@@ -678,8 +678,8 @@ field bounds. Copying or cloning a lazy view does not read the payload. Debug fo
 of a lazy payload uses the generated struct-view conventions. Mutable editors and
 `XVariantMut` are not `Copy` or `Clone`. With `alloc`, `XRef` and `XMut` provide fallible
 `to_owned(&self) -> Result<XOwned>`. A multi-field payload view or editor provides the
-same conversion, returning the corresponding arm of `XOwned` rather than exposing a
-separate payload-owned type. Conversion checks and decodes the selected value; it does not
+same conversion and returns the corresponding arm of `XOwned`; no separate
+payload-owned type is exposed. Conversion checks and decodes the selected value; it does not
 retain the account borrow.
 
 `#[derive(blubber::Fixed)]` on a native `Copy` enum requires `#[repr(u8)]`, explicit
@@ -702,23 +702,23 @@ a native fixed enum. `FixedOption<T>` (`T: Fixed`) similarly uses `Self` for `Re
 Concrete schema enums, derived `Fixed` enums, `FixedOption<T>`, `f32` and `f64` implement
 `RootSchema`. None implements `AccountSchema` by virtue of being one of these types.
 
-Owned conversions on generated enum views and editors follow [the struct-view conversion contract](crates/blubber-derive/src/schema_read.rs#L316), and `RootSchema` implementations follow [scalar roots](crates/blubber/src/schema.rs#L219) and [derived fixed roots](crates/blubber-derive/src/fixed.rs#L106). Consuming `#[repr(u8)]` on schema enums is an exception to [ordinary schema marker attribute forwarding](crates/blubber-derive/src/schema.rs#L569-L572).
+Owned conversions on generated enum views and editors follow the struct-view conversion contract in [`crates/blubber-derive/src/schema_read.rs`](crates/blubber-derive/src/schema_read.rs) (`expand`, `to_owned`), and `RootSchema` implementations follow scalar roots in [`crates/blubber/src/schema.rs`](crates/blubber/src/schema.rs) (`fixed_schema!`) and derived fixed roots in [`crates/blubber-derive/src/fixed.rs`](crates/blubber-derive/src/fixed.rs) (`expand`). Consuming `#[repr(u8)]` on schema enums is an exception to ordinary schema marker attribute forwarding in [`crates/blubber-derive/src/schema.rs`](crates/blubber-derive/src/schema.rs) (`expand_inner`).
 
 `Schema` supplies kind, optional fixed width, minimum size, wire descriptor, metadata,
 `Read<'a>`, `Mut<'a>`, `Init<'a>` and `Removed`, plus measurement, encoding, reading and
 schema-bound projection. Under `alloc`, owned measurement, encoding and decoding live on
 a separate subtrait `OwnedSchema: Schema` (so non-`alloc` crates with manual `Schema`
 implementations remain unaffected by Cargo feature unification). Core extensible enums
-(`ErrorKind`, `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit`, `MapEdit`) are
+(`Error`, `ErrorKind`, `Layout`, `LayoutHead`, `KeyDomain`, `ListEdit`, `MapEdit`) are
 `#[non_exhaustive]`. `RootSchema` supplies a concrete certified layout accessor.
 `AccountSchema` adds identity, minimum envelope size and checked account-space calculation.
 
 Built-in fixed scalars and native Fixed structs use native copied Read, Init and Removed
-values. `Str` reads and initializes with `&str`, and removes as `()`. Attribute schemas
+values. `Str` reads and initialises with `&str`, and removes as `()`. Attribute schemas
 retain generated views and remove as `()`, including fixed-kind schemas. Use a native
 Fixed struct for a copied removed record. `List<T>::Init` is a borrowed slice of child
-initializers; `Map<K,V>::Init` is a borrowed sorted slice of key/initializer pairs;
-Option uses the child's optional initializer. Lists, maps and options are always
+initialisers; `Map<K,V>::Init` is a borrowed sorted slice of key and initialiser pairs;
+Option uses the child's optional initialiser. Lists, maps and options are always
 variable-kind.
 
 Measurement checks all counts, lengths, descriptor depth and map input order before
@@ -729,19 +729,19 @@ schema. Built-in/generated encoders are deterministic and nonallocating on measu
 inputs. The fallible slot adapter checks the returned byte count. Short/long counts,
 errors or unwinding after destructive work leave poison set.
 
-Account initialization completes measurement and any required replay before modifying
+Account initialisation completes measurement and any required replay before modifying
 storage. After preflight and resize, it marks the store poisoned, zeroes the exposed
 bytes, and writes the exact payload through the replay writer. It publishes the
 discriminator and used length after encoding, then clears poison after any required
 validation.
 
 Handwritten Schema, Fixed and MapKey implementations remain outside functional
-assurance. Their audit/replay/order markers default to false. Derives and containers
+assurance. Their audit, replay and order markers default to false. Derives and containers
 combine every relevant child and key marker. A true custom marker promises pure
 deterministic measurement, exact schema-valid encoding, replay stability, and canonical
 key ordering where applicable. Violating this promise can produce wrong data or errors;
 it creates no permission for unchecked memory access. See [encoder
-assurance](ASSURANCE.md#encoders-and-initialization).
+assurance](ASSURANCE.md#encoders-and-initialisation).
 
 ### Metadata and depth
 
@@ -781,7 +781,7 @@ no enum references. A tag-12 slot at word index `r` is valid only if `tag <= 255
 `presence <= 1`, and words 4 through 7 are zero. With presence zero, `child_root` must be
 zero. With presence one, `child_root < r`, `child_root % 8 == 0`, and the referenced slot
 must have a node tag and pass node certification. A tag-12 slot is not itself a node and
-cannot be a layout root or child. The owning enum additionally checks the exact block span,
+cannot be a layout root or child. The owning enum also checks the exact block span,
 tag order, stronger child-before-block condition, width and depth.
 
 Certification visits every branch, including inactive branches. A positive enum width
@@ -809,7 +809,7 @@ seven one-field enum wrappers around a leaf fit the default budget of eight. A r
 scan visits only the active child, if any. Inactive children remain subject to
 certification at `MAX_DEPTH`.
 
-Enum placement and slot checks share the [exact field-block span](crates/blubber-core/src/flat_layout.rs#L526), [child ordering and width arithmetic](crates/blubber-core/src/flat_layout.rs#L70-L74), and [per-slot certification](crates/blubber-core/src/flat_layout.rs#L636) rules. The [const table flattener](crates/blubber/src/schema_table.rs#L104-L108) emits unit records with no child, and [the flat validator](crates/blubber-core/src/validation.rs#L1456-L1466) classifies leaf nodes through the shared leaf predicate.
+Enum placement and slot checks share the exact field-block span (`check_node`, `check_enum`), child ordering and width arithmetic (`check_field`, `check_variant`, `node_valid`), and per-slot certification (`certify`) rules in [`crates/blubber-core/src/flat_layout.rs`](crates/blubber-core/src/flat_layout.rs). The const table flattener in [`crates/blubber/src/schema_table.rs`](crates/blubber/src/schema_table.rs) (`emit_fields`) emits unit records with no child, and the flat validator in [`crates/blubber-core/src/validation.rs`](crates/blubber-core/src/validation.rs) (`simple_flat`, `flat_leaf`) classifies leaf nodes through the shared `leaf_tag` predicate.
 
 A certified flag identifies fixed types whose complete recursive encoding admits every bit
 pattern. The checker rejects that flag for variable types, restricted leaves, and any enum
@@ -854,7 +854,7 @@ scope. Shared-reference IntoIterator and Debug implementations retain their stan
 bounds and borrowing behaviour.
 
 `space(reserve)` adds the envelope, minimum root and reserve with checked
-wire-size arithmetic; it fabricates no initializer and grants no runtime allocation
+wire-size arithmetic; it fabricates no initialiser and grants no runtime allocation
 permission.
 
 ## Reads, selection and loads
@@ -863,7 +863,7 @@ A `View` contains an exact immutable byte slice, account-relative base and check
 layout. `View::new` certifies metadata and representable base/length; it does not
 certify content. `load_trusted` checks a nonzero expected identity, representable
 storage, complete envelope, matching identity, minimum root and used range. `load`
-additionally verifies the entire active encoding. Codec and validator offsets are
+also verifies the entire active encoding. Codec and validator offsets are
 rebased exactly once; the sentinel remains unchanged.
 
 Ref and Mut read families have infallible convenience getters and matching `try_` forms.
@@ -905,17 +905,25 @@ width and tag precedence on malformed input, as specified below.
 | Operation | Contract |
 | --- | --- |
 | Raw `T::load`, `View::load`, host `T::load_mut` | Complete active-root validation before return |
+| Raw `T::load_fixed_prefix`, `View::load_fixed_prefix` | Validates the 12-byte envelope (discriminator, minimum `used_len`, exact `used_len` for fixed-only roots), `bytes.len() >= T::FIXED_PREFIX_LEN`, and every restricted fixed-prefix leaf domain without requiring the variable suffix or `used_len <= full_storage_len` |
 | Authenticated runtime Store/ReadStore and generated `with_read`/`with_edit`/`close`/`with_close` | Expected owner, non-executable state, nonzero lamports (`ErrorKind::Closed` on zero-lamport accounts), write permission for edits/close, identity/envelope and genuine exclusion. Contents load lazily |
 | `load_checked_mut`, checked Stores/scoped helpers | Same runtime authentication plus full root validation |
 | Explicit raw trusted loads | Envelope checks with a caller-owned valid-schema and writer-history premise |
 | Root `verify()` | Full root scan; leaves poison unchanged |
 | Selected `validate()` | Full selected-subtree scan |
 
+Generated account types expose `T::FIXED_PREFIX_LEN` (`12 + fixed_bytes`) and
+`T::load_fixed_prefix(bytes)` (backed by `View::load_fixed_prefix`) for truncated reads
+such as Solana RPC `dataSlice` prefix fetches. Fixed getters read directly from the
+returned view; fallible `try_*` variable getters return `ErrorKind::Truncated`
+(infallible variable getters panic), `verify()` returns `ErrorKind::InvalidBoundary`,
+and `validate()` on a schema with variable fields returns `ErrorKind::Truncated`.
+
 `verify-on-load` is opt-in and adds full scans to lazy loads, including explicit trusted loads, and to
-initialization. It is independent of debug assertions. Explicit checked loads
+initialisation. It is independent of debug assertions. Explicit checked loads
 always scan. With the feature off, lazy load cost is constant in account content.
 
-Authenticated history requires initialization or checked migration for this exact
+Authenticated history requires initialisation or checked migration for this exact
 schema, followed only by approved typed writers. Under that premise and matching
 encoders, successful supported edits preserve the whole root. Owner and identity checks
 do not prove unvisited bytes valid or authorise application actions. An owner supplied
@@ -946,12 +954,12 @@ repairs the encoding.
 
 An account identity binds stable namespace, format version, canonical wire schema and a
 manual semantic epoch through compile-time SHA-256. The wire fingerprint has explicit
-codec/node/key tags, little-endian widths/counts, length-delimited children, signedness,
+codec, node and key tags, little-endian widths and counts, length-delimited children, signedness,
 declaration-to-wire mapping and packed offsets. Aliases with the same wire contract
 share descriptor bytes. Internal optimisation flags and native layouts are excluded.
 
 An explicit eight-byte discriminator override is supported with an application
-versioning obligation; all-zero is reserved for uninitialized storage. A rename
+versioning obligation; all-zero is reserved for uninitialised storage. A rename
 preserves identity only with a preserved namespace. Equal identities supply neither
 application authorisation nor semantic field correspondence. Migration checks the old
 schema, converts values, fully verifies the new root, and publishes the new identity
@@ -979,7 +987,7 @@ semantic_epoch:u32le || descriptor_len:u32le || descriptor
 Format is 1. Lengths count bytes, including UTF-8 and embedded nulls. The identity
 is the first eight bytes of SHA-256, in digest order. Descriptor serialisation
 and hashing run in constant evaluation. The SDK load compares eight bytes and
-performs no hashing. An all-zero identity is reserved for uninitialized storage;
+performs no hashing. An all-zero identity is reserved for uninitialised storage;
 the generator rejects it, and account gateways reject a zero expected identity
 with `InvalidSchema`.
 
@@ -1152,7 +1160,7 @@ reports `InvalidTag` at 1.
 | `f64`, negative quiet NaN | `00 00 00 00 00 00 f8 ff` | `InvalidFloat` at 0 |
 
 Encoding native values constructed from either rejected NaN pattern produces the canonical
-row at that width. Loading those same bytes as wire data does not canonicalize them.
+row at that width. Loading those same bytes as wire data does not canonicalise them.
 
 #### Descriptor checks
 
@@ -1215,7 +1223,9 @@ For a payload variant `v`, `v_mut(&mut self)` returns the corresponding child ed
 For a unit variant `v`, `is_v(&self) -> Result<bool>` is a shared query, not a projection.
 It checks the current tag and immediate extent without reading payload descendants. It
 respects existing closed and poisoned state but does not set poison. This follows the
-[shared receiver convention for collection and tagged-value queries](crates/blubber/src/mutable.rs#L254).
+shared receiver convention for collection and tagged-value queries in
+[`crates/blubber/src/mutable.rs`](crates/blubber/src/mutable.rs)
+(`OptionMut::try_get`, `ListMut::try_is_empty`, `MapMut::try_is_empty`).
 
 A named mutable projection first admits the current tag and immediate extent. A different
 admitted variant returns `WrongVariant` with NO_OFFSET and does not poison. An undeclared
@@ -1242,7 +1252,7 @@ through `partition_option`; sharing the preflight does not change that requireme
 
 ### Collections and entry
 
-List insertion accepts `index <= len`; replace/remove/selection require `index < len`.
+List insertion accepts `index <= len`; set, remove and selection require `index < len`.
 The full usize index is checked before wire conversion. Pop on empty returns None;
 truncate beyond len is a checked no-op, including usize::MAX. Bulk slice insertion
 preserves input order and is one operation; empty runs still check source geometry and
@@ -1254,15 +1264,56 @@ views directly from a mutable handle. Read views expose `try_first`/`first`,
 `try_last`/`last`, `try_first_key_value`/`first_key_value`,
 `try_last_key_value`/`last_key_value`, `try_range`/`range`, and `DoubleEndedIterator`
 with O(1) `nth`/`nth_back`; `MapMut` adds `pop_first`/`pop_last`,
-`pop_first_owned`/`pop_last_owned`, `first_entry`/`last_entry`, `Entry::key`, and
+`pop_first_owned`/`pop_last_owned`, `pop_first_n`/`pop_last_n`,
+`first_entry`/`last_entry`, `Entry::key`, and
 `OccupiedEntry::{try_get, get, get_mut, remove_entry}`. Fixed replacements write only the
 selected element. Removal validates/copies `Removed` before movement; truncate/clear may
 discard leaf domains while retaining required structure and key checks. No operation
 implicitly trims physical storage.
 
+`ListMut::swap_remove` is supported on fixed-width lists only (`T::FIXED_SIZE` is
+`Some(w)` with `w > 0`). It validates and extracts `T::Removed`, then removes `index`
+in O(1) by moving the last element into its slot without preserving order, rejecting
+out-of-range indices with `ErrorKind::IndexOutOfBounds` and variable-width or zero-sized
+`Fixed` elements (`FIXED_SIZE == Some(0)`) with `ErrorKind::InvalidSchema`.
+
+`ListMut::fixed_mut` returns a scoped `FixedListMut` guard (`len`, `is_empty`, `try_get`,
+`get`, `get_mut`, `get_two_mut`, `set`, `swap`, `copy_within`), and `MapMut::fixed_mut`
+returns a scoped `FixedMapMut` guard (`len`, `is_empty`, `search`, `key_at`, `value_at`,
+`value_at_mut`, `try_get`, `get`, `get_mut`, `get_two_mut`, `set`). Opening a guard checks
+the envelope, header and poison once, then lends direct access to the admitted fixed slice
+without re-walking from the root. Both reject variable-width or zero-sized `Fixed`
+element or value schemas (`FIXED_SIZE == Some(0)`) with `ErrorKind::InvalidSchema`, share
+sticky poison across panics and `mem::forget` (including across disjoint `get_two_mut`
+editors, which return `ErrorKind::InvalidBoundary` when `i == j` and `Ok(None)` when
+either index is out of bounds), and prohibit structural resizing until the guard is
+dropped. Zero-sized `Fixed` elements (`FIXED_SIZE == Some(0)`) return
+`ErrorKind::InvalidSchema` across `fixed_mut`, `fill`, `swap_remove` and fixed-tail paths.
+
+`MapMut::pop_first_n` and `MapMut::pop_last_n` remove up to `n` entries from the start or
+end of the map in a single splice (`n > len` empties the map) and return the actual number
+removed without decoding discarded values (`pop_last_n` moves zero payload bytes on
+fixed-value tail maps). `MapMut::extend_sorted` and `MapMut::remove_sorted` accept a
+strictly ascending, unique slice of caller keys and return the count of newly inserted
+keys (with existing keys overwritten in place) or removed keys, respectively. Both
+validate strict ascending canonical key order (`ErrorKind::UnsortedKeys` or
+`ErrorKind::DuplicateKey`) and caller inputs (value measurement and fixed-width checks for
+`extend_sorted`; key width and domain checks for `remove_sorted`) before touching source
+storage, so caller errors do not poison a lazy store. They then validate source map key
+ordering and every matched or overwritten value atomically before writing entry 0: source
+corruption poisons a lazy store without partial mutation, and checked loads retain
+pre-write frames. On fixed-value tail maps with unrestricted keys and audited encoders,
+both run an O(N + K) in-place pass (or an O(K log(N/K)) sparse run-coalesced pass when
+ingress has already verified map ordering) with zero allocation, and `extend_sorted`
+re-validates post-resize storage bounds, envelope `used_len` and map count before writing.
+
 Scalar set and whole-string replacement may repair an invalid old leaf when its geometry
 is usable; in particular, scalar set may repair an invalid old bool or float when its
-geometry is usable. Variable enum `set` retains its old-tag and immediate extent checks. String
+geometry is usable. Variable enum `set` retains its old-tag and immediate extent checks.
+`StrMut::as_str_mut` validates stored UTF-8 and borrows `&mut str` for in-place
+same-length UTF-8 edits without reallocating or running a structural replacement; on a
+lazy mutable session, invalid stored UTF-8 returns `ErrorKind::InvalidUtf8` and sets
+sticky poison. String
 append/truncate validate retained UTF-8; shorter truncation must fall on a character
 boundary, otherwise `Utf8Boundary` has no offset. An equal/larger truncation is a no-op.
 Option set replaces tag and active payload together; selecting None reports
@@ -1272,7 +1323,7 @@ Map insert upserts and returns Option<Removed>; remove returns absence without d
 unrelated values. Found upsert/remove validates the old value before movement. Use a
 selected value setter to repair an invalid old leaf. Keys are copied and cannot be
 mutated through an editor. Absent insertions retain bounded search, query-domain and
-predecessor/query/successor checks.
+predecessor, query and successor checks.
 
 Map selectors distinguish reusable parent borrowing from consuming child ownership:
 
@@ -1284,9 +1335,11 @@ pub fn into_entry(self, key: K) -> Result<Entry<'a, K, V>>;
 pub fn at_mut(self, key: &K) -> Result<V::Mut<'a>>;
 ```
 
-List `get_mut`/`at_mut`, Option `get_mut`/`some_mut`, and collection cursors consume
-their handle. `reborrow()` creates a short loan. In-place operations borrow `&mut self`.
-Each child blocks another parent use until its last use.
+`get_mut(&mut self)` borrows across `OptionMut`, `ListMut` and `MapMut`, while
+`into_get_mut(self)`, `at_mut(self)`, `some_mut(self)`, `into_entry(self)` and
+collection cursors (`cursor_mut(self)`) consume their handle. `reborrow()` creates a
+short loan. In-place operations borrow `&mut self`. Each child blocks another parent use
+until its last use.
 
 Entry keeps a copied key, ordinal and checked immediate geometry. Occupied `or_insert`
 ignores its unused input. `or_insert_with` invokes its FnOnce factory exactly once on
@@ -1310,16 +1363,17 @@ invokes no callback.
 
 The fill surface is `ListMut::fill` and `MapMut::fill_values`, both borrowing `&mut
 self`. `rewrite_from`, `rewrite_values` and `rewrite_values_from` retain their distinct
-exact-count/input contracts. Fill replaces each value with one initializer; rewrite APIs
+exact-count and input contracts. Fill replaces each value with one initialiser; rewrite APIs
 can vary values or derive them from old reads. Map value operations preserve every key.
 Lazy fixed-map fill can omit a source-key scan when independent stride geometry contains
 every loan; checked routes retain validation. Empty input, count mismatch,
 measurement/capacity errors and codec failures retain their distinct frames and poison
 rules. Every required measurement/encode call and exact slot-length check remains.
 
-With `alloc`, `MapMut<K, Str>::rewrite_values_with` admits the map directory and
-keys, then visits old strings in entry order through the batched reader. The caller
-sets a total byte capacity for staging. The transform receives the old string and
+With `alloc`, `ListMut<Str>::rewrite_with` and `MapMut<K, Str>::rewrite_values_with`
+admit the list or map directory (and map keys for `MapMut`), then visit old strings in
+ordinal or entry order through the batched reader. The caller
+sets a total byte capacity (`output_capacity`) for staging. The transform receives the old string and
 the remaining writable slice, writes its replacement at the start and returns the
 length. A length beyond that slice returns `Capacity`. A uniform replacement width means
 all new strings have the same byte length, not that each entry retains its old length.
@@ -1328,16 +1382,20 @@ Uniform replacements need no staging offsets.
 One UTF-8 scan checks the packed output, and every replacement end must lie on a character
 boundary. Callback errors, staging allocation failures and invalid output preserve bytes
 and used length and leave poison clear. A detected source fault sets sticky poison on a
-lazy path. Checked admission preserves its pre-write frame. An admitted empty map invokes
+lazy path. Checked admission preserves its pre-write frame. An admitted empty list or map invokes
 no callback and makes no allocation or write.
 
 After preflight, the write phase emits the directory ends for the replacement payload and
 copies the staged payload as one contiguous region, not one copy per value. Both uniform
-and nonuniform routes may write every end word. The count and keys are unchanged. A
-nonempty map publishes once, with the same ancestor, used-length and spare-byte frames as
+and nonuniform routes may write every end word. The count (and map keys, for `MapMut`) is unchanged. A
+nonempty list or map publishes once, with the same ancestor, used-length and spare-byte frames as
 the ordinary rewrite. No copy is needed for an empty staged payload.
 
-Uniform staging and directory emission are distinct phases; see [uniform staging](crates/blubber/src/rewrite.rs#L312-L339) and [directory emission](crates/blubber-core/src/rewrite.rs#L583-L600).
+Uniform staging and directory emission are distinct phases; see uniform staging in
+[`crates/blubber/src/rewrite.rs`](crates/blubber/src/rewrite.rs) (`stage_strings_from_iter`,
+`stage_strings`, `stage_list_strings`) and directory emission in
+[`crates/blubber-core/src/rewrite.rs`](crates/blubber-core/src/rewrite.rs) (`fill_directory`,
+`RewriteStream::write_contiguous`).
 
 Variable fill advances payload and directory cursors together. A later encoder failure
 therefore preserves the same partial-progress ordering as individual slot work.
@@ -1373,7 +1431,7 @@ payload. UTF-8 payloads are checked. Counts with zero-byte variable elements rem
 bounded by
 the directory byte extent, with the one-element elision handled separately. Descriptors
 are finite, acyclic, and validated at schema construction. The depth-8/16,
-narrow/medium/wide SBF stack matrix remains mandatory for both allocation policies.
+narrow, medium and wide SBF stack matrix remains mandatory for both allocation policies.
 
 ## Physical splice and publication
 
@@ -1407,7 +1465,7 @@ unchanged boundary/count words.
 `records[1].name = "longer"` resolves root field 2, list index 1, and Record field 0.
 Growing the name by d moves `[old_name_end,U)` once. It increments Record's stored name
 end, the records list's stored ends from item 1 onward except its implicit terminal end,
-and the root's stored ends from records onward. Fixed authority/counter/limits bytes are
+and the root's stored ends from records onward. Fixed authority, counter and limits bytes are
 unchanged. Internal offsets inside later records, balances, labels, and List<u8> remain
 byte-identical after relocation.
 
@@ -1447,7 +1505,7 @@ value, then updates metadata and clears the vacated root tail. Map entries use
 `q=W+S(V)` and the same whole-entry movement. Map value replacement has zero size delta
 and leaves keys untouched.
 
-Fixed list `replace` validates the complete replacement and writes only that element.
+Fixed list `set` validates the complete replacement and writes only that element.
 Truncate removes the suffix of elements as one contiguous deletion. Clear writes an
 empty count and removes the entire old data area in one operation. Repeated remove loops
 are not the implementation of truncate/clear.
@@ -1617,7 +1675,13 @@ non-canonical NaN returns `InvalidFloat` at zero and
 an undeclared enum tag returns `InvalidTag` at zero. A fault in the active enum payload
 is relative to the enum region, including the tag byte in the offset.
 
-The top-level enum exception is to the [usual `validate_fixed` width-first check](crates/blubber-core/src/leaves.rs#L223-L224), not to the [exact-width nested field convention](crates/blubber-core/src/leaves.rs#L110). `Fixed::decode` retains the separate [scalar codec](crates/blubber/src/codecs.rs#L106-L115) and [fixed derive](crates/blubber-derive/src/fixed.rs#L84-L97) length diagnostics.
+The top-level enum exception is to the usual width-first check in
+[`crates/blubber-core/src/leaves.rs`](crates/blubber-core/src/leaves.rs) (`validate_fixed`),
+not to the exact-width nested field convention (`validate_fixed_inner`). `Fixed::decode`
+retains the separate length diagnostics in the scalar codec
+([`crates/blubber/src/codecs.rs`](crates/blubber/src/codecs.rs), `exact_array` and
+`exact_array_error`) and the fixed derive
+([`crates/blubber-derive/src/fixed.rs`](crates/blubber-derive/src/fixed.rs), `check_width`).
 
 `partition_option` checks metadata first and rejects a non-Option descriptor with
 InvalidSchema and NO_OFFSET. A slice length above `u32::MAX` returns ArithmeticOverflow
@@ -1655,7 +1719,7 @@ U+10FFFF. Empty strings, NUL, BOM and noncharacters are valid. An invalid or inc
 sequence returns InvalidUtf8 at its leading byte, after the maximal valid prefix,
 matching `core::str::from_utf8`'s `valid_up_to()`. No str reference is formed. The
 scalar byte checker uses constant space and a strictly decreasing remaining-byte
-measure;
+measure.
 
 `map_key` checks the entire map partition before selecting an ordinal, returning
 IndexOutOfBounds with NO_OFFSET for an invalid index. Its nonempty span covers exactly W
@@ -1675,7 +1739,7 @@ to a valid partition with canonical, strictly increasing keys.
 NO_OFFSET). It does not scan stored key domains or order. Each binary-search probe reads
 only a contained key span; at most `1 + floor(log2(count))` probes occur for a nonempty
 map and none for an empty map, even with malformed key order. A found ordinal always
-identifies equal encoded bytes. Strictly ordered inputs additionally guarantee exact
+identifies equal encoded bytes. Strictly ordered inputs also guarantee exact
 presence and the unique absent insertion split. The strict raw search checks its
 complete partition before binary search. These read-only gateways preserve all supplied
 bytes.
@@ -1757,8 +1821,8 @@ validity remain separate.
 `Plan` is non-Clone and non-Copy, and stays private to an exclusive edit. It contains no
 account or replacement-value references, backend pointers, or heap allocation. Map plans
 borrow the external encoded query key for readiness and key synthesis; other plans use
-an empty static key. A plan records a descriptor/path, operation, expected
-used/count/table facts, required storage, up to three moves, one local directory
+an empty static key. A plan records a descriptor and path, operation, expected
+used, count and table facts, required storage, up to three moves, one local directory
 transform, and at most MAX_DEPTH ancestor patch runs. Patch runs describe an offset,
 stride, count, and signed delta, not a stack array of every changed boundary. Planning
 scans all values to be rewritten and proves every result representable. Applying streams
@@ -1786,7 +1850,7 @@ These selector faults have NO_OFFSET. A missing field or index still returns
 corrupt Option bytes are diagnosed before an invalid requested tag on a `Step::Variant`
 applied to that Option; the two resolvers do not differ on that ordering.
 
-`resolve` reads the envelope's used word; `plan_replace` additionally requires its
+`resolve` reads the envelope's used word; `plan_replace` also requires its
 explicit used_len to match that word. A short envelope returns Truncated at eight;
 used_len below 12, beyond storage, or mismatched with the envelope returns UsedLength at
 eight. Storage lengths outside u32 return ArithmeticOverflow with NO_OFFSET. The core
@@ -1828,7 +1892,7 @@ gateways borrow bytes immutably and preserve the entire buffer on every return.
 remove/replace require `index < count`. Pop removes the last element or succeeds without
 change on an empty list. Truncate keeps `min(requested,count)` elements; clear removes
 all elements in one splice. Insert/replace require input_len equal to the fixed element
-width; every other operation requires zero. After envelope/capacity/path checks, reject
+width; every other operation requires zero. After envelope, capacity and path checks, reject
 a non-list with InvalidSchema, then invalid indices with IndexOutOfBounds, then wrong
 input lengths with InvalidBoundary. These faults have NO_OFFSET. Growth count or
 logical-extent overflow returns ArithmeticOverflow before required-capacity rejection.
@@ -1846,7 +1910,7 @@ validation to the encoder.
 
 Variable-element insert and replace accept any input_len, including zero; remove, pop,
 truncate and clear require zero input bytes. The complete input encoding must be
-validated by the caller. After the same envelope/capacity/path checks, check the ordinal
+validated by the caller. After the same envelope, capacity and path checks, check the ordinal
 before input length, count and extent arithmetic. The directory grows by four bytes when
 the old count is nonzero and by zero otherwise. The plan captures the old count, payload
 start and insertion payload offset; readiness requires those coordinates to match while
@@ -1875,7 +1939,7 @@ and a canonical bool query. Insert/replace require input_len equal to the value 
 remove/clear require zero. Envelope, capacity, path and fixed-map-kind checks precede
 query checks; stored key domains/order are checked before the query, absence before
 input length, and size overflow before required capacity. Stored-key errors use account
-coordinates; query/input/absence faults use NO_OFFSET. Empty no-ops do not compute an
+coordinates; query, input and absence faults use NO_OFFSET. Empty no-ops do not compute an
 unused stride.
 
 Map plans retain an immutable borrow of the external encoded query; subtree and list
@@ -1894,13 +1958,13 @@ map operations retain the same value-only loan and exact end publication.
 
 `Plan::check_ready(bytes)` is the read-only readiness gateway. It requires enough
 physical storage, replans against current bytes with the captured
-descriptor/path/length/capacity policy, then compares discriminator, old/new used
+descriptor, path, length and capacity policy, then compares discriminator, old and new used
 lengths, exact ancestor/target intervals, child ordinals, run geometry, and any captured
-collection operation/count/splice. Any incompatibility returns InvalidPlan with
+collection operation, count and splice. Any incompatibility returns InvalidPlan with
 NO_OFFSET. Relocation, spare changes, and same-geometry content changes are compatible;
 a plan does not snapshot all payload bytes or directory words. Fresh scans recheck
 partition/order and every adjusted word, including compatible sibling-end changes.
-Indexed insertions additionally compare the captured input length, insertion ordinal,
+Indexed insertions also compare the captured input length, insertion ordinal,
 count, payload start, table growth and insertion offset.
 
 A detached plan through `Step::Variant(tag)` rechecks the tag on current storage, even if
@@ -1908,7 +1972,9 @@ two variants have identical payload widths and spans. Incompatibility at the rea
 gateway returns `InvalidPlan` with NO_OFFSET and does not write. A length-only plan or
 raw destination loan does not authorise a typed enum write.
 
-The shared precedence applies to both the [detached traversal](crates/blubber-core/src/replace_plan.rs#L446-L464) and the [flat typed selector](crates/blubber-core/src/replace_plan.rs#L857-L862).
+The shared precedence applies to both the detached traversal (`select_child`,
+`select_variant`) and the flat typed selector (`select_checked_child`) in
+[`crates/blubber-core/src/replace_plan.rs`](crates/blubber-core/src/replace_plan.rs).
 
 `begin_apply` consumes the plan, obtains a freshly checked compatible plan for current
 storage, and returns an exclusive `Apply` without changing bytes. Every rejection is
@@ -1933,7 +1999,7 @@ no-write error frames.
 `finish`. Duplicate or out-of-order use panics before its next write. For subtree/fixed-
 list replacements, movement copies the original `[target.end,old_used)` suffix once when
 the delta is nonzero and the suffix is nonempty; otherwise it performs no copy. Indexed
-insertion follows the ordered moves in the physical-splice section above. Indexed removal/truncate/clear compact
+insertion follows the ordered moves in the physical-splice section above. Indexed removal, truncate and clear compact
 and adjust retained directory words first, then move the retained payload prefix left by
 the table reduction, then move the later payload and outer suffix left by the total
 reduction. Indexed replacement uses the same splice with no table reduction. Every
@@ -1959,11 +2025,13 @@ typed storage owner keeps its poison flag set until finish returns. Every execut
 The error type is SDK-independent, Copy, and carries no string or allocation:
 
 ```rust
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Fault { kind: ErrorKind, offset: u32 },
     Program { code: u64 },
 }
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum ErrorKind {
@@ -2053,7 +2121,7 @@ arithmetic. `shrink_to_fit` attempts physical trim after logical compaction. Hos
 failure returns Ok(false); a commit receipt can retain a trim error. The first commit
 attempt closes even when poisoned or given an invalid used length. Closed precedes
 Poisoned in state errors. Host completion retains capacity and reports zero
-funding/refund. Vec trim allocates/copies/swaps only after successful reservation. Slice
+funding and refund. Vec trim allocates, copies and swaps only after successful reservation. Slice
 trim reduces exposure within the same loan.
 
 ### Runtime headroom and settlement
@@ -2087,7 +2155,7 @@ topped_up, refunded and optional shrink_error. Trim failure is diagnostic. Fundi
 and settlement errors must propagate.
 
 Drop releases the guard without settling rent. It uses the same trim target only
-after successful envelope admission or initialization in this store and while
+after successful envelope admission or initialisation in this store and while
 poison is clear. An unadmitted store can undo speculative opening growth without
 reading the header. A poisoned store keeps its physical length. Forgetting a store
 can retain the borrow and headroom.
@@ -2097,6 +2165,11 @@ limit, `OnDemand` returns `RentShortfall` if underfunded and `GrowthLimit` if fu
 while a reserved lease bounded by the invocation's growth limit returns `GrowthLimit`
 before checking funding.
 Funding checks precede growth/movement. Rent uses the SDK's checked SIMD-0194 quote.
+`Store::seed_rent(&mut self, rent: Rent)` injects an already-fetched `Rent` sysvar into a
+lease so multi-account instructions can avoid redundant `Rent::get()` syscalls; callers
+must pass a genuine `Rent::get()` from the current instruction, and seeding resets the
+session's prepaid rent cache. `Store::cached_rent(&self) -> Option<Rent>` returns the
+cached `Rent` sysvar once queried or seeded.
 Under SIMD-0392, non-growing sessions require the lesser of the current rent quote and
 the opening balance in both `Prepaid` and `TopUp`.
 On a cluster still using threshold 2.0, the runtime rejects accounts underfunded by the lower quote.
@@ -2127,9 +2200,9 @@ full root under `verify-on-load`), invokes `authorize`, and only on `Ok` zeroes 
 `destination`. Creation helpers measure input before System CPI, include the full envelope
 and check signer/PDA seeds and aliases (`allocate_account` and `allocate_pda` remain as
 deprecated aliases). Targets must be writable, unborrowed, non-executable, System-owned
-and have empty data. Existing lamports count toward the rent minimum. Creation uses
+and have empty data. Existing lamports count towards the rent minimum. Creation uses
 `CreateAccountAllowPrefund` for a positive opening balance (or `Funding::Prepaid` with no
-payer), and funds only the shortfall, then initializes and commits. Creation is bounded by
+payer), and funds only the shortfall, then initialises and commits. Creation is bounded by
 the original-length growth window. Larger accounts require a separate runtime allocation
 instruction.
 
@@ -2156,11 +2229,15 @@ own runtime representation. Tagged projection and replacement retain the contain
 fault-order, and byte-frame obligations of the other typed routes. Fixed destination admission
 and contiguous staged rewrite do not weaken those obligations.
 The staged rewrite must produce the same bytes as per-value replay. The shared
-tagged-value preflight must continue to pass the [`OptionMut::set` lazy source-poison
-regression](crates/blubber/tests/it/source_poison.rs#L462) for corrupt old bytes.
+tagged-value preflight must continue to pass the `OptionMut::set` lazy source-poison
+regressions in [`crates/blubber/tests/it/source_poison.rs`](crates/blubber/tests/it/source_poison.rs)
+(`caller_codec_fault_with_offset_preserves_bytes_and_poison`,
+`lazy_option_selection_fault_poisons_before_writes`) for corrupt old bytes.
 
 The compiled enum fixture supplements independent malformed-data, identity and
-preservation tests. Existing Format 1 vectors remain unchanged. The acceptance builds must remain at or below 4,032
-bytes per frame, measured with the variant selector in place, without a per-symbol
+preservation tests. Existing Format 1 vectors remain unchanged. The acceptance builds must remain at or below 3,840
+bytes per frame on both SBF v3 and v0 (enforced via unstripped `.stack_sizes` ELF sections
+and the thin-LTO consumer build check in [`benchmarks/budgets.toml`](benchmarks/budgets.toml)),
+measured with the variant selector in place, without a per-symbol
 ceiling regression or a scalar or checked-path regression. These are build and measurement
 gates, not an instruction-wide CU guarantee.

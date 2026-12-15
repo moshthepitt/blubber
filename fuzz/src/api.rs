@@ -1,7 +1,7 @@
 //! Bounded API histories compared with model-owned returns and side effects.
 
 use super::{api_oracle, bridge::Bridge, oracle, ID};
-use blubber::raw::{Edit, Resize};
+use blubber::raw::{Backend, Edit};
 use blubber::{SliceStore, View};
 use blubber_model::{ApiEdit, Callbacks, EntryMode, Model, PathSegment as Segment, Schema};
 
@@ -28,7 +28,7 @@ pub(super) fn action(model: &Model, command: &oracle::Command) -> Option<(Vec<Se
 }
 
 pub(super) fn apply<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     path: &[Segment],
     edit: &ApiEdit,
     calls: &mut Callbacks,
@@ -44,7 +44,7 @@ pub(super) fn apply<S: Bridge + blubber::RootSchema>(
 }
 
 fn one<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     model: &mut Model,
     path: &[Segment],
     edit: &ApiEdit,
@@ -109,7 +109,7 @@ fn one<S: Bridge + blubber::RootSchema>(
 }
 
 pub(super) fn execute<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     model: &mut Model,
     path: &[Segment],
     edit: &ApiEdit,

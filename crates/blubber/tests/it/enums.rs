@@ -3,8 +3,8 @@
 use blubber::__private::{Cons, Nil, ProjectField, ProjectVariant, Projection, SchemaList};
 use blubber::identity::{account_identity, WireDescriptor, WireVariant};
 use blubber::{
-    AccountSchema, Error, ErrorKind, Kind, List, ReadStorage, Resize, RootSchema, Schema,
-    SliceStore, Str, View,
+    AccountSchema, Error, ErrorKind, Kind, List, ReadStorage, RootSchema, Schema, SliceStore, Str,
+    View, WriteStorage,
 };
 use blubber_core::{
     certify, check_layout, fixed_region, partition_enum, validate, validate_fixed, FixedField,

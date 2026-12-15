@@ -80,7 +80,7 @@ fn execute(
 // This is a frame/correctness contract, separate from the single-call CU rows.
 #[inline(never)]
 fn combined(
-    store: &mut dyn blubber::raw::Resize,
+    store: &mut dyn blubber::raw::Backend,
     layout: u8,
     inputs: &[&str],
     entries: &[(Address, &str)],
@@ -107,7 +107,7 @@ fn combined(
 }
 
 #[inline(never)]
-fn list_fill(store: &mut dyn blubber::raw::Resize) -> ProgramResult {
+fn list_fill(store: &mut dyn blubber::raw::Backend) -> ProgramResult {
     let mut root = Words::load_checked_mut(store)?;
     mark(2);
     root.value_mut().fill(black_box("replacement grows"))?;
@@ -116,7 +116,7 @@ fn list_fill(store: &mut dyn blubber::raw::Resize) -> ProgramResult {
     Ok(())
 }
 #[inline(never)]
-fn list_rewrite(store: &mut dyn blubber::raw::Resize, inputs: &[&str]) -> ProgramResult {
+fn list_rewrite(store: &mut dyn blubber::raw::Backend, inputs: &[&str]) -> ProgramResult {
     let mut root = Words::load_checked_mut(store)?;
     mark(2);
     root.value_mut().rewrite_from(inputs)?;
@@ -125,7 +125,7 @@ fn list_rewrite(store: &mut dyn blubber::raw::Resize, inputs: &[&str]) -> Progra
     Ok(())
 }
 #[inline(never)]
-fn map_fill(store: &mut dyn blubber::raw::Resize) -> ProgramResult {
+fn map_fill(store: &mut dyn blubber::raw::Backend) -> ProgramResult {
     let mut root = KeyWords::load_checked_mut(store)?;
     mark(2);
     root.value_mut()
@@ -135,7 +135,10 @@ fn map_fill(store: &mut dyn blubber::raw::Resize) -> ProgramResult {
     Ok(())
 }
 #[inline(never)]
-fn map_rewrite(store: &mut dyn blubber::raw::Resize, entries: &[(Address, &str)]) -> ProgramResult {
+fn map_rewrite(
+    store: &mut dyn blubber::raw::Backend,
+    entries: &[(Address, &str)],
+) -> ProgramResult {
     let mut root = KeyWords::load_checked_mut(store)?;
     mark(2);
     root.value_mut().rewrite_values_from(entries)?;
@@ -145,7 +148,7 @@ fn map_rewrite(store: &mut dyn blubber::raw::Resize, entries: &[(Address, &str)]
 }
 
 #[inline(never)]
-fn map_rewrite_values(store: &mut dyn blubber::raw::Resize, inputs: &[&str]) -> ProgramResult {
+fn map_rewrite_values(store: &mut dyn blubber::raw::Backend, inputs: &[&str]) -> ProgramResult {
     let mut root = KeyWords::load_checked_mut(store)?;
     mark(2);
     root.value_mut().rewrite_values(inputs)?;
@@ -156,7 +159,7 @@ fn map_rewrite_values(store: &mut dyn blubber::raw::Resize, inputs: &[&str]) -> 
 
 #[inline(always)]
 fn idle<S: AccountSchema>(
-    store: &mut dyn blubber::raw::Resize,
+    store: &mut dyn blubber::raw::Backend,
     op: u8,
     inputs: &[&str],
     entries: &[(Address, &str)],

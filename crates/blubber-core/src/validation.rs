@@ -1014,7 +1014,7 @@ spec fn string_context(bytes:Seq<u8>,layout:Layout,leaf:Layout,payload:u32,count
     &&& descriptor_valid(leaf,MAX_DEPTH as nat)
     &&& matches!(leaf.head(),LayoutHead::Str)
     &&& count>0 && count==child_count(bytes,layout)
-    &&& key==(if map {32usize}else{0usize})
+    &&& (!map ==> key == 0usize)
     &&& match layout.head() {
         LayoutHead::List{element}=>!map && element==leaf && payload==list_layout::payload_start(bytes,layout),
         LayoutHead::Map{value,..}=>map && value==leaf && key==map_layout::key_width(layout)
@@ -1032,7 +1032,7 @@ proof fn string_facts(bytes:Seq<u8>,layout:Layout,leaf:Layout,payload:u32,count:
         matches!(leaf.head(),LayoutHead::Str),count>0,count==child_count(bytes,layout),
         payload<=bytes.len()<=u32::MAX,
         payload==4+(if map {count as int}else{count as int-1})*(key+4),
-        key==(if map {32usize}else{0usize}),
+        (!map ==> key == 0usize),
         forall|i:int| 0<=i<count ==> #[trigger] child_layout(layout,i)==leaf,
 {
     hide(descriptor_valid);hide(search::keys_ordered);hide(search::keys_canonical);hide(search::lex_less);
@@ -1252,6 +1252,7 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
     let is_str = matches!(leaf.head(), LayoutHead::Str);
     let is_bool = matches!(leaf.head(), LayoutHead::Leaf(crate::Leaf::Bool));
     if is_str {
+        #[allow(clippy::collapsible_match)]
         match parts {
             Parts::List(p)=>return if semantic {
                 scan_strings::<false,0,true>(bytes,p.payload.start,Ghost(*layout),Ghost(leaf),Ghost(n),Ghost(budget))
@@ -1264,6 +1265,22 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
                 }else{
                     scan_strings::<true,32,false>(bytes,p.payload.start,Ghost(*layout),Ghost(leaf),Ghost(n),Ghost(budget))
                 };
+            },
+            Parts::Map(p) => {
+                if !semantic || crate::utf8::all_ascii(&bytes[p.payload.start as usize..]) {
+                    proof {
+                        assert(string_context(bytes@,*layout,leaf,p.payload.start,n,true,p.key_width as usize,semantic)) by {
+                            reveal(string_context);
+                        }
+                        assert forall|j:int| semantic && p.payload.start<=j<bytes.len() implies #[trigger] bytes@[j]<=0x7f by {
+                            if semantic {
+                                assert(bytes@.subrange(p.payload.start as int,bytes.len() as int)[j-p.payload.start]==bytes@[j]);
+                            }
+                        }
+                        ascii_string_suffix(bytes@,*layout,leaf,p.payload.start,n,true,p.key_width as usize,semantic,budget as nat,0);
+                    }
+                    return Ok(true);
+                }
             },
             _=>{},
         }

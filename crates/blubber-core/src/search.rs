@@ -146,8 +146,78 @@ proof fn compare_at(a: Seq<u8>, b: Seq<u8>, i: int, result: Ordering)
     }
 }
 
-// Compare a complete eight-byte block using safe standard integer decoding.
-// Byte order and its lexicographic meaning remain production proof obligations.
+#[inline(always)]
+fn be64(raw: u64) -> (result: u64)
+    ensures
+        result == (((raw & 0x00000000000000ffu64)<<56)
+            | ((raw & 0x000000000000ff00u64)<<40)
+            | ((raw & 0x0000000000ff0000u64)<<24)
+            | ((raw & 0x00000000ff000000u64)<<8)
+            | ((raw & 0x000000ff00000000u64)>>8)
+            | ((raw & 0x0000ff0000000000u64)>>24)
+            | ((raw & 0x00ff000000000000u64)>>40)
+            | ((raw & 0xff00000000000000u64)>>56)),
+    no_unwind
+{
+    ((raw & 0x00000000000000ffu64)<<56)
+        | ((raw & 0x000000000000ff00u64)<<40)
+        | ((raw & 0x0000000000ff0000u64)<<24)
+        | ((raw & 0x00000000ff000000u64)<<8)
+        | ((raw & 0x000000ff00000000u64)>>8)
+        | ((raw & 0x0000ff0000000000u64)>>24)
+        | ((raw & 0x00ff000000000000u64)>>40)
+        | ((raw & 0xff00000000000000u64)>>56)
+}
+
+proof fn be64_order_proof(a: u64, b: u64, left: Seq<u8>, right: Seq<u8>, result: Ordering)
+    requires left.len() == 8, right.len() == 8,
+        a == (((vstd::bytes::spec_u64_from_le_bytes(left) & 0x00000000000000ffu64)<<56)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x000000000000ff00u64)<<40)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x0000000000ff0000u64)<<24)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x00000000ff000000u64)<<8)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x000000ff00000000u64)>>8)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x0000ff0000000000u64)>>24)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0x00ff000000000000u64)>>40)
+            | ((vstd::bytes::spec_u64_from_le_bytes(left) & 0xff00000000000000u64)>>56)),
+        b == (((vstd::bytes::spec_u64_from_le_bytes(right) & 0x00000000000000ffu64)<<56)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x000000000000ff00u64)<<40)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x0000000000ff0000u64)<<24)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x00000000ff000000u64)<<8)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x000000ff00000000u64)>>8)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x0000ff0000000000u64)>>24)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0x00ff000000000000u64)>>40)
+            | ((vstd::bytes::spec_u64_from_le_bytes(right) & 0xff00000000000000u64)>>56)),
+        result == if a < b { Ordering::Less } else if a > b { Ordering::Greater } else { Ordering::Equal },
+    ensures lex_total(result, left, right),
+{
+    let raw_a = vstd::bytes::spec_u64_from_le_bytes(left);
+    let raw_b = vstd::bytes::spec_u64_from_le_bytes(right);
+    vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+    vstd::bytes::spec_u64_to_le_bytes_to_open(raw_a);
+    vstd::bytes::spec_u64_to_le_bytes_to_open(raw_b);
+    assert(vstd::bytes::spec_u64_to_le_bytes_open(raw_a) == left);
+    assert(vstd::bytes::spec_u64_to_le_bytes_open(raw_b) == right);
+    let a0=left[0]; let a1=left[1]; let a2=left[2]; let a3=left[3];
+    let a4=left[4]; let a5=left[5]; let a6=left[6]; let a7=left[7];
+    assert(raw_a==(((a0 as u64)<<0) | ((a1 as u64)<<8) | ((a2 as u64)<<16) | ((a3 as u64)<<24) | ((a4 as u64)<<32) | ((a5 as u64)<<40) | ((a6 as u64)<<48) | ((a7 as u64)<<56))) by(bit_vector)
+        requires ((raw_a & 0xff) as u8)==a0, (((raw_a>>8) & 0xff) as u8)==a1, (((raw_a>>16) & 0xff) as u8)==a2, (((raw_a>>24) & 0xff) as u8)==a3, (((raw_a>>32) & 0xff) as u8)==a4, (((raw_a>>40) & 0xff) as u8)==a5, (((raw_a>>48) & 0xff) as u8)==a6, (((raw_a>>56) & 0xff) as u8)==a7;
+    assert(a==(((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))) by(bit_vector)
+        requires raw_a==(((a0 as u64)<<0) | ((a1 as u64)<<8) | ((a2 as u64)<<16) | ((a3 as u64)<<24) | ((a4 as u64)<<32) | ((a5 as u64)<<40) | ((a6 as u64)<<48) | ((a7 as u64)<<56)), a==(((raw_a & 0x00000000000000ffu64)<<56) | ((raw_a & 0x000000000000ff00u64)<<40) | ((raw_a & 0x0000000000ff0000u64)<<24) | ((raw_a & 0x00000000ff000000u64)<<8) | ((raw_a & 0x000000ff00000000u64)>>8) | ((raw_a & 0x0000ff0000000000u64)>>24) | ((raw_a & 0x00ff000000000000u64)>>40) | ((raw_a & 0xff00000000000000u64)>>56));
+    let b0=right[0]; let b1=right[1]; let b2=right[2]; let b3=right[3];
+    let b4=right[4]; let b5=right[5]; let b6=right[6]; let b7=right[7];
+    assert(raw_b==(((b0 as u64)<<0) | ((b1 as u64)<<8) | ((b2 as u64)<<16) | ((b3 as u64)<<24) | ((b4 as u64)<<32) | ((b5 as u64)<<40) | ((b6 as u64)<<48) | ((b7 as u64)<<56))) by(bit_vector)
+        requires ((raw_b & 0xff) as u8)==b0, (((raw_b>>8) & 0xff) as u8)==b1, (((raw_b>>16) & 0xff) as u8)==b2, (((raw_b>>24) & 0xff) as u8)==b3, (((raw_b>>32) & 0xff) as u8)==b4, (((raw_b>>40) & 0xff) as u8)==b5, (((raw_b>>48) & 0xff) as u8)==b6, (((raw_b>>56) & 0xff) as u8)==b7;
+    assert(b==(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0))) by(bit_vector)
+        requires raw_b==(((b0 as u64)<<0) | ((b1 as u64)<<8) | ((b2 as u64)<<16) | ((b3 as u64)<<24) | ((b4 as u64)<<32) | ((b5 as u64)<<40) | ((b6 as u64)<<48) | ((b7 as u64)<<56)), b==(((raw_b & 0x00000000000000ffu64)<<56) | ((raw_b & 0x000000000000ff00u64)<<40) | ((raw_b & 0x0000000000ff0000u64)<<24) | ((raw_b & 0x00000000ff000000u64)<<8) | ((raw_b & 0x000000ff00000000u64)>>8) | ((raw_b & 0x0000ff0000000000u64)>>24) | ((raw_b & 0x00ff000000000000u64)>>40) | ((raw_b & 0xff00000000000000u64)>>56));
+    assert(((((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))<(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0)))==(if a0!=b0 {a0<b0} else {if a1!=b1 {a1<b1} else {if a2!=b2 {a2<b2} else {if a3!=b3 {a3<b3} else {if a4!=b4 {a4<b4} else {if a5!=b5 {a5<b5} else {if a6!=b6 {a6<b6} else {a7<b7}}}}}}})) by(bit_vector);
+    assert(((((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))==(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0)))==(a0==b0 && a1==b1 && a2==b2 && a3==b3 && a4==b4 && a5==b5 && a6==b6 && a7==b7)) by(bit_vector);
+    let k=if a0!=b0 {0int} else {if a1!=b1 {1int} else {if a2!=b2 {2int} else {if a3!=b3 {3int} else {if a4!=b4 {4int} else {if a5!=b5 {5int} else {if a6!=b6 {6int} else {if a7!=b7 {7int} else {8int}}}}}}}};
+    assert(same_prefix(left,right,k)) by {
+        assert forall|i:int| 0<=i<k implies left[i]==right[i] by { }
+    }
+    compare_at(left,right,k,result);
+}
+
 #[inline(always)]
 fn decoded_block_order(raw_a:u64,raw_b:u64,Ghost(left):Ghost<Seq<u8>>,Ghost(right):Ghost<Seq<u8>>)
     ->(result:Ordering)
@@ -156,47 +226,10 @@ fn decoded_block_order(raw_a:u64,raw_b:u64,Ghost(left):Ghost<Seq<u8>>,Ghost(righ
     ensures lex_total(result,left,right),
     no_unwind
 {
-    let a=((raw_a & 0x00000000000000ffu64)<<56) | ((raw_a & 0x000000000000ff00u64)<<40) | ((raw_a & 0x0000000000ff0000u64)<<24) | ((raw_a & 0x00000000ff000000u64)<<8) | ((raw_a & 0x000000ff00000000u64)>>8) | ((raw_a & 0x0000ff0000000000u64)>>24) | ((raw_a & 0x00ff000000000000u64)>>40) | ((raw_a & 0xff00000000000000u64)>>56);
-    let b=((raw_b & 0x00000000000000ffu64)<<56) | ((raw_b & 0x000000000000ff00u64)<<40) | ((raw_b & 0x0000000000ff0000u64)<<24) | ((raw_b & 0x00000000ff000000u64)<<8) | ((raw_b & 0x000000ff00000000u64)>>8) | ((raw_b & 0x0000ff0000000000u64)>>24) | ((raw_b & 0x00ff000000000000u64)>>40) | ((raw_b & 0xff00000000000000u64)>>56);
-    let result=if a<b {Ordering::Less}else if a>b {Ordering::Greater}else{Ordering::Equal};
-    proof {
-        vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
-        vstd::bytes::spec_u64_to_le_bytes_to_open(raw_a);
-        vstd::bytes::spec_u64_to_le_bytes_to_open(raw_b);
-        assert(vstd::bytes::spec_u64_to_le_bytes_open(raw_a)==left);
-        assert(vstd::bytes::spec_u64_to_le_bytes_open(raw_b)==right);
-        let a0=left[0];
-        let a1=left[1];
-        let a2=left[2];
-        let a3=left[3];
-        let a4=left[4];
-        let a5=left[5];
-        let a6=left[6];
-        let a7=left[7];
-        assert(raw_a==(((a0 as u64)<<0) | ((a1 as u64)<<8) | ((a2 as u64)<<16) | ((a3 as u64)<<24) | ((a4 as u64)<<32) | ((a5 as u64)<<40) | ((a6 as u64)<<48) | ((a7 as u64)<<56))) by(bit_vector)
-            requires ((raw_a & 0xff) as u8)==a0, (((raw_a>>8) & 0xff) as u8)==a1, (((raw_a>>16) & 0xff) as u8)==a2, (((raw_a>>24) & 0xff) as u8)==a3, (((raw_a>>32) & 0xff) as u8)==a4, (((raw_a>>40) & 0xff) as u8)==a5, (((raw_a>>48) & 0xff) as u8)==a6, (((raw_a>>56) & 0xff) as u8)==a7;
-        assert(a==(((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))) by(bit_vector)
-            requires raw_a==(((a0 as u64)<<0) | ((a1 as u64)<<8) | ((a2 as u64)<<16) | ((a3 as u64)<<24) | ((a4 as u64)<<32) | ((a5 as u64)<<40) | ((a6 as u64)<<48) | ((a7 as u64)<<56)), a==(((raw_a & 0x00000000000000ffu64)<<56) | ((raw_a & 0x000000000000ff00u64)<<40) | ((raw_a & 0x0000000000ff0000u64)<<24) | ((raw_a & 0x00000000ff000000u64)<<8) | ((raw_a & 0x000000ff00000000u64)>>8) | ((raw_a & 0x0000ff0000000000u64)>>24) | ((raw_a & 0x00ff000000000000u64)>>40) | ((raw_a & 0xff00000000000000u64)>>56));
-        let b0=right[0];
-        let b1=right[1];
-        let b2=right[2];
-        let b3=right[3];
-        let b4=right[4];
-        let b5=right[5];
-        let b6=right[6];
-        let b7=right[7];
-        assert(raw_b==(((b0 as u64)<<0) | ((b1 as u64)<<8) | ((b2 as u64)<<16) | ((b3 as u64)<<24) | ((b4 as u64)<<32) | ((b5 as u64)<<40) | ((b6 as u64)<<48) | ((b7 as u64)<<56))) by(bit_vector)
-            requires ((raw_b & 0xff) as u8)==b0, (((raw_b>>8) & 0xff) as u8)==b1, (((raw_b>>16) & 0xff) as u8)==b2, (((raw_b>>24) & 0xff) as u8)==b3, (((raw_b>>32) & 0xff) as u8)==b4, (((raw_b>>40) & 0xff) as u8)==b5, (((raw_b>>48) & 0xff) as u8)==b6, (((raw_b>>56) & 0xff) as u8)==b7;
-        assert(b==(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0))) by(bit_vector)
-            requires raw_b==(((b0 as u64)<<0) | ((b1 as u64)<<8) | ((b2 as u64)<<16) | ((b3 as u64)<<24) | ((b4 as u64)<<32) | ((b5 as u64)<<40) | ((b6 as u64)<<48) | ((b7 as u64)<<56)), b==(((raw_b & 0x00000000000000ffu64)<<56) | ((raw_b & 0x000000000000ff00u64)<<40) | ((raw_b & 0x0000000000ff0000u64)<<24) | ((raw_b & 0x00000000ff000000u64)<<8) | ((raw_b & 0x000000ff00000000u64)>>8) | ((raw_b & 0x0000ff0000000000u64)>>24) | ((raw_b & 0x00ff000000000000u64)>>40) | ((raw_b & 0xff00000000000000u64)>>56));
-        assert(((((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))<(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0)))==(if a0!=b0 {a0<b0} else {if a1!=b1 {a1<b1} else {if a2!=b2 {a2<b2} else {if a3!=b3 {a3<b3} else {if a4!=b4 {a4<b4} else {if a5!=b5 {a5<b5} else {if a6!=b6 {a6<b6} else {a7<b7}}}}}}})) by(bit_vector);
-        assert(((((a0 as u64)<<56) | ((a1 as u64)<<48) | ((a2 as u64)<<40) | ((a3 as u64)<<32) | ((a4 as u64)<<24) | ((a5 as u64)<<16) | ((a6 as u64)<<8) | ((a7 as u64)<<0))==(((b0 as u64)<<56) | ((b1 as u64)<<48) | ((b2 as u64)<<40) | ((b3 as u64)<<32) | ((b4 as u64)<<24) | ((b5 as u64)<<16) | ((b6 as u64)<<8) | ((b7 as u64)<<0)))==(a0==b0 && a1==b1 && a2==b2 && a3==b3 && a4==b4 && a5==b5 && a6==b6 && a7==b7)) by(bit_vector);
-        let k=if a0!=b0 {0int} else {if a1!=b1 {1int} else {if a2!=b2 {2int} else {if a3!=b3 {3int} else {if a4!=b4 {4int} else {if a5!=b5 {5int} else {if a6!=b6 {6int} else {if a7!=b7 {7int} else {8int}}}}}}}};
-        assert(same_prefix(left,right,k)) by {
-            assert forall|i:int| 0<=i<k implies left[i]==right[i] by { }
-        }
-        compare_at(left,right,k,result);
-    }
+    let a = be64(raw_a);
+    let b = be64(raw_b);
+    let result = if a < b { Ordering::Less } else if a > b { Ordering::Greater } else { Ordering::Equal };
+    proof { be64_order_proof(a, b, left, right, result); }
     result
 }
 proof fn block_order_at(left:Seq<u8>,right:Seq<u8>,at:int,order:Ordering)
@@ -245,45 +278,65 @@ pub fn compare_keys(left: &[u8], right: &[u8]) -> (result: Ordering)
     result
 }
 
-// Local probes use words only at the admitted 32-byte width. Other widths
-// retain the scalar comparator, including its proper-prefix behavior.
+// Local probes use words for 8-, 16- and 32-byte keys (and direct byte
+// compares for 1-byte keys). Other widths retain the scalar comparator.
 #[inline(always)]
 fn compare_local_keys(left: &[u8], right: &[u8]) -> (result: Ordering)
     ensures lex_total(result, left@, right@), lex_equal_iff(result, left@, right@),
 {
-    if left.len() != 32 || right.len() != 32 {
+    let n = left.len();
+    if n != right.len() {
         return compare_keys(left, right);
     }
-    let mut at = 0usize;
-    while at < 32
-        invariant at <= 32, at % 8 == 0, left.len() == 32, right.len() == 32,
-            same_prefix(left@, right@, at as int),
-        decreases 32 - at,
-    {
-        let a = crate::words::key_word64(&left[at..at + 8]);
-        let b = crate::words::key_word64(&right[at..at + 8]);
-        let ghost x = left@.subrange(at as int, at + 8);
-        let ghost y = right@.subrange(at as int, at + 8);
-        if a != b {
-            let order = decoded_block_order(a, b, Ghost(x), Ghost(y));
-            proof { block_order_at(left@, right@, at as int, order); }
-            return order;
-        }
-        proof {
-            vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
-            assert(vstd::bytes::spec_u64_to_le_bytes(a) == x);
-            assert(vstd::bytes::spec_u64_to_le_bytes(b) == y);
-            assert(x == y);
-            assert(same_prefix(left@, right@, at + 8)) by {
-                assert forall|i: int| 0 <= i < at + 8 implies left@[i] == right@[i] by {
-                    if i >= at { assert(x[i - at] == y[i - at]); }
+    if n == 8 {
+        let a = crate::words::key_word64(left);
+        let b = crate::words::key_word64(right);
+        return decoded_block_order(a, b, Ghost(left@), Ghost(right@));
+    }
+    if n == 16 || n == 32 {
+        let mut at = 0usize;
+        while at < n
+            invariant at <= n, at % 8 == 0, left.len() == n, right.len() == n,
+                n == 16 || n == 32,
+                same_prefix(left@, right@, at as int),
+            decreases n - at,
+        {
+            let a = crate::words::key_word64(&left[at..at + 8]);
+            let b = crate::words::key_word64(&right[at..at + 8]);
+            let ghost x = left@.subrange(at as int, at + 8);
+            let ghost y = right@.subrange(at as int, at + 8);
+            if a != b {
+                let order = decoded_block_order(a, b, Ghost(x), Ghost(y));
+                proof { block_order_at(left@, right@, at as int, order); }
+                return order;
+            }
+            proof {
+                vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+                assert(vstd::bytes::spec_u64_to_le_bytes(a) == x);
+                assert(vstd::bytes::spec_u64_to_le_bytes(b) == y);
+                assert(x == y);
+                assert(same_prefix(left@, right@, at + 8)) by {
+                    assert forall|i: int| 0 <= i < at + 8 implies left@[i] == right@[i] by {
+                        if i >= at { assert(x[i - at] == y[i - at]); }
+                    }
                 }
             }
+            at += 8;
         }
-        at += 8;
+        proof { compare_at(left@, right@, n as int, Ordering::Equal); }
+        return Ordering::Equal;
     }
-    proof { compare_at(left@, right@, 32, Ordering::Equal); }
-    Ordering::Equal
+    if n == 1 {
+        let a = left[0];
+        let b = right[0];
+        let result = if a < b { Ordering::Less } else if a > b { Ordering::Greater } else { Ordering::Equal };
+        proof {
+            if a == b { compare_at(left@, right@, 1, Ordering::Equal); }
+            else { compare_at(left@, right@, 0, result); }
+        }
+        return result;
+    }
+    compare_keys(left, right)
 }
 
 /// Calls the production local comparator for bounded model checks.
@@ -636,7 +689,7 @@ fn validate_generic_partition_keys(bytes:&[u8],layout:&Layout,partition:&MapPart
         if is_bool && bytes[span.start as usize] > 1 {
             return Err(Error::new(ErrorKind::InvalidBool, span.start));
         }
-        let order = compare_keys(&bytes[previous.start as usize..previous.end as usize],
+        let order = compare_local_keys(&bytes[previous.start as usize..previous.end as usize],
             &bytes[span.start as usize..span.end as usize]);
         assert(lex_total(order, encoded_key(bytes@, *layout, i as int - 1),
             encoded_key(bytes@, *layout, i as int)));
@@ -684,6 +737,110 @@ fn validate_generic_partition_keys(bytes:&[u8],layout:&Layout,partition:&MapPart
 }
 
 
+proof fn lift_tail_order(left: Seq<u8>, right: Seq<u8>, split: int, order: Ordering)
+    requires 0 <= split <= left.len(), left.len() == right.len(),
+        same_prefix(left, right, split),
+        lex_total(order, left.subrange(split, left.len() as int), right.subrange(split, right.len() as int)),
+    ensures lex_total(order, left, right),
+{
+    let a = left.subrange(split, left.len() as int);
+    let b = right.subrange(split, right.len() as int);
+    if order == Ordering::Equal {
+        assert(a == b);
+        assert(same_prefix(left, right, left.len() as int)) by {
+            assert forall|i: int| 0 <= i < left.len() implies left[i] == right[i] by {
+                if i >= split { assert(a[i - split] == b[i - split]); }
+            }
+        }
+        compare_at(left, right, left.len() as int, Ordering::Equal);
+    } else {
+        let k = if order == Ordering::Less { less_witness(a, b) } else { less_witness(b, a) };
+        assert(same_prefix(left, right, split + k)) by {
+            assert forall|i: int| 0 <= i < split + k implies left[i] == right[i] by {
+                if i >= split { assert(a[i - split] == b[i - split]); }
+            }
+        }
+        compare_at(left, right, split + k, order);
+    }
+}
+
+#[inline(always)]
+fn compare_key_tail24(left: &[u8], right: &[u8]) -> (result: Ordering)
+    requires left.len() == 24, right.len() == 24,
+    ensures lex_total(result, left@, right@),
+    no_unwind
+{
+    let ghost left_bytes = left@;
+    let ghost right_bytes = right@;
+    proof { vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes(); }
+    let (l0, l_rest) = left.split_at(8);
+    let (r0, r_rest) = right.split_at(8);
+    let ghost x0 = left_bytes.subrange(0, 8);
+    let ghost y0 = right_bytes.subrange(0, 8);
+    proof { assert(l0@ =~= x0); assert(r0@ =~= y0); }
+    let a0 = crate::words::key_word64(l0);
+    let b0 = crate::words::key_word64(r0);
+    if a0 != b0 {
+        let order = decoded_block_order(a0, b0, Ghost(x0), Ghost(y0));
+        proof { block_order_at(left_bytes, right_bytes, 0, order); }
+        return order;
+    }
+    proof {
+        assert(vstd::bytes::spec_u64_to_le_bytes(a0) == x0);
+        assert(vstd::bytes::spec_u64_to_le_bytes(b0) == y0);
+        assert(x0 == y0);
+        assert(same_prefix(left_bytes, right_bytes, 8)) by {
+            assert forall|k: int| 0 <= k < 8 implies left_bytes[k] == right_bytes[k] by {
+                assert(x0[k] == y0[k]);
+            }
+        }
+    }
+    let (l1, l2) = l_rest.split_at(8);
+    let (r1, r2) = r_rest.split_at(8);
+    let ghost x1 = left_bytes.subrange(8, 16);
+    let ghost y1 = right_bytes.subrange(8, 16);
+    proof { assert(l1@ =~= x1); assert(r1@ =~= y1); }
+    let a1 = crate::words::key_word64(l1);
+    let b1 = crate::words::key_word64(r1);
+    if a1 != b1 {
+        let order = decoded_block_order(a1, b1, Ghost(x1), Ghost(y1));
+        proof { block_order_at(left_bytes, right_bytes, 8, order); }
+        return order;
+    }
+    proof {
+        assert(vstd::bytes::spec_u64_to_le_bytes(a1) == x1);
+        assert(vstd::bytes::spec_u64_to_le_bytes(b1) == y1);
+        assert(x1 == y1);
+        assert(same_prefix(left_bytes, right_bytes, 16)) by {
+            assert forall|k: int| 0 <= k < 16 implies left_bytes[k] == right_bytes[k] by {
+                if k >= 8 { assert(x1[k - 8] == y1[k - 8]); }
+            }
+        }
+    }
+    let ghost x2 = left_bytes.subrange(16, 24);
+    let ghost y2 = right_bytes.subrange(16, 24);
+    proof { assert(l2@ =~= x2); assert(r2@ =~= y2); }
+    let a2 = crate::words::key_word64(l2);
+    let b2 = crate::words::key_word64(r2);
+    if a2 != b2 {
+        let order = decoded_block_order(a2, b2, Ghost(x2), Ghost(y2));
+        proof { block_order_at(left_bytes, right_bytes, 16, order); }
+        return order;
+    }
+    proof {
+        assert(vstd::bytes::spec_u64_to_le_bytes(a2) == x2);
+        assert(vstd::bytes::spec_u64_to_le_bytes(b2) == y2);
+        assert(x2 == y2);
+        assert(same_prefix(left_bytes, right_bytes, 24)) by {
+            assert forall|k: int| 0 <= k < 24 implies left_bytes[k] == right_bytes[k] by {
+                if k >= 16 { assert(x2[k - 16] == y2[k - 16]); }
+            }
+        }
+        compare_at(left_bytes, right_bytes, 24, Ordering::Equal);
+    }
+    Ordering::Equal
+}
+
 #[inline(always)]
 pub(crate) fn compare_key_blocks32(left:&[u8],right:&[u8])
     ->(result:Ordering)
@@ -694,18 +851,13 @@ pub(crate) fn compare_key_blocks32(left:&[u8],right:&[u8])
     let ghost left_bytes=left@;
     let ghost right_bytes=right@;
     proof {vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();}
+    let (l0, l_tail) = left.split_at(8);
+    let (r0, r_tail) = right.split_at(8);
     let ghost x0=left_bytes.subrange(0,8);
     let ghost y0=right_bytes.subrange(0,8);
-    assert(x0=~=left@.subrange(0,8));
-    assert(y0=~=right@.subrange(0,8));
-    let (_, block_tail) = left.split_at(0);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= left@.subrange(0, 8)); }
-    let a0=crate::words::key_word64(block);
-    let (_, block_tail) = right.split_at(0);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= right@.subrange(0, 8)); }
-    let b0=crate::words::key_word64(block);
+    proof { assert(l0@ =~= x0); assert(r0@ =~= y0); }
+    let a0=crate::words::key_word64(l0);
+    let b0=crate::words::key_word64(r0);
     if a0!=b0 {
         let order=decoded_block_order(a0,b0,Ghost(x0),Ghost(y0));
         proof {block_order_at(left_bytes,right_bytes,0,order);}
@@ -717,93 +869,15 @@ pub(crate) fn compare_key_blocks32(left:&[u8],right:&[u8])
         assert(x0==y0);
         assert(same_prefix(left_bytes,right_bytes,8)) by {
             assert forall|k:int| 0<=k<8 implies left_bytes[k]==right_bytes[k] by {
-                if k>=0 {assert(x0[k-0]==y0[k-0]);}
+                assert(x0[k]==y0[k]);
             }
         }
+        assert(l_tail@ =~= left_bytes.subrange(8, 32));
+        assert(r_tail@ =~= right_bytes.subrange(8, 32));
     }
-    let ghost x1=left_bytes.subrange(8,16);
-    let ghost y1=right_bytes.subrange(8,16);
-    assert(x1=~=left@.subrange(8,16));
-    assert(y1=~=right@.subrange(8,16));
-    let (_, block_tail) = left.split_at(8);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= left@.subrange(8, 16)); }
-    let a1=crate::words::key_word64(block);
-    let (_, block_tail) = right.split_at(8);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= right@.subrange(8, 16)); }
-    let b1=crate::words::key_word64(block);
-    if a1!=b1 {
-        let order=decoded_block_order(a1,b1,Ghost(x1),Ghost(y1));
-        proof {block_order_at(left_bytes,right_bytes,8,order);}
-        return order;
-    }
-    proof {
-        assert(vstd::bytes::spec_u64_to_le_bytes(a1)==x1);
-        assert(vstd::bytes::spec_u64_to_le_bytes(b1)==y1);
-        assert(x1==y1);
-        assert(same_prefix(left_bytes,right_bytes,16)) by {
-            assert forall|k:int| 0<=k<16 implies left_bytes[k]==right_bytes[k] by {
-                if k>=8 {assert(x1[k-8]==y1[k-8]);}
-            }
-        }
-    }
-    let ghost x2=left_bytes.subrange(16,24);
-    let ghost y2=right_bytes.subrange(16,24);
-    assert(x2=~=left@.subrange(16,24));
-    assert(y2=~=right@.subrange(16,24));
-    let (_, block_tail) = left.split_at(16);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= left@.subrange(16, 24)); }
-    let a2=crate::words::key_word64(block);
-    let (_, block_tail) = right.split_at(16);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= right@.subrange(16, 24)); }
-    let b2=crate::words::key_word64(block);
-    if a2!=b2 {
-        let order=decoded_block_order(a2,b2,Ghost(x2),Ghost(y2));
-        proof {block_order_at(left_bytes,right_bytes,16,order);}
-        return order;
-    }
-    proof {
-        assert(vstd::bytes::spec_u64_to_le_bytes(a2)==x2);
-        assert(vstd::bytes::spec_u64_to_le_bytes(b2)==y2);
-        assert(x2==y2);
-        assert(same_prefix(left_bytes,right_bytes,24)) by {
-            assert forall|k:int| 0<=k<24 implies left_bytes[k]==right_bytes[k] by {
-                if k>=16 {assert(x2[k-16]==y2[k-16]);}
-            }
-        }
-    }
-    let ghost x3=left_bytes.subrange(24,32);
-    let ghost y3=right_bytes.subrange(24,32);
-    assert(x3=~=left@.subrange(24,32));
-    assert(y3=~=right@.subrange(24,32));
-    let (_, block_tail) = left.split_at(24);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= left@.subrange(24, 32)); }
-    let a3=crate::words::key_word64(block);
-    let (_, block_tail) = right.split_at(24);
-    let (block, _) = block_tail.split_at(8);
-    proof { assert(block@ =~= right@.subrange(24, 32)); }
-    let b3=crate::words::key_word64(block);
-    if a3!=b3 {
-        let order=decoded_block_order(a3,b3,Ghost(x3),Ghost(y3));
-        proof {block_order_at(left_bytes,right_bytes,24,order);}
-        return order;
-    }
-    proof {
-        assert(vstd::bytes::spec_u64_to_le_bytes(a3)==x3);
-        assert(vstd::bytes::spec_u64_to_le_bytes(b3)==y3);
-        assert(x3==y3);
-        assert(same_prefix(left_bytes,right_bytes,32)) by {
-            assert forall|k:int| 0<=k<32 implies left_bytes[k]==right_bytes[k] by {
-                if k>=24 {assert(x3[k-24]==y3[k-24]);}
-            }
-        }
-    }
-    proof {compare_at(left_bytes,right_bytes,32,Ordering::Equal);}
-    Ordering::Equal
+    let order = compare_key_tail24(l_tail, r_tail);
+    proof { lift_tail_order(left_bytes, right_bytes, 8, order); }
+    order
 }
 
 /// Extends strict physical order from an admitted prefix and its next pair.
@@ -1235,89 +1309,6 @@ pub(crate) fn search_selected(bytes: &[u8], layout: &Layout, key: &[u8], hint: S
     Ok(hint)
 }
 
-// Scalar geometry avoids a partition copy on endpoint returns.
-#[allow(clippy::too_many_arguments, reason = "Scalar fields avoid materializing unused partition fields on early returns.")]
-#[inline(never)]
-#[verifier::spinoff_prover]
-fn search_selected_partition(bytes: &[u8], layout: &Layout, key: &[u8], hint: Search,
-    count: u32, width: u32, value_width: Option<u32>, Ghost(admitted): Ghost<MapPartition>)
-    -> (result: Result<Search>)
-    requires crate::map_layout::header_iff(Ok(admitted), bytes@, *layout),
-        count == admitted.count, width == admitted.key_width, value_width == admitted.value_width,
-        count > 0, key.len() == width, !bool_keys(*layout) || key@[0] <= 1,
-    ensures result.is_ok() ==> search_found(result.unwrap(), bytes@, *layout, key@)
-        && search_partition(result.unwrap(), bytes@, *layout, key@),
-{
-    hide(lex_less);
-    let payload = if value_width.is_some() { 4u32 } else {
-        proof {
-            let stride = entry_stride(*layout);
-            assert(stride == width + 4);
-            assert(4 + count as int * stride <= bytes.len());
-            assert(width + 4 <= u32::MAX && count as int * (width + 4) + 4 <= u32::MAX)
-                by(nonlinear_arith)
-                requires count > 0, width > 0, stride == width + 4,
-                    4 + count as int * stride <= bytes.len(), bytes.len() <= u32::MAX;
-        }
-        4 + count * (width + 4)
-    };
-    let partition = MapPartition { count, key_width: width, value_width,
-        directory: Span { start: 4, end: payload },
-        payload: Span { start: payload, end: bytes.len() as u32 } };
-    assert(partition == admitted);
-    if hint.index > partition.count || (hint.found && hint.index == partition.count) {
-        return Err(ErrorKind::InvalidPlan.into());
-    }
-    if hint.found {
-        let stored = probe_key(bytes, layout, &partition, hint.index)?;
-        let order = compare_local_keys(stored, key);
-        assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int), key@));
-        match order { Ordering::Equal => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-    } else {
-        if hint.index > 0 {
-            let stored = probe_key(bytes, layout, &partition, hint.index - 1)?;
-            let order = compare_local_keys(stored, key);
-            assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int - 1), key@));
-            match order { Ordering::Less => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-        }
-        if hint.index < partition.count {
-            let stored = probe_key(bytes, layout, &partition, hint.index)?;
-            let order = compare_local_keys(stored, key);
-            assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int), key@));
-            match order { Ordering::Greater => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-        }
-    }
-    assert(!hint.found && hint.index < partition.count ==>
-        lex_less(key@, encoded_key(bytes@, *layout, hint.index as int)));
-    proof {
-        if keys_ordered(bytes@, *layout, partition.count as int) {
-            assert forall|i: int| 0 <= i < hint.index implies
-                lex_less(#[trigger] encoded_key(bytes@, *layout, i), key@) by {
-                if !hint.found && i < hint.index as int - 1 {
-                    lex_transitive(encoded_key(bytes@, *layout, i),
-                        encoded_key(bytes@, *layout, hint.index as int - 1), key@);
-                }
-            }
-            assert forall|i: int| hint.index as int + (if hint.found { 1int } else { 0int }) <= i < partition.count implies
-                lex_less(key@, #[trigger] encoded_key(bytes@, *layout, i)) by {
-                if !hint.found && hint.index < i {
-                    lex_transitive(key@, encoded_key(bytes@, *layout, hint.index as int),
-                        encoded_key(bytes@, *layout, i));
-                }
-            }
-            if !hint.found {
-                assert forall|i: int| 0 <= i < partition.count implies
-                    #[trigger] encoded_key(bytes@, *layout, i) != key@ by {
-                    lex_irreflexive(key@, key@);
-                }
-            }
-        }
-    }
-    Ok(hint)
-}
-
-
-
 /// Looks up an encoded key with at most `1 + floor(log2(count))` probes.
 ///
 /// Checks the entire partition first, then requires exactly the descriptor's key
@@ -1376,7 +1367,10 @@ pub fn search_map(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<
             },
         decreases hi - lo,
     {
-        let mid = lo + (hi - lo) / 2;
+        let diff = hi - lo;
+        let half = diff >> 1;
+        proof { assert((diff >> 1) == diff / 2) by(bit_vector); }
+        let mid = lo + half;
         let span = key_at(bytes, layout, &partition, mid)?;
         let order = compare_keys(&bytes[span.start as usize..span.end as usize], key);
         assert(lex_total(order, encoded_key(bytes@, *layout, mid as int), key@));
@@ -1442,7 +1436,8 @@ pub fn search_map(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<
 fn key_at_local(bytes: &[u8], _layout: &Layout, partition: &MapPartition, index: u32)
     -> (result: Result<Span>)
     requires crate::map_layout::header_iff(Ok(*partition), bytes@, *_layout),
-    ensures result.is_ok() ==> result.unwrap() == key_span(*_layout, index as int)
+    ensures index < partition.count ==> result.is_ok(),
+        result.is_ok() ==> result.unwrap() == key_span(*_layout, index as int)
         && 4 <= result.unwrap().start < result.unwrap().end <= bytes.len(),
 
 {
@@ -1468,7 +1463,8 @@ fn key_at_local(bytes: &[u8], _layout: &Layout, partition: &MapPartition, index:
 fn probe_key<'a>(bytes: &'a [u8], layout: &Layout, partition: &MapPartition, index: u32)
     -> (result: Result<&'a [u8]>)
     requires crate::map_layout::header_iff(Ok(*partition), bytes@, *layout), index < partition.count,
-    ensures result.is_ok() ==> result.unwrap()@ == encoded_key(bytes@, *layout, index as int)
+    ensures (!bool_keys(*layout) || encoded_key(bytes@, *layout, index as int)[0] <= 1) ==> result.is_ok(),
+        result.is_ok() ==> result.unwrap()@ == encoded_key(bytes@, *layout, index as int)
         && (!bool_keys(*layout) || result.unwrap()@[0] <= 1),
 {
     let span = key_at_local(bytes, layout, partition, index)?;
@@ -1520,7 +1516,13 @@ proof fn endpoint_match(bytes: Seq<u8>, layout: Layout, key: Seq<u8>, count: u32
 
 #[verifier::spinoff_prover]
 fn search_local_raw(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<Search>)
-    ensures result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat)
+    ensures
+        (descriptor_valid(*layout, MAX_DEPTH as nat)
+            && crate::map_layout::header_shape(bytes@, *layout)
+            && key.len() == key_width(*layout)
+            && (!bool_keys(*layout) || key@[0] <= 1)
+            && keys_canonical(bytes@, *layout, le_word(bytes@, 0))) ==> result.is_ok(),
+        result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat)
         && crate::map_layout::header_shape(bytes@, *layout) && key.len() == key_width(*layout)
         && (!bool_keys(*layout) || key@[0] <= 1)
         && search_found(result.unwrap(), bytes@, *layout, key@)
@@ -1613,7 +1615,10 @@ fn search_local_raw(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Resul
             },
         decreases hi - lo,
     {
-        let mid = lo + (hi - lo) / 2;
+        let diff = hi - lo;
+        let half = diff >> 1;
+        proof { assert((diff >> 1) == diff / 2) by(bit_vector); }
+        let mid = lo + half;
         let stored = probe_key(bytes, layout, &partition, mid)?;
         let order = compare_local_keys(stored, key);
         assert(lex_total(order, encoded_key(bytes@, *layout, mid as int), key@));
@@ -1672,8 +1677,7 @@ fn search_local_raw(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Resul
             }
         }
     }
-    search_selected_partition(bytes, layout, key, Search { index: lo, found: false },
-        partition.count, partition.key_width, partition.value_width, Ghost(partition))
+    Ok(Search { index: lo, found: false })
 }
 
 /// Checks only the endpoint needed for a fixed tail insertion.
@@ -1706,7 +1710,13 @@ pub(crate) fn search_append(bytes: &[u8], layout: &Layout, key: &[u8]) -> (resul
 
 /// Bounded local lookup, validating touched keys and absent insertion neighbors.
 pub fn search_map_local(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<Search>)
-    ensures result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat)
+    ensures
+        (descriptor_valid(*layout, MAX_DEPTH as nat)
+            && crate::map_layout::header_shape(bytes@, *layout)
+            && key.len() == key_width(*layout)
+            && (!bool_keys(*layout) || key@[0] <= 1)
+            && keys_canonical(bytes@, *layout, le_word(bytes@, 0))) ==> result.is_ok(),
+        result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat)
         && crate::map_layout::header_shape(bytes@, *layout) && key.len() == key_width(*layout)
         && (!bool_keys(*layout) || key@[0] <= 1)
         && search_found(result.unwrap(), bytes@, *layout, key@)

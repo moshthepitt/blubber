@@ -20,6 +20,8 @@ pub struct ListRef<'a, T: Schema> {
     view: View<'a>,
     /// Positive element width for admitted fixed lists; 0 for indexed/variable lists.
     fixed_width: u32,
+    /// Admitted element count cached at construction.
+    count: u32,
     marker: PhantomData<T>,
 }
 
@@ -45,9 +47,11 @@ impl<'a, T: Schema> ListRef<'a, T> {
     #[inline(always)]
     pub fn from_view(view: View<'a>) -> Result<Self> {
         let fixed_width = view.list_width_for::<T>()?.unwrap_or(0);
+        let count = blubber_core::raw::indexed_read_word(view.bytes(), 0);
         Ok(Self {
             view,
             fixed_width,
+            count,
             marker: PhantomData,
         })
     }
@@ -55,23 +59,25 @@ impl<'a, T: Schema> ListRef<'a, T> {
     /// Returns the checked element count without visiting elements.
     #[inline(always)]
     pub fn try_len(self) -> Result<usize> {
-        // Construction already checked the count and extent of these bytes.
-        Ok(self.view.word(0)? as usize)
+        Ok(self.count as usize)
     }
 
     /// Returns the count, panicking on a malformed header or extent.
+    #[inline(always)]
     pub fn len(self) -> usize {
-        self.try_len().expect("invalid Blubber list")
+        self.count as usize
     }
 
     /// Checks whether the list is empty, reporting malformed extents.
+    #[inline(always)]
     pub fn try_is_empty(self) -> Result<bool> {
-        Ok(self.try_len()? == 0)
+        Ok(self.count == 0)
     }
 
     /// Returns whether the list is empty, panicking on detected corruption.
+    #[inline(always)]
     pub fn is_empty(self) -> bool {
-        self.try_is_empty().expect("invalid Blubber list")
+        self.count == 0
     }
 
     /// Reads one element after checking its exact selected boundaries.
@@ -82,16 +88,11 @@ impl<'a, T: Schema> ListRef<'a, T> {
     pub fn try_get(self, index: usize) -> Result<Option<T::Read<'a>>> {
         if self.fixed_width != 0 {
             let width = self.fixed_width;
-            let bytes = self.view.bytes();
-            // A fixed list with only its admitted count word has no elements.
-            if bytes.len() <= 4 {
-                return Ok(None);
-            }
             if Some(width) == T::FIXED_SIZE {
-                let count = blubber_core::raw::indexed_read_word(bytes, 0);
-                if index >= count as usize {
+                if index >= self.count as usize {
                     return Ok(None);
                 }
+                let bytes = self.view.bytes();
                 let (bytes, offset) =
                     blubber_core::point_read::fixed_region(bytes, width, index as u32);
                 let layout = if T::__READ_REGION_NEEDS_LAYOUT {
@@ -130,31 +131,42 @@ impl<'a, T: Schema> ListRef<'a, T> {
     }
 
     /// Returns an element or absence, panicking on detected corruption.
+    #[inline(always)]
     pub fn get(self, index: usize) -> Option<T::Read<'a>> {
-        self.try_get(index).expect("invalid Blubber list element")
+        match self.try_get(index) {
+            Ok(item) => item,
+            Err(error) => invalid_list_element(error),
+        }
     }
 
     /// Reads the first element after checking its exact selected boundaries.
+    #[inline(always)]
     pub fn try_first(self) -> Result<Option<T::Read<'a>>> {
         self.try_get(0)
     }
 
     /// Returns the first element or absence, panicking on detected corruption.
+    #[inline(always)]
     pub fn first(self) -> Option<T::Read<'a>> {
-        self.try_first().expect("invalid Blubber list element")
+        self.get(0)
     }
 
     /// Reads the last element after checking its exact selected boundaries.
+    #[inline(always)]
     pub fn try_last(self) -> Result<Option<T::Read<'a>>> {
-        match self.try_len()?.checked_sub(1) {
+        match (self.count as usize).checked_sub(1) {
             Some(index) => self.try_get(index),
             None => Ok(None),
         }
     }
 
     /// Returns the last element or absence, panicking on detected corruption.
+    #[inline(always)]
     pub fn last(self) -> Option<T::Read<'a>> {
-        self.try_last().expect("invalid Blubber list element")
+        match (self.count as usize).checked_sub(1) {
+            Some(index) => self.get(index),
+            None => None,
+        }
     }
 
     /// Iterates checked elements, yielding one error before permanent exhaustion.
@@ -274,6 +286,23 @@ impl<T: OwnedSchema> ListRef<'_, T> {
     }
 }
 
+impl<'a> ListRef<'a, u8> {
+    /// Borrows the raw byte payload directly without copying.
+    #[inline(always)]
+    pub fn try_as_slice(self) -> Result<&'a [u8]> {
+        if self.fixed_width == 1 {
+            return Ok(&self.view.bytes()[4..]);
+        }
+        Err(ErrorKind::InvalidSchema.into())
+    }
+
+    /// Borrows the raw byte payload directly, panicking on a mismatched descriptor.
+    #[inline(always)]
+    pub fn as_slice(self) -> &'a [u8] {
+        self.try_as_slice().expect("invalid Blubber byte list")
+    }
+}
+
 impl<'a> ListRef<'a, Str> {
     /// Borrows the complete packed string payload after checking aggregate UTF-8.
     ///
@@ -356,27 +385,14 @@ impl<'a> ListRef<'a, Str> {
 }
 
 #[inline(always)]
+fn read_le_u64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+#[inline(always)]
 fn compare_u64_be(left: &[u8], right: &[u8], offset: usize) -> Ordering {
-    let a = u64::from_le_bytes([
-        left[offset],
-        left[offset + 1],
-        left[offset + 2],
-        left[offset + 3],
-        left[offset + 4],
-        left[offset + 5],
-        left[offset + 6],
-        left[offset + 7],
-    ]);
-    let b = u64::from_le_bytes([
-        right[offset],
-        right[offset + 1],
-        right[offset + 2],
-        right[offset + 3],
-        right[offset + 4],
-        right[offset + 5],
-        right[offset + 6],
-        right[offset + 7],
-    ]);
+    let a = read_le_u64(left, offset);
+    let b = read_le_u64(right, offset);
     if a == b {
         Ordering::Equal
     } else {
@@ -385,7 +401,7 @@ fn compare_u64_be(left: &[u8], right: &[u8], offset: usize) -> Ordering {
 }
 
 #[inline(always)]
-fn compare_keys_fast(left: &[u8], right: &[u8]) -> Ordering {
+pub(crate) fn compare_keys_fast(left: &[u8], right: &[u8]) -> Ordering {
     if left.len() == 32 && right.len() == 32 {
         let ord = compare_u64_be(left, right, 0);
         if ord != Ordering::Equal {
@@ -405,22 +421,14 @@ fn compare_keys_fast(left: &[u8], right: &[u8]) -> Ordering {
         return compare_u64_be(left, right, 0);
     }
     if left.len() == 4 && right.len() == 4 {
-        let a = u32::from_le_bytes([left[0], left[1], left[2], left[3]]);
-        let b = u32::from_le_bytes([right[0], right[1], right[2], right[3]]);
-        return if a == b {
-            Ordering::Equal
-        } else {
-            a.swap_bytes().cmp(&b.swap_bytes())
-        };
+        let a = u32::from_be_bytes([left[0], left[1], left[2], left[3]]);
+        let b = u32::from_be_bytes([right[0], right[1], right[2], right[3]]);
+        return a.cmp(&b);
     }
     if left.len() == 2 && right.len() == 2 {
-        let a = u16::from_le_bytes([left[0], left[1]]);
-        let b = u16::from_le_bytes([right[0], right[1]]);
-        return if a == b {
-            Ordering::Equal
-        } else {
-            a.swap_bytes().cmp(&b.swap_bytes())
-        };
+        let a = u16::from_be_bytes([left[0], left[1]]);
+        let b = u16::from_be_bytes([right[0], right[1]]);
+        return a.cmp(&b);
     }
     if left.len() == 1 && right.len() == 1 {
         return left[0].cmp(&right[0]);
@@ -433,6 +441,191 @@ fn compare_keys_fast(left: &[u8], right: &[u8]) -> Ordering {
         return compare_u64_be(left, right, 8);
     }
     blubber_core::compare_keys(left, right)
+}
+
+#[inline(always)]
+pub(crate) fn search_key_bytes(
+    bytes: &[u8],
+    count: usize,
+    stride: usize,
+    key_size: usize,
+    query: &[u8],
+) -> Option<u32> {
+    let mut lo = 0usize;
+    let mut hi = count;
+    #[cfg(any(test, blubber_progress_guards))]
+    let mut probes = work::SearchProbes::new();
+    match key_size {
+        32 => {
+            let q0 = read_le_u64(query, 0);
+            let q1 = read_le_u64(query, 8);
+            let q2 = read_le_u64(query, 16);
+            let q3 = read_le_u64(query, 24);
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let entry = &bytes[start..start.wrapping_add(32)];
+                let c0 = read_le_u64(entry, 0);
+                if c0 != q0 {
+                    if c0.swap_bytes() < q0.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                    continue;
+                }
+                let c1 = read_le_u64(entry, 8);
+                if c1 != q1 {
+                    if c1.swap_bytes() < q1.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                    continue;
+                }
+                let c2 = read_le_u64(entry, 16);
+                if c2 != q2 {
+                    if c2.swap_bytes() < q2.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                    continue;
+                }
+                let c3 = read_le_u64(entry, 24);
+                if c3 != q3 {
+                    if c3.swap_bytes() < q3.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        16 => {
+            let q0 = read_le_u64(query, 0);
+            let q1 = read_le_u64(query, 8);
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let entry = &bytes[start..start.wrapping_add(16)];
+                let c0 = read_le_u64(entry, 0);
+                if c0 != q0 {
+                    if c0.swap_bytes() < q0.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                    continue;
+                }
+                let c1 = read_le_u64(entry, 8);
+                if c1 != q1 {
+                    if c1.swap_bytes() < q1.swap_bytes() {
+                        lo = mid.wrapping_add(1);
+                    } else {
+                        hi = mid;
+                    }
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        8 => {
+            let q = u64::from_be_bytes(query[..8].try_into().unwrap());
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let c = u64::from_be_bytes(bytes[start..start.wrapping_add(8)].try_into().unwrap());
+                if c < q {
+                    lo = mid.wrapping_add(1);
+                } else if c > q {
+                    hi = mid;
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        4 => {
+            let q = u32::from_be_bytes(query[..4].try_into().unwrap());
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let c = u32::from_be_bytes(bytes[start..start.wrapping_add(4)].try_into().unwrap());
+                if c < q {
+                    lo = mid.wrapping_add(1);
+                } else if c > q {
+                    hi = mid;
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        2 => {
+            let q = u16::from_be_bytes([query[0], query[1]]);
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let c = u16::from_be_bytes([bytes[start], bytes[start + 1]]);
+                if c < q {
+                    lo = mid.wrapping_add(1);
+                } else if c > q {
+                    hi = mid;
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        1 => {
+            let q = query[0];
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let c = bytes[start];
+                if c < q {
+                    lo = mid.wrapping_add(1);
+                } else if c > q {
+                    hi = mid;
+                } else {
+                    return Some(mid as u32);
+                }
+            }
+            None
+        }
+        _ => {
+            while lo < hi {
+                #[cfg(any(test, blubber_progress_guards))]
+                probes.step();
+                let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+                let start = mid.wrapping_mul(stride);
+                let candidate = &bytes[start..start.wrapping_add(key_size)];
+                match blubber_core::compare_keys(candidate, query) {
+                    Ordering::Equal => return Some(mid as u32),
+                    Ordering::Less => lo = mid.wrapping_add(1),
+                    Ordering::Greater => hi = mid,
+                }
+            }
+            None
+        }
+    }
 }
 
 /// A borrowed sorted map with bounded binary search and checked value selection.
@@ -476,35 +669,38 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     }
 
     /// Returns the checked entry count without visiting keys or values.
+    #[inline(always)]
     pub fn try_len(self) -> Result<usize> {
         Ok(self.header.count as usize)
     }
 
     /// Returns the count, panicking on a malformed header or extent.
+    #[inline(always)]
     pub fn len(self) -> usize {
-        self.try_len().expect("invalid Blubber map")
+        self.header.count as usize
     }
 
     /// Checks whether the map is empty, reporting malformed extents.
+    #[inline(always)]
     pub fn try_is_empty(self) -> Result<bool> {
-        Ok(self.try_len()? == 0)
+        Ok(self.header.count == 0)
     }
 
     /// Returns whether the map is empty, panicking on detected corruption.
+    #[inline(always)]
     pub fn is_empty(self) -> bool {
-        self.try_is_empty().expect("invalid Blubber map")
+        self.header.count == 0
     }
 
-    #[inline]
+    #[inline(always)]
     fn search(self, header: MapHeader, key: &K) -> Result<Option<u32>> {
-        let query = key.encode_key();
-        let query = query.as_ref();
+        let encoded = crate::codecs::KeyBytes::encode(key);
+        let query = encoded.as_slice();
         // Handwritten codecs cannot make an invalid query look like absence.
         if query.len() != K::SIZE as usize {
             return Err(ErrorKind::InvalidBoundary.into());
         }
-        let unrestricted = K::__KEY_ENCODER_AUDITED
-            && !matches!(K::KEY_LAYOUT.domain, blubber_core::KeyDomain::Bool);
+        let unrestricted = const { crate::codecs::is_unrestricted_key::<K>() };
         if !unrestricted {
             return self.search_slow(header, query);
         }
@@ -514,28 +710,19 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
         if header.key_width != K::SIZE || header.width != V::FIXED_SIZE {
             return self.search_slow(header, query);
         }
-        let stride = match V::FIXED_SIZE {
-            Some(width) => K::SIZE as usize + width as usize,
-            None => K::SIZE as usize + 4,
-        };
-        let bytes = self.view.bytes();
-        let mut lo = 0;
-        let mut hi = header.count;
-        #[cfg(any(test, blubber_progress_guards))]
-        let mut probes = work::SearchProbes::new();
-        while lo < hi {
-            #[cfg(any(test, blubber_progress_guards))]
-            probes.step();
-            let mid = lo + (hi - lo) / 2;
-            let start = 4 + mid as usize * stride;
-            let candidate = &bytes[start..start + K::SIZE as usize];
-            match compare_keys_fast(candidate, query) {
-                Ordering::Equal => return Ok(Some(mid)),
-                Ordering::Less => lo = mid + 1,
-                Ordering::Greater => hi = mid,
+        let stride = const {
+            match V::FIXED_SIZE {
+                Some(width) => K::SIZE as usize + width as usize,
+                None => K::SIZE as usize + 4,
             }
-        }
-        Ok(None)
+        };
+        Ok(search_key_bytes(
+            &self.view.bytes()[4..],
+            header.count as usize,
+            stride,
+            K::SIZE as usize,
+            query,
+        ))
     }
 
     #[cold]
@@ -694,28 +881,30 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
         if !unrestricted || header.key_width != K::SIZE || header.width != V::FIXED_SIZE {
             return self.partition_point_slow(header, query, upper);
         }
-        let stride = match V::FIXED_SIZE {
-            Some(width) => K::SIZE as usize + width as usize,
-            None => K::SIZE as usize + 4,
+        let stride = const {
+            match V::FIXED_SIZE {
+                Some(width) => K::SIZE as usize + width as usize,
+                None => K::SIZE as usize + 4,
+            }
         };
         let bytes = self.view.bytes();
-        let mut lo = 0;
-        let mut hi = header.count;
+        let mut lo = 0usize;
+        let mut hi = header.count as usize;
         #[cfg(any(test, blubber_progress_guards))]
         let mut probes = work::SearchProbes::new();
         while lo < hi {
             #[cfg(any(test, blubber_progress_guards))]
             probes.step();
-            let mid = lo + (hi - lo) / 2;
-            let start = 4 + mid as usize * stride;
-            let candidate = &bytes[start..start + K::SIZE as usize];
+            let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
+            let start = 4usize.wrapping_add(mid.wrapping_mul(stride));
+            let candidate = &bytes[start..start.wrapping_add(K::SIZE as usize)];
             match compare_keys_fast(candidate, query) {
-                Ordering::Less => lo = mid + 1,
-                Ordering::Equal if upper => lo = mid + 1,
+                Ordering::Less => lo = mid.wrapping_add(1),
+                Ordering::Equal if upper => lo = mid.wrapping_add(1),
                 Ordering::Equal | Ordering::Greater => hi = mid,
             }
         }
-        Ok(lo)
+        Ok(lo as u32)
     }
 
     #[cold]
@@ -746,8 +935,7 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     /// `(Excluded(k), Excluded(k))` with [`ErrorKind::InvalidBoundary`]. Probes
     /// check only touched keys; call [`Self::validate`] to certify global key order.
     pub fn try_range<R: core::ops::RangeBounds<K>>(self, range: R) -> Result<TryMapIter<'a, K, V>> {
-        let unrestricted = K::__KEY_ENCODER_AUDITED
-            && !matches!(K::KEY_LAYOUT.domain, blubber_core::KeyDomain::Bool);
+        let unrestricted = const { crate::codecs::is_unrestricted_key::<K>() };
         let start_bound = match range.start_bound() {
             core::ops::Bound::Unbounded => None,
             core::ops::Bound::Included(key) => Some((Self::check_query(key, unrestricted)?, false)),
@@ -995,7 +1183,174 @@ impl<'a, K: MapKey, V: Schema> MapRef<'a, K, V> {
     pub fn validate(self) -> Result<()> {
         self.view.validate()
     }
+
+    /// Iterates decoded keys in physical entry order without decoding values.
+    #[inline(always)]
+    pub fn try_keys(self) -> TryMapKeys<'a, K> {
+        let header = self.header;
+        if header.key_width != K::SIZE {
+            return TryMapKeys {
+                bytes: &[],
+                base: 0,
+                stride: 1,
+                next: 0,
+                back: 0,
+                error: Some(ErrorKind::InvalidSchema.into()),
+                marker: PhantomData,
+            };
+        }
+        TryMapKeys {
+            bytes: self.view.bytes(),
+            base: self.view.base(),
+            stride: header.stride as usize,
+            next: 0,
+            back: header.count,
+            error: None,
+            marker: PhantomData,
+        }
+    }
+
+    /// Iterates decoded keys in physical entry order, panicking on detected corruption.
+    #[inline(always)]
+    pub fn keys(self) -> MapKeys<'a, K> {
+        MapKeys {
+            inner: self.try_keys(),
+        }
+    }
 }
+
+/// A cloneable, fused iterator over map keys without decoding values.
+#[derive(Clone)]
+pub struct TryMapKeys<'a, K: MapKey> {
+    bytes: &'a [u8],
+    base: u32,
+    stride: usize,
+    next: u32,
+    back: u32,
+    error: Option<crate::Error>,
+    marker: PhantomData<K>,
+}
+
+impl<K: MapKey> Iterator for TryMapKeys<'_, K> {
+    type Item = Result<K>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return Some(Err(error));
+        }
+        if self.next == self.back {
+            return None;
+        }
+        let idx = self.next as usize;
+        self.next = self.next.wrapping_add(1);
+        let at = 4usize.wrapping_add(idx.wrapping_mul(self.stride));
+        let key_bytes = &self.bytes[at..at.wrapping_add(K::SIZE as usize)];
+        Some(
+            K::decode_key(key_bytes)
+                .map_err(|error| error.rebase(self.base.wrapping_add(at as u32))),
+        )
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = (self.back - self.next) as usize + usize::from(self.error.is_some());
+        (remaining, Some(remaining))
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return (n == 0).then_some(Err(error));
+        }
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        self.next += n as u32;
+        self.next()
+    }
+}
+
+impl<K: MapKey> DoubleEndedIterator for TryMapKeys<'_, K> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return Some(Err(error));
+        }
+        if self.next == self.back {
+            return None;
+        }
+        self.back = self.back.wrapping_sub(1);
+        let idx = self.back as usize;
+        let at = 4usize.wrapping_add(idx.wrapping_mul(self.stride));
+        let key_bytes = &self.bytes[at..at.wrapping_add(K::SIZE as usize)];
+        Some(
+            K::decode_key(key_bytes)
+                .map_err(|error| error.rebase(self.base.wrapping_add(at as u32))),
+        )
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        if let Some(error) = self.error.take() {
+            return (n == 0).then_some(Err(error));
+        }
+        let remaining = (self.back - self.next) as usize;
+        if n >= remaining {
+            self.next = self.back;
+            return None;
+        }
+        self.back -= n as u32;
+        self.next_back()
+    }
+}
+
+impl<K: MapKey> ExactSizeIterator for TryMapKeys<'_, K> {}
+impl<K: MapKey> FusedIterator for TryMapKeys<'_, K> {}
+
+/// A cloneable, fused map key iterator that panics on detected corruption.
+#[derive(Clone)]
+pub struct MapKeys<'a, K: MapKey> {
+    inner: TryMapKeys<'a, K>,
+}
+
+impl<K: MapKey> Iterator for MapKeys<'_, K> {
+    type Item = K;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next()
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.inner
+            .nth(n)
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+}
+
+impl<K: MapKey> DoubleEndedIterator for MapKeys<'_, K> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next_back()
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.inner
+            .nth_back(n)
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+}
+
+impl<K: MapKey> ExactSizeIterator for MapKeys<'_, K> {}
+impl<K: MapKey> FusedIterator for MapKeys<'_, K> {}
 
 #[cfg(feature = "alloc")]
 impl<K: MapKey, V: OwnedSchema> MapRef<'_, K, V> {
@@ -1056,7 +1411,85 @@ impl<'a, K: MapKey, V: Fixed + Schema> MapRef<'a, K, V> {
             },
         }
     }
+
+    /// Iterates copied fixed values without decoding keys, panicking on detected corruption.
+    #[inline(always)]
+    pub fn values(self) -> MapValues<'a, K, V> {
+        MapValues {
+            inner: self.try_values(),
+        }
+    }
 }
+
+/// A cloneable, fused iterator over fixed map values that panics on corruption.
+#[derive(Clone)]
+pub struct MapValues<'a, K: MapKey, V: Fixed> {
+    inner: TryMapValues<'a, K, V>,
+}
+
+impl<K: MapKey, V: Fixed> Iterator for MapValues<'_, K, V> {
+    type Item = V;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next()
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.inner
+            .nth(n)
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+
+    #[inline(always)]
+    fn fold<B, F>(mut self, mut accumulator: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        if let Some(error) = self.inner.error.take() {
+            invalid_map_entry(error);
+        }
+        let key_size = K::SIZE as usize;
+        let stride = key_size.saturating_add(V::SIZE as usize).max(1);
+        let mut remaining = self.inner.remaining;
+        let end = self.inner.end;
+        while let Some((entry, tail)) = blubber_core::raw::split_fixed_chunk(remaining, stride) {
+            let value = &entry[key_size..];
+            let item = V::__decode_region(value).unwrap_or_else(|error| {
+                let base =
+                    blubber_core::raw::fixed_chunk_base(end, remaining.len()).wrapping_add(K::SIZE);
+                invalid_map_entry(error.rebase(base))
+            });
+            accumulator = f(accumulator, item);
+            remaining = tail;
+        }
+        accumulator
+    }
+}
+
+impl<K: MapKey, V: Fixed> DoubleEndedIterator for MapValues<'_, K, V> {
+    #[inline(always)]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next_back()
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.inner
+            .nth_back(n)
+            .map(|r| r.unwrap_or_else(|error| invalid_map_entry(error)))
+    }
+}
+
+impl<K: MapKey, V: Fixed> ExactSizeIterator for MapValues<'_, K, V> {}
+impl<K: MapKey, V: Fixed> FusedIterator for MapValues<'_, K, V> {}
 
 /// A cloneable, fused iterator over fixed map values, with one result per slot.
 ///
@@ -1837,20 +2270,34 @@ impl<'a, T: Schema> Iterator for ListIter<'a, T> {
         match self.state {
             InfallibleListState::Fixed(fixed) => {
                 let width = T::FIXED_SIZE.expect("fixed chunk schema") as usize;
-                let layout = if T::__READ_REGION_NEEDS_LAYOUT {
-                    fixed.layout.expect("checked fixed descriptor")
-                } else {
-                    *T::LAYOUT
-                };
                 let mut remaining = fixed.remaining;
-                while let Some((chunk, tail)) =
-                    blubber_core::raw::split_fixed_chunk(remaining, width)
-                {
-                    let base = blubber_core::raw::fixed_chunk_base(fixed.end, remaining.len());
-                    let value = T::read_region(chunk, layout, base)
-                        .unwrap_or_else(|error| invalid_list_element(error));
-                    accumulator = f(accumulator, value);
-                    remaining = tail;
+                if remaining.is_empty() {
+                    return accumulator;
+                }
+                let end = fixed.end;
+                if !T::__READ_REGION_NEEDS_LAYOUT {
+                    let layout = *T::LAYOUT;
+                    while let Some((chunk, tail)) =
+                        blubber_core::raw::split_fixed_chunk(remaining, width)
+                    {
+                        let value = T::read_region(chunk, layout, 0).unwrap_or_else(|error| {
+                            let base = blubber_core::raw::fixed_chunk_base(end, remaining.len());
+                            invalid_list_element(error.rebase(base))
+                        });
+                        accumulator = f(accumulator, value);
+                        remaining = tail;
+                    }
+                } else {
+                    let layout = fixed.layout.expect("checked fixed descriptor");
+                    while let Some((chunk, tail)) =
+                        blubber_core::raw::split_fixed_chunk(remaining, width)
+                    {
+                        let base = blubber_core::raw::fixed_chunk_base(end, remaining.len());
+                        let value = T::read_region(chunk, layout, base)
+                            .unwrap_or_else(|error| invalid_list_element(error));
+                        accumulator = f(accumulator, value);
+                        remaining = tail;
+                    }
                 }
             }
             InfallibleListState::Other(iter) => {
@@ -2468,10 +2915,45 @@ impl<'a, K: MapKey, V: Schema> Iterator for MapIter<'a, K, V> {
         let mut accumulator = initial;
         match &mut self.state {
             InfallibleMapState::Fixed(state) => {
-                while let Some(item) = state.next_with::<K, V, _>(|result| {
-                    result.unwrap_or_else(|error| invalid_map_entry(error))
-                }) {
-                    accumulator = f(accumulator, item);
+                let key_width = K::SIZE as usize;
+                let stride =
+                    key_width.wrapping_add(V::FIXED_SIZE.expect("fixed map schema") as usize);
+                let mut remaining = state.remaining;
+                if remaining.is_empty() {
+                    return accumulator;
+                }
+                let end = state.end;
+                if !V::__READ_REGION_NEEDS_LAYOUT {
+                    let layout = *V::LAYOUT;
+                    while let Some((entry, tail)) =
+                        blubber_core::raw::split_fixed_chunk(remaining, stride)
+                    {
+                        let (key_bytes, val_bytes) = entry.split_at(key_width);
+                        let key = K::decode_key(key_bytes).unwrap_or_else(|error| {
+                            let base = blubber_core::raw::fixed_chunk_base(end, remaining.len());
+                            invalid_map_entry(error.rebase(base))
+                        });
+                        let val = V::read_region(val_bytes, layout, 0).unwrap_or_else(|error| {
+                            let base = blubber_core::raw::fixed_chunk_base(end, remaining.len());
+                            invalid_map_entry(error.rebase(base.wrapping_add(K::SIZE)))
+                        });
+                        accumulator = f(accumulator, (key, val));
+                        remaining = tail;
+                    }
+                } else {
+                    let layout = state.layout.expect("checked map descriptor");
+                    while let Some((entry, tail)) =
+                        blubber_core::raw::split_fixed_chunk(remaining, stride)
+                    {
+                        let base = blubber_core::raw::fixed_chunk_base(end, remaining.len());
+                        let (key_bytes, val_bytes) = entry.split_at(key_width);
+                        let key = K::decode_key(key_bytes)
+                            .unwrap_or_else(|error| invalid_map_entry(error.rebase(base)));
+                        let val = V::read_region(val_bytes, layout, base.wrapping_add(K::SIZE))
+                            .unwrap_or_else(|error| invalid_map_entry(error));
+                        accumulator = f(accumulator, (key, val));
+                        remaining = tail;
+                    }
                 }
             }
             InfallibleMapState::Other(iter) => {

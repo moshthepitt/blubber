@@ -105,13 +105,13 @@ fn bulk_move(bytes: &mut [u8], c: BulkListPlan)
     let table_growth = c.payload - c.old_payload;
     let growth = table_growth + c.input_len;
     if growth != 0 && split < c.old_len {
-        match crate::move_bytes(bytes, Span { start: split, end: c.old_len }, split + growth) {
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: split, end: c.old_len }, split + growth) {
             Ok(()) => (), Err(_) => panic!("checked bulk suffix move"),
         }
     }
     let ghost suffix_moved = bytes@;
     if table_growth != 0 && c.offset != 0 {
-        match crate::move_bytes(bytes, Span { start: c.old_payload, end: split }, c.payload) {
+        match crate::moves::move_bytes_prefer_large(bytes, Span { start: c.old_payload, end: split }, c.payload) {
             Ok(()) => (), Err(_) => panic!("checked bulk prefix move"),
         }
     }

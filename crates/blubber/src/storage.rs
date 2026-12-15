@@ -23,7 +23,28 @@ pub(crate) mod private {
 
     use crate::ErrorKind;
 
+    #[inline(always)]
+    pub(crate) fn check_limits(
+        required: usize,
+        hard_limit: usize,
+        limit: usize,
+        limit_error: ErrorKind,
+    ) -> crate::Result<()> {
+        if required > hard_limit {
+            return Err(ErrorKind::Capacity.into());
+        }
+        if required > limit {
+            return Err(limit_error.into());
+        }
+        Ok(())
+    }
+
     impl EditAccess<'_> {
+        #[inline(always)]
+        pub(crate) fn check_limits(&self, required: usize) -> crate::Result<()> {
+            check_limits(required, self.hard_limit, self.limit, self.limit_error)
+        }
+
         #[inline(always)]
         pub(crate) fn is_empty_tail(
             &self,
@@ -46,7 +67,7 @@ pub(crate) mod private {
     #[cfg(feature = "pinocchio")]
     #[derive(Clone, Copy, Default)]
     pub(crate) struct Preflight<'a> {
-        pub rent: Option<&'a crate::pinocchio::RentCheck<'a>>,
+        pub rent: Option<&'a crate::pinocchio::RentCheck>,
         #[cfg(test)]
         pub probe: Option<&'a dyn Fn(usize) -> crate::Result<()>>,
     }
@@ -73,7 +94,7 @@ pub(crate) mod private {
     }
 
     /// Sealed borrowing boundary for immediate typed operations.
-    pub trait Write: super::Resize {
+    pub trait Write: super::WriteStorage {
         /// Initialization ignores the uninitialized envelope's stored used word.
         fn check_initialize_resize(&self, needed: usize) -> crate::Result<()>;
 
@@ -165,15 +186,15 @@ pub trait ReadStorage: private::Sealed {
     fn bytes(&self) -> &[u8];
 }
 
-/// Exclusive resizable storage, sealed to Blubber's safe backends.
+/// Exclusive writable storage, sealed to Blubber's safe backends.
 ///
-/// Resize preserves the prefix below both lengths and zeroes any extension.
+/// Resizing preserves the prefix below both lengths and zeroes any extension.
 /// Returned resize failures preserve exposed bytes and length, except terminal
 /// account re-lease failure, which poisons/closes access after physical growth.
-/// Implementations are object-safe so projections can hold `&mut dyn Resize`.
+/// Implementations are object-safe so projections can hold `&mut dyn WriteStorage`.
 /// Typed roots own mutation and completion. Deliberate backend mutation uses
 /// the protocol exported through [`crate::raw`].
-pub trait Resize: ReadStorage {
+pub trait WriteStorage: ReadStorage {
     /// Returns the exposed initialized length, even after closing.
     fn storage_len(&self) -> usize;
 
@@ -214,7 +235,7 @@ pub(crate) const WRITER: Writer = Writer { _private: () };
 ///
 /// Import through [`crate::raw`]. Callers own encoding, poison, publication and
 /// checked re-admission after any raw write. Implementations remain sealed.
-pub trait Backend: Resize + private::Write {
+pub trait Backend: WriteStorage + private::Write {
     /// Borrows the exposed storage for one kernel operation.
     ///
     /// # Panics
@@ -371,7 +392,7 @@ impl State {
     }
 }
 
-fn check_used_len(storage_len: usize, used_len: u32) -> Result<usize> {
+pub(crate) fn check_used_len(storage_len: usize, used_len: u32) -> Result<usize> {
     let used = used_len as usize;
     if used > storage_len {
         Err(ErrorKind::UsedLength.into())
@@ -391,7 +412,7 @@ fn check_used_len(storage_len: usize, used_len: u32) -> Result<usize> {
 /// ```compile_fail
 /// # #![forbid(unsafe_code)]
 /// use blubber::{ReadStorage, SliceStore};
-/// use blubber::raw::Resize;
+/// use blubber::raw::Backend;
 /// let mut room = [0; 24];
 /// let mut store = SliceStore::new(&mut room);
 /// let old = store.bytes();
@@ -406,9 +427,23 @@ pub struct SliceStore<'a> {
 
 impl<'a> SliceStore<'a> {
     /// Borrows the whole slice and initially exposes all of it.
+    #[inline(always)]
     pub fn new(room: &'a mut [u8]) -> Self {
         Self {
             exposed: room.len(),
+            room,
+            state: State::default(),
+        }
+    }
+
+    /// Borrows the slice with zero initially exposed bytes.
+    ///
+    /// Useful when initializing a small account inside a larger reusable
+    /// buffer without zeroing unused trailing room.
+    #[inline(always)]
+    pub fn new_empty(room: &'a mut [u8]) -> Self {
+        Self {
+            exposed: 0,
             room,
             state: State::default(),
         }
@@ -418,10 +453,12 @@ impl<'a> SliceStore<'a> {
 impl private::Sealed for SliceStore<'_> {}
 
 impl ReadStorage for SliceStore<'_> {
+    #[inline(always)]
     fn is_closed(&self) -> bool {
         self.state.closed
     }
 
+    #[inline(always)]
     fn bytes(&self) -> &[u8] {
         self.state.assert_open();
         &self.room[..self.exposed]
@@ -431,9 +468,21 @@ impl ReadStorage for SliceStore<'_> {
 impl private::Write for SliceStore<'_> {
     #[inline(always)]
     fn check_initialize_resize(&self, needed: usize) -> Result<()> {
-        <Self as crate::Resize>::check_resize(self, needed)
+        <Self as crate::WriteStorage>::check_resize(self, needed)
     }
 
+    #[inline(always)]
+    fn read_open(&self, allow_poison: bool) -> Result<&[u8]> {
+        if self.state.closed {
+            return Err(ErrorKind::Closed.into());
+        }
+        if self.state.poisoned && !allow_poison {
+            return Err(ErrorKind::Poisoned.into());
+        }
+        Ok(&self.room[..self.exposed])
+    }
+
+    #[inline(always)]
     fn exact_access(&mut self) -> private::FixedAccess<'_> {
         self.state.assert_open();
         private::FixedAccess {
@@ -442,6 +491,7 @@ impl private::Write for SliceStore<'_> {
         }
     }
 
+    #[inline(always)]
     fn fixed_access(&mut self) -> Result<private::FixedAccess<'_>> {
         self.state.check_open()?;
         Ok(private::FixedAccess {
@@ -449,6 +499,8 @@ impl private::Write for SliceStore<'_> {
             poisoned: &mut self.state.poisoned,
         })
     }
+
+    #[inline(always)]
     fn edit_access(&mut self) -> private::EditAccess<'_> {
         self.state.assert_open();
         private::EditAccess {
@@ -461,9 +513,23 @@ impl private::Write for SliceStore<'_> {
             poisoned: &mut self.state.poisoned,
         }
     }
+
+    #[inline(always)]
+    fn edit_access_open(&mut self) -> Result<private::EditAccess<'_>> {
+        self.state.check_open()?;
+        Ok(private::EditAccess {
+            limit: self.room.len().min(u32::MAX as usize),
+            hard_limit: u32::MAX as usize,
+            limit_error: ErrorKind::Capacity,
+            #[cfg(feature = "pinocchio")]
+            preflight: private::Preflight::default(),
+            bytes: &mut self.room[..self.exposed],
+            poisoned: &mut self.state.poisoned,
+        })
+    }
 }
 
-impl crate::Resize for SliceStore<'_> {
+impl crate::WriteStorage for SliceStore<'_> {
     fn storage_len(&self) -> usize {
         self.exposed
     }
@@ -483,6 +549,7 @@ impl crate::Resize for SliceStore<'_> {
     fn is_poisoned(&self) -> bool {
         self.state.poisoned
     }
+    #[inline(always)]
     fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn crate::storage::Backend {
         self
     }
@@ -615,7 +682,7 @@ impl ReadStorage for VecStore<'_> {
 impl private::Write for VecStore<'_> {
     #[inline(always)]
     fn check_initialize_resize(&self, needed: usize) -> Result<()> {
-        <Self as crate::Resize>::check_resize(self, needed)
+        <Self as crate::WriteStorage>::check_resize(self, needed)
     }
 
     fn exact_access(&mut self) -> private::FixedAccess<'_> {
@@ -648,7 +715,7 @@ impl private::Write for VecStore<'_> {
 }
 
 #[cfg(feature = "alloc")]
-impl crate::Resize for VecStore<'_> {
+impl crate::WriteStorage for VecStore<'_> {
     fn storage_len(&self) -> usize {
         self.buffer.len()
     }
@@ -668,6 +735,7 @@ impl crate::Resize for VecStore<'_> {
     fn is_poisoned(&self) -> bool {
         self.state.poisoned
     }
+    #[inline(always)]
     fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn crate::storage::Backend {
         self
     }

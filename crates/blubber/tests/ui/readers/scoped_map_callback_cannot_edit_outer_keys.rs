@@ -10,7 +10,7 @@
         }
 
 /// Reject overlapping lending or callback borrows.
-pub fn bad(store: &mut dyn wire::Resize) -> wire::Result<()> {
+pub fn bad(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
  let mut account = Collections::load_mut(store)?;
 
             let mut map = account.map_mut();

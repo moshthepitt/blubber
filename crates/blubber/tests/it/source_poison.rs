@@ -1,5 +1,5 @@
 //! Lazy source faults poison the session before returning.
-use blubber::{ErrorKind, List, Map, ReadStorage, Resize, SliceStore, Str};
+use blubber::{ErrorKind, List, Map, ReadStorage, SliceStore, Str, WriteStorage};
 #[blubber::schema(account)]
 struct State {
     fixed: List<u16>,
@@ -470,7 +470,7 @@ fn caller_codec_fault_with_offset_preserves_bytes_and_poison() {
                 .unwrap()
                 .or_insert(true)
                 .map(|_| ()),
-            ListReplace => root.list_mut().replace(0, true),
+            ListReplace => root.list_mut().set(0, true),
         };
         assert_eq!(
             result,

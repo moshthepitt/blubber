@@ -10,7 +10,7 @@
         }
 
         /// Lending cursors and callbacks use ordinary generated field methods.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Collections::load_mut(store)?;
             let mut rows = account.rows_mut();
             let mut cursor: wire::ListCursorMut<'_, foreign::Record> = rows.reborrow().cursor_mut()?;

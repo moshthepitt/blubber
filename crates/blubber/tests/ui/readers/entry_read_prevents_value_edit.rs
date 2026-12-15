@@ -10,7 +10,7 @@
         }
 
 /// Retained entries exclude conflicting account access.
-pub fn bad(store: &mut dyn wire::Resize) -> wire::Result<()> {
+pub fn bad(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
  let mut account = Collections::load_mut(store)?;
 
             let mut value = account.map_mut().into_entry(1)?.or_insert(foreign::RecordInit { text: "x" })?;

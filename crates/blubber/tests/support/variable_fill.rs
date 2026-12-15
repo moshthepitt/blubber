@@ -1,5 +1,5 @@
 //! Variable fill call counts, returned lengths and sticky poison.
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, ReadStorage, Schema, SliceStore};
 use core::cell::Cell;
 struct Input {
@@ -209,7 +209,7 @@ fn nested_variable_fills_match_replacement_arrays_and_frame_spare() {
                 {
                     let mut group = root
                         .groups_mut()
-                        .get_mut(1)
+                        .into_get_mut(1)
                         .unwrap()
                         .unwrap()
                         .some_mut()

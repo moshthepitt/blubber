@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use blubber::raw::Edit;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, List, Map, Result, Schema, SliceStore, Str, View};
 use blubber_model::{IntWidth, Key, KeySchema, Model, PathSegment, Schema as Shape, Value};
 

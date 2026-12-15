@@ -209,7 +209,7 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     } else if action == 16 {
         use blubber::{
             pinocchio::{Headroom, Store},
-            ReadStorage, Resize,
+            ReadStorage, WriteStorage,
         };
         let opening = state.data_len();
         let mut before = [0u8; 256];
@@ -476,7 +476,7 @@ fn interrupt_growth(state: &mut AccountView, id: &Address) -> ProgramResult {
     use blubber::{
         __private::Layout,
         raw::{core::InlinePath, prepare_list, rewrite_collection},
-        Resize,
+        WriteStorage,
     };
 
     let opening = state.data_len();

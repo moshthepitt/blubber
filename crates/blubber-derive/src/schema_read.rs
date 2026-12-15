@@ -138,10 +138,15 @@ pub(crate) fn expand(
             ident.unraw()
         );
         let receiver = if account { quote!(&self) } else { quote!(self) };
-        let read_field = if item.generics.params.is_empty() {
-            quote!(self.view.field_tail::<#name>(#ordinal)?)
+        let read_expr = if item.generics.params.is_empty() {
+            quote!(self.view.read_concrete_field::<#name, #ordinal>())
         } else {
-            quote!(self.view.field(#ordinal)?)
+            quote!(self.view.field(#ordinal)?.read::<#ty>())
+        };
+        let mut_read_expr = if item.generics.params.is_empty() {
+            quote!(self.edit.view()?.read_concrete_field::<#name, #ordinal>())
+        } else {
+            quote!(self.edit.view()?.field(#ordinal)?.read::<#ty>())
         };
         reads.push(quote_spanned! { field.span()=>
             #(#docs)*
@@ -155,7 +160,7 @@ pub(crate) fn expand(
             #[allow(dead_code)]
             #[inline(always)]
             #vis fn #try_name(#receiver) -> #library::Result<<#ty as #library::Schema>::Read<#lifetime>> {
-                #read_field.read::<#ty>()
+                #read_expr
             }
         });
         let mut_accessor = format_ident!("{}_mut", plain, span = accessor.span());
@@ -250,12 +255,12 @@ pub(crate) fn expand(
             #[allow(dead_code)]
             #[inline(always)]
             #vis fn #try_name(&self) -> #library::Result<<#ty as #library::Schema>::Read<'_>> {
-                self.edit.view()?.field(#ordinal)?.read::<#ty>()
+                #mut_read_expr
             }
         });
     }
     let storage_field = account.then(
-        || quote! { storage_len: ::core::primitive::u32, root_origin: ::core::primitive::bool, },
+        || quote! { used_len: ::core::primitive::u32, storage_len: ::core::primitive::u32, root_origin: ::core::primitive::bool, },
     );
     let root_verify = account.then(|| {
         quote! {
@@ -273,7 +278,7 @@ pub(crate) fn expand(
         quote! {
             /// Logical account length, including the twelve-byte envelope.
             pub fn used_len(&self) -> ::core::primitive::u32 {
-                12 + self.view.bytes().len() as ::core::primitive::u32
+                self.used_len
             }
             /// Loaded storage length, or envelope plus root length for a bare schema read.
             pub fn storage_len(&self) -> ::core::primitive::u32 { self.storage_len }
@@ -340,7 +345,7 @@ pub(crate) fn expand(
         impl<#lifetime> #ref_name<#lifetime> {
             #(#reads)*
             /// Checks every boundary and leaf in this exact subtree.
-            pub fn validate(#receiver) -> #library::Result<()> { self.view.validate() }
+            pub fn validate(#receiver) -> #library::Result<()> { self.view.validate_complete::<#name>() }
             #library::__private::with_alloc! {
                 /// Validates and copies this subtree, returning allocation failures.
                 #[allow(dead_code)]

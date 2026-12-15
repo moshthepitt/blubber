@@ -1,7 +1,7 @@
 //! Borrow-bound indexed coordinates; structural fallbacks retain no byte loan.
 
 use super::{check_state, AccountEdit, Offset};
-use crate::storage::Backend as Resize;
+use crate::storage::Backend as WriteStorage;
 use crate::{Error, ErrorKind, MapKey, Result, View};
 use blubber_core::raw::InlinePath;
 use blubber_core::{CheckedLayout, Layout, Span};
@@ -11,7 +11,7 @@ use blubber_core::{CheckedLayout, Layout, Span};
 mod work;
 
 pub(crate) struct IndexedWalk<'a, const MAP: bool> {
-    store: &'a mut dyn Resize,
+    store: &'a mut dyn WriteStorage,
     meta: Meta,
     state: State,
 }
@@ -62,11 +62,14 @@ struct Meta {
     lazy: bool,
 }
 
+const STATE_DIRTY: u8 = 1;
+const STATE_POISON_LENT: u8 = 2;
+
 struct State {
     end: usize,
     span: core::ops::Range<usize>,
     next: usize,
-    dirty: bool,
+    flags: u8,
     exhausted: bool,
 }
 
@@ -82,6 +85,19 @@ trait Session {
     fn check(&self) -> Result<()>;
     fn view(&self) -> Result<View<'_>>;
     fn read_str(&self) -> Result<&str>;
+    fn borrow_str_mut(&mut self) -> Result<&mut str>;
+    fn check_fixed_field(
+        &self,
+        declaration: u16,
+        index: u16,
+        offset: u32,
+    ) -> Option<(usize, usize, CheckedLayout<'static>)>;
+    fn lend_fixed_field(
+        &mut self,
+        field_start: usize,
+        field_end: usize,
+        child: CheckedLayout<'static>,
+    ) -> crate::edit_handle::Region<'_>;
     fn used_len(&self) -> Result<u32>;
     fn storage_len(&self) -> Result<u32>;
     fn refresh(&mut self) -> Result<()>;
@@ -126,7 +142,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 path: edit.path,
                 discriminator: edit.discriminator,
                 minimum: edit.minimum,
-                fixed_offset: ParentOffset::from_offset(edit.fixed_offset),
+                fixed_offset: ParentOffset::from_offset(edit.fixed_offset()),
                 base,
                 payload,
                 directory: base + 4,
@@ -141,7 +157,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 end,
                 span: base + span.start as usize..base + span.end as usize,
                 next: index + 1,
-                dirty: false,
+                flags: 0,
                 exhausted: true,
             },
         }))
@@ -223,7 +239,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 path: edit.path,
                 discriminator: edit.discriminator,
                 minimum: edit.minimum,
-                fixed_offset: ParentOffset::from_offset(edit.fixed_offset),
+                fixed_offset: ParentOffset::from_offset(edit.fixed_offset()),
                 lazy: edit.lazy,
                 base,
                 payload,
@@ -238,7 +254,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
                 end,
                 span: payload..payload,
                 next: 0,
-                dirty: false,
+                flags: 0,
                 exhausted: false,
             },
         }))
@@ -246,7 +262,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
 
     #[cold]
     #[inline(never)]
-    fn admission_error(store: &mut dyn Resize, lazy: bool, error: Error) -> Error {
+    fn admission_error(store: &mut dyn WriteStorage, lazy: bool, error: Error) -> Error {
         if lazy {
             let mut poisoned = false;
             let _: Result<()> = crate::edit::list_pass::source(Err(error), &mut poisoned);
@@ -271,7 +287,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
         }
         // Selection succeeded after checked refresh; publish that fact at the
         // lending boundary so the SBF caller can retain it across inlining.
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok(Some(IndexedLoan { session: self }))
     }
 
@@ -288,7 +304,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
     pub(crate) fn map_item<K: MapKey>(&mut self) -> Result<(K, IndexedLoan<'_>)> {
         if self.meta.lazy {
             let key = self.prepare_lazy_map_item::<K>()?;
-            self.state.dirty = false;
+            self.state.flags = 0;
             return Ok((key, IndexedLoan { session: self }));
         }
         self.refresh()?;
@@ -303,7 +319,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
         let key = K::decode_key(encoded).map_err(|error| error.rebase(at as u32))?;
         // Checked opening retains the complete partition for this visit.
         advance_bytes::<MAP>(bytes, &self.meta, &mut self.state, MAP)?;
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok((key, IndexedLoan { session: self }))
     }
     // Called only after successful selection. The callback returns its copied
@@ -320,7 +336,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
         if self.meta.lazy {
             let key = self.prepare_lazy_map_item::<K>()?;
             // Retain successful selection at this caller's lending boundary.
-            self.state.dirty = false;
+            self.state.flags = 0;
             return Ok(key);
         }
         self.refresh()?;
@@ -335,7 +351,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
         let key = K::decode_key(encoded).map_err(|error| error.rebase(at as u32))?;
         // Checked opening retains the complete partition for this visit.
         advance_bytes::<MAP>(bytes, &self.meta, &mut self.state, MAP)?;
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok(key)
     }
 
@@ -373,7 +389,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
         if let Err(error) = advance_bytes::<MAP>(bytes, &self.meta, &mut self.state, false) {
             return Err(self.map_source_error(error));
         }
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok(key)
     }
 
@@ -386,7 +402,7 @@ impl<'a, const MAP: bool> IndexedWalk<'a, MAP> {
             if poisoned {
                 // control: walk-source-poison
                 self.store.set_poisoned(true);
-                self.state.dirty = true;
+                self.state.flags |= STATE_DIRTY;
             }
         }
         error
@@ -419,6 +435,28 @@ impl<'a> IndexedLoan<'a> {
     #[inline(always)]
     pub(crate) fn read_str(&self) -> Result<&str> {
         self.session.read_str()
+    }
+    #[inline(always)]
+    pub(crate) fn borrow_str_mut(&mut self) -> Result<&mut str> {
+        self.session.borrow_str_mut()
+    }
+    #[inline(always)]
+    pub(crate) fn check_fixed_field(
+        &self,
+        declaration: u16,
+        index: u16,
+        offset: u32,
+    ) -> Option<(usize, usize, CheckedLayout<'static>)> {
+        self.session.check_fixed_field(declaration, index, offset)
+    }
+    #[inline(always)]
+    pub(crate) fn lend_fixed_field(
+        &mut self,
+        field_start: usize,
+        field_end: usize,
+        child: CheckedLayout<'static>,
+    ) -> crate::edit_handle::Region<'_> {
+        self.session.lend_fixed_field(field_start, field_end, child)
     }
     #[inline(always)]
     pub(crate) fn used_len(&self) -> Result<u32> {
@@ -564,8 +602,20 @@ impl<const MAP: bool> IndexedWalk<'_, MAP> {
             self.state.span =
                 self.meta.base + span.start as usize..self.meta.base + span.end as usize;
         }
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_flagged(&self) -> Result<()> {
+        if self.state.flags & STATE_DIRTY != 0 {
+            check_state(self.store, false)
+        } else if self.store.is_poisoned() {
+            Err(ErrorKind::Poisoned.into())
+        } else {
+            Ok(())
+        }
     }
 }
 impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
@@ -575,7 +625,7 @@ impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
     }
     #[inline(never)]
     fn account(&mut self) -> AccountEdit<'_> {
-        self.state.dirty = true;
+        self.state.flags |= STATE_DIRTY;
         self.meta
             .account(self.store)
             .index((self.state.next - 1) as u32)
@@ -590,36 +640,38 @@ impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
         let access = self.store.exact_access();
         let destination =
             blubber_core::raw::indexed_slot_region(access.bytes, span.start, span.end);
-        self.state.dirty = true;
+        self.state.flags |= STATE_DIRTY;
         Ok((destination, access.poisoned))
     }
     #[inline(always)]
     fn check(&self) -> Result<()> {
         // The exclusive session excludes external close/poison. Every escape
         // to general edits or destructive encoder first retires this witness.
-        if self.state.dirty {
-            check_state(self.store, false)
+        if self.state.flags != 0 {
+            self.check_flagged()
         } else {
             Ok(())
         }
     }
     #[inline(always)]
     fn finish_exact(&mut self) {
-        self.state.dirty = false;
+        self.state.flags &= !STATE_DIRTY;
     }
 
     #[inline(always)]
     fn view(&self) -> Result<View<'_>> {
-        self.check()?;
-        let span = if self.state.dirty {
-            {
+        let span = if self.state.flags == 0 {
+            self.state.span.clone()
+        } else {
+            self.check_flagged()?;
+            if self.state.flags & STATE_DIRTY != 0 {
                 let s = self.dirty_span()?;
                 s.start as usize..s.end as usize
+            } else {
+                self.state.span.clone()
             }
-        } else {
-            self.state.span.clone()
         };
-        View::inherited_for_edit(
+        View::inherited(
             &self.store.bytes()[span.start..span.end],
             Layout::Flat {
                 checked: self.meta.child,
@@ -630,18 +682,111 @@ impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
 
     #[inline(always)]
     fn read_str(&self) -> Result<&str> {
-        self.check()?;
-        let span = if self.state.dirty {
-            {
+        let span = if self.state.flags == 0 {
+            self.state.span.clone()
+        } else {
+            self.check_flagged()?;
+            if self.state.flags & STATE_DIRTY != 0 {
                 let s = self.dirty_span()?;
                 s.start as usize..s.end as usize
+            } else {
+                self.state.span.clone()
             }
-        } else {
-            self.state.span.clone()
         };
         decode_indexed_string(self.store.bytes(), span.clone()).map_err(|error| {
             Error::new(ErrorKind::InvalidUtf8, error.valid_up_to() as u32).rebase(span.start as u32)
         })
+    }
+
+    #[inline(always)]
+    fn borrow_str_mut(&mut self) -> Result<&mut str> {
+        self.refresh()
+            .map_err(|error| self.map_source_error(error))?;
+        let span = self.state.span.clone();
+        let lazy = self.meta.lazy;
+        let access = self.store.exact_access();
+        let bytes = blubber_core::raw::indexed_slot_region(access.bytes, span.start, span.end);
+        let err = match core::str::from_utf8_mut(bytes) {
+            Ok(text) => return Ok(text),
+            Err(error) => {
+                let err = Error::new(ErrorKind::InvalidUtf8, error.valid_up_to() as u32)
+                    .rebase(span.start as u32);
+                crate::edit::list_pass::poison_source_error(lazy, err, access.poisoned);
+                err
+            }
+        };
+        if lazy {
+            self.state.flags |= STATE_DIRTY;
+        }
+        Err(err)
+    }
+
+    #[inline(always)]
+    fn check_fixed_field(
+        &self,
+        declaration: u16,
+        index: u16,
+        offset: u32,
+    ) -> Option<(usize, usize, CheckedLayout<'static>)> {
+        if self.state.flags & STATE_DIRTY != 0 {
+            return None;
+        }
+        let layout = self.meta.child;
+        if layout.header(0) != 9 || index as u32 >= layout.header(3) {
+            return None;
+        }
+        let fixed_bytes = layout.header(1);
+        let nv = layout.header(4);
+        let dir_bytes = nv.saturating_sub(1).checked_mul(4)?;
+        let payload = fixed_bytes.checked_add(dir_bytes)?;
+        let span_len = self.state.span.end.checked_sub(self.state.span.start)?;
+        if (nv == 0 && span_len != fixed_bytes as usize) || span_len < payload as usize {
+            return None;
+        }
+        let (actual, position, child) = layout.field(index as usize, false);
+        if actual != declaration || position != offset {
+            return None;
+        }
+        let width = child.header(1);
+        let field_start = self.state.span.start.checked_add(offset as usize)?;
+        let field_end = field_start.checked_add(width as usize)?;
+        if field_end > self.state.span.end {
+            return None;
+        }
+        if self.store.is_closed() || self.store.is_poisoned() {
+            return None;
+        }
+        let bytes = self.store.bytes();
+        if bytes.len() < 12 || field_end > bytes.len() {
+            return None;
+        }
+        u32::try_from(field_start).ok()?;
+        u32::try_from(self.store.storage_len()).ok()?;
+        Some((field_start, field_end, child))
+    }
+
+    #[inline(always)]
+    fn lend_fixed_field(
+        &mut self,
+        field_start: usize,
+        field_end: usize,
+        child: CheckedLayout<'static>,
+    ) -> crate::edit_handle::Region<'_> {
+        self.state.flags |= STATE_POISON_LENT;
+        let storage_len = self.store.storage_len() as u32;
+        let access = self.store.exact_access();
+        let used = blubber_core::raw::indexed_read_word(access.bytes, 8);
+        let bytes = blubber_core::raw::indexed_slot_region(access.bytes, field_start, field_end);
+        crate::edit_handle::Region {
+            bytes,
+            poisoned: core::cell::Cell::from_mut(access.poisoned),
+            layout: child,
+            base: field_start as u32,
+            used,
+            storage_len,
+            policy: crate::edit_handle::WalkPolicy::new(self.meta.lazy),
+            error: None,
+        }
     }
 
     #[inline(always)]
@@ -658,9 +803,13 @@ impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
 
     #[inline(always)]
     fn refresh(&mut self) -> Result<()> {
-        self.check()?;
-        if self.state.dirty {
-            self.refresh_dirty()?;
+        if self.state.flags != 0 {
+            self.check_flagged()?;
+            if self.state.flags & STATE_DIRTY != 0 {
+                self.refresh_dirty()?;
+            } else {
+                self.state.flags = 0;
+            }
         }
         Ok(())
     }
@@ -675,11 +824,11 @@ impl<const MAP: bool> Session for IndexedWalk<'_, MAP> {
         let access = self.store.exact_access();
         let destination =
             blubber_core::raw::indexed_slot_region(access.bytes, span.start, span.end);
-        self.state.dirty = true;
+        self.state.flags |= STATE_DIRTY;
         *access.poisoned = true;
         destination.copy_from_slice(input);
         *access.poisoned = false;
-        self.state.dirty = false;
+        self.state.flags = 0;
         Ok(true)
     }
 }
@@ -717,7 +866,7 @@ fn decode_string_fallback(
 
 #[inline(always)]
 fn advance_coordinates<const MAP: bool>(
-    store: &dyn Resize,
+    store: &dyn WriteStorage,
     meta: &Meta,
     state: &mut State,
 ) -> Result<()> {
@@ -766,7 +915,8 @@ fn advance_bytes<const MAP: bool>(
 
 impl Meta {
     #[inline(always)]
-    fn account<'a>(&self, store: &'a mut dyn Resize) -> AccountEdit<'a> {
+    fn account<'a>(&self, store: &'a mut dyn WriteStorage) -> AccountEdit<'a> {
+        let (offset_kind, offset_value) = self.fixed_offset.into_offset().into_parts();
         AccountEdit {
             store,
             layout: self.layout,
@@ -775,10 +925,9 @@ impl Meta {
             discriminator: self.discriminator,
             path: self.path,
             path_error: None,
-            root: false,
-            ingress: None,
+            flags: offset_kind as u8,
             lazy: self.lazy,
-            fixed_offset: self.fixed_offset.into_offset(),
+            offset_value,
             exact_end: 0,
         }
     }
@@ -797,7 +946,7 @@ impl<const MAP: bool> core::fmt::Debug for IndexedWalk<'_, MAP> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{List, ReadStorage as _, Resize as _, SliceStore, Str};
+    use crate::{List, ReadStorage as _, SliceStore, Str, WriteStorage as _};
     crate::__root_schema!(__TerminalWalk, List<Str>);
 
     #[test]
@@ -869,7 +1018,7 @@ mod tests {
         let terminal = view.base() + view.map_header().unwrap().payload - 4;
         edit.store.bytes_mut()[terminal as usize..terminal as usize + 4]
             .copy_from_slice(&u32::MAX.to_le_bytes());
-        edit.ingress = None;
+        edit.clear_ingress();
         let before = edit.store.bytes().to_vec();
         let result = IndexedWalk::<true>::new(edit, Some(1));
         assert!(result.is_err());
@@ -908,5 +1057,63 @@ mod tests {
         assert_eq!(result, Err(fault));
         assert!(!store.is_poisoned());
         assert_eq!(store.bytes(), before);
+    }
+
+    #[test]
+    #[cfg(feature = "derive")]
+    fn indexed_walk_fixed_field_rejects_poisoned_store_and_propagates_lent_poison() {
+        #[crate::schema]
+        struct Pair {
+            a: u32,
+            tag: crate::Str,
+        }
+        #[crate::schema(account)]
+        struct Pairs {
+            items: crate::List<Pair>,
+        }
+        let mut bytes = [0u8; 128];
+        {
+            let mut store = SliceStore::new(&mut bytes);
+            Pairs::initialize(
+                &mut store,
+                PairsInit {
+                    items: &[PairInit { a: 10, tag: "x" }, PairInit { a: 20, tag: "y" }],
+                },
+            )
+            .unwrap()
+            .commit()
+            .unwrap();
+        }
+        // 1. Lending a fixed field via lend_fixed_field sets STATE_POISON_LENT; if the
+        //    lent Region poisons the store, subsequent check() / next() MUST observe Poisoned.
+        {
+            let mut buf = bytes;
+            let mut store = SliceStore::new(&mut buf);
+            let edit = AccountEdit::load::<Pairs>(&mut store, Pairs::DISCRIMINATOR).unwrap();
+            let list_edit = edit.field(0);
+            let mut walk = IndexedWalk::<false>::new(list_edit, None).unwrap().unwrap();
+            {
+                let loan = walk.next().unwrap().unwrap();
+                assert!(loan.check().is_ok(), "healthy loan must pass check");
+            }
+            let (start, end, child) = walk
+                .check_fixed_field(0, 0, 0)
+                .expect("healthy walk must admit fixed field");
+            let region = walk.lend_fixed_field(start, end, child);
+            region.poisoned.set(true);
+            assert_ne!(
+                walk.state.flags & STATE_POISON_LENT,
+                0,
+                "lend_fixed_field must set STATE_POISON_LENT"
+            );
+            // 2. check_fixed_field MUST return None on a poisoned (not closed!) store
+            //    (kills indexed_walk.rs:756 `is_closed() || is_poisoned()` -> `&&`).
+            assert!(
+                walk.check_fixed_field(0, 0, 0).is_none(),
+                "check_fixed_field must reject a poisoned store even when open"
+            );
+            assert_eq!(walk.check(), Err(ErrorKind::Poisoned.into()));
+            assert_eq!(walk.next().err(), Some(ErrorKind::Poisoned.into()));
+        }
     }
 }

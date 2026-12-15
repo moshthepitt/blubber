@@ -10,7 +10,7 @@
         }
 
         /// Copy Ref views and shared Mut borrows yield ordinary reads.
-        pub fn allowed(store: &mut dyn wire::Resize) -> wire::Result<()> {
+        pub fn allowed(store: &mut dyn wire::WriteStorage) -> wire::Result<()> {
             let mut account = Collections::load_mut(store)?;
             for row in account.rows() { let _: &str = row.text(); }
             for (key, row) in account.map() { let _: (u16, &str) = (key, row.text()); }

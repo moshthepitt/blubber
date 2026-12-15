@@ -75,7 +75,7 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
   req(tag !== undefined);
 
   if (tag === 3 || tag === 5 || tag > 12) {
-    return [bytesOf(tag), tag === 5 ? null : tag === 3 ? 1 : tag === 13 ? 4 : 8];
+    return [bytesOf(tag), tag === 5 ? null : tag === 3 ? 1 : tag * 4 - 48];
   }
   if (tag <= 4) {
     const width = kind === 'address' ? 32 : (node.width as number);
@@ -83,7 +83,9 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
     return [cat(bytesOf(tag), encodeU32s(width)), width];
   }
   if (tag <= 7) {
-    const [childBytes, childWidth] = encodeDescriptorNode(kind === 'byteList' ? { kind: 'unsigned', width: 1 } : node.child);
+    const [childBytes, childWidth] = encodeDescriptorNode(
+      kind === 'byteList' ? { kind: 'unsigned', width: 1 } : node.child,
+    );
     const isFixed = kind === 'fixedOption';
     req(!isFixed || childWidth !== null);
     return [cat(bytesOf(tag, isFixed ? 2 : 1), lengthPrefixed(childBytes)), isFixed ? addU32(1, childWidth!) : null];
@@ -98,7 +100,7 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
     return [cat(bytesOf(tag, 1), lengthPrefixed(keyBytes), lengthPrefixed(encodeDescriptorNode(node.value)[0])), null];
   }
   if (tag === 9) {
-    const fields = Array.isArray(node.fields) ? node.fields : Object.values(node.fields as Record<string, unknown>);
+    const fields = Object.values(node.fields as Record<string, unknown>);
     req(inRange(fields.length, 1, 0xffff));
     let fixedCount = 0;
     let varCount = 0;
@@ -133,7 +135,7 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
     }
     return encoded ? [bytesOf(variant.tag, 1), lengthPrefixed(encoded[0])] : [bytesOf(variant.tag, 0)];
   });
-  req(rule === 1 || (rule === 2 ? minWidth === maxWidth : minWidth < maxWidth));
+  req(rule === 1 || (minWidth < maxWidth) === (rule === 3));
   return [cat(bytesOf(tag, rule), encodeU32s(variants.length), ...body), rule > 1 ? addU32(1, maxWidth) : null];
 }
 

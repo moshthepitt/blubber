@@ -1,6 +1,6 @@
 //! Backend protocol for the streamed collection byte kernel.
 
-use crate::storage::Backend as Resize;
+use crate::storage::Backend as WriteStorage;
 use crate::{ErrorKind, Result, View};
 use blubber_core::raw::{InlinePath, Plan, RewritePlan, RewriteStream};
 use blubber_core::Layout;
@@ -267,41 +267,27 @@ pub(crate) struct StagedStrings {
 }
 
 #[cfg(feature = "alloc")]
-#[cfg_attr(target_os = "solana", inline(never))]
-pub(crate) fn stage_strings<K: crate::MapKey>(
-    view: View<'_>,
-    admitted: bool,
+#[inline(always)]
+fn stage_strings_from_iter<'a>(
+    view: View<'a>,
+    count: u32,
+    key_size: u32,
+    is_map: bool,
     output_capacity: usize,
+    mut next_old: impl FnMut() -> Option<Result<&'a str>>,
     mut transform: impl FnMut(&str, &mut [u8]) -> Result<usize>,
 ) -> Preparation<(RewritePlan, StagedStrings)> {
-    use crate::{Error, Map, Str};
+    use crate::Error;
 
-    let (count, _) = source(view, admitted, true, false)?;
     let mut bytes = Vec::new();
     let mut ends = Vec::new();
-    if count == 0 {
-        let plan = plan(view, 0, 0, false)?.typed(None, K::SIZE, true)?;
-        return Ok((
-            plan,
-            StagedStrings {
-                text: String::new(),
-                ends,
-                uniform: None,
-            },
-        ));
-    }
-    let map = view
-        .read::<Map<K, Str>>()
-        .map_err(PreparationError::source)?;
     blubber_core::checked_u32(output_capacity)?;
     bytes
         .try_reserve_exact(output_capacity)
         .map_err(|_| ErrorKind::Allocation)?;
     bytes.resize(output_capacity, 0);
     let mut output = bytes.as_mut_slice();
-    let mut old_strings = map.try_iter_batched();
-    let first = old_strings
-        .next_value()
+    let first = next_old()
         .ok_or_else(|| {
             PreparationError::source(Error::new(ErrorKind::InvalidBoundary, view.base()))
         })?
@@ -309,7 +295,7 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
     let width = transform(first, output).map_err(PreparationError::input)?;
     output = output.get_mut(width..).ok_or(ErrorKind::Capacity)?;
     let mut index = 0usize;
-    while let Some(item) = old_strings.next_value() {
+    while let Some(item) = next_old() {
         let old = item.map_err(PreparationError::source)?;
         let written = transform(old, output).map_err(PreparationError::input)?;
         output = output.get_mut(written..).ok_or(ErrorKind::Capacity)?;
@@ -355,7 +341,7 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
             check_end(end as usize)?;
         }
     }
-    let plan = plan(view, count, used as u32, false)?.typed(None, K::SIZE, true)?;
+    let plan = plan(view, count, used as u32, false)?.typed(None, key_size, is_map)?;
     let uniform = uniform.then_some(width as u32);
     Ok((
         plan,
@@ -365,6 +351,78 @@ pub(crate) fn stage_strings<K: crate::MapKey>(
             uniform,
         },
     ))
+}
+
+#[cfg(feature = "alloc")]
+#[cfg_attr(target_os = "solana", inline(never))]
+pub(crate) fn stage_strings<K: crate::MapKey>(
+    view: View<'_>,
+    admitted: bool,
+    output_capacity: usize,
+    transform: impl FnMut(&str, &mut [u8]) -> Result<usize>,
+) -> Preparation<(RewritePlan, StagedStrings)> {
+    use crate::{Map, Str};
+
+    let (count, _) = source(view, admitted, true, false)?;
+    if count == 0 {
+        let plan = plan(view, 0, 0, false)?.typed(None, K::SIZE, true)?;
+        return Ok((
+            plan,
+            StagedStrings {
+                text: String::new(),
+                ends: Vec::new(),
+                uniform: None,
+            },
+        ));
+    }
+    let map = view
+        .read::<Map<K, Str>>()
+        .map_err(PreparationError::source)?;
+    let mut old_strings = map.try_iter_batched();
+    stage_strings_from_iter(
+        view,
+        count,
+        K::SIZE,
+        true,
+        output_capacity,
+        || old_strings.next_value(),
+        transform,
+    )
+}
+
+#[cfg(feature = "alloc")]
+#[cfg_attr(target_os = "solana", inline(never))]
+pub(crate) fn stage_list_strings(
+    view: View<'_>,
+    admitted: bool,
+    output_capacity: usize,
+    transform: impl FnMut(&str, &mut [u8]) -> Result<usize>,
+) -> Preparation<(RewritePlan, StagedStrings)> {
+    use crate::{List, Str};
+
+    let (count, _) = source(view, admitted, false, false)?;
+    if count == 0 {
+        let plan = plan(view, 0, 0, false)?.typed(None, 0, false)?;
+        return Ok((
+            plan,
+            StagedStrings {
+                text: String::new(),
+                ends: Vec::new(),
+                uniform: None,
+            },
+        ));
+    }
+    let list = view.read::<List<Str>>().map_err(PreparationError::source)?;
+    let mut old_strings = list.try_iter_batched();
+    stage_strings_from_iter(
+        view,
+        count,
+        0,
+        false,
+        output_capacity,
+        || old_strings.next(),
+        transform,
+    )
 }
 
 #[cfg(feature = "alloc")]
@@ -527,7 +585,7 @@ struct Detached<I> {
 #[doc(hidden)]
 #[inline(always)]
 pub(crate) fn rewrite_collection_policy<I>(
-    store: &mut dyn Resize,
+    store: &mut dyn WriteStorage,
     lazy: bool,
     layout: &Layout,
     path: &InlinePath,
@@ -541,7 +599,7 @@ pub(crate) fn rewrite_collection_policy<I>(
 
 #[inline(always)]
 fn rewrite_collection_impl<const CHECK_STATE: bool, I, F: MeasureFault>(
-    store: &mut dyn Resize,
+    store: &mut dyn WriteStorage,
     lazy: bool,
     layout: &Layout,
     path: &InlinePath,
@@ -573,7 +631,8 @@ fn rewrite_collection_impl<const CHECK_STATE: bool, I, F: MeasureFault>(
         return Ok(());
     }
 
-    if let Some(detached) = stage(
+    let mut detached = None;
+    stage(
         store.edit_access(),
         lazy,
         layout,
@@ -582,7 +641,9 @@ fn rewrite_collection_impl<const CHECK_STATE: bool, I, F: MeasureFault>(
         measure,
         preflight,
         &mut encode,
-    )? {
+        &mut detached,
+    )?;
+    if let Some(detached) = detached {
         store.resize(detached.outer.required_storage_len() as usize)?;
         complete_detached(store, detached, encode.take().expect("one rewrite encoder"))?;
     }
@@ -612,7 +673,7 @@ fn try_tail<
         access.poisoned,
     ) {
         let (span, selected) = tail.selection();
-        let view = View::inherited_for_edit(
+        let view = View::inherited(
             &access.bytes[span.start as usize..span.end as usize],
             selected,
             span.start,
@@ -664,14 +725,15 @@ fn stage<I, F: MeasureFault, E: FnOnce(I, &mut RewriteStream<'_>) -> Result<()>>
     mut measure: Option<impl FnOnce(View<'_>) -> core::result::Result<(RewritePlan, I), F>>,
     preflight: Option<(RewritePlan, I)>,
     encode: &mut Option<E>,
-) -> Result<Option<Detached<I>>> {
+    detached: &mut Option<Detached<I>>,
+) -> Result<()> {
     let resolved = crate::edit::list_pass::source_try!(
         lazy,
         blubber_core::raw::resolve_account_edit(access.bytes, discriminator, minimum, layout, path),
         access.poisoned,
     );
     let (span, selected) = resolved.selection();
-    let view = View::inherited_for_edit(
+    let view = View::inherited(
         &resolved.inspect_resolved()[span.start as usize..span.end as usize],
         selected,
         span.start,
@@ -682,7 +744,7 @@ fn stage<I, F: MeasureFault, E: FnOnce(I, &mut RewriteStream<'_>) -> Result<()>>
             .map_err(|error| error.report_measure(lazy, access.poisoned))?,
     };
     if collection.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let len = collection.encoded_len();
     if resolved.subtree_fits(len) {
@@ -710,7 +772,7 @@ fn stage<I, F: MeasureFault, E: FnOnce(I, &mut RewriteStream<'_>) -> Result<()>>
         )?;
         write.finish();
         *access.poisoned = false;
-        Ok(None)
+        Ok(())
     } else {
         let prepared = crate::edit::list_pass::source_try!(
             lazy,
@@ -727,11 +789,12 @@ fn stage<I, F: MeasureFault, E: FnOnce(I, &mut RewriteStream<'_>) -> Result<()>>
         if prepared.prepared_len() > blubber_core::read_u32(prepared.inspect_prepared(), 8)? {
             access.preflight.check(prepared.prepared_len() as usize)?;
         }
-        Ok(Some(Detached {
+        *detached = Some(Detached {
             outer: prepared.detach(),
             collection,
             input,
-        }))
+        });
+        Ok(())
     }
 }
 
@@ -747,7 +810,7 @@ fn check_limits(required: usize, hard: usize, limit: usize, limit_error: ErrorKi
 
 #[cfg_attr(target_os = "solana", inline(never))]
 fn complete_detached<I>(
-    store: &mut dyn Resize,
+    store: &mut dyn WriteStorage,
     detached: Detached<I>,
     encode: impl FnOnce(I, &mut RewriteStream<'_>) -> Result<()>,
 ) -> Result<()> {
@@ -782,7 +845,7 @@ fn encode_stream<I>(
 #[doc(hidden)]
 #[inline(always)]
 pub fn rewrite_collection<I>(
-    store: &mut dyn Resize,
+    store: &mut dyn WriteStorage,
     layout: &Layout,
     path: &InlinePath,
     account: ([u8; 8], u32),
@@ -811,7 +874,7 @@ mod tests {
             for admitted in [false, true] {
                 assert_eq!(
                     source(view, admitted, true, !fixed)
-                        .and_then(|_| { panic!("measurement reached mismatched value geometry") }),
+                        .map(|_| panic!("measurement reached mismatched value geometry")),
                     Err::<(), _>(ErrorKind::InvalidSchema.into()),
                 );
                 assert_eq!(
@@ -850,6 +913,7 @@ mod tests {
             let mut encode = Some(|(), _: &mut RewriteStream<'_>| -> Result<()> {
                 panic!("encoder ran before limit checks")
             });
+            let mut detached = None;
             let result = stage(
                 access,
                 false,
@@ -864,8 +928,10 @@ mod tests {
                 }),
                 None,
                 &mut encode,
+                &mut detached,
             );
             assert!(matches!(result,Err(error) if error==kind.into()));
+            assert!(detached.is_none());
             assert_eq!(bytes, before);
             assert!(!poisoned);
         }

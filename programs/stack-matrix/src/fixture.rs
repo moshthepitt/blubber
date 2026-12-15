@@ -100,7 +100,7 @@ fn initialize(state: &mut AccountView, id: &Address) -> Result<()> {
         },
     };
     let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(0))?;
-    blubber::raw::Resize::shrink_to_fit(&mut store, 0)?;
+    blubber::raw::Backend::shrink_to_fit(&mut store, 0)?;
     Root::initialize(&mut store, RootInit { child: nested })?.commit()?;
     Ok(())
 }
@@ -179,7 +179,7 @@ fn fixed_list(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
             list.insert(0, VALUE)
         }),
         2 => isolated!(fixed_list_2, list, blubber::ListMut<'_, Wide>, {
-            list.replace(0, VALUE)
+            list.set(0, VALUE)
         }),
         3 => isolated!(fixed_list_3, list, blubber::ListMut<'_, Wide>, {
             list.extend_from_slice(RUN)
@@ -228,7 +228,7 @@ fn indexed_list(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => list.push("three"),
         1 => list.insert(0, "zero"),
-        2 => list.replace(0, "first"),
+        2 => list.set(0, "first"),
         3 => list.extend_from_slice(&["three", "four"]),
         4 => list.insert_from_slice(0, &["zero", "half"]),
         5 => list.remove(0),

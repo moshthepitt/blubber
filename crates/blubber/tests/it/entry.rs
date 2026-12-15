@@ -1,6 +1,6 @@
 //! Borrowed and consuming sorted-map entries with exclusive value projections.
 
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{Entry, ErrorKind, Map, ReadStorage, SliceStore, Str};
 #[cfg(not(feature = "verify-on-load"))]
 use blubber::{Error, View};

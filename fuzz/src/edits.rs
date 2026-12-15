@@ -5,8 +5,8 @@ use super::{
     bridge::{v4, Bridge, Observed},
     oracle, ID,
 };
-use blubber::raw::{Edit, Resize};
-use blubber::Resize as _;
+use blubber::raw::{Backend, Edit};
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, OwnedSchema, ReadStorage, Schema, SliceStore, VecStore, View};
 use blubber_core::raw::{InlinePath, Step};
 use blubber_model::{
@@ -16,7 +16,7 @@ use blubber_model::{
 const MAX_STORAGE: usize = 8192;
 
 fn apply<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     path: &[Segment],
     edit: &ModelEdit,
 ) -> blubber::Result<Observed> {
@@ -128,7 +128,7 @@ fn region<S: Schema>(bytes: &[u8], model: &Model, path: &[Segment]) -> std::ops:
     span.start as usize..span.end as usize
 }
 
-fn check_state<S: Bridge + blubber::RootSchema>(store: &dyn Resize, model: &Model) {
+fn check_state<S: Bridge + blubber::RootSchema>(store: &dyn Backend, model: &Model) {
     assert!(!store.is_poisoned());
     let view = View::load::<S>(store.bytes(), ID).unwrap();
     assert_eq!(view.bytes(), model.encode().unwrap());
@@ -153,7 +153,7 @@ pub(super) fn check_physical_frame(before: &[u8], after: &[u8]) {
 }
 
 fn execute<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     model: &mut Model,
     path: &[Segment],
     edit: &ModelEdit,
@@ -227,7 +227,7 @@ fn commands(bytes: &[u8]) -> impl Iterator<Item = oracle::Command> + '_ {
 }
 
 fn execute_v4<S: Bridge + blubber::RootSchema>(
-    store: &mut dyn Resize,
+    store: &mut dyn Backend,
     model: &mut Model,
     path: &[Segment],
     edit: &v4::V4Edit,
@@ -306,7 +306,11 @@ fn execute_v4<S: Bridge + blubber::RootSchema>(
     }
 }
 
-fn history<S: Bridge + blubber::RootSchema>(store: &mut dyn Resize, initial: Value, stream: &[u8]) {
+fn history<S: Bridge + blubber::RootSchema>(
+    store: &mut dyn Backend,
+    initial: Value,
+    stream: &[u8],
+) {
     let mut model = Model::new(S::schema(), initial).unwrap();
     check_state::<S>(store, &model);
     for command in commands(stream) {
@@ -518,7 +522,7 @@ pub(crate) fn check_enum(data: &[u8]) {
     }
 }
 
-fn run_enum_commands(store: &mut dyn Resize, stream: &[u8], can_grow: bool) {
+fn run_enum_commands(store: &mut dyn Backend, stream: &[u8], can_grow: bool) {
     use super::enum_oracle::{
         assert_account_reads_match, error_kind, note_for, order_for, side_for, EditOutcome,
         FuzzEnumAccount, FuzzOrderVariantMut, RefAccount, RefSide, EXPECTED_DISCRIMINATOR,

@@ -1,4 +1,4 @@
-//! W1/W2/W4 point access with matched wire layouts, keys and checksums.
+//! Fixed-list, fixed-map and indexed-map point access with matched wire layouts, keys and checksums.
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 

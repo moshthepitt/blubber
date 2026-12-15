@@ -171,7 +171,7 @@ pub(super) fn map_in_resolved<'key>(bytes: &[u8], used_len: u32, layout: &Layout
         },
         _ => match hint {
             Some(hint) => crate::search::search_selected(local, &trail.selected, key, hint).map_err(|e: Error| e.rebase(n.region.start))?,
-            None => if trail.local { crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))? } else { crate::search_map(local, &trail.selected, key)? },
+            None => crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))?,
         },
     };
     proof {
@@ -320,20 +320,8 @@ pub(super) fn write_key(bytes: &mut [u8], plan: &Plan, Ghost(original): Ghost<Se
 {
     if let Some(change) = plan.map {
         if matches!(change.operation, MapEdit::Insert) && !change.found {
-            let mut i = 0usize;
-            while i < plan.key.len()
-                invariant i <= plan.key.len(), bytes.len() == old(bytes).len(),
-                    replacement_checked_for_extent(*plan),
-                    plan.region.start + plan.key.len() <= bytes.len(),
-                    plan.key.len() == change.key_width,
-                    forall|p: int| #![trigger bytes@[p]] 0 <= p < old(bytes).len() && !(plan.region.start <= p < plan.region.start + i)
-                        ==> bytes@[p] == old(bytes)@[p],
-                    forall|j: int| 0 <= j < i ==> bytes@[plan.region.start + j] == plan.key@[j],
-                decreases plan.key.len() - i,
-            {
-                bytes[plan.region.start as usize + i] = plan.key[i];
-                i += 1;
-            }
+            let destination = borrow_destination(bytes, plan.region.start, change.key_width);
+            crate::encoding_text::encode_bytes(plan.key, destination);
             assert(bytes@.subrange(plan.region.start as int, plan.region.start + change.key_width) =~= plan.key@);
         }
     }

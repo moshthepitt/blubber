@@ -1,8 +1,8 @@
 //! Private fault and relocation controls for the production host backend.
 
 use super::*;
-use crate::storage::Backend as Resize;
-use crate::Resize as _;
+use crate::storage::Backend as WriteStorage;
+use crate::WriteStorage as _;
 
 use alloc::{vec, vec::Vec};
 use blubber_core::raw::{begin_apply, plan_replace, InlinePath};
@@ -64,7 +64,7 @@ fn rewrite_kernel_reacquires_forced_relocation_after_atomic_allocation_failure()
     let layout = Layout::List {
         element: &Layout::Str,
     };
-    let apply = |store: &mut dyn Resize| {
+    let apply = |store: &mut dyn WriteStorage| {
         crate::rewrite::rewrite_collection(
             store,
             &layout,
@@ -203,7 +203,7 @@ fn typed_list_edits_reacquire_forced_relocations_and_retry_failed_growth() {
             first_address,
             list.get(1).unwrap().name().as_ptr()
         ));
-        list.replace(
+        list.set(
             1,
             RecordInit {
                 name: "a longer record",

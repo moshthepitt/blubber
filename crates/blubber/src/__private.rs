@@ -30,8 +30,9 @@ pub const fn encoder_route<S: crate::Schema>() -> EncoderRoute {
     }
 }
 
+pub use crate::codecs::exact_array_error;
 pub use crate::edit::MeasuredInit;
-pub use crate::projection::{ProjectField, ProjectVariant, Projection};
+pub use crate::projection::{ActiveVariant, ProjectField, ProjectVariant, Projection};
 pub use crate::storage::Writer;
 /// Shared type-directed derive support.
 pub mod product {

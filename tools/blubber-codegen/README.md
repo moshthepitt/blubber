@@ -6,13 +6,13 @@ Every generated account ends with `.assertContract({ discriminatorHex, minAccoun
 
 ## Install
 
-Requires Rust 1.89.0 or newer. Generated TypeScript targets `blubber-client` `0.3.1` (and optional `@solana/kit` 8 or 9 when using `--kit`).
+Requires Rust 1.89.0 or newer. Generated TypeScript targets `blubber-client` `0.4.0` (and optional `@solana/kit` 8 or 9 when using `--kit`).
 
 ```bash
 # Install the CLI binary:
 cargo install blubber-codegen
 # Add as a dev-dependency for assert_ts_contract in cargo test:
-cargo add --dev blubber-codegen@0.3.1
+cargo add --dev blubber-codegen@0.4.0
 ```
 
 ## Find the task
@@ -20,7 +20,7 @@ cargo add --dev blubber-codegen@0.3.1
 | Goal | Command or API |
 | --- | --- |
 | Generate `schema.ts` from a program crate | `blubber-codegen --out-ts ts/schema.ts src/` |
-| Generate `schema.ts` with `@solana/kit` fetch and decode helpers | `blubber-codegen --kit --out-ts ts/schema.ts src/` |
+| Generate `schema.ts` with `@solana/kit` fetch and decode helpers (`decode<Name>`, `fetch<Name>`, fixed-prefix and registry wrappers) | `blubber-codegen --kit --out-ts ts/schema.ts src/` |
 | Emit `blubber-schema.json` alongside TypeScript | `blubber-codegen --out-ts ts/schema.ts --out-json blubber-schema.json src/` |
 | Emit a Codama custom-account-data adapter | `blubber-codegen --out-ts ts/schema.ts --out-codama ts/codama-accounts.ts --codama-schema-import ./schema.js src/` |
 | Check generated files are up to date in CI | `blubber-codegen --check --out-ts ts/schema.ts src/` |
@@ -43,6 +43,8 @@ blubber-codegen [OPTIONS] <INPUT.rs|DIR>...
   -V, --version                  Show version
 ```
 
+With `--kit`, each account emits `decode<Name>`, `decode<Name>FixedPrefix`, `fetch<Name>`, `fetchMaybe<Name>`, `fetchAllMaybe<Name>s`, `fetchAll<Name>FixedPrefixes`, `fetchProgram<Name>s` and `fetchProgram<Name>FixedPrefixes`. When two or more accounts exist, `--kit` also emits `AccountsRegistry` helpers (`decodeAccountsRegistry`, `fetchAllMaybeAccountsRegistry`, `fetchAllAccountsRegistry` and `fetchProgramAccountsRegistry`).
+
 Directories are walked recursively in sorted order, skipping `target`, `.git` and `node_modules`. Items inside `#[cfg(test)]` modules are ignored so test fixtures do not leak into client output.
 
 ## Check generated output against `rustc`
@@ -64,19 +66,20 @@ fn generated_ts_matches_rustc() {
 - `#[blubber::schema(account, namespace = "...", semantic_epoch = N, discriminator = [...])]`
 - `#[blubber::schema]` and `#[derive(blubber::Fixed)]` structs with named fields
 - `#[repr(u8)]` enums with explicit `u8` tags (unit, single-field tuple and named-field variants), including `#[blubber(padded)]` on fixed enums
-- Primitives (`u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`), `Address`, fixed byte arrays with literal lengths (`[u8; 32]`), `Str`, `List<u8>` (emitted as `b.byteList()`), `List<T>`, `Map<K, V>`, `Option<T>`, `FixedOption<T>` and local non-generic `type Alias = ...;`
-- Nested `Option<Option<T>>`, `Option<FixedOption<T>>` and `FixedOption<FixedOption<T>>` (automatically emitted as `b.taggedOption(...)` / `b.fixedOption(..., { tagged: true })`)
+- Primitives (`u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`), `Address`, fixed byte arrays with positive literal lengths (`[u8; N]` with `N > 0`, such as `[u8; 32]`), `Str`, `List<u8>` (emitted as `b.byteList()`), `List<T>`, `Map<K, V>`, `Option<T>`, `FixedOption<T>` and local non-generic `type Alias = ...;`
+- Nested `Option<Option<T>>`, `Option<FixedOption<T>>` and `FixedOption<FixedOption<T>>` (automatically emitted as `b.taggedOption(...)` and `b.fixedOption(..., { tagged: true })`)
 - `///` doc comments preserved as JSDoc
 - Multi-account `AccountsRegistry = b.registry([...])` when two or more accounts are present
 
 ## Rejected constructs
 
-Rather than guessing wire layouts, `blubber-codegen` rejects constructs that require compiler type resolution or break Blubber schema rules:
+`blubber-codegen` does not guess wire layouts. It rejects constructs that require compiler type resolution or break Blubber schema rules:
 
 - Cross-crate or unresolved schema types
 - Generic structs, enums or const-generic array lengths (`[u8; N]` where `N` is not an integer literal)
 - `#[cfg(...)]` conditional fields or enum variants
 - Custom `MapKey` newtypes outside the built-in key types (integers, `bool`, `Address`, fixed-length `[u8; N]`)
+- Zero-length byte arrays (`[u8; 0]`), empty structs and fixed enums wider than 128 bytes
 - All-zero discriminators, missing `#[repr(u8)]`, implicit enum tags, duplicate tags, cyclic schemas and nesting depth above 16
 
 ## Where to go next

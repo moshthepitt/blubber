@@ -1,13 +1,13 @@
 //! Public storage contracts exercised without schema or generated types.
 
-use blubber::raw::Resize;
-use blubber::Resize as _;
+use blubber::raw::Backend;
 #[cfg(feature = "alloc")]
 use blubber::VecStore;
+use blubber::WriteStorage as _;
 use blubber::{ErrorKind, ReadStorage, SliceStore};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-fn check_backend(store: &mut dyn Resize) {
+fn check_backend(store: &mut dyn Backend) {
     assert!(!store.is_closed());
     assert!(!store.is_poisoned());
     assert_eq!(store.storage_len(), 24);
@@ -76,7 +76,7 @@ fn slice_retains_original_room_and_zeroes_every_regrowth() {
     assert_eq!(store.bytes(), &[0; 24]);
 }
 
-fn check_poison(store: &mut dyn Resize) {
+fn check_poison(store: &mut dyn Backend) {
     store.set_poisoned(true);
     assert!(store.is_poisoned());
     let before = store.bytes().to_vec();
@@ -111,7 +111,7 @@ fn slice_poison_precedence_and_interrupted_commit() {
     check_poison(&mut SliceStore::new(&mut room));
 }
 
-fn check_bad_lengths(store: &mut dyn Resize) {
+fn check_bad_lengths(store: &mut dyn Backend) {
     let before = store.bytes().to_vec();
     assert_eq!(store.reserve(25, 0), Err(ErrorKind::UsedLength.into()));
     assert_eq!(store.shrink_to_fit(25), Err(ErrorKind::UsedLength.into()));

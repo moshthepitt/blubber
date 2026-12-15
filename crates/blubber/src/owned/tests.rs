@@ -1,6 +1,6 @@
 //! Allocation failures injected at production reservation boundaries.
 
-use crate::Resize as _;
+use crate::WriteStorage as _;
 extern crate std;
 
 use super::*;
@@ -122,7 +122,7 @@ fn borrowed_owned_insertion_never_allocates_an_init_array() {
     let mut list = crate::raw::project::<Values>(edit.reborrow());
     list.push_owned(&value).unwrap();
     list.insert_owned(0, &value).unwrap();
-    list.replace_owned(1, &value).unwrap();
+    list.set_owned(1, &value).unwrap();
     drop(failure);
     edit.validate().unwrap();
 }

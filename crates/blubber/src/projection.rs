@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 
-use crate::{AccountSchema, CommitInfo, Edit, Resize, Result, Schema, View};
+use crate::{AccountSchema, CommitInfo, Edit, Result, Schema, View, WriteStorage};
 
 /// An exclusive selection bound to its schema and enclosing storage loan.
 ///
@@ -26,6 +26,46 @@ pub trait ProjectField<const INDEX: u16>: Schema {
     const GENERIC: bool = false;
     /// Concrete certified parent table; generic schemas use checked traversal.
     const PARENT: Option<blubber_core::CheckedLayout<'static>> = None;
+}
+
+/// Active variant coordinates admitted in a single view pass for `variant_mut()`.
+///
+/// Owns the exclusive reborrowed edit so the admitted coordinates cannot outlive,
+/// be forged across, or be finished on a different projection or mismatched tag.
+#[doc(hidden)]
+pub struct ActiveVariant<'a, S: Schema> {
+    edit: Edit<'a>,
+    tag: u8,
+    base: u32,
+    span: blubber_core::Span,
+    child: Option<blubber_core::CheckedLayout<'static>>,
+    fixed: bool,
+    marker: PhantomData<fn() -> S>,
+}
+
+impl<'a, S: Schema> ActiveVariant<'a, S> {
+    /// Returns the admitted wire tag byte.
+    #[inline(always)]
+    pub const fn tag(&self) -> u8 {
+        self.tag
+    }
+
+    /// Consumes this admitted handle and projects the matching payload variant.
+    #[inline(always)]
+    pub fn finish<const TAG: u8>(
+        self,
+    ) -> Result<Projection<'a, <S as ProjectVariant<TAG>>::Payload>>
+    where
+        S: ProjectVariant<TAG>,
+    {
+        if self.tag != TAG {
+            return Err(crate::ErrorKind::WrongVariant.into());
+        }
+        let child = self.child.ok_or(crate::ErrorKind::InvalidSchema)?;
+        self.edit
+            .into_variant_mut(TAG, self.base, self.span, child, self.fixed)
+            .map(Projection::new)
+    }
 }
 
 /// Schema of a payload variant at its declared wire tag.
@@ -107,6 +147,22 @@ impl<'a, S: Schema> Projection<'a, S> {
         self.edit.select_variant_mut(TAG).map(Projection::new)
     }
 
+    /// Admits the active tag and payload span once for fused `variant_mut()` dispatch.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn __active_variant_mut(&mut self) -> Result<ActiveVariant<'_, S>> {
+        let (tag, base, span, child, fixed) = self.edit.active_variant_mut()?;
+        Ok(ActiveVariant {
+            edit: self.edit.reborrow(),
+            tag,
+            base,
+            span,
+            child,
+            fixed,
+            marker: PhantomData,
+        })
+    }
+
     /// Returns the admitted enum tag without changing poison.
     pub fn variant_tag(&self) -> Result<u8> {
         Ok(self.view()?.enum_partition()?.tag)
@@ -183,7 +239,7 @@ impl<'a, S: AccountSchema> Projection<'a, S> {
     /// map order or disjoint directories. Use `load_checked` for untrusted contents.
     /// `verify-on-load` also scans authenticated roots, without recovering poison.
     #[inline(always)]
-    pub fn load(store: &'a mut dyn Resize) -> Result<Self> {
+    pub fn load(store: &'a mut dyn WriteStorage) -> Result<Self> {
         let backend = store.__backend(crate::storage::WRITER);
         if backend.authenticated() {
             Edit::load_trusted::<S>(backend, S::DISCRIMINATOR).map(Self::new)
@@ -193,19 +249,19 @@ impl<'a, S: AccountSchema> Projection<'a, S> {
     }
     /// Always scans the complete root, recovering poison only after success.
     #[inline(always)]
-    pub fn load_checked(store: &'a mut dyn Resize) -> Result<Self> {
+    pub fn load_checked(store: &'a mut dyn WriteStorage) -> Result<Self> {
         Edit::load::<S>(store.__backend(crate::storage::WRITER), S::DISCRIMINATOR).map(Self::new)
     }
     /// Opens a root under the explicit valid-current-schema caller obligation.
     #[inline(always)]
-    pub fn load_trusted(store: &'a mut dyn Resize) -> Result<Self> {
+    pub fn load_trusted(store: &'a mut dyn WriteStorage) -> Result<Self> {
         Edit::load_trusted::<S>(store.__backend(crate::storage::WRITER), S::DISCRIMINATOR)
             .map(Self::new)
     }
     /// Encodes an owned measurement token using this account's schema identity.
     #[inline(always)]
     pub fn initialize_measured(
-        store: &'a mut dyn Resize,
+        store: &'a mut dyn WriteStorage,
         measured: crate::__private::MeasuredInit<'_, S>,
     ) -> Result<Self> {
         Edit::initialize_measured::<S>(
@@ -218,7 +274,7 @@ impl<'a, S: AccountSchema> Projection<'a, S> {
 
     /// Encodes a matching borrowed initializer and publishes its envelope last.
     #[inline(always)]
-    pub fn initialize(store: &'a mut dyn Resize, init: S::Init<'_>) -> Result<Self> {
+    pub fn initialize(store: &'a mut dyn WriteStorage, init: S::Init<'_>) -> Result<Self> {
         Edit::initialize::<S>(
             store.__backend(crate::storage::WRITER),
             S::DISCRIMINATOR,

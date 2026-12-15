@@ -171,7 +171,7 @@ pub(super) fn map_headers<'key>(bytes: &[u8], used_len: u32, layout: &Layout, pa
         },
         _ => match hint {
             Some(hint) => crate::search::search_selected(local, &trail.selected, key, hint).map_err(|e: Error| e.rebase(n.region.start))?,
-            None => if trail.local { crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))? } else { crate::search_map(local, &trail.selected, key)? },
+            None => crate::search::search_map_local(local, &trail.selected, key).map_err(|e: Error| e.rebase(n.region.start))?,
         },
     };
     proof {
@@ -767,7 +767,7 @@ impl<'a,'key> AncestorApply<'a,'key> {
         let p=&self.plan;
         if p.delta!=0 && p.region.end<p.old_used {
             let destination=(p.region.end as i64+p.delta) as u32;
-            match crate::move_bytes(self.bytes,Span{start:p.region.end,end:p.old_used},destination){Ok(())=>(),Err(_)=>panic!("admitted fixed-entry movement")}
+            match crate::moves::move_bytes_prefer_large(self.bytes,Span{start:p.region.end,end:p.old_used},destination){Ok(())=>(),Err(_)=>panic!("admitted fixed-entry movement")}
         }
         proof{fixed_map::occupied_key(self.original@,*p);}
         fixed_map::write_key(self.bytes,p,self.original);

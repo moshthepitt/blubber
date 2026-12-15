@@ -30,10 +30,33 @@ pub fn is_valid_f32_bytes(bytes: &[u8]) -> (result: bool)
     if bytes.len() != 4 {
         return false;
     }
-    let is_nan = (bytes[3] == 0x7f || bytes[3] == 0xff)
-        && bytes[2] >= 0x80
-        && (bytes[2] > 0x80 || bytes[1] != 0 || bytes[0] != 0);
-    !is_nan || (bytes[3] == 0x7f && bytes[2] == 0xc0 && bytes[1] == 0 && bytes[0] == 0)
+    let w = crate::words::read_contained_word(bytes, 0);
+    let res = (w & 0x7fff_ffffu32) <= 0x7f80_0000u32 || w == 0x7fc0_0000u32;
+    proof {
+        let b0 = bytes[0];
+        let b1 = bytes[1];
+        let b2 = bytes[2];
+        let b3 = bytes[3];
+        assert(
+            w == ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24))
+        ) by {
+            assert(w as int == b0 as int + b1 as int * 256 + b2 as int * 65536 + b3 as int * 16777216);
+            assert(
+                ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24)) as int
+                    == b0 as int + b1 as int * 256 + b2 as int * 65536 + b3 as int * 16777216
+            ) by(bit_vector);
+        }
+        assert(
+            (((w & 0x7fff_ffffu32) <= 0x7f80_0000u32) || (w == 0x7fc0_0000u32)) == (
+                !((b3 == 0x7fu8 || b3 == 0xffu8)
+                    && b2 >= 0x80u8
+                    && (b2 > 0x80u8 || b1 != 0u8 || b0 != 0u8))
+                || (b3 == 0x7fu8 && b2 == 0xc0u8 && b1 == 0u8 && b0 == 0u8)
+            )
+        ) by(bit_vector)
+            requires w == ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24));
+    }
+    res
 }
 
 /// IEEE 754 binary64 canonical domain: rejects non-canonical NaNs (`0x7ff8000000000000` only).
@@ -59,12 +82,43 @@ pub fn is_valid_f64_bytes(bytes: &[u8]) -> (result: bool)
     if bytes.len() != 8 {
         return false;
     }
-    let is_nan = (bytes[7] == 0x7f || bytes[7] == 0xff)
-        && bytes[6] >= 0xf0
-        && (bytes[6] > 0xf0 || bytes[5] != 0 || bytes[4] != 0
-            || bytes[3] != 0 || bytes[2] != 0 || bytes[1] != 0 || bytes[0] != 0);
-    !is_nan || (bytes[7] == 0x7f && bytes[6] == 0xf8 && bytes[5] == 0 && bytes[4] == 0
-        && bytes[3] == 0 && bytes[2] == 0 && bytes[1] == 0 && bytes[0] == 0)
+    let w = crate::words::key_word64(bytes);
+    let res = (w & 0x7fff_ffff_ffff_ffffu64) <= 0x7ff0_0000_0000_0000u64
+        || w == 0x7ff8_0000_0000_0000u64;
+    proof {
+        vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+        vstd::bytes::spec_u64_to_le_bytes_to_open(w);
+        assert(vstd::bytes::spec_u64_to_le_bytes_open(w) == bytes@);
+        let b0 = bytes[0];
+        let b1 = bytes[1];
+        let b2 = bytes[2];
+        let b3 = bytes[3];
+        let b4 = bytes[4];
+        let b5 = bytes[5];
+        let b6 = bytes[6];
+        let b7 = bytes[7];
+        assert(
+            (((w & 0x7fff_ffff_ffff_ffffu64) <= 0x7ff0_0000_0000_0000u64)
+                || (w == 0x7ff8_0000_0000_0000u64)) == (
+                !((b7 == 0x7fu8 || b7 == 0xffu8)
+                    && b6 >= 0xf0u8
+                    && (b6 > 0xf0u8 || b5 != 0u8 || b4 != 0u8
+                        || b3 != 0u8 || b2 != 0u8 || b1 != 0u8 || b0 != 0u8))
+                || (b7 == 0x7fu8 && b6 == 0xf8u8 && b5 == 0u8 && b4 == 0u8
+                    && b3 == 0u8 && b2 == 0u8 && b1 == 0u8 && b0 == 0u8)
+            )
+        ) by(bit_vector)
+            requires
+                ((w & 0xff) as u8) == b0,
+                (((w >> 8) & 0xff) as u8) == b1,
+                (((w >> 16) & 0xff) as u8) == b2,
+                (((w >> 24) & 0xff) as u8) == b3,
+                (((w >> 32) & 0xff) as u8) == b4,
+                (((w >> 40) & 0xff) as u8) == b5,
+                (((w >> 48) & 0xff) as u8) == b6,
+                (((w >> 56) & 0xff) as u8) == b7;
+    }
+    res
 }
 
 /// Every byte in an inactive padding slice is zero.
@@ -105,6 +159,34 @@ pub fn check_zero_padding(bytes: &[u8]) -> (result: Result<()>)
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
     }
     let mut i = 0usize;
+    while bytes.len() - i >= 8
+        invariant
+            i <= bytes.len() <= u32::MAX,
+            forall|k: int| 0 <= k < i ==> bytes@[k] == 0u8,
+        decreases bytes.len() - i,
+    {
+        let (_, suffix) = bytes.split_at(i);
+        let (chunk, _) = suffix.split_at(8);
+        let w = crate::words::key_word64(chunk);
+        if w != 0 {
+            break;
+        }
+        proof {
+            vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+            vstd::bytes::spec_u64_to_le_bytes_to_open(w);
+            assert(vstd::bytes::spec_u64_to_le_bytes_open(w) == chunk@);
+            assert(
+                (w & 0xff) as u8 == 0u8 && ((w >> 8) & 0xff) as u8 == 0u8
+                && ((w >> 16) & 0xff) as u8 == 0u8 && ((w >> 24) & 0xff) as u8 == 0u8
+                && ((w >> 32) & 0xff) as u8 == 0u8 && ((w >> 40) & 0xff) as u8 == 0u8
+                && ((w >> 48) & 0xff) as u8 == 0u8 && ((w >> 56) & 0xff) as u8 == 0u8
+            ) by(bit_vector) requires w == 0u64;
+            assert forall|k: int| i <= k < i + 8 implies bytes@[k] == 0u8 by {
+                assert(chunk@[k - i] == bytes@[k]);
+            }
+        }
+        i += 8;
+    }
     while i < bytes.len()
         invariant
             i <= bytes.len() <= u32::MAX,

@@ -37,7 +37,7 @@ pub fn account_used(bytes: &[u8], discriminator: [u8; 8], minimum: u32) -> (resu
         assert(bytes@.subrange(0, 8) == discriminator@);
     }
     let minimum_used = checked_delta(12, minimum as i64)?;
-    let used = read_u32(bytes, 8)?;
+    let used = crate::words::read_contained_word(bytes, 8);
     if used < minimum_used || used as usize > bytes.len() { return Err(Error::new(ErrorKind::UsedLength, 8)); }
     proof {
         reveal(prepared::account_identity);
@@ -83,51 +83,12 @@ pub open spec fn tail_result(before: Seq<u8>, encoded: Seq<u8>, after: Seq<u8>, 
 }
 
 #[inline(always)]
-fn copy_four(destination: &mut [u8], source: &[u8])
-    requires old(destination).len() == 4, source.len() == 4,
-    ensures final(destination)@ == source@,
-    no_unwind
-{
-    destination[0] = source[0];
-    destination[1] = source[1];
-    destination[2] = source[2];
-    destination[3] = source[3];
-    assert(destination@ =~= source@);
-}
-
-#[inline(always)]
 pub(super) fn copy_key(destination: &mut [u8], key: &[u8])
     requires old(destination).len() == key.len(), key.len() <= u32::MAX,
     ensures final(destination)@ == key@,
     no_unwind
 {
-    let mut at = 0usize;
-    while key.len() - at >= 4
-        invariant at <= key.len() <= u32::MAX, destination.len() == key.len(),
-            forall|i: int| 0 <= i < at ==> destination@[i] == key@[i],
-        decreases key.len() - at,
-    {
-        let ghost before = destination@;
-        let (_, suffix) = key.split_at(at);
-        let (source, _) = suffix.split_at(4);
-        copy_four(borrow_destination(destination, at as u32, 4), source);
-        proof {
-            assert forall|i: int| 0 <= i < at + 4 implies destination@[i] == key@[i] by {
-                if i < at { assert(destination@[i] == before[i]); }
-                else { assert(destination@[i] == source@[i - at]); }
-            }
-        }
-        at += 4;
-    }
-    while at < key.len()
-        invariant at <= key.len(), destination.len() == key.len(),
-            forall|i: int| 0 <= i < at ==> destination@[i] == key@[i],
-        decreases key.len() - at,
-    {
-        destination[at] = key[at];
-        at += 1;
-    }
-    assert(destination@ =~= key@);
+    crate::encoding_text::encode_bytes(key, destination);
 }
 
 /// A checked fixed-stride tail slot; metadata is published after encoding.

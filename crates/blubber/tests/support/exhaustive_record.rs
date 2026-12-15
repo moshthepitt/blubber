@@ -10,7 +10,7 @@ blubber::__root_schema!(__ConcreteRoot1, List<u32>);
 
 use super::record::{Record, RecordInit, Records};
 use blubber::raw::Edit;
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{Error, ErrorKind, List, ReadStorage, SliceStore};
 
 #[derive(Clone, Copy, Debug)]
@@ -136,7 +136,7 @@ fn variable_case(n: usize, index: usize, cap: usize, name: usize, tags: usize, o
                     let mut list = blubber::raw::project::<List<Record>>(edit.reborrow());
                     match op {
                         Operation::Insert => list.insert(index, input),
-                        Operation::Replace => list.replace(index, input),
+                        Operation::Replace => list.set(index, input),
                         Operation::Remove => list.remove(index),
                         Operation::Pop => list
                             .pop()

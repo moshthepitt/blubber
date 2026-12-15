@@ -206,7 +206,7 @@ fn enum_tour_binds_and_runs_the_spec_fixture() -> Result<()> {
     let mut book = OrderBook::initialize(&mut store, seed(authority))?;
     book.validate()?;
     assert!(matches!(
-        book.primary_mut().try_read()?,
+        book.primary_mut().try_get()?,
         OrderStateRef::Queued(_)
     ));
     edit(&mut book, actor)?;
@@ -233,7 +233,7 @@ fn enum_tour_binds_and_runs_the_spec_fixture() -> Result<()> {
 #[cfg(not(feature = "verify-on-load"))]
 #[test]
 fn enum_tour_leaves_named_variant_descendants_lazy() -> Result<()> {
-    use blubber::{Error, ErrorKind, Resize, View};
+    use blubber::{Error, ErrorKind, View, WriteStorage};
     use enum_fixture::{owner, seed, OrderBook, OrderState, OrderStateVariantMut};
 
     let authority = Address::new_from_array([1; 32]);
@@ -260,7 +260,7 @@ fn enum_tour_leaves_named_variant_descendants_lazy() -> Result<()> {
     assert_eq!(queued.try_note(), Err(expected));
     assert_eq!(queued.try_owner()?, authority);
     assert_eq!(queued.note_mut().push_str("!"), Err(expected));
-    assert_eq!(primary.try_read().err(), Some(ErrorKind::Poisoned.into()));
+    assert_eq!(primary.try_get().err(), Some(ErrorKind::Poisoned.into()));
     assert!(store.is_poisoned());
     Ok(())
 }

@@ -351,8 +351,18 @@ pub(crate) fn read_contained_word(bytes: &[u8], at: usize) -> (result: u32)
 {
     let (_, suffix) = bytes.split_at(at);
     let (word, _) = suffix.split_at(4);
-    word[0] as u32 + word[1] as u32 * 256
-        + word[2] as u32 * 65536 + word[3] as u32 * 16777216
+    let b0 = word[0];
+    let b1 = word[1];
+    let b2 = word[2];
+    let b3 = word[3];
+    let value = (b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24);
+    proof {
+        assert(
+            ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24)) as int
+                == b0 as int + b1 as int * 256 + b2 as int * 65536 + b3 as int * 16777216
+        ) by(bit_vector);
+    }
+    value
 }
 
 /// Encodes one admitted word and preserves every other physical byte.
@@ -366,10 +376,18 @@ pub(crate) fn write_contained_word(bytes: &mut [u8], at: usize, value: u32)
 {
     let (_, suffix) = bytes.split_at_mut(at);
     let (word, _) = suffix.split_at_mut(4);
-    word[0] = (value % 256) as u8;
-    word[1] = (value / 256 % 256) as u8;
-    word[2] = (value / 65536 % 256) as u8;
-    word[3] = (value / 16777216) as u8;
+    word[0] = (value & 0xff) as u8;
+    word[1] = ((value >> 8) & 0xff) as u8;
+    word[2] = ((value >> 16) & 0xff) as u8;
+    word[3] = (value >> 24) as u8;
+    proof {
+        assert(
+            (value & 0xff) as u8 == (value % 256) as u8
+                && ((value >> 8) & 0xff) as u8 == (value / 256 % 256) as u8
+                && ((value >> 16) & 0xff) as u8 == (value / 65536 % 256) as u8
+                && (value >> 24) as u8 == (value / 16777216) as u8
+        ) by(bit_vector);
+    }
 }
 
 }

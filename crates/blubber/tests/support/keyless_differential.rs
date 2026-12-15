@@ -1,6 +1,6 @@
 //! Same inputs and current keys must give the same errors and complete bytes.
 #![forbid(unsafe_code)]
-use blubber::Resize as _;
+use blubber::WriteStorage as _;
 use blubber::{Map, ReadStorage, SliceStore, Str};
 
 #[blubber::schema(account)]
