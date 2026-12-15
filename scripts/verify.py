@@ -401,7 +401,7 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
     # 1. Build headline stack-checked programs on BOTH v3 and v0, inspecting UNSTRIPPED ELFs!
     for name, cfg in budgets["stack"]["programs"].items():
         arches = ["v0"] if (smoke and name != "blubber-quickstart") else cfg["arches"]
-        if smoke and name not in {"blubber-quickstart", "blubber-demo"}:
+        if smoke and name not in {"blubber-quickstart", "blubber-demo", "borrow-resize"}:
             continue
         for arch in arches:
             out = out_v3 if arch == "v3" else out_v0
