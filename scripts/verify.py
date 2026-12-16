@@ -662,7 +662,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
             log("PR-diff mutants: empty diff in host-tested crates/blubber/src/*.rs, skipping.")
             return
 
-    digest_extra = f"mutants-v3-{mode}"
+    digest_extra = f"mutants-v4-{mode}"
     if mode == "diff":
         digest_extra += f"-{hashlib.sha256(diff_patch.encode()).hexdigest()}"
     digest = hash_paths(
@@ -712,18 +712,19 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 log(f"PR-diff mutants: 0 mutants in touched hunks of {target_files}, skipping.")
                 cache_store(f"mutants-{mode}", digest)
                 return
-            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031) on {len(listed)} diff mutant(s) across {target_files}...")
+            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031 + ergonomics_03) on {len(listed)} diff mutant(s) across {target_files}...")
         else:
             scope_args = [a for f in target_files for a in ("--file", f)]
-            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031) on {target_files}...")
+            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031 + ergonomics_03) on {target_files}...")
         common = [
             mutants_bin, "mutants", "--no-config", "--package", "blubber", "--features", "alloc,derive,pinocchio",
             "--error", "crate::ErrorKind::InvalidPlan.into()", *scope_args, "--baseline", "run",
-            "--gitignore", "true", "--jobs", jobs, "--timeout", "90", "--build-timeout", "180",
+            "--gitignore", "true", "--jobs", jobs, "--build-timeout", "180",
             "--cargo-arg=--locked", "--no-times", "--colors", "never",
         ]
-        res1 = run_cmd(common + ["--cargo-arg=--lib", "--cargo-arg=--test=adversarial",
-                                 "--cargo-arg=--test=perf_primitives_031", "--output", str(out1)],
+        res1 = run_cmd(common + ["--timeout", "90", "--cargo-arg=--lib", "--cargo-arg=--test=adversarial",
+                                 "--cargo-arg=--test=perf_primitives_031", "--cargo-arg=--test=ergonomics_03",
+                                 "--output", str(out1)],
                        env=env, capture=True, check=False)
         outcomes1 = load_mutant_outcomes("Stage 1", res1, out1)
 
@@ -769,8 +770,9 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
 
         # Only pass unexempted Stage-1 survivors to Stage 2, matched precisely by file:line:col!
         stage2_candidates = [o for o in missed_s1 if not any(ex_matches(o, e) for e in exemptions)]
+        stage2_summaries: dict[tuple[str, int, str, str], str] = {}
         if stage2_candidates:
-            log(f"Mutants Stage 2 (it + ergonomics_03) on {len(stage2_candidates)} Stage-1 survivor(s)...")
+            log(f"Mutants Stage 2 (it) on {len(stage2_candidates)} Stage-1 survivor(s)...")
             out2 = Path(td) / "stage2"
             pats = sorted({
                 re.escape(f"{o['scenario']['Mutant']['file']}:{o['scenario']['Mutant']['span']['start']['line']}:{o['scenario']['Mutant']['span']['start']['column']}:")
@@ -778,7 +780,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
             })
             re_arg = "|".join(pats)
             res2 = run_cmd(
-                common + ["--re", re_arg, "--cargo-arg=--test=it", "--cargo-arg=--test=ergonomics_03",
+                common + ["--timeout", "240", "--re", re_arg, "--cargo-arg=--test=it",
                           "--cargo-test-arg=--", "--cargo-test-arg=--skip",
                           "--cargo-test-arg=renamed_alloc_dependency_generates_owned_items_without_consumer_feature_flags",
                           "--output", str(out2)],
@@ -788,8 +790,10 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
             for o in outcomes2:
                 if not isinstance(o.get("scenario"), dict) or "Mutant" not in o["scenario"]:
                     continue
+                k = key_of(o)
+                stage2_summaries[k] = o["summary"]
                 if o["summary"] == "CaughtMutant":
-                    caught.add(key_of(o))
+                    caught.add(k)
                     caught_outcomes.append(o)
 
         stale = [e for e in exemptions if any(ex_matches(o, e) for o in caught_outcomes)]
@@ -799,7 +803,9 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
         if unexempted:
             for o in unexempted[:30]:
                 m = o["scenario"]["Mutant"]
-                print(f"  SURVIVED: {m['file']}:{m['span']['start']['line']} {m['function']['function_name']} -> {m['replacement']}", file=sys.stderr)
+                status = stage2_summaries.get(key_of(o), o["summary"])
+                label = "TIMEOUT" if status == "Timeout" else "SURVIVED"
+                print(f"  {label}: {m['file']}:{m['span']['start']['line']} {m['function']['function_name']} -> {m['replacement']}", file=sys.stderr)
             raise SystemExit(f"Mutation check FAILED: {len(unexempted)} unexempted survivor(s)")
         active_exempted = sum(1 for o in missed_s1 if key_of(o) not in caught and any(ex_matches(o, e) for e in exemptions))
         log(f"Mutants ({mode}): 100% caught ({len(caught)} caught, {active_exempted} exempted).")
