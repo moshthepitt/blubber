@@ -946,7 +946,9 @@ impl<'a> Store<'a> {
             self.storage_len,
             self.rent_check.account.lamports(),
             self.refund.is_some(),
+            self.rent_check.initialized.get(),
         ) {
+            authenticate(&self.rent_check.account, &self.owner)?;
             (0, 0)
         } else {
             self.settle()?
@@ -1325,14 +1327,21 @@ pub fn with_close_account<T: crate::AccountSchema, R>(
     destination: &mut AccountView,
     authorize: impl FnOnce(T::Read<'_>) -> Result<R>,
 ) -> Result<(R, u64)> {
+    let _ = preflight_close(account, program_id, destination)?;
+    let value = {
+        let guard = account
+            .try_borrow_mut()
+            .map_err(|_| ErrorKind::BorrowConflict)?;
+        let reader = T::__read_account(&guard, false)?;
+        authorize(reader)?
+    };
     let (drained, final_dest) = preflight_close(account, program_id, destination)?;
     let mut guard = account
         .try_borrow_mut()
         .map_err(|_| ErrorKind::BorrowConflict)?;
-    let value = {
-        let reader = T::__read_account(&guard, false)?;
-        authorize(reader)?
-    };
+    if guard.len() < 12 {
+        return Err(ErrorKind::Truncated.into());
+    }
     guard[..12].fill(0);
     drop(guard);
     account.close()?;
@@ -1484,8 +1493,9 @@ fn settlement_unchanged(
     final_len: usize,
     final_lamports: u64,
     has_refund: bool,
+    initialized: bool,
 ) -> bool {
-    final_len == opening_len && final_lamports == opening_lamports && !has_refund
+    !initialized && final_len == opening_len && final_lamports == opening_lamports && !has_refund
 }
 
 // SDK failure and final physical length stay coupled, including failed trims.

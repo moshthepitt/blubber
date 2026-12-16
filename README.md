@@ -8,7 +8,7 @@ So I built Blubber to solve that problem as a library, not a framework. You decl
 
 ## Install
 
-Run `cargo add blubber@0.4.0 --features pinocchio` on Rust 1.89.0 or newer. For TypeScript clients, run `npm install blubber-client`. To generate TypeScript schemas and Codama adapters from your Rust accounts, run `cargo install blubber-codegen`. See the [guide](docs/guide.md#create-an-account) for optional crate features.
+Run `cargo add blubber@0.4.1 --features pinocchio` on Rust 1.89.0 or newer. For TypeScript clients, run `npm install blubber-client`. To generate TypeScript schemas and Codama adapters from your Rust accounts, run `cargo install blubber-codegen`. See the [guide](docs/guide.md#create-an-account) for optional crate features.
 
 Here is a queue account with an authority and a list of `u64`:
 
@@ -116,7 +116,7 @@ See [`clients/typescript/README.md`](clients/typescript/README.md) for the Rust-
 
 ## Release status
 
-`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at 0.4.0. See [`CHANGELOG.md`](CHANGELOG.md#040).
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at 0.4.1. See [`CHANGELOG.md`](CHANGELOG.md#041).
 
 ## What is missing and next
 

@@ -6,9 +6,9 @@ If you are deciding whether Blubber fits your program, read the [README](../READ
 
 ## Create an account
 
-The crates require Rust 1.89.0 or newer. Raising the minimum supported Rust version is treated as a minor version change, never a patch release. Add `blubber` 0.4.0 with the `pinocchio` feature:
+The crates require Rust 1.89.0 or newer. Raising the minimum supported Rust version is treated as a minor version change, never a patch release. Add `blubber` 0.4.1 with the `pinocchio` feature:
 
-`cargo add blubber@0.4.0 --features pinocchio`
+`cargo add blubber@0.4.1 --features pinocchio`
 
 The crate is `no_std` by default and leaves heap allocation off. The default `derive` feature re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. Enabling `pinocchio` adds the `AccountView` borrow guards, account creation and closing helpers, sizing options and rent settlement. Enable `alloc` if you need `VecStore`, `OwnedSchema` mirrors or owned values.
 
@@ -220,11 +220,11 @@ fn read_queue(address: Pubkey, account: &Account) -> Option<QueueRef<'_>> {
 }
 ```
 
-Production RPC readers should also reject `account.executable` before loading the bytes. `Queue::load` checks the 12-byte header and scans all used bytes against `Queue`'s schema before returning `QueueRef`, so bad bytes return an error immediately. For TypeScript clients, generate `schema.ts` with [`blubber-codegen`](../tools/blubber-codegen/README.md) and decode with [`blubber-client`](../clients/typescript/README.md). For Rust indexers such as Carbon or Yellowstone Vixen, see [Index accounts in Carbon or Yellowstone Vixen](recipes.md#index-accounts-in-carbon-or-yellowstone-vixen). See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three complete Pinocchio + Blubber programs with generated TypeScript schemas, Mollusk tests and a Verus-checked vault.
+Production RPC readers should also reject `account.executable` before loading the bytes. `Queue::load` checks the 12-byte header and scans all used bytes against `Queue`'s schema before returning `QueueRef`, so bad bytes return an error immediately. For TypeScript clients, generate `schema.ts` with [`blubber-codegen`](../tools/blubber-codegen/README.md) and decode with [`blubber-client`](../clients/typescript/README.md). For Rust indexers such as Carbon or Yellowstone Vixen, see [Index accounts in Carbon or Yellowstone Vixen](recipes.md#index-accounts-in-carbon-or-yellowstone-vixen). See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for complete Pinocchio + Blubber programs with generated TypeScript schemas, Mollusk tests and a Verus-checked vault.
 
 ## Fix a version mismatch
 
-Blubber 0.4.0 builds on Pinocchio 0.12 and re-exports it as `blubber::pinocchio_sdk`. Import entrypoint macros, `AccountView`, `Address` and CPI types from `blubber::pinocchio_sdk` so your program never links two major versions of Pinocchio.
+Blubber 0.4.1 builds on Pinocchio 0.12 and re-exports it as `blubber::pinocchio_sdk`. Import entrypoint macros, `AccountView`, `Address` and CPI types from `blubber::pinocchio_sdk` so your program never links two major versions of Pinocchio.
 
 Rust treats two copies of a crate at different major versions as incompatible types. Run `cargo tree -d` to spot duplicates. Passing a Pinocchio 0.11 `AccountView` to `ReadStore::new` fails like this:
 

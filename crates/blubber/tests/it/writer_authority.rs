@@ -11,6 +11,8 @@ fn downstream_writer_authority() {
         .parent()
         .unwrap();
     let fixture = root.join(".tmp/writer-authority");
+    fs::create_dir_all(&fixture).unwrap();
+    fs::copy(root.join("Cargo.lock"), fixture.join("Cargo.lock")).unwrap();
     for member in ["foreign", "consumer"] {
         fs::create_dir_all(fixture.join(member).join("src")).unwrap();
         fs::write(fixture.join(member).join("Cargo.toml"), format!(

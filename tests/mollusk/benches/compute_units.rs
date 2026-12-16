@@ -653,6 +653,7 @@ fn main() {
     bencher.execute();
 
     lifecycle();
+    v04_primitives_bench();
 
     let mut tour = Mollusk::default();
     tour.program_cache =
@@ -855,6 +856,242 @@ fn lifecycle() {
         println!(
             "{name},{},{INITIAL},{final_len}",
             result.compute_units_consumed
+        );
+    }
+}
+
+fn v04_primitives_bench() {
+    use blubber_cu_fixture::v04_primitives::{
+        MultiU64Map, MultiU64MapInit, PrefixMap, PrefixMapInit, U64Map, U64MapInit, OPCODE,
+    };
+
+    let vm = new_vm(&OWNER, "blubber_cu_matrix", false);
+    let map_entries: Vec<(u64, u64)> = (0..1000u64).map(|i| (i * 2, i)).collect();
+    let list_entries: Vec<u64> = (0..1000u64).collect();
+    let upper_str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+    let lower_str = "abcdefghijklmnopqrstuvwxyz012345abcdefghijklmnopqrstuvwxyz012345";
+
+    let cases: [(u8, &str, Vec<u8>, bool); 12] = [
+        (
+            0,
+            "map1000_extend_sorted_k1",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            1,
+            "map1000_remove_sorted_k1",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            2,
+            "map1000_extend_sorted_empty",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            3,
+            "map1000_remove_sorted_empty",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            4,
+            "map1000_pop_last_n10",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            5,
+            "map1000_pop_first_n10",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            6,
+            "map1000_fixed_mut_get_set",
+            encode::<U64Map>(
+                U64MapInit {
+                    value: &map_entries,
+                },
+                U64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            7,
+            "list1000_swap_remove_mid",
+            encode::<Numbers>(
+                NumbersInit {
+                    value: &list_entries,
+                },
+                Numbers::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            8,
+            "list1000_fixed_mut_set",
+            encode::<Numbers>(
+                NumbersInit {
+                    value: &list_entries,
+                },
+                Numbers::DISCRIMINATOR,
+            ),
+            true,
+        ),
+        (
+            9,
+            "prefix1000_load_fixed",
+            encode::<PrefixMap>(
+                PrefixMapInit {
+                    header: 42,
+                    tail: &map_entries,
+                },
+                PrefixMap::DISCRIMINATOR,
+            ),
+            false,
+        ),
+        (
+            10,
+            "str64_as_str_mut",
+            encode::<Text>(TextInit { value: upper_str }, Text::DISCRIMINATOR),
+            true,
+        ),
+        (
+            11,
+            "multimap1000_remove_sorted_k1",
+            encode::<MultiU64Map>(
+                MultiU64MapInit {
+                    a: &map_entries,
+                    b: &[(1, 10), (2, 20)],
+                },
+                MultiU64Map::DISCRIMINATOR,
+            ),
+            true,
+        ),
+    ];
+
+    for (sub_op, name, data, writable) in cases {
+        let before = data.len();
+        let meta = if writable {
+            AccountMeta::new(STATE, false)
+        } else {
+            AccountMeta::new_readonly(STATE, false)
+        };
+        let ix = Instruction {
+            program_id: OWNER,
+            accounts: vec![meta],
+            data: vec![OPCODE, sub_op],
+        };
+        let result = vm.process_and_validate_instruction(
+            &ix,
+            &[(STATE, account(data))],
+            &[Check::success(), Check::inner_instruction_count(0)],
+        );
+        let after = &result.get_account(&STATE).unwrap().data;
+        match sub_op {
+            0 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 1001);
+                assert_eq!(root.value().get(&2000), Some(9999));
+                assert_eq!(root.value().get(&1998), Some(999));
+            }
+            1 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 999);
+                assert_eq!(root.value().get(&1998), None);
+                assert_eq!(root.value().get(&1996), Some(998));
+            }
+            2 | 3 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 1000);
+                assert_eq!(root.value().get(&0), Some(0));
+                assert_eq!(root.value().get(&1998), Some(999));
+            }
+            4 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 990);
+                assert_eq!(root.value().get(&1978), Some(989));
+                assert_eq!(root.value().get(&1980), None);
+            }
+            5 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 990);
+                assert_eq!(root.value().get(&18), None);
+                assert_eq!(root.value().get(&20), Some(10));
+                assert_eq!(root.value().get(&1998), Some(999));
+            }
+            6 => {
+                let root = U64Map::load(after).unwrap();
+                assert_eq!(root.value().len(), 1000);
+                assert_eq!(root.value().get(&1000), Some(501));
+            }
+            7 => {
+                let root = Numbers::load(after).unwrap();
+                assert_eq!(root.value().len(), 999);
+                assert_eq!(root.value().get(500), Some(999));
+                assert_eq!(root.value().get(998), Some(998));
+            }
+            8 => {
+                let root = Numbers::load(after).unwrap();
+                assert_eq!(root.value().len(), 1000);
+                assert_eq!(root.value().get(500), Some(7777));
+            }
+            9 => {
+                let prefix = PrefixMap::load_fixed_prefix(after).unwrap();
+                assert_eq!(prefix.header(), 42);
+            }
+            10 => {
+                let root = Text::load(after).unwrap();
+                assert_eq!(root.value(), lower_str);
+            }
+            11 => {
+                let root = MultiU64Map::load(after).unwrap();
+                assert_eq!(root.a().len(), 999);
+                assert_eq!(root.a().get(&1998), None);
+                assert_eq!(root.a().get(&1996), Some(998));
+                assert_eq!(root.b().len(), 2);
+                assert_eq!(root.b().get(&1), Some(10));
+                assert_eq!(root.b().get(&2), Some(20));
+            }
+            _ => unreachable!(),
+        }
+        println!(
+            "{name},{},{before},{}",
+            result.compute_units_consumed,
+            after.len()
         );
     }
 }

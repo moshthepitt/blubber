@@ -371,4 +371,180 @@ describe('blubber-client/view zero-copy views and kit helpers', () => {
       (err: unknown) => isBlubberError(err) && err.code === BlubberErrorCode.Truncated,
     );
   });
+
+  it('rejects excess usedLen in decodeFixedPrefix on all-fixed accounts and enforces eager struct DepthExceeded', () => {
+    // 1. decodeFixedPrefix on an all-fixed account rejects usedLen > minAccountLen with UsedLength @ 8.
+    const FixedAcct = b.account('fixed:prefix', {
+      id: b.u64(),
+      flag: b.bool(),
+    });
+    const exact = FixedAcct.encode({ id: 42n, flag: true }, { storageLen: 64 });
+    assert.equal(FixedAcct.minAccountLen, 21);
+    const okPrefix = FixedAcct.decodeFixedPrefix(exact.subarray(0, FixedAcct.fixedPrefixLen), { storageLen: 64 });
+    assert.deepEqual(okPrefix.data, { id: 42n, flag: true });
+    assert.equal(okPrefix.usedLen, FixedAcct.minAccountLen);
+    assert.equal(okPrefix.spareLen, 64 - FixedAcct.minAccountLen);
+
+    const inflated = exact.slice();
+    new DataView(inflated.buffer, inflated.byteOffset).setUint32(8, FixedAcct.minAccountLen + 4, true);
+    assert.throws(
+      () => FixedAcct.decodeFixedPrefix(inflated),
+      (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
+    );
+    assert.throws(
+      () => FixedAcct.decodeFixedPrefix(inflated.subarray(0, FixedAcct.fixedPrefixLen), { storageLen: 64 }),
+      (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
+    );
+
+    // 2. viewValue and viewAccount on non-empty structs throw DepthExceeded eagerly at maxDepth: 1.
+    const SimpleStruct = b.struct({ a: b.u32(), s: b.str() });
+    const structBytes = encodeValue(SimpleStruct, { a: 7, s: 'hi' });
+    assert.throws(
+      () => viewValue(SimpleStruct, structBytes, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded'),
+    );
+    assert.throws(
+      () => viewAccount(FixedAcct, exact, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded'),
+    );
+    // Structural errors still take precedence over DepthExceeded on structs.
+    assert.throws(
+      () => viewValue(SimpleStruct, new Uint8Array(2), { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'Truncated') && err.offset === 0,
+    );
+  });
+
+  it('enforces decodeValue/viewValue struct shape-before-leaves parity, viewAccount U32_MAX guard, var-only decodeFixedPrefix depth, and unconditional epoch validation', () => {
+    const captureError = (fn: () => unknown): { kind: string; offset: number | null } => {
+      try {
+        fn();
+      } catch (err) {
+        assert.ok(isBlubberError(err), `expected BlubberError, got ${String(err)}`);
+        return { kind: err.kind, offset: err.offset };
+      }
+      assert.fail('expected function to throw BlubberError');
+    };
+
+    // 1. decodeValue and viewValue must report identical (kind, offset) on struct shape errors before leaves.
+    const VarStruct = b.struct({ flag: b.bool(), a: b.str(), b: b.str() });
+    const FixedStruct = b.struct({ flag: b.bool() });
+    const parityCases: readonly {
+      label: string;
+      schema: typeof VarStruct | typeof FixedStruct;
+      bytes: Uint8Array;
+      opts?: { maxDepth: number };
+      expected: { kind: string; offset: number };
+    }[] = [
+      {
+        label: 'truncated variable directory + corrupt bool',
+        schema: VarStruct,
+        bytes: new Uint8Array([0x02, 0x00]),
+        expected: { kind: 'Truncated', offset: 1 },
+      },
+      {
+        label: 'truncated variable directory at maxDepth: 1',
+        schema: VarStruct,
+        bytes: new Uint8Array([0x01, 0x00]),
+        opts: { maxDepth: 1 },
+        expected: { kind: 'Truncated', offset: 1 },
+      },
+      {
+        label: 'trailing byte on fixed struct + corrupt bool',
+        schema: FixedStruct,
+        bytes: new Uint8Array([0x02, 0x99]),
+        expected: { kind: 'InvalidBoundary', offset: 1 },
+      },
+      {
+        label: 'corrupt directory end + corrupt bool',
+        schema: VarStruct,
+        bytes: new Uint8Array([0x02, 0xff, 0xff, 0xff, 0xff]),
+        expected: { kind: 'InvalidBoundary', offset: 1 },
+      },
+    ];
+    for (const tc of parityCases) {
+      const decErr = captureError(() => decodeValue(tc.schema, tc.bytes, tc.opts));
+      const viewErr = captureError(() => viewValue(tc.schema, tc.bytes, tc.opts));
+      assert.deepEqual(decErr, tc.expected, `decodeValue mismatch on ${tc.label}`);
+      assert.deepEqual(viewErr, tc.expected, `viewValue mismatch on ${tc.label}`);
+      assert.deepEqual(decErr, viewErr, `decodeValue/viewValue parity mismatch on ${tc.label}`);
+    }
+
+    // 2. viewAccount rejects buffers exceeding U32_MAX without allocating 4 GiB.
+    const SimpleAcct = b.account('guard:u32max', { id: b.u32() });
+    const fakeHuge = new Uint8Array(16);
+    Object.defineProperty(fakeHuge, 'length', { value: 0x1_0000_0000 });
+    assert.throws(
+      () => viewAccount(SimpleAcct, fakeHuge),
+      (err: unknown) => isBlubberError(err, 'ArithmeticOverflow'),
+    );
+
+    // 3. decodeFixedPrefix on zero-fixed-field accounts throws DepthExceeded at maxDepth: 1.
+    const VarOnly = b.account('guard:varonly', { note: b.str() });
+    const varOnlyBytes = VarOnly.encode({ note: 'hello' });
+    assert.throws(
+      () => VarOnly.decodeFixedPrefix(varOnlyBytes, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded'),
+    );
+
+    // 4. b.account validates epoch unconditionally even when explicit discriminator is provided.
+    const explicitDisc = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const badEpoch of [-1, 1.5, 0x1_0000_0000]) {
+      assert.throws(
+        () => b.account('guard:epoch', { id: b.u32() }, { epoch: badEpoch, discriminator: explicitDisc }),
+        (err: unknown) => isBlubberError(err, 'ArithmeticOverflow'),
+      );
+    }
+  });
+
+  it('rejects __proto__ field names, preserves decodeFixedPrefix DepthExceeded path, and bounds map key domains in encodeWireDescriptor', () => {
+    // 1. Reject '__proto__' field name in b.struct, b.account, and b.variant (single & multi-field).
+    assert.throws(
+      () => b.struct({ ['__proto__']: b.u64() }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => b.account('bad:proto', { ['__proto__']: b.u64() }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => b.variant('A', { ['__proto__']: b.u64() }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => b.variant('A', { x: b.u8(), ['__proto__']: b.u64() }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+
+    // 2. decodeFixedPrefix restores field path on DepthExceeded (matching decode), while zero-fixed-field accounts still throw DepthExceeded.
+    const FixedAcct = b.account('guard:prefix-path', { id: b.u64(), flag: b.bool() });
+    const exact = FixedAcct.encode({ id: 42n, flag: true });
+    assert.throws(
+      () => FixedAcct.decode(exact, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded') && err.path.length === 1 && err.path[0] === 'id',
+    );
+    assert.throws(
+      () => FixedAcct.decodeFixedPrefix(exact, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded') && err.path.length === 1 && err.path[0] === 'id',
+    );
+    const VarOnly = b.account('guard:varonly-depth', { note: b.str() });
+    const varBytes = VarOnly.encode({ note: 'hi' });
+    assert.throws(
+      () => VarOnly.decodeFixedPrefix(varBytes, { maxDepth: 1 }),
+      (err: unknown) => isBlubberError(err, 'DepthExceeded'),
+    );
+
+    // 3. encodeWireDescriptor bounds map key domains to 1..=4 and rejects prototype property names.
+    assert.throws(
+      () => encodeWireDescriptor({ kind: 'map', key: { domain: 'str' as never, width: 4 }, value: { kind: 'bool' } }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => encodeWireDescriptor({ kind: 'map', key: { domain: 'toString' as never, width: 4 }, value: { kind: 'bool' } }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => encodeWireDescriptor({ kind: 'constructor' as never }),
+      (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+  });
 });

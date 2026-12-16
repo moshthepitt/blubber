@@ -29,6 +29,7 @@ impl Consumer {
             package,
         };
         consumer.write("Cargo.toml", &consumer.manifest);
+        fs::copy(root.join("Cargo.lock"), consumer.fixture.join("Cargo.lock")).unwrap();
         consumer
     }
 

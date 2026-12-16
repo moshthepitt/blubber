@@ -1938,7 +1938,7 @@ mod stage2b_perf_tests {
             entries: Map<u64, u64>,
         }
         struct FaultingResizeStore {
-            bytes: alloc::vec::Vec<u8>,
+            bytes: std::vec::Vec<u8>,
             poisoned: bool,
             closed: bool,
             corrupt_count_on_resize: bool,
@@ -2051,9 +2051,9 @@ mod stage2b_perf_tests {
             }
         }
 
-        let init_pairs: alloc::vec::Vec<(u64, u64)> = (0..80u64).map(|i| (i * 10, i)).collect();
+        let init_pairs: std::vec::Vec<(u64, u64)> = (0..80u64).map(|i| (i * 10, i)).collect();
         let exact_len = 12 + 4 + 80 * 16;
-        let mut exact = alloc::vec![0u8; exact_len];
+        let mut exact = std::vec![0u8; exact_len];
         {
             let mut store = SliceStore::new(&mut exact);
             TailMapU64::initialize(
@@ -2175,5 +2175,590 @@ mod stage2b_perf_tests {
         assert!(list_edit.try_fixed_tail_list_push::<u64>(&50).unwrap());
         assert!(!list_edit.has_ingress());
         assert!(!list_edit.try_fixed_tail_list_push::<u64>(&60).unwrap());
+    }
+
+    #[test]
+    #[cfg(not(feature = "verify-on-load"))]
+    fn apply_detached_list_short_resize_returns_invalid_plan_without_panic() {
+        use crate::{List, Map, Str, WriteStorage as _};
+
+        #[crate::schema(account)]
+        struct VarListAcc {
+            items: List<Str>,
+        }
+
+        #[crate::schema(account)]
+        struct VarMapAcc {
+            m: Map<u16, Str>,
+        }
+
+        struct ShortResizeStore {
+            bytes: std::vec::Vec<u8>,
+            poisoned: bool,
+            closed: bool,
+        }
+        impl crate::storage::private::Sealed for ShortResizeStore {}
+        impl crate::ReadStorage for ShortResizeStore {
+            fn is_closed(&self) -> bool {
+                self.closed
+            }
+            fn bytes(&self) -> &[u8] {
+                &self.bytes
+            }
+        }
+        impl crate::WriteStorage for ShortResizeStore {
+            fn storage_len(&self) -> usize {
+                self.bytes.len()
+            }
+            fn growth_limit(&self) -> usize {
+                u32::MAX as usize
+            }
+            fn check_resize(&self, _new_len: usize) -> Result<()> {
+                Ok(())
+            }
+            fn is_poisoned(&self) -> bool {
+                self.poisoned
+            }
+            fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn crate::storage::Backend {
+                self
+            }
+        }
+        impl crate::storage::private::Write for ShortResizeStore {
+            fn check_initialize_resize(&self, _needed: usize) -> Result<()> {
+                Ok(())
+            }
+            fn read_open(&self, allow_poison: bool) -> Result<&[u8]> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned && !allow_poison {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(&self.bytes)
+            }
+            fn exact_access(&mut self) -> crate::storage::private::FixedAccess<'_> {
+                crate::storage::private::FixedAccess {
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                }
+            }
+            fn fixed_access(&mut self) -> Result<crate::storage::private::FixedAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(crate::storage::private::FixedAccess {
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                })
+            }
+            fn edit_access(&mut self) -> crate::storage::private::EditAccess<'_> {
+                crate::storage::private::EditAccess {
+                    limit: u32::MAX as usize,
+                    hard_limit: u32::MAX as usize,
+                    limit_error: ErrorKind::Capacity,
+                    #[cfg(feature = "pinocchio")]
+                    preflight: crate::storage::private::Preflight::default(),
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                }
+            }
+            fn edit_access_open(&mut self) -> Result<crate::storage::private::EditAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(self.edit_access())
+            }
+        }
+        impl crate::storage::Backend for ShortResizeStore {
+            fn bytes_mut(&mut self) -> &mut [u8] {
+                &mut self.bytes
+            }
+            fn resize(&mut self, _new_len: usize) -> Result<()> {
+                // Deliberately return Ok(()) without growing self.bytes!
+                Ok(())
+            }
+            fn set_poisoned(&mut self, value: bool) {
+                self.poisoned = value;
+            }
+            fn commit(&mut self, used: u32) -> Result<crate::CommitInfo> {
+                self.closed = true;
+                Ok(crate::CommitInfo {
+                    used_len: used,
+                    storage_len: self.bytes.len() as u32,
+                    topped_up: 0,
+                    refunded: 0,
+                    shrink_error: None,
+                })
+            }
+        }
+
+        // 1. Checked detached list path (`List<Str>` in lazy mode)
+        let mut list_buf = std::vec![0u8; 64];
+        let list_used = {
+            let mut store = SliceStore::new(&mut list_buf);
+            VarListAcc::initialize(&mut store, VarListAccInit { items: &["a"] })
+                .unwrap()
+                .commit()
+                .unwrap()
+                .used_len as usize
+        };
+        list_buf.truncate(list_used);
+        let list_snap = list_buf.clone();
+        let mut store = ShortResizeStore {
+            bytes: list_buf,
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = VarListAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.items_mut().push("longer-element"),
+            Err(ErrorKind::InvalidPlan.into())
+        );
+        assert!(!store.is_poisoned());
+        assert_eq!(store.bytes, list_snap);
+
+        // 2. Checked detached map path (`Map<u16, Str>` in lazy mode)
+        let mut map_buf = std::vec![0u8; 64];
+        let map_used = {
+            let mut store = SliceStore::new(&mut map_buf);
+            VarMapAcc::initialize(&mut store, VarMapAccInit { m: &[(1, "a")] })
+                .unwrap()
+                .commit()
+                .unwrap()
+                .used_len as usize
+        };
+        map_buf.truncate(map_used);
+        let map_snap = map_buf.clone();
+        let mut store2 = ShortResizeStore {
+            bytes: map_buf.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc2 = VarMapAcc::load_trusted_mut(&mut store2).unwrap();
+        assert_eq!(
+            acc2.m_mut().insert(2, "longer-value"),
+            Err(ErrorKind::InvalidPlan.into())
+        );
+        assert!(!store2.is_poisoned());
+        assert_eq!(store2.bytes, map_snap);
+
+        // 3. `initialize_encoding` post-resize length guard (before setting poison)
+        let init_snap = std::vec![0u8; 8];
+        let mut store3 = ShortResizeStore {
+            bytes: init_snap.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        assert_eq!(
+            VarMapAcc::initialize(&mut store3, VarMapAccInit { m: &[(1, "hello")] }).map(|_| ()),
+            Err(ErrorKind::InvalidPlan.into())
+        );
+        assert!(!store3.is_poisoned());
+        assert_eq!(store3.bytes, init_snap);
+
+        // 4. `grow_to` post-resize length guard (via `MapMut::extend_sorted` fallback)
+        let mut store4 = ShortResizeStore {
+            bytes: map_buf.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc4 = VarMapAcc::load_trusted_mut(&mut store4).unwrap();
+        assert_eq!(
+            acc4.m_mut().extend_sorted(&[(2, "longer-value")]),
+            Err(ErrorKind::InvalidPlan.into())
+        );
+        assert!(!store4.is_poisoned());
+        assert_eq!(store4.bytes, map_snap);
+
+        let mut store5 = ShortResizeStore {
+            bytes: map_buf,
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc5 = VarMapAcc::load_trusted_mut(&mut store5).unwrap();
+        assert_eq!(
+            acc5.m_mut()
+                .extend_sorted(&[(2, "longer-value"), (3, "more")]),
+            Err(ErrorKind::InvalidPlan.into())
+        );
+        assert!(!store5.is_poisoned());
+        assert_eq!(store5.bytes, map_snap);
+    }
+
+    #[test]
+    #[cfg(not(feature = "verify-on-load"))]
+    fn detached_resize_closing_store_returns_error_without_calling_edit_access() {
+        use crate::{List, Map, ReadStorage, Str, WriteStorage as _};
+
+        #[crate::schema(account)]
+        struct VarListAcc {
+            items: List<Str>,
+        }
+
+        #[crate::schema(account)]
+        struct TaggedListAcc {
+            items: List<Option<Str>>,
+        }
+
+        #[crate::schema(account)]
+        struct NonTailFixedAcc {
+            nums: List<u64>,
+            m: Map<u16, u64>,
+            tail: Str,
+        }
+
+        struct CloseOnResizeStore {
+            bytes: std::vec::Vec<u8>,
+            poisoned: bool,
+            closed: bool,
+        }
+        impl crate::storage::private::Sealed for CloseOnResizeStore {}
+        impl ReadStorage for CloseOnResizeStore {
+            fn is_closed(&self) -> bool {
+                self.closed
+            }
+            fn bytes(&self) -> &[u8] {
+                assert!(!self.closed, "bytes() called on closed store");
+                &self.bytes
+            }
+        }
+        impl crate::WriteStorage for CloseOnResizeStore {
+            fn storage_len(&self) -> usize {
+                self.bytes.len()
+            }
+            fn growth_limit(&self) -> usize {
+                u32::MAX as usize
+            }
+            fn check_resize(&self, _new_len: usize) -> Result<()> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(())
+            }
+            fn is_poisoned(&self) -> bool {
+                self.poisoned
+            }
+            fn __backend(&mut self, _: crate::storage::Writer) -> &mut dyn crate::storage::Backend {
+                self
+            }
+        }
+        impl crate::storage::private::Write for CloseOnResizeStore {
+            fn check_initialize_resize(&self, new_len: usize) -> Result<()> {
+                crate::WriteStorage::check_resize(self, new_len)
+            }
+            fn fixed_access(&mut self) -> Result<crate::storage::private::FixedAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(crate::storage::private::FixedAccess {
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                })
+            }
+            fn edit_access(&mut self) -> crate::storage::private::EditAccess<'_> {
+                assert!(!self.closed, "edit_access() called on closed store");
+                crate::storage::private::EditAccess {
+                    limit: u32::MAX as usize,
+                    hard_limit: u32::MAX as usize,
+                    limit_error: ErrorKind::Capacity,
+                    #[cfg(feature = "pinocchio")]
+                    preflight: crate::storage::private::Preflight::default(),
+                    bytes: &mut self.bytes,
+                    poisoned: &mut self.poisoned,
+                }
+            }
+            fn edit_access_open(&mut self) -> Result<crate::storage::private::EditAccess<'_>> {
+                if self.closed {
+                    return Err(ErrorKind::Closed.into());
+                }
+                if self.poisoned {
+                    return Err(ErrorKind::Poisoned.into());
+                }
+                Ok(self.edit_access())
+            }
+        }
+        impl crate::storage::Backend for CloseOnResizeStore {
+            fn bytes_mut(&mut self) -> &mut [u8] {
+                assert!(!self.closed, "bytes_mut() called on closed store");
+                &mut self.bytes
+            }
+            fn resize(&mut self, _new_len: usize) -> Result<()> {
+                // Simulate Pinocchio OnDemand re_lease failure dropping guard & poisoning.
+                self.closed = true;
+                self.poisoned = true;
+                Err(ErrorKind::BorrowConflict.into())
+            }
+            fn set_poisoned(&mut self, value: bool) {
+                self.poisoned = value;
+            }
+            fn commit(&mut self, used: u32) -> Result<crate::CommitInfo> {
+                self.closed = true;
+                Ok(crate::CommitInfo {
+                    used_len: used,
+                    storage_len: self.bytes.len() as u32,
+                    topped_up: 0,
+                    refunded: 0,
+                    shrink_error: None,
+                })
+            }
+        }
+
+        // Exact-sized List<Str> buffer
+        let mut list_buf = std::vec![0u8; 64];
+        let list_used = {
+            let mut store = SliceStore::new(&mut list_buf);
+            VarListAcc::initialize(&mut store, VarListAccInit { items: &["a"] })
+                .unwrap()
+                .commit()
+                .unwrap()
+                .used_len as usize
+        };
+        list_buf.truncate(list_used);
+
+        // 1. `apply_detached_list` (List<Str>::push)
+        let mut store = CloseOnResizeStore {
+            bytes: list_buf.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = VarListAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.items_mut().push("longer-element"),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+
+        // 2. `bulk_replace_with` (List<Str>::extend_from_slice)
+        let mut store = CloseOnResizeStore {
+            bytes: list_buf.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = VarListAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.items_mut().extend_from_slice(&["longer-1", "longer-2"]),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+
+        // 3. `apply_detached_subtree` (List<Str>::at_mut(0).set(...))
+        let mut store = CloseOnResizeStore {
+            bytes: list_buf,
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = VarListAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.items_mut().at_mut(0).unwrap().set("longer-element"),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+
+        // 4. `grow_tagged` (List<Option<Str>>::at_mut(0).set(Some(...)))
+        let mut tagged_buf = std::vec![0u8; 64];
+        let tagged_used = {
+            let mut store = SliceStore::new(&mut tagged_buf);
+            TaggedListAcc::initialize(
+                &mut store,
+                TaggedListAccInit {
+                    items: &[Some("a")],
+                },
+            )
+            .unwrap()
+            .commit()
+            .unwrap()
+            .used_len as usize
+        };
+        tagged_buf.truncate(tagged_used);
+        let mut store = CloseOnResizeStore {
+            bytes: tagged_buf,
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = TaggedListAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.items_mut()
+                .at_mut(0)
+                .unwrap()
+                .set(Some("longer-element")),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+
+        // 5. `apply_detached_entries` (non-tail fixed List<u64> push and Map<u16, u64> insert)
+        let mut nt_buf = std::vec![0u8; 128];
+        let nt_used = {
+            let mut store = SliceStore::new(&mut nt_buf);
+            NonTailFixedAcc::initialize(
+                &mut store,
+                NonTailFixedAccInit {
+                    nums: &[1],
+                    m: &[(1, 10)],
+                    tail: "t",
+                },
+            )
+            .unwrap()
+            .commit()
+            .unwrap()
+            .used_len as usize
+        };
+        nt_buf.truncate(nt_used);
+        let mut store = CloseOnResizeStore {
+            bytes: nt_buf.clone(),
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = NonTailFixedAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.nums_mut().push(99),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+
+        let mut store = CloseOnResizeStore {
+            bytes: nt_buf,
+            poisoned: false,
+            closed: false,
+        };
+        let mut acc = NonTailFixedAcc::load_trusted_mut(&mut store).unwrap();
+        assert_eq!(
+            acc.m_mut().insert(2, 99),
+            Err(ErrorKind::BorrowConflict.into())
+        );
+        assert!(store.is_closed());
+        assert!(store.is_poisoned());
+    }
+
+    #[test]
+    fn try_fixed_map_preserves_flag_ingress_on_ok_false() {
+        use super::super::AccountEdit;
+        use crate::{Map, Str};
+
+        #[crate::schema(account)]
+        struct TailEntries {
+            value: Map<u16, u64>,
+        }
+
+        #[crate::schema(account)]
+        struct NonTailEntries {
+            value: Map<u16, u64>,
+            tail: Str,
+        }
+
+        // 1. Existing key on a fixed tail map returns Ok(false) and preserves FLAG_INGRESS.
+        let mut bytes = [0u8; 64];
+        let mut store = SliceStore::new(&mut bytes);
+        TailEntries::initialize(&mut store, TailEntriesInit { value: &[(1, 10)] }).unwrap();
+        let mut map = AccountEdit::load::<TailEntries>(&mut store, TailEntries::DISCRIMINATOR)
+            .unwrap()
+            .field(0);
+        assert!(map.has_ingress());
+        assert_eq!(
+            map.try_fixed_map::<u16, u64>(&1u16.to_be_bytes(), &20),
+            Ok(false)
+        );
+        assert!(
+            map.has_ingress(),
+            "try_fixed_map returning Ok(false) for existing key must preserve FLAG_INGRESS"
+        );
+        // Inserting a new key succeeds (Ok(true)) and clears FLAG_INGRESS.
+        assert_eq!(
+            map.try_fixed_map::<u16, u64>(&2u16.to_be_bytes(), &30),
+            Ok(true)
+        );
+        assert!(
+            !map.has_ingress(),
+            "try_fixed_map returning Ok(true) after mutation must clear FLAG_INGRESS"
+        );
+
+        // 2. Non-tail fixed map returns Ok(false) and preserves FLAG_INGRESS.
+        let mut bytes = [0u8; 64];
+        let mut store = SliceStore::new(&mut bytes);
+        NonTailEntries::initialize(
+            &mut store,
+            NonTailEntriesInit {
+                value: &[(1, 10)],
+                tail: "x",
+            },
+        )
+        .unwrap();
+        let mut map =
+            AccountEdit::load::<NonTailEntries>(&mut store, NonTailEntries::DISCRIMINATOR)
+                .unwrap()
+                .field(0);
+        assert!(map.has_ingress());
+        assert_eq!(
+            map.try_fixed_map::<u16, u64>(&2u16.to_be_bytes(), &20),
+            Ok(false)
+        );
+        assert!(
+            map.has_ingress(),
+            "try_fixed_map returning Ok(false) on non-tail map must preserve FLAG_INGRESS"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "verify-on-load"))]
+    fn map_extend_sorted_corrupt_envelope_poisons_lazy_store() {
+        use crate::{Map, Str, WriteStorage as _};
+
+        #[crate::schema(account)]
+        struct VarMapAcc {
+            m: Map<u16, Str>,
+        }
+
+        let mut base = [0u8; 128];
+        {
+            let mut store = SliceStore::new(&mut base);
+            VarMapAcc::initialize(&mut store, VarMapAccInit { m: &[(1, "a")] })
+                .unwrap()
+                .commit()
+                .unwrap();
+        }
+        // Corrupt discriminator in the 12-byte envelope so `used_len()` fails.
+        base[0] ^= 0xFF;
+
+        for batch in [&[][..], &[(2u16, "b")][..]] {
+            let mut buf = base;
+            let snap = buf;
+            let mut store = SliceStore::new(&mut buf);
+            let edit = crate::Edit::from_account(AccountEdit::new::<VarMapAcc>(
+                &mut store,
+                VarMapAcc::DISCRIMINATOR,
+                true,
+            ));
+            let mut acc =
+                <VarMapAcc as crate::Schema>::project(crate::projection::Projection::new(edit));
+            assert!(matches!(
+                acc.m_mut().extend_sorted(batch),
+                Err(Error::Fault {
+                    kind: ErrorKind::Discriminator,
+                    ..
+                })
+            ));
+            assert!(
+                store.is_poisoned(),
+                "corrupt envelope in extend_sorted(len={}) must poison lazy store",
+                batch.len()
+            );
+            assert_eq!(buf, snap);
+        }
     }
 }

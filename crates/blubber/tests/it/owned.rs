@@ -490,6 +490,7 @@ fn renamed_alloc_dependency_generates_owned_items_without_consumer_feature_flags
         .unwrap();
     let fixture = root.join(".tmp/owned-consumer");
     fs::create_dir_all(fixture.join("src")).unwrap();
+    fs::copy(root.join("Cargo.lock"), fixture.join("Cargo.lock")).unwrap();
     fs::write(fixture.join("Cargo.toml"), format!(
         "[package]\nname = \"owned-consumer\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
         [workspace]\n[dependencies]\nwire = {{ package = \"blubber\", path = {:?}, features = [\"alloc\"] }}\n",

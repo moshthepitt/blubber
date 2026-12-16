@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use crate::emit_ts::js_string;
 use crate::ir::SchemaDocument;
 
 /// Emit a Codama hooked adapter module importing account schemas from `schema_import_path`
@@ -32,9 +33,9 @@ pub fn emit_codama_adapter(doc: &SchemaDocument, schema_import_path: &str) -> St
         .collect();
     let _ = writeln!(
         out,
-        "import {{ {} }} from '{}';",
+        "import {{ {} }} from {};",
         imports.join(", "),
-        schema_import_path
+        js_string(schema_import_path)
     );
 
     for acct in &doc.accounts {

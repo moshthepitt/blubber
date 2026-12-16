@@ -214,16 +214,19 @@ function decodeElided(
   childOrFields: AnySchema | readonly (readonly [string, AnySchema])[],
   sub: number,
   dv: DataView,
-  target?: Record<string, unknown>,
+  fixedFields?: readonly (readonly [string, AnySchema, number])[],
 ): Record<string, unknown> | unknown[] {
-  if (!count) return checkLength(bytes.length, dirOffset, absOffset), target ?? [];
+  if (!count) {
+    checkLength(bytes.length, dirOffset, absOffset);
+    return fixedFields ? decodeFixedFields(fixedFields, bytes, 0, absOffset, sub, dv) : [];
+  }
   const payloadStart = addU32(dirOffset, mulU32(count - 1, 4));
   const rem = bytes.length - dirOffset;
   req(bytes.length >= payloadStart, 'Truncated', absOffset + dirOffset + rem - (rem % 4));
   const payloadLen = bytes.length - payloadStart;
   validateEnds(bytes, dirOffset, count - 1, 4, payloadLen, absOffset);
   const isFields = Array.isArray(childOrFields);
-  const out = target ?? new Array<unknown>(count);
+  const out = fixedFields ? decodeFixedFields(fixedFields, bytes, 0, absOffset, sub, dv) : new Array<unknown>(count);
   let seg: PathSegment = 0;
   try {
     for (let i = 0, prev = 0; i < count; i++) {
@@ -370,8 +373,7 @@ export function decodeNode(
   if (kind === 'struct') {
     const [fixedFields, varFields, fixedBytes] = getMeta<StructLayout>(schema);
     req(len >= fixedBytes, 'Truncated', absOffset);
-    const out = decodeFixedFields(fixedFields, bytes, 0, absOffset, sub, dv);
-    return decodeElided(bytes, fixedBytes, varFields.length, absOffset, varFields, sub, dv, out), out;
+    return decodeElided(bytes, fixedBytes, varFields.length, absOffset, varFields, sub, dv, fixedFields);
   }
 
   if (kind === 'enum') {

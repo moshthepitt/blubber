@@ -58,6 +58,7 @@ const NODE_TAGS: Readonly<Record<string, number>> = {
   f32: 13,
   f64: 14,
 };
+const tagOf = (key: string): number => (Object.hasOwn(NODE_TAGS, key) ? NODE_TAGS[key]! : 0);
 const cat = (...parts: Uint8Array[]): Uint8Array => concatBytes(parts);
 const lengthPrefixed = (bytes: Uint8Array): Uint8Array => cat(encodeU32s(bytes.length), bytes);
 const badIntWidth = (w: number): boolean => w < 1 || w > 16 || (w & (w - 1)) !== 0;
@@ -71,8 +72,8 @@ function encodeCodecIdentity(codec: CodecIdentity): Uint8Array {
 function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null] {
   const node = raw as Record<string, unknown>;
   const kind = node.kind as string;
-  const tag = NODE_TAGS[kind];
-  req(tag !== undefined);
+  const tag = tagOf(kind);
+  req(tag);
 
   if (tag === 3 || tag === 5 || tag > 12) {
     return [bytesOf(tag), tag === 5 ? null : tag === 3 ? 1 : tag * 4 - 48];
@@ -92,10 +93,10 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
   }
   if (tag === 8) {
     const key = node.key as WireKeyDescriptor;
-    const domain = NODE_TAGS[key.domain];
+    const domain = tagOf(key.domain);
     const width = key.width;
     const codec = key.codec ?? (node.keyCodec as CodecIdentity | undefined);
-    req(domain !== undefined && width > 0 && (domain === 3 ? width === 1 : domain > 2 || !badIntWidth(width)));
+    req(inRange(domain, 1, 4) && width > 0 && (domain === 3 ? width === 1 : domain > 2 || !badIntWidth(width)));
     const keyBytes = cat(bytesOf(domain), encodeU32s(width), bytesOf(codec ? 1 : 0), ...(codec ? [encodeCodecIdentity(codec)] : []));
     return [cat(bytesOf(tag, 1), lengthPrefixed(keyBytes), lengthPrefixed(encodeDescriptorNode(node.value)[0])), null];
   }

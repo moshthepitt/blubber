@@ -6,13 +6,13 @@ Every generated account ends with `.assertContract({ discriminatorHex, minAccoun
 
 ## Install
 
-Requires Rust 1.89.0 or newer. Generated TypeScript targets `blubber-client` `0.4.0` (and optional `@solana/kit` 8 or 9 when using `--kit`).
+Requires Rust 1.89.0 or newer. Generated TypeScript targets `blubber-client` `0.4.1` (and optional `@solana/kit` 8 or 9 when using `--kit`).
 
 ```bash
 # Install the CLI binary:
 cargo install blubber-codegen
 # Add as a dev-dependency for assert_ts_contract in cargo test:
-cargo add --dev blubber-codegen@0.4.0
+cargo add --dev blubber-codegen@0.4.1
 ```
 
 ## Find the task
@@ -45,7 +45,7 @@ blubber-codegen [OPTIONS] <INPUT.rs|DIR>...
 
 With `--kit`, each account emits `decode<Name>`, `decode<Name>FixedPrefix`, `fetch<Name>`, `fetchMaybe<Name>`, `fetchAllMaybe<Name>s`, `fetchAll<Name>FixedPrefixes`, `fetchProgram<Name>s` and `fetchProgram<Name>FixedPrefixes`. When two or more accounts exist, `--kit` also emits `AccountsRegistry` helpers (`decodeAccountsRegistry`, `fetchAllMaybeAccountsRegistry`, `fetchAllAccountsRegistry` and `fetchProgramAccountsRegistry`).
 
-Directories are walked recursively in sorted order, skipping `target`, `.git` and `node_modules`. Items inside `#[cfg(test)]` modules are ignored so test fixtures do not leak into client output.
+Directories are walked recursively in sorted order, skipping `target`, `.git` and `node_modules`. Files with `#![cfg(test)]` and items guarded by test-only `#[cfg(...)]` attributes (such as `#[cfg(test)]`, `#[cfg(all(test, ...))]`, or `#[cfg(any(...))]` when every branch requires `test`) are skipped so test fixtures do not leak into client output.
 
 ## Check generated output against `rustc`
 
@@ -59,25 +59,28 @@ fn generated_ts_matches_rustc() {
 }
 ```
 
-`assert_ts_contract` checks the generated `discriminatorHex` and `minAccountLen` against `A::DISCRIMINATOR` and `A::MIN_ACCOUNT_LEN` produced by `blubber-derive`.
+`assert_ts_contract` checks the generated `discriminatorHex` and `minAccountLen` against `A::DISCRIMINATOR` and `A::MIN_ACCOUNT_LEN` produced by `blubber-derive`, and supports multiple accounts sharing a `namespace` with different `semantic_epoch` values.
 
 ## Supported Rust syntax
 
 - `#[blubber::schema(account, namespace = "...", semantic_epoch = N, discriminator = [...])]`
-- `#[blubber::schema]` and `#[derive(blubber::Fixed)]` structs with named fields
+- `#[blubber::schema]` and `#[derive(blubber::Fixed)]` structs with named fields, including raw identifiers (`r#...`)
 - `#[repr(u8)]` enums with explicit `u8` tags (unit, single-field tuple and named-field variants), including `#[blubber(padded)]` on fixed enums
 - Primitives (`u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`), `Address`, fixed byte arrays with positive literal lengths (`[u8; N]` with `N > 0`, such as `[u8; 32]`), `Str`, `List<u8>` (emitted as `b.byteList()`), `List<T>`, `Map<K, V>`, `Option<T>`, `FixedOption<T>` and local non-generic `type Alias = ...;`
 - Nested `Option<Option<T>>`, `Option<FixedOption<T>>` and `FixedOption<FixedOption<T>>` (automatically emitted as `b.taggedOption(...)` and `b.fixedOption(..., { tagged: true })`)
+- Accounts with nesting depth `9..=16` (automatically emitted with `maxDepth` so generated TypeScript matches `max-depth-16`)
 - `///` doc comments preserved as JSDoc
 - Multi-account `AccountsRegistry = b.registry([...])` when two or more accounts are present
 
 ## Rejected constructs
 
-`blubber-codegen` does not guess wire layouts. It rejects constructs that require compiler type resolution or break Blubber schema rules:
+`blubber-codegen` does not guess wire layouts. It rejects constructs that require compiler type resolution, collide in generated TypeScript or break Blubber schema rules:
 
 - Cross-crate or unresolved schema types
+- Type aliases that shadow built-in or Blubber schema types, and conflicting duplicate aliases referenced by a schema
+- Name collisions between Blubber types and accounts, emitted TypeScript identifier collisions, JavaScript and TypeScript strict-mode reserved keywords as type or account names, and `'__proto__'` field names
 - Generic structs, enums or const-generic array lengths (`[u8; N]` where `N` is not an integer literal)
-- `#[cfg(...)]` conditional fields or enum variants
+- `#[cfg(...)]` conditional struct fields, enum variants, or named and tuple enum variant fields
 - Custom `MapKey` newtypes outside the built-in key types (integers, `bool`, `Address`, fixed-length `[u8; N]`)
 - Zero-length byte arrays (`[u8; 0]`), empty structs and fixed enums wider than 128 bytes
 - All-zero discriminators, missing `#[repr(u8)]`, implicit enum tags, duplicate tags, cyclic schemas and nesting depth above 16
@@ -86,7 +89,7 @@ fn generated_ts_matches_rustc() {
 
 - [Blubber main README](https://github.com/moshthepitt/blubber/blob/main/README.md)
 - [`blubber-client` TypeScript guide](https://github.com/moshthepitt/blubber/blob/main/clients/typescript/README.md)
-- [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three Pinocchio + Blubber programs using `blubber-codegen` (Kit helpers and `--check` drift verification via `xtask`) and `assert_ts_contract` in CI
+- [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for example Pinocchio + Blubber programs using `blubber-codegen` (Kit helpers and `--check` drift verification via `xtask`) and `assert_ts_contract` in CI
 
 ## Licence
 

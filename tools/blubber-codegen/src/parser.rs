@@ -5,7 +5,7 @@
 //! `crates/blubber-derive/src/{schema.rs,enums.rs,fixed.rs}` so unsupported or
 //! ambiguous constructs fail loudly instead of emitting guessed wire layouts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -103,17 +103,34 @@ struct PendingAccount {
     fields: Vec<FieldDef>,
 }
 
+enum AliasEntry {
+    Resolved(Box<Type>),
+    Conflicting,
+}
+
 fn build_document(files: &[syn::File]) -> Result<SchemaDocument> {
+    let active_files: Vec<&syn::File> = files
+        .iter()
+        .filter(|file| !is_cfg_test(&file.attrs))
+        .collect();
+
+    // Pass 0: pre-collect all Blubber struct/enum/account names so local type
+    // aliases can never silently shadow a Blubber type definition.
+    let mut blubber_names = BTreeSet::new();
+    for file in &active_files {
+        collect_blubber_names(&file.items, &mut blubber_names)?;
+    }
+
     // Pass 1: collect local type aliases so field parsing can expand them cleanly.
     let mut aliases = BTreeMap::new();
-    for file in files {
-        collect_aliases(&file.items, &mut aliases);
+    for file in &active_files {
+        collect_aliases(&file.items, &blubber_names, &mut aliases)?;
     }
 
     // Pass 2: parse all Blubber structs, enums, and accounts.
     let mut named_types = Vec::new();
     let mut pending_accounts = Vec::new();
-    for file in files {
+    for file in &active_files {
         collect_items(
             &file.items,
             &aliases,
@@ -134,13 +151,19 @@ fn build_document(files: &[syn::File]) -> Result<SchemaDocument> {
     let mut seen_accounts = BTreeSet::new();
     let mut accounts = Vec::with_capacity(pending_accounts.len());
     for acct in pending_accounts {
+        if env.get(&acct.name).is_ok() {
+            return Err(CodegenError::new(format!(
+                "Blubber account `{}` collides with Blubber type `{}`",
+                acct.name, acct.name
+            )));
+        }
         if !seen_accounts.insert(acct.name.clone()) {
             return Err(CodegenError::new(format!(
                 "duplicate Blubber account definition `{}`",
                 acct.name
             )));
         }
-        let (disc, min_account_len, fixed_prefix_len) = env.compute_account_contract(
+        let (disc, min_account_len, fixed_prefix_len, depth) = env.compute_account_contract(
             &acct.name,
             &acct.namespace,
             acct.semantic_epoch,
@@ -155,9 +178,40 @@ fn build_document(files: &[syn::File]) -> Result<SchemaDocument> {
             discriminator_hex: format_hex(&disc),
             min_account_len,
             fixed_prefix_len,
+            depth,
             docs: acct.docs,
             fields: acct.fields,
         });
+    }
+
+    // Pass 5: reject emitted TypeScript identifier collisions across types, accounts,
+    // and reserved module-level symbols.
+    let mut ts_symbols: BTreeMap<String, String> = BTreeMap::new();
+    for reserved in ["b", "Infer", "InferInput", "AccountsRegistry"] {
+        ts_symbols.insert(
+            reserved.to_string(),
+            format!("reserved generated TypeScript symbol `{reserved}`"),
+        );
+    }
+    let mut claim_ts_symbol = |sym: String, owner: String| -> Result<()> {
+        if let Some(existing) = ts_symbols.insert(sym.clone(), owner.clone()) {
+            return Err(CodegenError::new(format!(
+                "generated TypeScript symbol `{sym}` for {owner} collides with {existing}"
+            )));
+        }
+        Ok(())
+    };
+    for ty in &ordered_types {
+        let owner = format!("Blubber type `{}`", ty.name);
+        claim_ts_symbol(ty.name.clone(), owner.clone())?;
+        claim_ts_symbol(format!("{}Schema", ty.name), owner.clone())?;
+        claim_ts_symbol(format!("{}Input", ty.name), owner)?;
+    }
+    for acct in &accounts {
+        let owner = format!("Blubber account `{}`", acct.name);
+        claim_ts_symbol(acct.name.clone(), owner.clone())?;
+        claim_ts_symbol(format!("{}Data", acct.name), owner.clone())?;
+        claim_ts_symbol(format!("{}Input", acct.name), owner)?;
     }
 
     Ok(SchemaDocument {
@@ -167,16 +221,237 @@ fn build_document(files: &[syn::File]) -> Result<SchemaDocument> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CfgVal {
+    True,
+    False,
+    Unknown,
+}
+
+fn eval_cfg_prod(meta: &Meta) -> CfgVal {
+    match meta {
+        Meta::Path(p) if p.is_ident("test") => CfgVal::False,
+        Meta::List(list) if list.path.is_ident("not") => {
+            let Ok(nested) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return CfgVal::Unknown;
+            };
+            if nested.len() != 1 {
+                return CfgVal::Unknown;
+            }
+            match eval_cfg_prod(&nested[0]) {
+                CfgVal::True => CfgVal::False,
+                CfgVal::False => CfgVal::True,
+                CfgVal::Unknown => CfgVal::Unknown,
+            }
+        }
+        Meta::List(list) if list.path.is_ident("all") => {
+            let Ok(nested) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return CfgVal::Unknown;
+            };
+            let mut all_true = true;
+            for item in &nested {
+                match eval_cfg_prod(item) {
+                    CfgVal::False => return CfgVal::False,
+                    CfgVal::Unknown => all_true = false,
+                    CfgVal::True => {}
+                }
+            }
+            if all_true {
+                CfgVal::True
+            } else {
+                CfgVal::Unknown
+            }
+        }
+        Meta::List(list) if list.path.is_ident("any") => {
+            let Ok(nested) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return CfgVal::Unknown;
+            };
+            let mut all_false = true;
+            for item in &nested {
+                match eval_cfg_prod(item) {
+                    CfgVal::True => return CfgVal::True,
+                    CfgVal::Unknown => all_false = false,
+                    CfgVal::False => {}
+                }
+            }
+            if all_false {
+                CfgVal::False
+            } else {
+                CfgVal::Unknown
+            }
+        }
+        _ => CfgVal::Unknown,
+    }
+}
+
 fn is_cfg_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
             && attr
                 .parse_args::<Meta>()
-                .is_ok_and(|meta| matches!(meta, Meta::Path(p) if p.is_ident("test")))
+                .is_ok_and(|meta| eval_cfg_prod(&meta) == CfgVal::False)
     })
 }
 
-fn collect_aliases(items: &[Item], aliases: &mut BTreeMap<String, Type>) {
+fn is_js_reserved_ident(name: &str) -> bool {
+    matches!(
+        name,
+        "await"
+            | "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "function"
+            | "if"
+            | "implements"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "interface"
+            | "let"
+            | "new"
+            | "null"
+            | "package"
+            | "private"
+            | "protected"
+            | "public"
+            | "return"
+            | "static"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "yield"
+    )
+}
+
+fn is_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "bool"
+            | "f32"
+            | "f64"
+            | "Address"
+            | "Str"
+            | "Bytes"
+            | "List"
+            | "Map"
+            | "Option"
+            | "FixedOption"
+    )
+}
+
+fn syn_types_equal(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Group(g), other) | (other, Type::Group(g)) => syn_types_equal(&g.elem, other),
+        (Type::Paren(p), other) | (other, Type::Paren(p)) => syn_types_equal(&p.elem, other),
+        (Type::Array(a), Type::Array(b)) => {
+            let len_a = parse_unsigned_lit::<u32>(&a.len, "").ok();
+            let len_b = parse_unsigned_lit::<u32>(&b.len, "").ok();
+            len_a.is_some() && len_a == len_b && syn_types_equal(&a.elem, &b.elem)
+        }
+        (Type::Tuple(a), Type::Tuple(b)) => {
+            a.elems.len() == b.elems.len()
+                && a.elems
+                    .iter()
+                    .zip(&b.elems)
+                    .all(|(x, y)| syn_types_equal(x, y))
+        }
+        (Type::Path(a), Type::Path(b)) => {
+            a.qself.is_none()
+                && b.qself.is_none()
+                && a.path.leading_colon.is_some() == b.path.leading_colon.is_some()
+                && a.path.segments.len() == b.path.segments.len()
+                && a.path
+                    .segments
+                    .iter()
+                    .zip(&b.path.segments)
+                    .all(|(sa, sb)| {
+                        clean_ident(&sa.ident) == clean_ident(&sb.ident)
+                            && syn_path_args_equal(&sa.arguments, &sb.arguments)
+                    })
+        }
+        _ => false,
+    }
+}
+
+fn syn_path_args_equal(a: &PathArguments, b: &PathArguments) -> bool {
+    match (a, b) {
+        (PathArguments::None, PathArguments::None) => true,
+        (PathArguments::AngleBracketed(a), PathArguments::AngleBracketed(b)) => {
+            a.args.len() == b.args.len()
+                && a.args.iter().zip(&b.args).all(|(ga, gb)| match (ga, gb) {
+                    (GenericArgument::Type(ta), GenericArgument::Type(tb)) => {
+                        syn_types_equal(ta, tb)
+                    }
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+fn collect_blubber_names(items: &[Item], names: &mut BTreeSet<String>) -> Result<()> {
+    for item in items {
+        match item {
+            Item::Struct(s) if !is_cfg_test(&s.attrs) => {
+                if find_schema_attr(&s.attrs)?.is_some() || has_derive_fixed(&s.attrs)? {
+                    names.insert(clean_ident(&s.ident));
+                }
+            }
+            Item::Enum(e) if !is_cfg_test(&e.attrs) => {
+                if find_schema_attr(&e.attrs)?.is_some() || has_derive_fixed(&e.attrs)? {
+                    names.insert(clean_ident(&e.ident));
+                }
+            }
+            Item::Mod(ItemMod {
+                attrs,
+                content: Some((_, inner)),
+                ..
+            }) if !is_cfg_test(attrs) => collect_blubber_names(inner, names)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn collect_aliases(
+    items: &[Item],
+    blubber_names: &BTreeSet<String>,
+    aliases: &mut BTreeMap<String, AliasEntry>,
+) -> Result<()> {
     for item in items {
         match item {
             Item::Type(ItemType {
@@ -186,21 +461,44 @@ fn collect_aliases(items: &[Item], aliases: &mut BTreeMap<String, Type>) {
                 ty,
                 ..
             }) if !is_cfg_test(attrs) && generics.params.is_empty() => {
-                aliases.insert(ident.to_string(), (**ty).clone());
+                let name = clean_ident(ident);
+                if is_builtin_type_name(&name) {
+                    return Err(CodegenError::new(format!(
+                        "type alias `{name}` cannot shadow built-in primitive or Blubber type"
+                    )));
+                }
+                if blubber_names.contains(&name) {
+                    return Err(CodegenError::new(format!(
+                        "type alias `{name}` cannot shadow Blubber type `{name}`"
+                    )));
+                }
+                match aliases.entry(name) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(AliasEntry::Resolved(ty.clone()));
+                    }
+                    Entry::Occupied(mut slot) => {
+                        if let AliasEntry::Resolved(existing) = slot.get() {
+                            if !syn_types_equal(existing, ty) {
+                                slot.insert(AliasEntry::Conflicting);
+                            }
+                        }
+                    }
+                }
             }
             Item::Mod(ItemMod {
                 attrs,
                 content: Some((_, inner)),
                 ..
-            }) if !is_cfg_test(attrs) => collect_aliases(inner, aliases),
+            }) if !is_cfg_test(attrs) => collect_aliases(inner, blubber_names, aliases)?,
             _ => {}
         }
     }
+    Ok(())
 }
 
 fn collect_items(
     items: &[Item],
-    aliases: &BTreeMap<String, Type>,
+    aliases: &BTreeMap<String, AliasEntry>,
     named_types: &mut Vec<NamedType>,
     accounts: &mut Vec<PendingAccount>,
 ) -> Result<()> {
@@ -239,67 +537,81 @@ fn find_schema_attr(attrs: &[Attribute]) -> Result<Option<SchemaAttrOptions>> {
             return Err(CodegenError::new("duplicate #[blubber::schema] attribute"));
         }
         let mut opts = SchemaAttrOptions::default();
-        if let Meta::List(list) = &attr.meta {
-            let metas = list
-                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-                .map_err(|e| CodegenError::new(format!("invalid #[blubber::schema] args: {e}")))?;
-            for meta in metas {
-                match meta {
-                    Meta::Path(p) if p.is_ident("account") && !opts.account => {
-                        opts.account = true;
-                    }
-                    Meta::NameValue(nv)
-                        if nv.path.is_ident("namespace") && opts.namespace.is_none() =>
-                    {
-                        let Expr::Lit(syn::ExprLit {
-                            lit: Lit::Str(s), ..
-                        }) = nv.value
-                        else {
-                            return Err(CodegenError::new("namespace requires a string literal"));
-                        };
-                        opts.namespace = Some(s.value());
-                    }
-                    Meta::NameValue(nv)
-                        if nv.path.is_ident("semantic_epoch") && opts.semantic_epoch.is_none() =>
-                    {
-                        opts.semantic_epoch = Some(parse_unsigned_lit::<u32>(
-                            &nv.value,
-                            "semantic_epoch requires a u32 literal",
-                        )?);
-                    }
-                    Meta::NameValue(nv)
-                        if nv.path.is_ident("discriminator") && opts.discriminator.is_none() =>
-                    {
-                        let Expr::Array(arr) = &nv.value else {
+        match &attr.meta {
+            Meta::Path(_) => {}
+            Meta::List(list) => {
+                let metas = list
+                    .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                    .map_err(|e| {
+                        CodegenError::new(format!("invalid #[blubber::schema] args: {e}"))
+                    })?;
+                for meta in metas {
+                    match meta {
+                        Meta::Path(p) if p.is_ident("account") && !opts.account => {
+                            opts.account = true;
+                        }
+                        Meta::NameValue(nv)
+                            if nv.path.is_ident("namespace") && opts.namespace.is_none() =>
+                        {
+                            let Expr::Lit(syn::ExprLit {
+                                lit: Lit::Str(s), ..
+                            }) = nv.value
+                            else {
+                                return Err(CodegenError::new(
+                                    "namespace requires a string literal",
+                                ));
+                            };
+                            opts.namespace = Some(s.value());
+                        }
+                        Meta::NameValue(nv)
+                            if nv.path.is_ident("semantic_epoch")
+                                && opts.semantic_epoch.is_none() =>
+                        {
+                            opts.semantic_epoch = Some(parse_unsigned_lit::<u32>(
+                                &nv.value,
+                                "semantic_epoch requires a u32 literal",
+                            )?);
+                        }
+                        Meta::NameValue(nv)
+                            if nv.path.is_ident("discriminator")
+                                && opts.discriminator.is_none() =>
+                        {
+                            let Expr::Array(arr) = &nv.value else {
+                                return Err(CodegenError::new(
+                                    "discriminator requires exactly eight byte literals",
+                                ));
+                            };
+                            if arr.elems.len() != 8 {
+                                return Err(CodegenError::new(
+                                    "discriminator requires exactly eight byte literals",
+                                ));
+                            }
+                            let mut bytes = [0u8; 8];
+                            for (slot, expr) in bytes.iter_mut().zip(&arr.elems) {
+                                *slot = parse_unsigned_lit::<u8>(
+                                    expr,
+                                    "discriminator element must be a byte literal in 0..=255",
+                                )?;
+                            }
+                            if bytes == [0; 8] {
+                                return Err(CodegenError::new(
+                                    "all-zero discriminator is reserved for uninitialized storage",
+                                ));
+                            }
+                            opts.discriminator = Some(bytes);
+                        }
+                        _ => {
                             return Err(CodegenError::new(
-                                "discriminator requires exactly eight byte literals",
-                            ));
-                        };
-                        if arr.elems.len() != 8 {
-                            return Err(CodegenError::new(
-                                "discriminator requires exactly eight byte literals",
+                                "unsupported or duplicate #[blubber::schema(...)] option",
                             ));
                         }
-                        let mut bytes = [0u8; 8];
-                        for (slot, expr) in bytes.iter_mut().zip(&arr.elems) {
-                            *slot = parse_unsigned_lit::<u8>(
-                                expr,
-                                "discriminator element must be a byte literal in 0..=255",
-                            )?;
-                        }
-                        if bytes == [0; 8] {
-                            return Err(CodegenError::new(
-                                "all-zero discriminator is reserved for uninitialized storage",
-                            ));
-                        }
-                        opts.discriminator = Some(bytes);
-                    }
-                    _ => {
-                        return Err(CodegenError::new(
-                            "unsupported or duplicate #[blubber::schema(...)] option",
-                        ));
                     }
                 }
+            }
+            Meta::NameValue(_) => {
+                return Err(CodegenError::new(
+                    "invalid #[blubber::schema] attribute syntax",
+                ));
             }
         }
         if (opts.namespace.is_some()
@@ -449,7 +761,7 @@ fn has_cfg_attr(attrs: &[Attribute]) -> bool {
 
 fn parse_named_fields(
     named: &syn::FieldsNamed,
-    aliases: &BTreeMap<String, Type>,
+    aliases: &BTreeMap<String, AliasEntry>,
     forbid_kind_owner: Option<(&str, &str)>,
 ) -> Result<Vec<FieldDef>> {
     let mut fields = Vec::with_capacity(named.named.len());
@@ -463,6 +775,11 @@ fn parse_named_fields(
             return Err(CodegenError::new(format!(
                 "conditional #[cfg(...)] field `{field_name}` is not supported by the standalone syn frontend"
             )));
+        }
+        if field_name == "__proto__" {
+            return Err(CodegenError::new(
+                "field cannot be named `__proto__` (forbidden in JavaScript object literals)",
+            ));
         }
         if let Some((enum_name, variant_name)) = forbid_kind_owner {
             if field_name == "__kind" {
@@ -483,7 +800,7 @@ fn parse_named_fields(
 
 fn parse_struct(
     item: &ItemStruct,
-    aliases: &BTreeMap<String, Type>,
+    aliases: &BTreeMap<String, AliasEntry>,
     named_types: &mut Vec<NamedType>,
     accounts: &mut Vec<PendingAccount>,
 ) -> Result<()> {
@@ -493,6 +810,11 @@ fn parse_struct(
         return Ok(());
     }
     let name = clean_ident(&item.ident);
+    if is_js_reserved_ident(&name) {
+        return Err(CodegenError::new(format!(
+            "Blubber struct or account name `{name}` is a reserved JavaScript/TypeScript identifier"
+        )));
+    }
     if schema_attr.is_some() && is_fixed {
         return Err(CodegenError::new(format!(
             "struct `{name}` cannot combine #[blubber::schema] and #[derive(Fixed)]"
@@ -541,7 +863,7 @@ fn parse_struct(
 
 fn parse_enum(
     item: &ItemEnum,
-    aliases: &BTreeMap<String, Type>,
+    aliases: &BTreeMap<String, AliasEntry>,
     named_types: &mut Vec<NamedType>,
 ) -> Result<()> {
     let schema_attr = find_schema_attr(&item.attrs)?;
@@ -550,6 +872,11 @@ fn parse_enum(
         return Ok(());
     }
     let name = clean_ident(&item.ident);
+    if is_js_reserved_ident(&name) {
+        return Err(CodegenError::new(format!(
+            "Blubber enum name `{name}` is a reserved JavaScript/TypeScript identifier"
+        )));
+    }
     if schema_attr.is_some() && is_fixed {
         return Err(CodegenError::new(format!(
             "enum `{name}` cannot combine #[blubber::schema] and #[derive(Fixed)]"
@@ -597,6 +924,11 @@ fn parse_enum(
                         "tuple variant `{name}::{vname}` must have exactly one field"
                     )));
                 }
+                if has_cfg_attr(&unnamed.unnamed[0].attrs) {
+                    return Err(CodegenError::new(format!(
+                        "conditional #[cfg(...)] tuple variant field on `{name}::{vname}` is not supported by the standalone syn frontend"
+                    )));
+                }
                 let ty = parse_type(&unnamed.unnamed[0].ty, aliases, &mut BTreeSet::new())?;
                 VariantPayload::Tuple { ty }
             }
@@ -629,7 +961,7 @@ fn parse_enum(
 
 fn parse_type(
     ty: &Type,
-    aliases: &BTreeMap<String, Type>,
+    aliases: &BTreeMap<String, AliasEntry>,
     seen_aliases: &mut BTreeSet<String>,
 ) -> Result<SchemaType> {
     match ty {
@@ -657,11 +989,19 @@ fn parse_type(
                 .segments
                 .last()
                 .ok_or_else(|| CodegenError::new("empty type path"))?;
-            let ident = last.ident.to_string();
+            let ident = clean_ident(&last.ident);
 
             // Expand simple local type aliases (e.g. `type BasisPoints = u16;`).
             if tp.path.segments.len() == 1 && matches!(last.arguments, PathArguments::None) {
-                if let Some(target) = aliases.get(&ident) {
+                if let Some(entry) = aliases.get(&ident) {
+                    let target = match entry {
+                        AliasEntry::Resolved(target) => target,
+                        AliasEntry::Conflicting => {
+                            return Err(CodegenError::new(format!(
+                                "conflicting duplicate type alias `{ident}` across modules"
+                            )));
+                        }
+                    };
                     if !seen_aliases.insert(ident.clone()) {
                         return Err(CodegenError::new(format!("cyclic type alias `{ident}`")));
                     }

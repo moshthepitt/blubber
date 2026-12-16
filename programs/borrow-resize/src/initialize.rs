@@ -58,7 +58,15 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
         2 => Headroom::OnDemand,
         _ => return Err(ProgramError::InvalidInstructionData),
     };
-    let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, mode)?;
+    let funding = if control == 11 {
+        Funding::TopUp {
+            payer,
+            system_program,
+        }
+    } else {
+        Funding::Prepaid
+    };
+    let mut store = Store::new_with_headroom(state, id, funding, mode)?;
     let opened = store.storage_len();
     if control == 8 {
         // A creation CPI consumed all but this saved-original SDK window.
@@ -128,7 +136,11 @@ pub(super) fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> Prog
     let receipt = Initial::load_mut(&mut store)?.commit()?;
     assert_eq!(receipt.used_len as usize, 20 + payload.len());
     assert_eq!(receipt.storage_len as usize, original.max(used));
-    assert_eq!(receipt.topped_up, 0);
+    if control == 11 {
+        assert!(receipt.topped_up > 0);
+    } else {
+        assert_eq!(receipt.topped_up, 0);
+    }
     assert_eq!(receipt.shrink_error, None);
     drop(store);
     if control == 10 {

@@ -436,7 +436,7 @@ An in-place shift only works when wire layouts match. Borsh strings carry a leng
 
 For differing layouts, decode and validate the old bytes, build the new schema's input and write into a staging buffer sized with `encoded_len_of`. See [`crates/blubber/tests/it/migration.rs`](../crates/blubber/tests/it/migration.rs) for a fixed-buffer staging example. On-chain, check growth and funding before writing, copy the verified encoding from byte 8 onward under an exclusive borrow, validate the destination, write the new discriminator last and reopen with a checked load.
 
-Blubber 0.4.0 has no allocator-free general converter; your program supplies the old decoder and staging space. Larger conversions may need an allocator or a multi-instruction migration; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
+Blubber 0.4.1 has no allocator-free general converter; your program supplies the old decoder and staging space. Larger conversions may need an allocator or a multi-instruction migration; see [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
 
 ## Call another program
 

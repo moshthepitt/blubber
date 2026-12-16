@@ -84,6 +84,8 @@ pub struct AccountDef {
     pub discriminator_hex: String,
     pub min_account_len: u32,
     pub fixed_prefix_len: u32,
+    #[serde(default)]
+    pub depth: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docs: Vec<String>,
     pub fields: Vec<FieldDef>,
@@ -715,7 +717,7 @@ impl<'a> TypeEnv<'a> {
     }
 
     /// Compute the 8-byte account discriminator via `blubber::identity::account_identity`
-    /// (or return the explicit override) plus `min_account_len` and `fixed_prefix_len`.
+    /// (or return the explicit override) plus `min_account_len`, `fixed_prefix_len`, and `depth`.
     pub fn compute_account_contract(
         &self,
         name: &str,
@@ -723,11 +725,13 @@ impl<'a> TypeEnv<'a> {
         semantic_epoch: u32,
         discriminator_override: Option<[u8; 8]>,
         fields: &[FieldDef],
-    ) -> Result<([u8; 8], u32, u32)> {
+    ) -> Result<([u8; 8], u32, u32, u8)> {
         let mut stack = BTreeSet::new();
         let (metrics, fixed_bytes) = self.struct_fields_metrics(fields, name, &mut stack)?;
         let min_account_len = add_u32(12, metrics.min_size)?;
         let fixed_prefix_len = add_u32(12, fixed_bytes)?;
+        let depth = u8::try_from(metrics.depth)
+            .map_err(|_| CodegenError::new(format!("account `{name}` depth overflowed u8")))?;
         let disc = match discriminator_override {
             Some(bytes) => {
                 if bytes == [0; 8] {
@@ -743,7 +747,7 @@ impl<'a> TypeEnv<'a> {
                 account_identity(namespace, semantic_epoch, &descriptor)
             }
         };
-        Ok((disc, min_account_len, fixed_prefix_len))
+        Ok((disc, min_account_len, fixed_prefix_len, depth))
     }
 
     fn encode_struct_node(&self, fields: &[FieldDef], out: &mut Vec<u8>) -> Result<Option<u32>> {

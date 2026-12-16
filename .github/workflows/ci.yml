@@ -23,6 +23,7 @@ jobs:
       - run: cargo test --locked -p blubber-core -p blubber-derive -p blubber-model
       - run: cargo test --locked -p blubber --features alloc,derive
       - run: cargo test --locked -p blubber --all-features --lib --test adversarial --test perf_primitives_031 --test ergonomics_03
+      - run: cargo test --locked -p blubber-fuzz-replay -p blubber-doc-examples -p blubber-ide-consumer
       - name: Check minimum Rust
         run: |
           rustup toolchain install 1.89.0 --profile minimal
@@ -86,7 +87,7 @@ jobs:
           rustup toolchain install 1.89.0 --profile minimal
           cargo +1.89.0 check --manifest-path tools/blubber-codegen/Cargo.toml --locked
       - name: Package codegen crate
-        run: cargo package --manifest-path tools/blubber-codegen/Cargo.toml --locked --no-verify
+        run: cargo package --list --manifest-path tools/blubber-codegen/Cargo.toml --locked
 
   sbf-smoke:
     runs-on: ubuntu-latest

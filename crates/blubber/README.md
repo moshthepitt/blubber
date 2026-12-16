@@ -8,7 +8,7 @@ Your program's state lives in the account's byte slice. A borrowed view reads th
 
 By default, `blubber` enables the `derive` feature and re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. `#[blubber::schema]` generates initialisers, readers and editors. `#[derive(Fixed)]` packs fixed-width structs and enums without Rust struct padding.
 
-`blubber` 0.4.0 is Apache-2.0 licensed; see [release status](https://github.com/moshthepitt/blubber/blob/main/README.md#release-status). Fixed-slot and single-item libraries can be faster on single-item lookups and edits; see [the comparison](https://github.com/moshthepitt/blubber/blob/main/benchmarks/COMPARE.md).
+`blubber` 0.4.1 is Apache-2.0 licensed; see [release status](https://github.com/moshthepitt/blubber/blob/main/README.md#release-status). Fixed-slot and single-item libraries can be faster on single-item lookups and edits; see [the comparison](https://github.com/moshthepitt/blubber/blob/main/benchmarks/COMPARE.md).
 
 ## Install
 
@@ -17,14 +17,14 @@ By default, `blubber` enables the `derive` feature and re-exports `#[blubber::sc
 For a Pinocchio program, enable `pinocchio`:
 
 ```sh
-cargo add blubber@0.4.0 --features pinocchio
+cargo add blubber@0.4.1 --features pinocchio
 ```
 
 Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-blubber = { version = "0.4.0", features = ["pinocchio"] }
+blubber = { version = "0.4.1", features = ["pinocchio"] }
 ```
 
 Optional features:

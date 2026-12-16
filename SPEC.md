@@ -1256,7 +1256,9 @@ List insertion accepts `index <= len`; set, remove and selection require `index 
 The full usize index is checked before wire conversion. Pop on empty returns None;
 truncate beyond len is a checked no-op, including usize::MAX. Bulk slice insertion
 preserves input order and is one operation; empty runs still check source geometry and
-index. `remove_range` removes a contiguous index or key range in one operation, and
+index. `remove_range` removes a contiguous index or key range in one operation
+(`MapMut::remove_range` checks endpoints and boundary keys, returning `DuplicateKey` on
+equal keys and `UnsortedKeys` on inverted keys), and
 `retain` / `try_retain` compact a list or map in place without growing (arming sticky
 poison only on the first actual byte write when a lazy source fault or predicate error
 occurs mid-pass). `ListMut::try_read` and `MapMut::try_read` borrow read-only collection
@@ -1297,15 +1299,21 @@ fixed-value tail maps). `MapMut::extend_sorted` and `MapMut::remove_sorted` acce
 strictly ascending, unique slice of caller keys and return the count of newly inserted
 keys (with existing keys overwritten in place) or removed keys, respectively. Both
 validate strict ascending canonical key order (`ErrorKind::UnsortedKeys` or
-`ErrorKind::DuplicateKey`) and caller inputs (value measurement and fixed-width checks for
-`extend_sorted`; key width and domain checks for `remove_sorted`) before touching source
-storage, so caller errors do not poison a lazy store. They then validate source map key
-ordering and every matched or overwritten value atomically before writing entry 0: source
-corruption poisons a lazy store without partial mutation, and checked loads retain
-pre-write frames. On fixed-value tail maps with unrestricted keys and audited encoders,
-both run an O(N + K) in-place pass (or an O(K log(N/K)) sparse run-coalesced pass when
-ingress has already verified map ordering) with zero allocation, and `extend_sorted`
-re-validates post-resize storage bounds, envelope `used_len` and map count before writing.
+`ErrorKind::DuplicateKey`) and caller inputs (key width and domain checks for both, plus
+value measurement and fixed-width checks for `extend_sorted`) before touching source
+storage, so caller errors do not poison a lazy store. On empty caller batches
+(`entries.is_empty()` or `keys.is_empty()`), lazy sessions skip full-map key scans while
+still checking the account header and map framing. On fixed-value tail maps with
+unrestricted keys and audited encoders, both run an O(K log(N/K)) sparse run-coalesced
+pass (for small batches up to 64 keys when `count >= 64` and `K * 8 < count`) or an O(N + K) in-place
+dense merge pass with zero allocation on both checked and lazy sessions, and
+`extend_sorted` re-validates post-resize storage bounds, envelope `used_len` and map count
+before writing. In lazy mode, the sparse pass validates endpoints `(0, count - 1)`,
+monotone binary-search probes, immediate neighbours on matched keys (and miss boundary
+endpoints) and every matched or overwritten value before writing entry 0; on multi-entry
+non-tail or variable-value fallback batches, key order and directory spans are
+pre-validated before mutating entry 0 so source corruption poisons a lazy store without
+partial writes, and checked loads retain pre-write frames.
 
 Scalar set and whole-string replacement may repair an invalid old leaf when its geometry
 is usable; in particular, scalar set may repair an invalid old bool or float when its
@@ -1320,10 +1328,15 @@ Option set replaces tag and active payload together; selecting None reports
 `MissingValue`.
 
 Map insert upserts and returns Option<Removed>; remove returns absence without decoding
-unrelated values. Found upsert/remove validates the old value before movement. Use a
+unrelated values. Found upsert and remove validate the old value before movement. Use a
 selected value setter to repair an invalid old leaf. Keys are copied and cannot be
-mutated through an editor. Absent insertions retain bounded search, query-domain and
-predecessor, query and successor checks.
+mutated through an editor. Custom restricted `MapKey::decode_key` checks validate caller
+keys across `insert`, `remove`, `remove_into`, `insert_owned`, `remove_owned`, `entry`,
+`into_entry`, `get_mut`, `into_get_mut`, `extend_sorted` and `remove_sorted`, and validate
+probed stored keys across `entry`, `into_entry`, `get_mut`, `into_get_mut`,
+`extend_sorted`, `remove_sorted`, `remove_range` and lazy fixed-tail `insert`. Absent
+insertions retain bounded search, query-domain and predecessor, query and successor
+checks.
 
 Map selectors distinguish reusable parent borrowing from consuming child ownership:
 

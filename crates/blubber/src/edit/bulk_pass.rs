@@ -31,15 +31,17 @@ impl AccountEdit<'_> {
         if let Some(required) = detached {
             let required = required as usize;
             if let Err(error) = self.store.resize(required) {
-                let len = stage.input.as_ref().expect("one detached bulk input").1;
-                check_bulk_resize_error(
-                    self.store.edit_access(),
-                    (self.discriminator, self.minimum, len),
-                    &Layout::Flat {
-                        checked: self.layout,
-                    },
-                    &self.path,
-                )?;
+                if !self.store.is_closed() {
+                    let len = stage.input.as_ref().expect("one detached bulk input").1;
+                    check_bulk_resize_error(
+                        self.store.edit_access(),
+                        (self.discriminator, self.minimum, len),
+                        &Layout::Flat {
+                            checked: self.layout,
+                        },
+                        &self.path,
+                    )?;
+                }
                 return Err(error);
             }
             let (input, len) = stage.input.take().expect("one detached bulk input");

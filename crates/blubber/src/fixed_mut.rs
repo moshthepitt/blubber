@@ -338,6 +338,38 @@ impl<'a, K: MapKey, V: Schema> FixedMapMut<'a, K, V> {
     }
 
     #[inline(always)]
+    fn check_key_pair_order(&self, prev_start: usize, curr_start: usize) -> Result<()> {
+        let key_len = K::SIZE as usize;
+        let bytes: &[u8] = self.walk.walk.bytes;
+        let prev_key = &bytes[prev_start..prev_start.wrapping_add(key_len)];
+        let curr_key = &bytes[curr_start..curr_start.wrapping_add(key_len)];
+        if !const { is_unrestricted_key::<K>() } {
+            let base0 = self.start_base();
+            K::decode_key(prev_key).map_err(|error| {
+                error.rebase(base0.wrapping_add(prev_start).min(u32::MAX as usize) as u32)
+            })?;
+            K::decode_key(curr_key).map_err(|error| {
+                error.rebase(base0.wrapping_add(curr_start).min(u32::MAX as usize) as u32)
+            })?;
+        }
+        match crate::readers::compare_keys_fast(prev_key, curr_key) {
+            core::cmp::Ordering::Less => Ok(()),
+            core::cmp::Ordering::Equal => Err(crate::Error::new(
+                ErrorKind::DuplicateKey,
+                self.start_base()
+                    .wrapping_add(curr_start)
+                    .min(u32::MAX as usize) as u32,
+            )),
+            core::cmp::Ordering::Greater => Err(crate::Error::new(
+                ErrorKind::UnsortedKeys,
+                self.start_base()
+                    .wrapping_add(curr_start)
+                    .min(u32::MAX as usize) as u32,
+            )),
+        }
+    }
+
+    #[inline(always)]
     fn search_encoded(&self, query: &[u8]) -> Result<Option<usize>> {
         let count = self.len();
         if count == 0 {
@@ -345,7 +377,8 @@ impl<'a, K: MapKey, V: Schema> FixedMapMut<'a, K, V> {
         }
         let stride = Self::stride();
         let unrestricted = const { is_unrestricted_key::<K>() };
-        if unrestricted {
+        let lazy = self.walk.walk.meta.lazy == crate::edit_handle::WalkPolicy::Lazy;
+        if !lazy && unrestricted {
             return Ok(crate::readers::search_key_bytes(
                 self.walk.walk.bytes,
                 count,
@@ -355,22 +388,60 @@ impl<'a, K: MapKey, V: Schema> FixedMapMut<'a, K, V> {
             )
             .map(|idx| idx as usize));
         }
+        if lazy && count >= 2 {
+            self.check_key_pair_order(0, (count - 1).wrapping_mul(stride))?;
+        }
         let bytes: &[u8] = self.walk.walk.bytes;
+        let key_len = K::SIZE as usize;
         let mut lo = 0usize;
         let mut hi = count;
+        let mut lo_pos: Option<usize> = None;
+        let mut hi_pos: Option<usize> = None;
         let base0 = self.start_base();
         while lo < hi {
             let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
             let start = mid.wrapping_mul(stride);
-            let cand = &bytes[start..start.wrapping_add(K::SIZE as usize)];
-            K::decode_key(cand).map_err(|error| {
-                error.rebase(base0.wrapping_add(start).min(u32::MAX as usize) as u32)
-            })?;
-            match crate::readers::compare_keys_fast(cand, query) {
-                core::cmp::Ordering::Equal => return Ok(Some(mid)),
-                core::cmp::Ordering::Less => lo = mid.wrapping_add(1),
-                core::cmp::Ordering::Greater => hi = mid,
+            let cand = &bytes[start..start.wrapping_add(key_len)];
+            if !unrestricted {
+                K::decode_key(cand).map_err(|error| {
+                    error.rebase(base0.wrapping_add(start).min(u32::MAX as usize) as u32)
+                })?;
             }
+            if lazy {
+                if let Some(prev) = lo_pos {
+                    self.check_key_pair_order(prev, start)?;
+                }
+                if let Some(next) = hi_pos {
+                    self.check_key_pair_order(start, next)?;
+                }
+            }
+            match crate::readers::compare_keys_fast(cand, query) {
+                core::cmp::Ordering::Equal => {
+                    if lazy {
+                        if mid > 0 {
+                            self.check_key_pair_order(start.wrapping_sub(stride), start)?;
+                        }
+                        if mid + 1 < count {
+                            self.check_key_pair_order(start, start.wrapping_add(stride))?;
+                        }
+                    }
+                    return Ok(Some(mid));
+                }
+                core::cmp::Ordering::Less => {
+                    lo_pos = Some(start);
+                    lo = mid.wrapping_add(1);
+                }
+                core::cmp::Ordering::Greater => {
+                    hi_pos = Some(start);
+                    hi = mid;
+                }
+            }
+        }
+        if lazy && count >= 2 && lo == count {
+            self.check_key_pair_order(
+                (count - 2).wrapping_mul(stride),
+                (count - 1).wrapping_mul(stride),
+            )?;
         }
         Ok(None)
     }

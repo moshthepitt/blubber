@@ -768,12 +768,20 @@ fn rejects_unsupported_and_invalid_schemas_loudly() {
             "#[blubber::schema] pub struct N { pub next: Option<N> }",
         ),
         (
-            "#[blubber::schema(account)] struct A { #[cfg(feature = \"extra\")] x: u64 }",
-            "#[cfg(...)]",
+            "cfg field on struct",
+            "#[blubber::schema(account)] pub struct A { #[cfg(feature = \"extra\")] pub x: u64 }",
         ),
         (
-            "#[blubber::schema] #[repr(u8)] enum E { A = 0, #[cfg(feature = \"extra\")] B = 1 }",
-            "#[cfg(...)]",
+            "cfg variant on enum",
+            "#[blubber::schema] #[repr(u8)] pub enum E { A = 0, #[cfg(feature = \"extra\")] B = 1 }",
+        ),
+        (
+            "cfg tuple variant field on enum",
+            "#[blubber::schema] #[repr(u8)] pub enum E { A(#[cfg(feature = \"extra\")] u64) = 0 }",
+        ),
+        (
+            "malformed name-value schema attribute",
+            "#[blubber::schema = \"account\"] pub struct A { pub x: u8 }",
         ),
     ];
 
@@ -1152,4 +1160,508 @@ assert.equal(AccountsRegistry.accounts.length, 2);
     run_ts_e2e("multifile", &ts, None, check_ts);
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn depth_10_account_emits_max_depth_and_roundtrips_in_node() {
+    let src = r#"
+#[blubber::schema] pub struct L1 { pub v: u8 }
+#[blubber::schema] pub struct L2 { pub v: L1 }
+#[blubber::schema] pub struct L3 { pub v: L2 }
+#[blubber::schema] pub struct L4 { pub v: L3 }
+#[blubber::schema] pub struct L5 { pub v: L4 }
+#[blubber::schema] pub struct L6 { pub v: L5 }
+#[blubber::schema] pub struct L7 { pub v: L6 }
+#[blubber::schema] pub struct L8 { pub v: L7 }
+
+#[blubber::schema(account)]
+pub struct Deep10 {
+    pub v: L8,
+}
+
+#[blubber::schema(account)]
+pub struct Shallow {
+    pub x: u64,
+}
+"#;
+    let doc = parse_sources(&[src]).expect("parse depth-10 schema");
+    let deep = doc.accounts.iter().find(|a| a.name == "Deep10").unwrap();
+    let shallow = doc.accounts.iter().find(|a| a.name == "Shallow").unwrap();
+    assert_eq!(deep.depth, 10);
+    assert_eq!(shallow.depth, 2);
+
+    let ts = emit_typescript(
+        &doc,
+        &TsEmitOptions {
+            emit_kit_helpers: false,
+        },
+    );
+    assert!(
+        ts.contains("maxDepth: 10"),
+        "expected maxDepth: 10 in:\n{ts}"
+    );
+    let shallow_start = ts.find("export const Shallow =").unwrap();
+    assert!(
+        !ts[shallow_start..].contains("maxDepth"),
+        "depth <= 8 account must not emit maxDepth"
+    );
+
+    let check_ts = r#"
+import assert from 'node:assert/strict';
+import { viewAccount } from 'blubber-client/view';
+import { Deep10, Shallow } from './schema.ts';
+
+assert.equal(Deep10.maxDepth, 10);
+assert.equal(Shallow.maxDepth, 8);
+
+const input = { v: { v: { v: { v: { v: { v: { v: { v: { v: 77 } } } } } } } } };
+const bytes = Deep10.encode(input);
+assert.deepEqual(Deep10.decode(bytes), input);
+
+const viewed = viewAccount(Deep10, bytes);
+assert.equal(
+  viewed.get('v').get('v').get('v').get('v').get('v').get('v').get('v').get('v').get('v'),
+  77,
+);
+"#;
+    run_ts_e2e("depth-10", &ts, None, check_ts);
+}
+
+#[test]
+fn cfg_all_test_is_skipped_while_cfg_not_test_is_kept() {
+    let src = r#"
+#[cfg(all(test, feature = "alloc"))]
+#[blubber::schema(account)]
+pub struct SkippedDirect {
+    pub x: u64,
+}
+
+#[cfg(all(test, feature = "alloc"))]
+mod skipped_mod {
+    type Address = [u8; 32];
+    #[blubber::schema(account)]
+    pub struct SkippedInMod {
+        pub a: Address,
+    }
+}
+
+#[cfg(all(feature = "alloc", all(test, unix)))]
+#[blubber::schema(account)]
+pub struct SkippedNestedAll {
+    pub y: u32,
+}
+
+#[cfg(any(test, all(test, unix)))]
+#[blubber::schema(account)]
+pub struct SkippedAnyAllTest {
+    pub z: u16,
+}
+
+#[cfg(any(test, unix))]
+#[blubber::schema(account)]
+pub struct KeptAnyTestOrUnix {
+    pub w: u16,
+}
+
+#[cfg(not(test))]
+#[blubber::schema(account)]
+pub struct KeptNotTest {
+    pub x: u64,
+}
+
+#[cfg(all(not(test), feature = "alloc"))]
+#[blubber::schema(account)]
+pub struct KeptAllNotTest {
+    pub y: u32,
+}
+
+#[cfg(not(not(test)))]
+#[blubber::schema(account)]
+pub struct SkippedNotNotTest {
+    pub a: u64,
+}
+
+#[cfg(not(any(not(test), unix)))]
+#[blubber::schema(account)]
+pub struct SkippedNotAnyNotTestOrUnix {
+    pub b: u64,
+}
+
+#[cfg(any())]
+#[blubber::schema(account)]
+pub struct SkippedEmptyAny {
+    pub c: u64,
+}
+
+#[cfg(all())]
+#[blubber::schema(account)]
+pub struct KeptEmptyAll {
+    pub d: u64,
+}
+"#;
+    let doc = parse_sources(&[src]).expect("parse cfg(all(test, ...)) schema");
+    let names: Vec<&str> = doc.accounts.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "KeptAnyTestOrUnix",
+            "KeptNotTest",
+            "KeptAllNotTest",
+            "KeptEmptyAll",
+        ]
+    );
+}
+
+#[test]
+fn skips_file_level_inner_cfg_test_attributes() {
+    let prod = r#"
+#[blubber::schema(account)]
+pub struct ProdVault {
+    pub owner: blubber::Address,
+    pub amount: u64,
+}
+"#;
+    let test_file = r#"
+#![cfg(test)]
+type Address = [u8; 32];
+#[blubber::schema(account)]
+pub struct FileTestOnly {
+    pub owner: Address,
+}
+"#;
+    let all_test_file = r#"
+#![cfg(all(test, feature = "alloc"))]
+type Address = [u8; 32];
+#[blubber::schema(account)]
+pub struct FileAllTestOnly {
+    pub owner: Address,
+}
+"#;
+    let doc = parse_sources(&[prod, test_file, all_test_file])
+        .expect("file-level #![cfg(test)] sources should be ignored");
+    let names: Vec<&str> = doc.accounts.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, vec!["ProdVault"]);
+}
+
+#[test]
+fn rejects_shadowing_and_conflicting_type_aliases() {
+    for (label, src) in [
+        (
+            "shadow Address",
+            "type Address = [u8; 32]; #[blubber::schema(account)] pub struct A { pub x: Address }",
+        ),
+        (
+            "shadow Str",
+            "type Str = u64; #[blubber::schema(account)] pub struct A { pub x: Str }",
+        ),
+        (
+            "shadow Bytes",
+            "type Bytes = [u8; 4]; #[blubber::schema(account)] pub struct A { pub x: u8 }",
+        ),
+        (
+            "shadow u64",
+            "type u64 = u32; #[blubber::schema(account)] pub struct A { pub x: u64 }",
+        ),
+        (
+            "conflicting duplicate aliases across modules",
+            r#"
+mod a { pub type BasisPoints = u16; }
+mod b { pub type BasisPoints = u32; }
+#[blubber::schema(account)]
+pub struct A { pub bps: BasisPoints }
+"#,
+        ),
+        (
+            "type alias shadowing Blubber schema struct",
+            r#"
+mod helpers { type Order = u64; }
+mod state {
+    #[blubber::schema]
+    pub struct Order { pub price: u64, pub qty: u64 }
+    #[blubber::schema(account)]
+    pub struct Book { pub top: Order }
+}
+"#,
+        ),
+        (
+            "type alias shadowing Fixed derive struct",
+            r#"
+mod helpers { type Tick = u32; }
+mod state {
+    #[derive(blubber::Fixed)]
+    pub struct Tick { pub index: i32 }
+    #[blubber::schema(account)]
+    pub struct Pool { pub tick: Tick }
+}
+"#,
+        ),
+        (
+            "type alias shadowing Blubber account",
+            r#"
+mod helpers { type Vault = u64; }
+mod state {
+    #[blubber::schema(account)]
+    pub struct Vault { pub amount: u64 }
+}
+"#,
+        ),
+    ] {
+        let err = parse_sources(&[src]).expect_err(&format!("expected rejection for `{label}`"));
+        assert!(!err.message.is_empty());
+    }
+
+    // Identical non-conflicting aliases across modules are accepted.
+    let ok_src = r#"
+mod a { pub type BasisPoints = u16; }
+mod b { pub type BasisPoints = u16; }
+#[blubber::schema(account)]
+pub struct A { pub bps: BasisPoints }
+"#;
+    let doc = parse_sources(&[ok_src]).expect("identical aliases across modules should succeed");
+    assert_eq!(doc.accounts.len(), 1);
+    assert_eq!(doc.accounts[0].fields[0].ty, SchemaType::U16);
+
+    // Unused non-Blubber duplicate aliases (e.g. function pointers) and unused conflicting aliases
+    // across unrelated modules must not block valid Blubber accounts.
+    let unused_fn_alias_src = r#"
+mod a { type Hook = fn(&[u8]); }
+mod b { type Hook = fn(&[u8]); }
+#[blubber::schema(account)]
+pub struct Vault { pub amount: u64 }
+"#;
+    let doc_fn = parse_sources(&[unused_fn_alias_src])
+        .expect("unused duplicate fn-pointer aliases should succeed");
+    assert_eq!(doc_fn.accounts.len(), 1);
+    assert_eq!(doc_fn.accounts[0].name, "Vault");
+
+    let unused_conflict_src = r#"
+mod a { type LocalResult = u32; }
+mod b { type LocalResult = u64; }
+#[blubber::schema(account)]
+pub struct Vault { pub amount: u64 }
+"#;
+    let doc_unused =
+        parse_sources(&[unused_conflict_src]).expect("unused conflicting aliases should succeed");
+    assert_eq!(doc_unused.accounts.len(), 1);
+    assert_eq!(doc_unused.accounts[0].name, "Vault");
+}
+
+#[test]
+fn supports_raw_identifier_types_and_aliases() {
+    let src = r#"
+type r#type = u64;
+
+#[blubber::schema]
+pub struct r#match {
+    pub x: u32,
+}
+
+#[blubber::schema(account)]
+pub struct RawIdentAccount {
+    pub kind: r#type,
+    pub matched: r#match,
+}
+"#;
+    let doc = parse_sources(&[src]).expect("raw-identifier struct and alias should parse cleanly");
+    assert_eq!(doc.types.len(), 1);
+    assert_eq!(doc.types[0].name, "match");
+    assert_eq!(doc.accounts.len(), 1);
+    assert_eq!(doc.accounts[0].fields[0].ty, SchemaType::U64);
+    assert_eq!(
+        doc.accounts[0].fields[1].ty,
+        SchemaType::Ref {
+            name: "match".to_string()
+        }
+    );
+}
+
+#[test]
+fn codama_adapter_escapes_schema_import_path() {
+    let src = "#[blubber::schema(account)] pub struct Vault { pub amount: u64 }";
+    let doc = parse_sources(&[src]).unwrap();
+    let tricky_import = "../dir'with\\quote/schema.js";
+    let codama = emit_codama_adapter(&doc, tricky_import);
+    assert!(
+        codama.contains(r"from '../dir\'with\\quote/schema.js';"),
+        "expected escaped import specifier in:\n{codama}"
+    );
+
+    let control_import = "../a\nb\u{2028}c\u{2029}d\0e\u{001f}/schema.js";
+    let control_codama = emit_codama_adapter(&doc, control_import);
+    assert!(
+        control_codama.contains(r"from '../a\nb\u2028c\u2029d\u0000e\u001f/schema.js';"),
+        "expected escaped line separators and control chars in:\n{control_codama}"
+    );
+
+    // Also verify end-to-end through CLI --codama-schema-import.
+    let tmp =
+        std::env::temp_dir().join(format!("blubber-codegen-codama-esc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let in_rs = tmp.join("vault.rs");
+    let out_codama = tmp.join("hooked.ts");
+    fs::write(&in_rs, src).unwrap();
+
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
+    let status = Command::new(&bin)
+        .args([
+            "--out-codama",
+            out_codama.to_str().unwrap(),
+            "--codama-schema-import",
+            tricky_import,
+            in_rs.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run blubber-codegen CLI");
+    assert!(status.success());
+    let cli_codama = fs::read_to_string(&out_codama).unwrap();
+    assert_eq!(cli_codama, codama);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[blubber::schema(account, namespace = "vault", semantic_epoch = 0)]
+struct SharedVaultV0 {
+    amount: u64,
+}
+
+#[blubber::schema(account, namespace = "vault", semantic_epoch = 1)]
+struct SharedVaultV1 {
+    amount: u64,
+}
+
+#[test]
+fn assert_ts_contract_handles_multiple_accounts_sharing_namespace() {
+    let src = r#"
+#[blubber::schema(account, namespace = "vault", semantic_epoch = 0)]
+pub struct SharedVaultV0 {
+    pub amount: u64,
+}
+
+#[blubber::schema(account, namespace = "vault", semantic_epoch = 1)]
+pub struct SharedVaultV1 {
+    pub amount: u64,
+}
+"#;
+    let doc = parse_sources(&[src]).expect("parse shared namespace accounts");
+    assert_eq!(doc.accounts.len(), 2);
+    let ts = emit_typescript(
+        &doc,
+        &TsEmitOptions {
+            emit_kit_helpers: false,
+        },
+    );
+    assert_ts_contract::<SharedVaultV0>(&ts).expect("SharedVaultV0 contract match");
+    assert_ts_contract::<SharedVaultV1>(&ts).expect("SharedVaultV1 contract match");
+
+    // Tampering V1's discriminator must fail V1 while V0 still passes.
+    let v1_disc = &doc.accounts[1].discriminator_hex;
+    let tampered = ts.replace(v1_disc, "0000000000000001");
+    assert_ts_contract::<SharedVaultV0>(&tampered).expect("V0 should still match");
+    assert!(
+        assert_ts_contract::<SharedVaultV1>(&tampered).is_err(),
+        "tampered V1 must fail assert_ts_contract"
+    );
+}
+
+#[test]
+fn rejects_cross_namespace_and_emitted_ts_symbol_collisions() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "NamedType and AccountDef same name across modules",
+            r#"
+mod a { #[blubber::schema] pub struct Order { pub price: u64 } }
+mod b { #[blubber::schema(account)] pub struct Order { pub id: u64 } }
+"#,
+        ),
+        (
+            "OrderData type colliding with Order account emitted Data alias",
+            r#"
+#[blubber::schema] pub struct OrderData { pub price: u64 }
+#[blubber::schema(account)] pub struct Order { pub id: u64 }
+"#,
+        ),
+        (
+            "OrderSchema type colliding with Order type emitted Schema const",
+            r#"
+#[blubber::schema] pub struct Order { pub price: u64 }
+#[blubber::schema] pub struct OrderSchema { pub x: u8 }
+"#,
+        ),
+        (
+            "OrderInput account colliding with Order type emitted Input alias",
+            r#"
+#[blubber::schema] pub struct Order { pub price: u64 }
+#[blubber::schema(account)] pub struct OrderInput { pub x: u8 }
+"#,
+        ),
+        (
+            "reserved TS symbol b",
+            "#[blubber::schema(account)] pub struct b { pub x: u64 }",
+        ),
+        (
+            "reserved TS symbol Infer",
+            "#[blubber::schema] pub struct Infer { pub x: u64 }",
+        ),
+        (
+            "reserved TS symbol InferInput",
+            "#[blubber::schema(account)] pub struct InferInput { pub x: u64 }",
+        ),
+        (
+            "reserved TS symbol AccountsRegistry",
+            "#[blubber::schema(account)] pub struct AccountsRegistry { pub x: u64 }",
+        ),
+    ];
+
+    for (label, src) in cases {
+        let err =
+            parse_sources(&[src]).expect_err(&format!("expected collision error for `{label}`"));
+        assert!(
+            err.message.contains("collides"),
+            "unexpected error for `{label}`: {}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn rejects_js_reserved_type_names_and_proto_fields() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "default account name",
+            "#[blubber::schema(account)] pub struct default { pub x: u64 }",
+        ),
+        (
+            "class account name",
+            "#[blubber::schema(account)] pub struct class { pub x: u64 }",
+        ),
+        (
+            "r#return account name",
+            "#[blubber::schema(account)] pub struct r#return { pub x: u64 }",
+        ),
+        (
+            "function schema struct name",
+            "#[blubber::schema] pub struct function { pub x: u64 }",
+        ),
+        (
+            "r#enum schema enum name",
+            "#[blubber::schema] #[repr(u8)] pub enum r#enum { A = 0 }",
+        ),
+        (
+            "__proto__ account field",
+            "#[blubber::schema(account)] pub struct Bad { pub __proto__: u64 }",
+        ),
+        (
+            "__proto__ named variant field",
+            "#[blubber::schema] #[repr(u8)] pub enum BadEnum { A { __proto__: u64 } = 0 }",
+        ),
+        (
+            "__kind named variant field",
+            "#[blubber::schema] #[repr(u8)] pub enum BadKindEnum { A { __kind: u64 } = 0 }",
+        ),
+    ];
+
+    for (label, src) in cases {
+        let err = parse_sources(&[src]).expect_err(&format!("expected rejection for `{label}`"));
+        assert!(!err.message.is_empty());
+    }
 }

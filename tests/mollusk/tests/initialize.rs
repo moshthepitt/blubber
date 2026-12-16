@@ -221,6 +221,35 @@ fn existing_program_owned_zero_identity_initializes_and_zeroes_all_spare_bytes()
 }
 
 #[test]
+fn existing_program_owned_underfunded_top_up_initializes_and_settles_rent_deficit() {
+    for mode in modes() {
+        for headroom in [0, 32] {
+            if mode != 1 && headroom != 0 {
+                continue;
+            }
+            let mut case = Case::new(3, mode, 1);
+            case.word(8, headroom);
+            case.accounts[0].1.lamports = 1;
+            case.ix.data[3] = 11;
+            let result = case.run(None, &[2]);
+            let minimum = case.mollusk.sysvars.rent.minimum_balance(64);
+            let expected_paid = minimum - 1;
+            let state = result.get_account(&STATE).unwrap();
+            assert_eq!(state.lamports, minimum);
+            assert_eq!(state.owner, OWNER);
+            assert_eq!(
+                result.get_account(&PAYER).unwrap().lamports,
+                case.accounts[1].1.lamports - expected_paid
+            );
+            assert_eq!(
+                &result.inner_instructions[0].instruction.data[4..12],
+                &expected_paid.to_le_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn wrong_overlong_and_excessive_seeds_fail_before_any_cpi() {
     for action in [1, 2] {
         for seed in [1, 2, 3] {

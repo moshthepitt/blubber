@@ -1202,6 +1202,20 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         )
     }
 
+    #[cold]
+    #[inline(never)]
+    fn check_restricted_query(&mut self, query: &[u8]) -> Result<()> {
+        self.edit.check_open()?;
+        if query.len() != K::SIZE as usize {
+            return Err(ErrorKind::InvalidBoundary.into());
+        }
+        K::decode_key(query).map_err(|error| match error {
+            crate::Error::Fault { kind, .. } => kind.into(),
+            error => error,
+        })?;
+        Ok(())
+    }
+
     /// Inserts a borrowed value, returning the checked previous value if present.
     ///
     /// On an initially valid map, keys remain canonical, unique and sorted.
@@ -1215,13 +1229,19 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     pub fn insert(&mut self, key: K, value: V::Init<'_>) -> Result<Option<V::Removed>> {
         let encoded = crate::codecs::KeyBytes::encode(&key);
         let query = encoded.as_slice();
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(query)?;
+        }
         if V::FIXED_SIZE.is_some() {
-            if core::mem::size_of::<V::Removed>() <= 32 {
+            if const {
+                core::mem::size_of::<V::Removed>() <= 32
+                    && crate::codecs::is_unrestricted_key::<K>()
+                    && V::__ENCODER_AUDITED
+            } {
                 if let Some(removed) = self.edit.try_fixed_tail_map_upsert::<K, V>(query, &value)? {
                     return Ok(removed);
                 }
-            }
-            if self.edit.try_fixed_map::<V>(query, &value)? {
+            } else if self.edit.try_fixed_map::<K, V>(query, &value)? {
                 return Ok(None);
             }
         }
@@ -1267,6 +1287,9 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     #[inline(always)]
     fn remove_key(&mut self, key: &K) -> Result<Option<V::Removed>> {
         let encoded = crate::codecs::KeyBytes::encode(key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         self.edit.map_edit::<V, _>(
             blubber_core::raw::MapEdit::Remove,
             encoded.as_slice(),
@@ -1286,6 +1309,9 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     /// only the destination prefix holding the encoded value.
     pub fn remove_into(&mut self, key: &K, destination: &mut [u8]) -> Result<Option<u32>> {
         let encoded = crate::codecs::KeyBytes::encode(key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         self.edit.map_remove_into(encoded.as_slice(), destination)
     }
 
@@ -1361,6 +1387,9 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
             let header = view.map_header()?;
             if header.count == 0 {
                 return Ok((0u32, 0u32));
+            }
+            if header.count >= 2 {
+                Self::check_map_key_pair_order(view, header, 0, header.count - 1)?;
             }
             let first = match &start_bound {
                 None => 0,
@@ -1472,19 +1501,25 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
                 K::decode_key(candidate).map_err(|error| error.rebase(base))?;
             }
             if let Some(prev) = lo_key {
-                if !matches!(
-                    crate::readers::compare_keys_fast(prev, candidate),
-                    core::cmp::Ordering::Less
-                ) {
-                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                match crate::readers::compare_keys_fast(prev, candidate) {
+                    core::cmp::Ordering::Less => {}
+                    core::cmp::Ordering::Equal => {
+                        return Err(crate::Error::new(ErrorKind::DuplicateKey, base));
+                    }
+                    core::cmp::Ordering::Greater => {
+                        return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                    }
                 }
             }
             if let Some(next) = hi_key {
-                if !matches!(
-                    crate::readers::compare_keys_fast(candidate, next),
-                    core::cmp::Ordering::Less
-                ) {
-                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                match crate::readers::compare_keys_fast(candidate, next) {
+                    core::cmp::Ordering::Less => {}
+                    core::cmp::Ordering::Equal => {
+                        return Err(crate::Error::new(ErrorKind::DuplicateKey, base));
+                    }
+                    core::cmp::Ordering::Greater => {
+                        return Err(crate::Error::new(ErrorKind::UnsortedKeys, base));
+                    }
                 }
             }
             match crate::readers::compare_keys_fast(candidate, query) {
@@ -1519,6 +1554,17 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
             }
             Ok((key_bytes, base))
         };
+        let check_order = |left: &[u8], right: &[u8], right_base: u32| -> Result<()> {
+            match crate::readers::compare_keys_fast(left, right) {
+                core::cmp::Ordering::Less => Ok(()),
+                core::cmp::Ordering::Equal => {
+                    Err(crate::Error::new(ErrorKind::DuplicateKey, right_base))
+                }
+                core::cmp::Ordering::Greater => {
+                    Err(crate::Error::new(ErrorKind::UnsortedKeys, right_base))
+                }
+            }
+        };
         let prev = if first > 0 {
             Some(decode(first - 1)?)
         } else {
@@ -1530,35 +1576,22 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
             None
         };
         if let (Some((left, _)), Some((right, right_base))) = (prev, next) {
-            if !matches!(
-                crate::readers::compare_keys_fast(left, right),
-                core::cmp::Ordering::Less
-            ) {
-                return Err(crate::Error::new(ErrorKind::UnsortedKeys, right_base));
-            }
+            check_order(left, right, right_base)?;
         }
         if first < last {
             let (first_key, first_base) = decode(first)?;
             if let Some((left, _)) = prev {
-                if !matches!(
-                    crate::readers::compare_keys_fast(left, first_key),
-                    core::cmp::Ordering::Less
-                ) {
-                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, first_base));
-                }
+                check_order(left, first_key, first_base)?;
             }
+            let (last_key, _) = if last - 1 > first {
+                let (last_key, last_base) = decode(last - 1)?;
+                check_order(first_key, last_key, last_base)?;
+                (last_key, last_base)
+            } else {
+                (first_key, first_base)
+            };
             if let Some((right, right_base)) = next {
-                let (last_key, _) = if last - 1 == first {
-                    (first_key, first_base)
-                } else {
-                    decode(last - 1)?
-                };
-                if !matches!(
-                    crate::readers::compare_keys_fast(last_key, right),
-                    core::cmp::Ordering::Less
-                ) {
-                    return Err(crate::Error::new(ErrorKind::UnsortedKeys, right_base));
-                }
+                check_order(last_key, right, right_base)?;
             }
         }
         Ok(())
@@ -1677,6 +1710,181 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         }
     }
 
+    #[inline]
+    fn check_map_key_pair_order(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        prev_idx: u32,
+        curr_idx: u32,
+    ) -> Result<()> {
+        let (prev_key, prev_off) = header.key(view, prev_idx)?;
+        let (curr_key, curr_off) = header.key(view, curr_idx)?;
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            K::decode_key(prev_key).map_err(|error| error.rebase(prev_off))?;
+            K::decode_key(curr_key).map_err(|error| error.rebase(curr_off))?;
+        }
+        match crate::readers::compare_keys_fast(prev_key, curr_key) {
+            core::cmp::Ordering::Less => Ok(()),
+            core::cmp::Ordering::Equal => Err(crate::Error::new(ErrorKind::DuplicateKey, curr_off)),
+            core::cmp::Ordering::Greater => {
+                Err(crate::Error::new(ErrorKind::UnsortedKeys, curr_off))
+            }
+        }
+    }
+
+    #[inline]
+    fn search_map_checked(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        query: &[u8],
+    ) -> Result<blubber_core::Search> {
+        if header.count == 0 {
+            return Ok(blubber_core::Search {
+                index: 0,
+                found: false,
+            });
+        }
+        let unrestricted = const { crate::codecs::is_unrestricted_key::<K>() };
+        let last = header.count - 1;
+        let (last_key, last_off) = header.key(view, last)?;
+        if !unrestricted {
+            K::decode_key(last_key).map_err(|error| error.rebase(last_off))?;
+        }
+        match crate::readers::compare_keys_fast(last_key, query) {
+            core::cmp::Ordering::Less => {
+                return Ok(blubber_core::Search {
+                    index: header.count,
+                    found: false,
+                });
+            }
+            core::cmp::Ordering::Equal => {
+                return Ok(blubber_core::Search {
+                    index: last,
+                    found: true,
+                });
+            }
+            core::cmp::Ordering::Greater => {}
+        }
+        if header.count == 1 {
+            return Ok(blubber_core::Search {
+                index: 0,
+                found: false,
+            });
+        }
+        let (first_key, first_off) = header.key(view, 0)?;
+        if !unrestricted {
+            K::decode_key(first_key).map_err(|error| error.rebase(first_off))?;
+        }
+        match crate::readers::compare_keys_fast(first_key, query) {
+            core::cmp::Ordering::Greater => {
+                return Ok(blubber_core::Search {
+                    index: 0,
+                    found: false,
+                });
+            }
+            core::cmp::Ordering::Equal => {
+                return Ok(blubber_core::Search {
+                    index: 0,
+                    found: true,
+                });
+            }
+            core::cmp::Ordering::Less => {}
+        }
+        let mut lo = 1u32;
+        let mut hi = last;
+        let mut lo_idx = 0u32;
+        let mut hi_idx = last;
+        #[cfg(any(test, blubber_progress_guards))]
+        let mut budget = crate::schema::work::LoopBudget::new(32);
+        while lo < hi {
+            #[cfg(any(test, blubber_progress_guards))]
+            budget.step();
+            let mid = lo + ((hi - lo) >> 1);
+            let (cand, off) = header.key(view, mid)?;
+            if !unrestricted {
+                K::decode_key(cand).map_err(|error| error.rebase(off))?;
+            }
+            Self::check_map_key_pair_order(view, header, lo_idx, mid)?;
+            Self::check_map_key_pair_order(view, header, mid, hi_idx)?;
+            match crate::readers::compare_keys_fast(cand, query) {
+                core::cmp::Ordering::Equal => {
+                    return Ok(blubber_core::Search {
+                        index: mid,
+                        found: true,
+                    });
+                }
+                core::cmp::Ordering::Less => {
+                    lo_idx = mid;
+                    lo = mid + 1;
+                }
+                core::cmp::Ordering::Greater => {
+                    hi_idx = mid;
+                    hi = mid;
+                }
+            }
+        }
+        Ok(blubber_core::Search {
+            index: lo,
+            found: false,
+        })
+    }
+
+    #[inline]
+    fn validate_map_batch_source(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        lazy: bool,
+        batch_len: usize,
+    ) -> Result<()> {
+        if lazy && batch_len == 1 {
+            if header.count >= 2 {
+                Self::check_map_key_pair_order(view, header, 0, header.count - 1)?;
+            }
+            return Ok(());
+        }
+        view.relative(blubber_core::validate_map_keys(
+            view.bytes(),
+            &view.layout(),
+        ))?;
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            for i in 0..header.count {
+                let (key_bytes, off) = header.key(view, i)?;
+                K::decode_key(key_bytes).map_err(|error| error.rebase(off))?;
+            }
+        }
+        if lazy && header.width.is_none() {
+            for i in 0..header.count {
+                let _ = header.checked_span(view, i)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn check_map_search_neighbors(
+        view: crate::View<'_>,
+        header: crate::view::MapHeader,
+        search: blubber_core::Search,
+    ) -> Result<()> {
+        let count = header.count;
+        let index = search.index;
+        if search.found {
+            if index > 0 {
+                Self::check_map_key_pair_order(view, header, index - 1, index)?;
+            }
+            if index + 1 < count {
+                Self::check_map_key_pair_order(view, header, index, index + 1)?;
+            }
+        } else if index > 0 && index < count {
+            Self::check_map_key_pair_order(view, header, index - 1, index)?;
+        } else if index == 0 && count >= 2 {
+            Self::check_map_key_pair_order(view, header, 0, 1)?;
+        } else if index == count && count >= 2 {
+            Self::check_map_key_pair_order(view, header, count - 2, count - 1)?;
+        }
+        Ok(())
+    }
+
     /// Merges a pre-sorted, strictly increasing slice of `(key, value)` pairs
     /// into this map, returning how many **new** keys were inserted (existing
     /// keys are overwritten in place).
@@ -1699,12 +1907,42 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
                 return Ok(inserted);
             }
         }
+        let lazy = self.edit.is_lazy();
         if entries.is_empty() {
+            self.edit.select_source(|edit| {
+                let view = edit.read_view()?;
+                let header = view.map_header()?;
+                if !lazy {
+                    view.relative(blubber_core::validate_map_keys(
+                        view.bytes(),
+                        &view.layout(),
+                    ))?;
+                    if !const { crate::codecs::is_unrestricted_key::<K>() } {
+                        for i in 0..header.count {
+                            let (key_bytes, off) = header.key(view, i)?;
+                            K::decode_key(key_bytes).map_err(|error| error.rebase(off))?;
+                        }
+                    }
+                }
+                Ok(())
+            })?;
             return Ok(0);
         }
-        // Preflight 1 (caller input): validate all incoming initializer lengths
-        // BEFORE `select_source` so a caller-input error never poisons a lazy store.
-        for (_, value) in entries {
+        // Preflight 1 (caller input): validate all incoming keys and initializer
+        // lengths BEFORE `select_source` so a caller-input error never poisons
+        // a healthy lazy store.
+        let unrestricted = const { crate::codecs::is_unrestricted_key::<K>() };
+        for (key, value) in entries {
+            let encoded = crate::codecs::KeyBytes::encode(key);
+            if encoded.as_slice().len() != K::SIZE as usize {
+                return Err(ErrorKind::InvalidBoundary.into());
+            }
+            if !unrestricted {
+                K::decode_key(encoded.as_slice()).map_err(|error| match error {
+                    crate::Error::Fault { kind, .. } => kind.into(),
+                    error => error,
+                })?;
+            }
             let measured = V::measure(value)?;
             if let Some(fixed) = V::FIXED_SIZE {
                 if measured != fixed {
@@ -1715,45 +1953,58 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         // Preflight 2 (source + peak size): inspect stored spans and validate any
         // overwritten values so Capacity / GrowthLimit / RentShortfall / Allocation
         // or corrupt overwritten values fail atomically before writing entry 0.
-        let mut peak_used = self.edit.used_len()? as u64;
-        let mut cur_used = peak_used;
         let entry_overhead = K::SIZE as u64 + if V::FIXED_SIZE.is_some() { 0 } else { 4 };
         let peak = self.edit.select_source(|edit| {
+            let mut peak_used = edit.used_len()? as u64;
+            let mut cur_used = peak_used;
+            let mut overflow = false;
             let view = edit.read_view()?;
             let header = view.map_header()?;
-            view.relative(blubber_core::validate_map_keys(
-                view.bytes(),
-                &view.layout(),
-            ))?;
+            Self::validate_map_batch_source(view, header, lazy, entries.len())?;
             for (key, value) in entries {
                 let new_len = V::measure(value)? as u64;
                 let encoded = crate::codecs::KeyBytes::encode(key);
-                let search = view.relative(blubber_core::search_map_local(
-                    view.bytes(),
-                    &view.layout(),
-                    encoded.as_slice(),
-                ))?;
+                let search = if lazy && entries.len() == 1 {
+                    let s = Self::search_map_checked(view, header, encoded.as_slice())?;
+                    Self::check_map_search_neighbors(view, header, s)?;
+                    s
+                } else {
+                    view.relative(blubber_core::search_map_local(
+                        view.bytes(),
+                        &view.layout(),
+                        encoded.as_slice(),
+                    ))?
+                };
                 if search.found {
                     let existing = header.value(view, search.index)?;
                     let old_len = existing.bytes().len() as u64;
                     let _ = V::read_removed(existing)?;
-                    cur_used = cur_used
+                    match cur_used
                         .checked_add(new_len)
                         .and_then(|v| v.checked_sub(old_len))
-                        .ok_or(ErrorKind::ArithmeticOverflow)?;
+                    {
+                        Some(v) => cur_used = v,
+                        None => overflow = true,
+                    }
                 } else {
-                    cur_used = cur_used
+                    match cur_used
                         .checked_add(entry_overhead)
                         .and_then(|v| v.checked_add(new_len))
-                        .ok_or(ErrorKind::ArithmeticOverflow)?;
+                    {
+                        Some(v) => cur_used = v,
+                        None => overflow = true,
+                    }
                 }
                 peak_used = peak_used.max(cur_used);
             }
-            Ok(peak_used)
+            Ok(if overflow { None } else { Some(peak_used) })
         })?;
+        let peak = peak.ok_or(ErrorKind::ArithmeticOverflow)?;
         let peak_usize = usize::try_from(peak).map_err(|_| ErrorKind::ArithmeticOverflow)?;
         let _ = blubber_core::checked_u32(peak_usize)?;
-        self.edit.grow_to(peak_usize)?;
+        if entries.len() > 1 {
+            self.edit.grow_to(peak_usize)?;
+        }
 
         let mut inserted = 0usize;
         for (key, value) in entries {
@@ -1788,7 +2039,25 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
                 return Ok(removed);
             }
         }
+        let lazy = self.edit.is_lazy();
         if keys.is_empty() {
+            self.edit.select_source(|edit| {
+                let view = edit.read_view()?;
+                let header = view.map_header()?;
+                if !lazy {
+                    view.relative(blubber_core::validate_map_keys(
+                        view.bytes(),
+                        &view.layout(),
+                    ))?;
+                    if !const { crate::codecs::is_unrestricted_key::<K>() } {
+                        for i in 0..header.count {
+                            let (key_bytes, off) = header.key(view, i)?;
+                            K::decode_key(key_bytes).map_err(|error| error.rebase(off))?;
+                        }
+                    }
+                }
+                Ok(())
+            })?;
             return Ok(0);
         }
         // Preflight 1 (caller input): validate all incoming keys before touching
@@ -1812,17 +2081,20 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
         self.edit.select_source(|edit| {
             let view = edit.read_view()?;
             let header = view.map_header()?;
-            view.relative(blubber_core::validate_map_keys(
-                view.bytes(),
-                &view.layout(),
-            ))?;
+            Self::validate_map_batch_source(view, header, lazy, keys.len())?;
             for key in keys {
                 let encoded = crate::codecs::KeyBytes::encode(key);
-                let search = view.relative(blubber_core::search_map_local(
-                    view.bytes(),
-                    &view.layout(),
-                    encoded.as_slice(),
-                ))?;
+                let search = if lazy && keys.len() == 1 {
+                    let s = Self::search_map_checked(view, header, encoded.as_slice())?;
+                    Self::check_map_search_neighbors(view, header, s)?;
+                    s
+                } else {
+                    view.relative(blubber_core::search_map_local(
+                        view.bytes(),
+                        &view.layout(),
+                        encoded.as_slice(),
+                    ))?
+                };
                 if search.found {
                     let existing = header.value(view, search.index)?;
                     let _ = V::read_removed(existing)?;
@@ -1879,13 +2151,23 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     #[inline(always)]
     fn find_entry(&mut self, key: &K) -> Result<blubber_core::Search> {
         let encoded = crate::codecs::KeyBytes::encode(key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         let found = self.edit.select_source(|edit| {
             let view = edit.read_view()?;
-            view.relative(blubber_core::search_map_local(
-                view.bytes(),
-                &view.layout(),
-                encoded.as_slice(),
-            ))
+            if !const { crate::codecs::is_unrestricted_key::<K>() } {
+                let header = view.map_header()?;
+                let found = Self::search_map_checked(view, header, encoded.as_slice())?;
+                Self::check_map_search_neighbors(view, header, found)?;
+                Ok(found)
+            } else {
+                view.relative(blubber_core::search_map_local(
+                    view.bytes(),
+                    &view.layout(),
+                    encoded.as_slice(),
+                ))
+            }
         })?;
         self.edit.check_index_path(found.index)?;
         Ok(found)
@@ -1984,18 +2266,32 @@ impl<'a, K: MapKey, V: Schema> MapMut<'a, K, V> {
     /// contrast for fixed lists. Map lookups also repeat key checks.
     #[inline(always)]
     pub fn into_get_mut(mut self, key: &K) -> Result<Option<V::Mut<'a>>> {
+        let encoded = crate::codecs::KeyBytes::encode(key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         let Some((selected, span)) = self.edit.select_source(|edit| {
             let view = edit.read_view()?;
-            let encoded = crate::codecs::KeyBytes::encode(key);
-            let found = view.relative(blubber_core::search_map_local(
-                view.bytes(),
-                &view.layout(),
-                encoded.as_slice(),
-            ))?;
+            let (header, found) = if !const { crate::codecs::is_unrestricted_key::<K>() } {
+                let header = view.map_header()?;
+                let found = Self::search_map_checked(view, header, encoded.as_slice())?;
+                Self::check_map_search_neighbors(view, header, found)?;
+                (Some(header), found)
+            } else {
+                let found = view.relative(blubber_core::search_map_local(
+                    view.bytes(),
+                    &view.layout(),
+                    encoded.as_slice(),
+                ))?;
+                (None, found)
+            };
             if !found.found {
                 return Ok(None);
             }
-            let header = view.map_header()?;
+            let header = match header {
+                Some(header) => header,
+                None => view.map_header()?,
+            };
             let span = header.checked_span(view, found.index)?;
             let base = view.base();
             let span = blubber_core::Span {
@@ -2234,10 +2530,13 @@ impl<K: MapKey> MapMut<'_, K, Str> {
 impl<K: MapKey, V: OwnedSchema> MapMut<'_, K, V> {
     /// Inserts a borrowed owned value and returns the checked previous value.
     pub fn insert_owned(&mut self, key: K, value: &V::Owned) -> Result<Option<V::Removed>> {
-        let query = key.encode_key();
+        let encoded = crate::codecs::KeyBytes::encode(&key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         self.edit.map_encoded::<_>(
             blubber_core::raw::MapEdit::Insert,
-            query.as_ref(),
+            encoded.as_slice(),
             || V::measure_owned(value),
             {
                 #[inline(always)]
@@ -2249,10 +2548,13 @@ impl<K: MapKey, V: OwnedSchema> MapMut<'_, K, V> {
 
     /// Allocates and decodes a present value before compacting the account.
     pub fn remove_owned(&mut self, key: &K) -> Result<Option<V::Owned>> {
-        let query = key.encode_key();
+        let encoded = crate::codecs::KeyBytes::encode(key);
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            self.check_restricted_query(encoded.as_slice())?;
+        }
         self.edit.map_encoded::<_>(
             blubber_core::raw::MapEdit::Remove,
-            query.as_ref(),
+            encoded.as_slice(),
             || Ok(0),
             {
                 #[inline(always)]

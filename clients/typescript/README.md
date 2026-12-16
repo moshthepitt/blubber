@@ -98,7 +98,7 @@ If you write a schema by hand, call `assertContract({ discriminatorHex, minAccou
 
 Enum tags count up from `0` when omitted, or you can pass explicit tags (`b.unit('Idle')`, `b.tuple('Id', 10, b.u64())`, `b.variant('Pay', { to: b.address() })`).
 
-Build and narrow tagged options with `some(v)`, `none()`, `isSome(opt)`, `isNone(opt)` and `unwrapOption(opt)`. Nullable options reject `undefined` on encode so a missing property fails instead of silently writing `None`.
+Build and narrow tagged options with `some(v)`, `none()`, `isSome(opt)`, `isNone(opt)` and `unwrapOption(opt)`. Nullable options reject `undefined` on encode so a missing property fails instead of silently writing `None`. `b.struct` (including `b.fixedStruct`) and `b.variant` reject `'__proto__'` field names so decoded plain objects cannot trigger prototype pollution.
 
 ## Fetch accounts with `@solana/kit`
 
@@ -131,7 +131,7 @@ const byAuthority = await fetchProgramBlubberAccounts(rpc, programAddress, Queue
 const headersOnly = await fetchProgramBlubberFixedPrefixes(rpc, programAddress, Queue);
 ```
 
-For WebSockets, LiteSVM or custom transports, call `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount` or `viewBlubberAccount` directly on a Kit `EncodedAccount` or `MaybeEncodedAccount`. Call `fetchAllBlubberFixedPrefixes` to batch-fetch fixed prefixes across arbitrary address lists. It chunks requests into `getMultipleAccounts` calls of 100 and returns `MaybeBlubberAccount[]`, with `{ address, exists: false }` for missing accounts.
+For WebSockets, LiteSVM or custom transports, call `decodeBlubberAccount`, `decodeBlubberFixedPrefix`, `decodeBlubberRegistryAccount` or `viewBlubberAccount` directly on a Kit `EncodedAccount` or `MaybeEncodedAccount`. `account.decodeFixedPrefix(bytes)` and `decodeBlubberFixedPrefix` enforce exact `usedLen === minAccountLen` on all-fixed accounts, matching Rust `View::load_fixed_prefix`. Call `fetchAllBlubberFixedPrefixes` to batch-fetch fixed prefixes across arbitrary address lists. It chunks requests into `getMultipleAccounts` calls of 100 and returns `MaybeBlubberAccount[]`, with `{ address, exists: false }` for missing accounts.
 
 For programs with several account types, build a registry with `b.registry([Queue, Config])` and fetch them via `fetchAllMaybeBlubberRegistryAccounts`, `fetchAllBlubberRegistryAccounts` or `fetchProgramBlubberRegistryAccounts` (set `onUnknown: 'skip'` to ignore accounts outside the registry).
 
@@ -152,7 +152,7 @@ const typed = values.typedArray(); // BigUint64Array view (when byteOffset is al
 
 `MapView` binary-searches the raw wire bytes in `O(log n)` time (`map.get(key)`, `map.has(key)`, `map.at(index)`) without allocating an array of entries. `viewAccount` does not check the account owner or `!executable`, because it only receives raw bytes; verify both before calling it, or use `viewBlubberAccount` from `blubber-client/kit`.
 
-`viewAccount` checks the 12-byte header and root struct directory up front, checks `maxDepth` eagerly when opening non-empty lists and maps, and checks child values and map key order only as you read them. Use `account.decode(bytes)` when you want a full-account scan up front. `ListView.typedArray()` returns a view backed by the input `Uint8Array`. It falls back to a copy when `byteOffset` is unaligned, so do not mutate it in place if you share the buffer. On `f32` or `f64` lists, `ListView.typedArray()` returns a raw IEEE-754 typed-array view without scanning for non-canonical NaNs.
+`viewAccount` and `viewValue` enforce the `u32::MAX` buffer length bound eagerly on opening. `viewAccount` checks the 12-byte header, root struct directory and `DepthExceeded` up front, and `viewValue` checks struct geometry and `DepthExceeded` on structs and non-empty lists or maps with exact `(kind, offset)` parity against `decodeValue`. Child values and map key order are checked only as you read them. Use `account.decode(bytes)` when you want a full-account scan up front. `ListView.typedArray()` returns a view backed by the input `Uint8Array`. It falls back to a copy when `byteOffset` is unaligned, so do not mutate it in place if you share the buffer. On `f32` or `f64` lists, `ListView.typedArray()` returns a raw IEEE-754 typed-array view without scanning for non-canonical NaNs.
 
 ## Filter accounts with `memcmp` and `dataSlice`
 
@@ -251,7 +251,7 @@ export async function fetchV1Accounts<N extends string, F extends FieldMap>(
 
 ## Examples
 
-See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for three Pinocchio + Blubber programs whose TypeScript account schemas and `@solana/kit` helpers are generated with `blubber-codegen` and tested end-to-end against LiteSVM.
+See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for example Pinocchio + Blubber programs whose TypeScript account schemas and `@solana/kit` helpers are generated with `blubber-codegen` and tested end-to-end against LiteSVM.
 
 ## Licence
 

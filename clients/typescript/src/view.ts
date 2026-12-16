@@ -324,6 +324,7 @@ function createStructView<F extends FieldMap>(
       prev = end;
     }
   }
+  req(!byName.size || depth > 1, 'DepthExceeded');
 
   const spanOf = (field: string): readonly [AnySchema, number, number] => {
     const entry = byName.get(field);
@@ -565,6 +566,7 @@ export function viewValue<S extends AnySchema>(
   opts?: DecodeOptions,
 ): ValueView<S> {
   const bytes = asBytes(input);
+  req(bytes.length <= U32_MAX, 'ArithmeticOverflow');
   const depth = reqDepth(opts?.maxDepth ?? 8);
   return readLeafOrView(schema, bytes, 0, bytes.length, 0, new DataView(bytes.buffer), depth) as ValueView<S>;
 }
@@ -583,6 +585,7 @@ export function viewAccount<Namespace extends string, F extends FieldMap>(
   opts?: DecodeOptions,
 ): AccountView<F> {
   const bytes = asBytes(input);
+  req(bytes.length <= U32_MAX, 'ArithmeticOverflow');
   const depth = reqDepth(opts?.maxDepth ?? schema.maxDepth);
   req(bytes.length >= 12, 'Truncated', 0);
   const disc = schema.discriminator;

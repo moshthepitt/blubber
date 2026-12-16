@@ -1410,12 +1410,12 @@ impl Edit<'_> {
         self.with_account(|edit| edit.replace_bytes(input))
     }
     #[inline(always)]
-    pub(crate) fn try_fixed_map<T: Schema>(
+    pub(crate) fn try_fixed_map<K: crate::MapKey, T: Schema>(
         &mut self,
         key: &[u8],
         input: &T::Init<'_>,
     ) -> Result<bool> {
-        self.account()?.try_fixed_map::<T>(key, input)
+        self.account()?.try_fixed_map::<K, T>(key, input)
     }
     #[inline(always)]
     pub(crate) fn try_fixed_tail_map_upsert<K: crate::MapKey, V: Schema>(

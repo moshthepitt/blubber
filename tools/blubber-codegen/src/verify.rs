@@ -18,47 +18,58 @@ pub fn assert_ts_contract<A: AccountSchema>(ts_source: &str) -> Result<()> {
     let expected_disc = format_hex(&A::DISCRIMINATOR);
     let expected_min = A::MIN_ACCOUNT_LEN;
     let needle = format!("b.account({},", js_string(A::NAMESPACE));
-    let Some(start) = ts_source.find(&needle) else {
+    let mut found_any = false;
+    let mut mismatches = Vec::new();
+
+    for (start, _) in ts_source.match_indices(&needle) {
+        found_any = true;
+        let tail = &ts_source[start..];
+        let Some(contract_pos) = tail.find(".assertContract({") else {
+            mismatches.push(format!(
+                "missing `.assertContract({{ ... }})` at byte offset {start}"
+            ));
+            continue;
+        };
+        let contract_tail = &tail[contract_pos..];
+        let Some(end_pos) = contract_tail.find("});") else {
+            mismatches.push(format!(
+                "unterminated `.assertContract({{ ... }})` at byte offset {start}"
+            ));
+            continue;
+        };
+        let block = &contract_tail[..end_pos];
+
+        let Some(actual_disc) = extract_quoted(block, "discriminatorHex:") else {
+            mismatches.push(format!(
+                "missing `discriminatorHex` in `.assertContract` at byte offset {start}"
+            ));
+            continue;
+        };
+        let Some(actual_min) = extract_u32(block, "minAccountLen:") else {
+            mismatches.push(format!(
+                "missing `minAccountLen` in `.assertContract` at byte offset {start}"
+            ));
+            continue;
+        };
+
+        if actual_disc.to_ascii_lowercase() == expected_disc && actual_min == expected_min {
+            return Ok(());
+        }
+        mismatches.push(format!(
+            "discriminatorHex={actual_disc}, minAccountLen={actual_min}"
+        ));
+    }
+
+    if !found_any {
         return Err(CodegenError::new(format!(
             "generated TypeScript does not contain `{needle}`"
         )));
-    };
-    let tail = &ts_source[start..];
-    let Some(contract_pos) = tail.find(".assertContract({") else {
-        return Err(CodegenError::new(format!(
-            "account `{}` is missing `.assertContract({{ ... }})` in generated TypeScript",
-            A::NAMESPACE
-        )));
-    };
-    let contract_tail = &tail[contract_pos..];
-    let Some(end_pos) = contract_tail.find("});") else {
-        return Err(CodegenError::new(format!(
-            "unterminated `.assertContract({{ ... }})` for `{}`",
-            A::NAMESPACE
-        )));
-    };
-    let block = &contract_tail[..end_pos];
-
-    let actual_disc = extract_quoted(block, "discriminatorHex:").ok_or_else(|| {
-        CodegenError::new(format!(
-            "missing `discriminatorHex` in `.assertContract` for `{}`",
-            A::NAMESPACE
-        ))
-    })?;
-    let actual_min = extract_u32(block, "minAccountLen:").ok_or_else(|| {
-        CodegenError::new(format!(
-            "missing `minAccountLen` in `.assertContract` for `{}`",
-            A::NAMESPACE
-        ))
-    })?;
-
-    if actual_disc.to_ascii_lowercase() != expected_disc || actual_min != expected_min {
-        return Err(CodegenError::new(format!(
-            "TypeScript contract mismatch for `{}`: expected discriminatorHex={expected_disc}, minAccountLen={expected_min}; got discriminatorHex={actual_disc}, minAccountLen={actual_min}",
-            A::NAMESPACE
-        )));
     }
-    Ok(())
+    Err(CodegenError::new(format!(
+        "TypeScript contract mismatch for `{}`: expected discriminatorHex={expected_disc}, minAccountLen={expected_min}; saw [{}]",
+        A::NAMESPACE,
+        mismatches.join("; ")
+    )))
 }
 
 fn extract_quoted<'a>(block: &'a str, key: &str) -> Option<&'a str> {

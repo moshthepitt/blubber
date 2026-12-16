@@ -290,10 +290,18 @@ impl<'a> ListRef<'a, u8> {
     /// Borrows the raw byte payload directly without copying.
     #[inline(always)]
     pub fn try_as_slice(self) -> Result<&'a [u8]> {
-        if self.fixed_width == 1 {
-            return Ok(&self.view.bytes()[4..]);
+        let element = self.view.list_element_layout()?;
+        let byte_element = match element {
+            blubber_core::Layout::Leaf(blubber_core::Leaf::Unsigned(1)) => true,
+            blubber_core::Layout::Flat { checked } => {
+                checked.header(0) == 1 && checked.header(1) == 1
+            }
+            _ => false,
+        };
+        if !byte_element || self.fixed_width != 1 {
+            return Err(ErrorKind::InvalidSchema.into());
         }
-        Err(ErrorKind::InvalidSchema.into())
+        Ok(&self.view.bytes()[4..])
     }
 
     /// Borrows the raw byte payload directly, panicking on a mismatched descriptor.

@@ -11,6 +11,7 @@ fn account_store_lifetimes_and_mode_features() {
         .unwrap();
     let fixture = root.join(".tmp/pinocchio-ui");
     fs::create_dir_all(fixture.join("src")).unwrap();
+    fs::copy(root.join("Cargo.lock"), fixture.join("Cargo.lock")).unwrap();
     for alloc in [false, true] {
         fs::write(fixture.join("Cargo.toml"), format!(
             "[workspace]\n[package]\nname = \"pinocchio-ui\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\

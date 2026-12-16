@@ -23,20 +23,20 @@ A Verus theorem or Kani harness holds only inside its premises. Compiler lowerin
 
 Every recorded result is tied to the pinned toolchain and inputs in [`#reproduce`](#reproduce) and [`benchmarks/CU.md#reproduce`](benchmarks/CU.md#reproduce). Run `python3 scripts/verify.py` (or `bash scripts/reproduce.sh`) with `dev`, `ci`, `verus`, `sbf`, `mutants`, or `release-check`.
 
-## Assurance boundary matrix (v0.4.0)
+## Assurance boundary matrix (v0.4.1)
 
 | Surface | Verus (`--no-cheating`) | Kani (CBMC) | Miri (Stacked and Tree) | Model diff and adversarial tests | SBF v3 and v0 stack and Mollusk |
 |---|---|---|---|---|---|
 | `blubber-core` validation, planning, moves, UTF-8, search, rewrite | Yes (1,937 verified items, 0 escapes) | Arithmetic, leaf, NaN, map keys and error codes | Yes | Yes (`blubber-model`) | Yes (`<= 3,840 B` on v3 and v0) |
 | `blubber` typed handles, `SliceStore`, `VecStore`, `IndexedWalk`, poison and loading | No (safe Rust only) | Yes (134 harnesses in `record.rs` and `typed_plan.rs`; 226 total across 9 modules) | Yes | Yes (`adversarial.rs` and `it/`) | Yes |
-| `blubber` v0.4.0 fixed-tail fast paths (16 `copy_within` sites in `edit.rs` and `fixed_mut.rs`) | Not yet (I plan to move these 16 `copy_within` sites into Verus `blubber-core/src/fixed_tail.rs` in v0.4.1) | Partial (`FixedListMut` and `FixedMapMut` guards) | Yes | Yes (`adversarial.rs` and `blubber-model` v0.4 diff) | Yes |
+| `blubber` v0.4.x fixed-tail fast paths (16 `copy_within` sites in `edit.rs` and `fixed_mut.rs`) | Not yet (I plan to move these 16 `copy_within` sites into Verus `blubber-core/src/fixed_tail.rs` in v0.5.0) | Partial (`FixedListMut` and `FixedMapMut` guards) | Yes | Yes (`adversarial.rs` and `blubber-model` v0.4 diff) | Yes |
 | `blubber::pinocchio` lifecycle, headroom, rent, close | No (runtime boundary) | No | Host storage mocks only | Unit and Mollusk suites | Yes (v3 and v0 ELFs, real SVM) |
 | `blubber-derive` proc macros | No | `derive_encode`, `fixed_struct` and `tagged` | Host expanded tests | `ui` compile-fail and runtime suites | Yes (`stack-matrix-16-wide`) |
 | `clients/typescript` (`blubber-client`) and `tools/blubber-codegen` | No | No | No | Cross-language vectors (`identity-vectors.json`, `codec-vectors.json`), Codama and LiteSVM | Live `blubber_demo.so` E2E |
 
 ## Coverage by API area
 
-All release verification runs through [`scripts/verify.py`](scripts/verify.py), backed by [`benchmarks/budgets.toml`](benchmarks/budgets.toml), [`mutants-exemptions.toml`](mutants-exemptions.toml) and the 10-line crate digest receipt [`verification/results/release/crates.json`](verification/results/release/crates.json) that GitHub Actions checks on release tags. Exemptions in `mutants-exemptions.toml` are capped at 25 entries, with 4 active today, and the runner fails if tests catch any exempted mutant.
+All release verification runs through [`scripts/verify.py`](scripts/verify.py), backed by [`benchmarks/budgets.toml`](benchmarks/budgets.toml), [`mutants-exemptions.toml`](mutants-exemptions.toml) and the 10-line crate digest receipt [`verification/results/release/crates.json`](verification/results/release/crates.json) that GitHub Actions checks on release tags. Exemptions in `mutants-exemptions.toml` are capped at 25 entries, with 4 active today, and the runner fails if tests catch any exempted mutant or if an exemption drifts to zero matches.
 
 | Public operations | Proof and test connection and limits |
 |---|---|
@@ -80,13 +80,13 @@ Successful arbitrary variable typed splice graphs, general-validator composition
 
 The independent `blubber-model` uses owned values and complete re-encoding; it shares no production move or directory-update algorithm. Golden bytes, deterministic generated schemas, property histories and exhaustive finite geometries compare success and errors, complete used bytes, spare bytes and poison. Nested fixtures include depth limits, both branches, empty, one and two-element transitions, UTF-8 and absent options. The test suites themselves define the finite cases; they do not supply symbolic arbitrary-content claims.
 
-Both Miri alias models run with strict provenance. `scripts/verify.py ci` runs focused Stacked Borrows Miri (`storage::tests` and `adversarial`), and `scripts/verify.py release-check` runs four shards (`--lib` and `perf_primitives_031` under Stacked Borrows; `adversarial` and `ergonomics_03` under Tree Borrows). Forced `Vec` relocation, live child borrows, callback errors, encoded extraction, allocation failure and safe host guard transitions exercise real paths. Compile-fail UI cases check escaping children, parent reuse while a child lives and cursor exclusion. Miri tests host stores and safe guard facades, not invented SDK account memory.
+Both Miri alias models run with strict provenance. `scripts/verify.py ci` runs focused Stacked Borrows Miri (`storage::tests`, `edit::indexed_walk::tests` and `adversarial`), and `scripts/verify.py release-check` runs four shards (`--lib` and `perf_primitives_031` under Stacked Borrows; `adversarial` and `ergonomics_03` under Tree Borrows). Forced `Vec` relocation, live child borrows, callback errors, encoded extraction, allocation failure and safe host guard transitions exercise real paths. Compile-fail UI cases check escaping children, parent reuse while a child lives and cursor exclusion. Miri tests host stores and safe guard facades, not invented SDK account memory.
 
 Runtime fixtures use real SDK accounts and SBF v3 and v0 in every configured memory mapping, leading with SBF v3 while keeping v0 compatibility. They check exact independent bytes after scalar, collection, option, owned and depth-limit edits; lease and resize, signer and PDA initialisation, rent, prefunding, aliases, `Drop` and `forget`, CPI and rollback. Host injected failures cover returned-error and reacquisition paths unavailable in the pinned runtime. Some callee failures abort an invocation instead of returning to cleanup; runtime assertions require rollback. Allocating owned SBF examples use bounded small counts and the default 32 KiB heap. Their results do not establish affordable arbitrary-sized owned decoding.
 
 Prior devnet replay compared 1,284 base cases with their local runtime results, and local validator replay matched Mollusk on 1,294 base cases and 24 near-10 MiB cases (1,318 total), including resulting account bytes and fixture CU.
 
-`cargo-mutants` runs in two places: PR and push CI diffs `HEAD~1`, and `release-check` checks `crates/blubber/src/fixed_mut.rs`. Each run executes fast unit and adversarial tests first, then runs broader integration tests against any surviving mutants. Exemptions in [`mutants-exemptions.toml`](mutants-exemptions.toml) are capped at 25 (currently 4), and the runner fails if any exempted mutant is caught by tests.
+`cargo-mutants` runs in three places: `scripts/verify.py ci` runs `--in-diff` against `HEAD~1` (excluding SBF-only Pinocchio adapter files), `scripts/verify.py release-check` checks `crates/blubber/src/fixed_mut.rs`, and `nightly.yml` rotates across 5 host-tested boundary files (`edit/bulk_pass.rs`, `list_bulk.rs`, `list_bounds.rs`, `edit_routes.rs` and `edit/retain_pass.rs`). Each run executes fast unit and adversarial tests first, then runs broader integration tests against any surviving mutants. Exemptions in [`mutants-exemptions.toml`](mutants-exemptions.toml) are capped at 25 (currently 4), and the runner fails if any exempted mutant is caught by tests or drifts to zero matches.
 
 ## Encoders and initialisation
 
@@ -164,7 +164,7 @@ Put the pinned tools above on `PATH` and run these commands from the repository 
 | PR and push CI (matrix, MSRV, Verus, SBF v3 and v0, diff mutants, focused Miri) | `python3 scripts/verify.py ci` |
 | Rustdoc (`-D warnings`) | `bash scripts/reproduce.sh docs` |
 | Production core (`blubber-core`) Verus proof and false-assertion check | `python3 scripts/verify.py verus` |
-| SBF v3 and v0 `.stack_sizes <= 3,840 B`, negative stack-overflow and thin-LTO build checks, Mollusk tests and `budgets.toml` CU budgets | `python3 scripts/verify.py sbf` (`sbf smoke` for a quick smoke check) |
+| SBF v3 and v0 `.stack_sizes <= 3,840 B`, negative stack-overflow and thin-LTO build checks, Mollusk tests and all 33 `budgets.toml` CU budgets | `python3 scripts/verify.py sbf` (`sbf smoke` for a quick smoke check) |
 | Mutation testing and `mutants-exemptions.toml` | `python3 scripts/verify.py mutants [--boundary]` |
 | Full release gate (adds Kani, 4-shard Miri, boundary mutants, export dry-run and `crates.json`) | `python3 scripts/verify.py release-check` |
 | TypeScript client tests | `(cd clients/typescript && npm ci && npm test)` |

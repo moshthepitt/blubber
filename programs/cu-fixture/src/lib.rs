@@ -107,6 +107,10 @@ pub fn process_instruction(
         return Ok(());
     }
     #[cfg(feature = "matrix")]
+    if let [v04_primitives::OPCODE, sub_op] = instruction_data {
+        return v04_primitives::run(program_id, accounts, *sub_op);
+    }
+    #[cfg(feature = "matrix")]
     if matches!(instruction_data.first(), Some(23..=29)) {
         return if instruction_data == [29] {
             matrix::scalar_kinds(program_id, accounts)
@@ -308,5 +312,186 @@ fn mark(_id: u64) {
     {
         solana_program_log::log_64(0x4355, _id, 0, 0, 0);
         solana_program_log::log_compute_units();
+    }
+}
+
+/// v0.4.1 lazy performance-primitive CU regression fixtures.
+#[cfg(any(feature = "matrix", not(target_os = "solana")))]
+pub mod v04_primitives {
+    use crate::schemas::{Numbers, Text};
+    use blubber::pinocchio::{Funding, Headroom, ReadStore, Store};
+    use blubber::Map;
+    use core::hint::black_box;
+    use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
+
+    /// Opcode prefix for v0.4.1 primitive benchmarks.
+    pub const OPCODE: u8 = 50;
+
+    /// Fixed-value `Map<u64, u64>` fixture for lazy N=1000 primitive benchmarks.
+    #[blubber::schema(account)]
+    pub struct U64Map {
+        /// Sorted `u64 -> u64` entries.
+        pub value: Map<u64, u64>,
+    }
+
+    /// Fixed-prefix header followed by a large `Map<u64, u64>` tail.
+    #[blubber::schema(account)]
+    pub struct PrefixMap {
+        /// Leading fixed scalar header.
+        pub header: u64,
+        /// Large trailing map skipped by `load_fixed_prefix`.
+        pub tail: Map<u64, u64>,
+    }
+
+    /// Two-field account with a large first map and a trailing second map.
+    #[blubber::schema(account)]
+    pub struct MultiU64Map {
+        /// Primary sorted `u64 -> u64` map.
+        pub a: Map<u64, u64>,
+        /// Trailing sorted `u64 -> u64` map shifted when `a` resizes.
+        pub b: Map<u64, u64>,
+    }
+
+    /// Dispatches a v0.4.1 primitive benchmark opcode.
+    #[inline(never)]
+    pub fn run(program_id: &Address, accounts: &mut [AccountView], sub_op: u8) -> ProgramResult {
+        let [state] = accounts else {
+            return Err(ProgramError::NotEnoughAccountKeys);
+        };
+        match sub_op {
+            0 => map1000_extend_sorted_k1(program_id, state),
+            1 => map1000_remove_sorted_k1(program_id, state),
+            2 => map1000_extend_sorted_empty(program_id, state),
+            3 => map1000_remove_sorted_empty(program_id, state),
+            4 => map1000_pop_last_n10(program_id, state),
+            5 => map1000_pop_first_n10(program_id, state),
+            6 => map1000_fixed_mut_get_set(program_id, state),
+            7 => list1000_swap_remove_mid(program_id, state),
+            8 => list1000_fixed_mut_set(program_id, state),
+            9 => prefix1000_load_fixed(program_id, state),
+            10 => str64_as_str_mut(program_id, state),
+            11 => multimap1000_remove_sorted_k1(program_id, state),
+            _ => Err(ProgramError::InvalidInstructionData),
+        }
+    }
+
+    #[inline(never)]
+    fn map1000_extend_sorted_k1(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store =
+            Store::new_with_headroom(state, program_id, Funding::Prepaid, Headroom::UpTo(16))?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().extend_sorted(&[(2000, 9999)])?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_remove_sorted_k1(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().remove_sorted(&[1998])?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_extend_sorted_empty(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().extend_sorted(&[])?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_remove_sorted_empty(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().remove_sorted(&[])?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_pop_last_n10(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().pop_last_n(10)?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_pop_first_n10(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        black_box(root.value_mut().pop_first_n(10)?);
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn map1000_fixed_mut_get_set(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = U64Map::load_trusted_mut(&mut store)?;
+        {
+            let mut map = root.value_mut();
+            let mut guard = map.fixed_mut()?;
+            let prev = guard.try_get(&1000)?.unwrap_or(0);
+            black_box(guard.set(&1000, prev + 1)?);
+        }
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn list1000_swap_remove_mid(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = Numbers::load_trusted_mut(&mut store)?;
+        root.value_mut().swap_remove(500)?;
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn list1000_fixed_mut_set(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = Numbers::load_trusted_mut(&mut store)?;
+        {
+            let mut list = root.value_mut();
+            let mut guard = list.fixed_mut()?;
+            guard.set(500, 7777)?;
+        }
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn prefix1000_load_fixed(program_id: &Address, state: &AccountView) -> ProgramResult {
+        let store = ReadStore::new(state, program_id)?;
+        let prefix = PrefixMap::load_fixed_prefix(store.bytes())?;
+        black_box(prefix.header());
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn str64_as_str_mut(program_id: &Address, state: &mut AccountView) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = Text::load_trusted_mut(&mut store)?;
+        root.value_mut().as_str_mut()?.make_ascii_lowercase();
+        root.commit()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn multimap1000_remove_sorted_k1(
+        program_id: &Address,
+        state: &mut AccountView,
+    ) -> ProgramResult {
+        let mut store = Store::new(state, program_id, Funding::Prepaid)?;
+        let mut root = MultiU64Map::load_trusted_mut(&mut store)?;
+        black_box(root.a_mut().remove_sorted(&[1998])?);
+        root.commit()?;
+        Ok(())
     }
 }

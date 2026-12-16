@@ -2152,10 +2152,14 @@ mod derive_tests {
             let k1_off = 12 + 4 + 4 + 34 * 9;
             let k2_off = 12 + 4 + 4 + 35 * 9;
             let k1 = bad[k1_off..k1_off + 8].to_vec();
+            let dup_key = u64::from_be_bytes(k1.as_slice().try_into().unwrap());
             bad[k2_off..k2_off + 8].copy_from_slice(&k1);
             let mut store = SliceStore::new(&mut bad);
             let mut acc = TailBoolMap::load_trusted_mut(&mut store).unwrap();
-            assert_err_kind(acc.flags_mut().extend_sorted(&[]), ErrorKind::DuplicateKey);
+            assert_err_kind(
+                acc.flags_mut().extend_sorted(&[(dup_key, true)]),
+                ErrorKind::DuplicateKey,
+            );
         }
         // Corrupt unsorted keys in dense path
         #[cfg(not(feature = "verify-on-load"))]

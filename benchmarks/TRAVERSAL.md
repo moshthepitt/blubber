@@ -12,7 +12,7 @@ Read runs fold decoded values and any copied map keys into a checksum so the com
 
 At n=1000, `rewrite_values` costs 123,960 CU on SBF v0 and 123,958 CU on SBF v3 for plain keys, and 132,949 CU on SBF v0 and 132,947 CU on SBF v3 for common-prefix keys.
 
-In the two tables below, the `Policy` (`enforced` or `monitored`) and original-target columns record the earlier traversal design targets. CI enforces the 21 headline SBF v3 cases in [`benchmarks/budgets.toml`](budgets.toml).
+In the two tables below, the `Policy` (`enforced` or `monitored`) and original-target columns record the earlier traversal design targets. `scripts/verify.py sbf` enforces the 33 headline SBF v3 cases in [`benchmarks/budgets.toml`](budgets.toml).
 
 | Ordinary operation | Primary slope, v0 / v3 | Alternate slope, v0 / v3 | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Policy |
 |---|---|---|---|---|---|

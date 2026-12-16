@@ -17,6 +17,8 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      match: ${{ steps.version_check.outputs.match }}
     defaults:
       run:
         working-directory: clients/typescript
@@ -35,24 +37,39 @@ jobs:
           cache: npm
           cache-dependency-path: clients/typescript/package-lock.json
       - name: Check tag matches package.json version
-        if: github.event_name == 'push'
+        id: version_check
         env:
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          if [[ "$EVENT_NAME" != "push" ]]; then
+            echo "match=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           pkg_version="$(node -p "require('./package.json').version")"
           expected="${RELEASE_TAG#ts-}"
           expected="${expected#v}"
           if [[ "$pkg_version" != "$expected" ]]; then
+            if [[ "$RELEASE_TAG" == v* ]]; then
+              echo "Skipping npm publish: Rust tag ${RELEASE_TAG} != package.json version (${pkg_version})"
+              echo "match=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "package.json version ($pkg_version) != tag version ($expected)" >&2
             exit 1
           fi
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npm run lint:pkg
-      - run: npm publish --dry-run --ignore-scripts --access public
+          echo "match=true" >> "$GITHUB_OUTPUT"
+      - if: steps.version_check.outputs.match == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.version_check.outputs.match == 'true'
+        run: npm test
+      - if: steps.version_check.outputs.match == 'true'
+        run: npm run lint:pkg
+      - if: steps.version_check.outputs.match == 'true'
+        run: npm publish --dry-run --ignore-scripts --access public
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.verify.outputs.match == 'true'
     needs: verify
     runs-on: ubuntu-latest
     environment: release

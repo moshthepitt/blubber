@@ -287,6 +287,9 @@ impl<'a> AccountEdit<'a> {
         self.store.check_resize(required)?;
         if required > self.store.storage_len() {
             self.store.resize(required)?;
+            if self.store.storage_len() < required {
+                return Err(ErrorKind::InvalidPlan.into());
+            }
         }
         Ok(())
     }
@@ -405,6 +408,9 @@ impl<'a> AccountEdit<'a> {
         store.check_initialize_resize(used as usize)?;
         if used as usize > store.storage_len() {
             store.resize(used as usize)?;
+        }
+        if store.bytes().len() < used as usize {
+            return Err(ErrorKind::InvalidPlan.into());
         }
         store.set_poisoned(true);
         let bytes = store.bytes_mut();
@@ -1469,9 +1475,11 @@ impl<'a> AccountEdit<'a> {
     ) -> Result<()> {
         let required = plan.required_storage_len() as usize;
         if let Err(error) = self.store.resize(required) {
-            if let DetachedEdit::Subtree(plan) = &plan {
-                let access = self.store.edit_access();
-                plan.check_detached_error(access.bytes, access.poisoned)?;
+            if !self.store.is_closed() {
+                if let DetachedEdit::Subtree(plan) = &plan {
+                    let access = self.store.edit_access();
+                    plan.check_detached_error(access.bytes, access.poisoned)?;
+                }
             }
             return Err(error);
         }
@@ -2162,6 +2170,16 @@ impl<'a> AccountEdit<'a> {
                             lazy,
                             access.poisoned,
                         )?;
+                        if count >= 3 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start,
+                                last_pos,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
                     }
                     found = Some(count - 1);
                 }
@@ -2222,6 +2240,26 @@ impl<'a> AccountEdit<'a> {
                                     access.poisoned,
                                 )?;
                                 if hit {
+                                    if !was_ingress {
+                                        let hit_pos =
+                                            entries_start.wrapping_add(pos.wrapping_mul(stride));
+                                        Self::check_key_pair_order(
+                                            access.bytes,
+                                            hit_pos.wrapping_sub(stride),
+                                            hit_pos,
+                                            key_len,
+                                            lazy,
+                                            access.poisoned,
+                                        )?;
+                                        Self::check_key_pair_order(
+                                            access.bytes,
+                                            hit_pos,
+                                            hit_pos.wrapping_add(stride),
+                                            key_len,
+                                            lazy,
+                                            access.poisoned,
+                                        )?;
+                                    }
                                     found = Some(pos);
                                 } else {
                                     lo = pos;
@@ -2532,24 +2570,6 @@ impl<'a> AccountEdit<'a> {
         }
     }
 
-    #[inline(always)]
-    fn check_existing_map_order(
-        bytes: &[u8],
-        entries_start: usize,
-        count: usize,
-        stride: usize,
-        key_len: usize,
-        lazy: bool,
-        poisoned: &mut bool,
-    ) -> Result<()> {
-        for p in 1..count {
-            let prev = entries_start + (p - 1) * stride;
-            let curr = prev + stride;
-            Self::check_key_pair_order(bytes, prev, curr, key_len, lazy, poisoned)?;
-        }
-        Ok(())
-    }
-
     #[cfg_attr(target_os = "solana", inline(never))]
     pub(crate) fn try_fixed_tail_map_pop_boundary<K: crate::MapKey, V: Schema>(
         &mut self,
@@ -2773,6 +2793,13 @@ impl<'a> AccountEdit<'a> {
             let mid = lo + ((hi - lo) >> 1);
             let pos = entries_start + mid * stride;
             let cand = &bytes[pos..][..K::SIZE as usize];
+            if !const { crate::codecs::is_unrestricted_key::<K>() } {
+                K::decode_key(cand)
+                    .map_err(|error| error.rebase(pos as u32))
+                    .inspect_err(|error| {
+                        list_pass::poison_source_error(lazy, *error, poisoned);
+                    })?;
+            }
             if let Some(prev) = lo_pos {
                 match crate::readers::compare_keys_fast(&bytes[prev..][..K::SIZE as usize], cand) {
                     core::cmp::Ordering::Less => {}
@@ -2982,17 +3009,6 @@ impl<'a> AccountEdit<'a> {
         let entries_start = base as usize + 4;
         let key_len = K::SIZE as usize;
         if entries.is_empty() {
-            if !was_ingress {
-                Self::check_existing_map_order(
-                    access.bytes,
-                    entries_start,
-                    count,
-                    stride,
-                    key_len,
-                    lazy,
-                    access.poisoned,
-                )?;
-            }
             access.check_limits(used as usize)?;
             return Ok(Some(0));
         }
@@ -3003,10 +3019,22 @@ impl<'a> AccountEdit<'a> {
                 }
             }
         }
-        // Sparse fast path: when ingress has already verified full map ordering,
-        // plan small batches into large maps (K <= 64 and K*8 < N) in O(K log(N/K))
-        // with monotone binary search so Pass 2 shifts contiguous runs once.
-        if was_ingress && entries.len() <= 64 && entries.len() * 8 < count && count >= 64 {
+        // Sparse fast path: plan small batches into large maps (K <= 64 and K*8 < N)
+        // in O(K log(N/K)) with monotone binary search so Pass 2 shifts contiguous
+        // runs once. Checked mode only reaches here with `was_ingress`; lazy mode
+        // validates O(1) endpoints, binary-search probe ordering, immediate
+        // neighbors, and overwritten values before resize or writes.
+        if entries.len() <= 64 && entries.len() * 8 < count && count >= 64 {
+            if !was_ingress && count >= 2 {
+                Self::check_key_pair_order(
+                    access.bytes,
+                    entries_start,
+                    entries_start + (count - 1) * stride,
+                    key_len,
+                    lazy,
+                    access.poisoned,
+                )?;
+            }
             let mut plan = [(0u32, false); 64];
             let mut new_keys = 0usize;
             let mut lo_min = 0usize;
@@ -3026,6 +3054,26 @@ impl<'a> AccountEdit<'a> {
                 plan[j] = (pos as u32, found);
                 if found {
                     if !was_ingress {
+                        if pos > 0 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + (pos - 1) * stride,
+                                entries_start + pos * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                        if pos + 1 < count {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + pos * stride,
+                                entries_start + (pos + 1) * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
                         Self::validate_fixed_tail_value::<V>(
                             access.bytes,
                             entries_start + pos * stride + key_len,
@@ -3035,10 +3083,33 @@ impl<'a> AccountEdit<'a> {
                             access.poisoned,
                         )?;
                     }
+                    lo_min = pos + 1;
                 } else {
+                    if !was_ingress {
+                        if pos == 0 && count >= 2 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start,
+                                entries_start + stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                        if pos == count && lo_min < count && count >= 2 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + (count - 2) * stride,
+                                entries_start + (count - 1) * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                    }
                     new_keys += 1;
+                    lo_min = pos;
                 }
-                lo_min = if found { pos + 1 } else { pos };
             }
             let (new_count, new_used, need_resize) =
                 Self::preflight_fixed_tail_map_grow(access, count, used, new_keys, stride)?;
@@ -3237,22 +3308,23 @@ impl<'a> AccountEdit<'a> {
         let key_len = K::SIZE as usize;
         access.check_limits(used as usize)?;
         if keys.is_empty() || count == 0 {
-            if !was_ingress {
-                Self::check_existing_map_order(
+            return Ok(Some(0));
+        }
+        // Sparse fast path: locate removed indices in O(K log(N/K)) and compact
+        // kept runs left. Checked mode only reaches here with `was_ingress`; lazy
+        // mode validates O(1) endpoints, binary-search probe ordering, immediate
+        // neighbors, and removed values before mutating storage.
+        if keys.len() <= 64 && keys.len() * 8 < count && count >= 64 {
+            if !was_ingress && count >= 2 {
+                Self::check_key_pair_order(
                     access.bytes,
                     entries_start,
-                    count,
-                    stride,
+                    entries_start + (count - 1) * stride,
                     key_len,
                     lazy,
                     access.poisoned,
                 )?;
             }
-            return Ok(Some(0));
-        }
-        // Sparse fast path: when ingress has already verified full map ordering,
-        // locate removed indices in O(K log(N/K)) and compact kept runs left.
-        if was_ingress && keys.len() <= 64 && keys.len() * 8 < count && count >= 64 {
             let mut drop_idx = [0u32; 64];
             let mut drop_n = 0usize;
             let mut lo_min = 0usize;
@@ -3271,6 +3343,26 @@ impl<'a> AccountEdit<'a> {
                 )?;
                 if found {
                     if !was_ingress {
+                        if pos > 0 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + (pos - 1) * stride,
+                                entries_start + pos * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                        if pos + 1 < count {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + pos * stride,
+                                entries_start + (pos + 1) * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
                         Self::validate_fixed_tail_value::<V>(
                             access.bytes,
                             entries_start + pos * stride + key_len,
@@ -3284,6 +3376,28 @@ impl<'a> AccountEdit<'a> {
                     drop_n += 1;
                     lo_min = pos + 1;
                 } else {
+                    if !was_ingress {
+                        if pos == 0 && count >= 2 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start,
+                                entries_start + stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                        if pos == count && lo_min < count && count >= 2 {
+                            Self::check_key_pair_order(
+                                access.bytes,
+                                entries_start + (count - 2) * stride,
+                                entries_start + (count - 1) * stride,
+                                key_len,
+                                lazy,
+                                access.poisoned,
+                            )?;
+                        }
+                    }
                     lo_min = pos;
                 }
             }
@@ -3394,7 +3508,7 @@ impl<'a> AccountEdit<'a> {
                 .saturating_mul(2)
                 .saturating_add(4),
         );
-        while r < count {
+        while r < count && k < keys.len() {
             #[cfg(any(test, blubber_progress_guards))]
             compact_budget.step();
             let r_pos = entries_start + r * stride;
@@ -3467,8 +3581,32 @@ impl<'a> AccountEdit<'a> {
         Ok(Some(removed))
     }
 
-    #[inline]
-    pub(crate) fn try_fixed_map<T: Schema>(
+    #[inline(always)]
+    fn check_key_pair_order_typed<K: crate::MapKey>(
+        bytes: &[u8],
+        prev_pos: usize,
+        curr_pos: usize,
+        lazy: bool,
+        poisoned: &mut bool,
+    ) -> Result<()> {
+        let key_len = K::SIZE as usize;
+        if !const { crate::codecs::is_unrestricted_key::<K>() } {
+            K::decode_key(&bytes[prev_pos..prev_pos + key_len])
+                .map_err(|error| error.rebase(prev_pos as u32))
+                .inspect_err(|error| {
+                    list_pass::poison_source_error(lazy, *error, poisoned);
+                })?;
+            K::decode_key(&bytes[curr_pos..curr_pos + key_len])
+                .map_err(|error| error.rebase(curr_pos as u32))
+                .inspect_err(|error| {
+                    list_pass::poison_source_error(lazy, *error, poisoned);
+                })?;
+        }
+        Self::check_key_pair_order(bytes, prev_pos, curr_pos, key_len, lazy, poisoned)
+    }
+
+    #[cfg_attr(target_os = "solana", inline(never))]
+    pub(crate) fn try_fixed_map<K: crate::MapKey, T: Schema>(
         &mut self,
         key: &[u8],
         input: &T::Init<'_>,
@@ -3476,14 +3614,84 @@ impl<'a> AccountEdit<'a> {
         let Some(width) = T::FIXED_SIZE else {
             return Ok(false);
         };
-        let access = self.store.edit_access_open()?;
+        let was_ingress = self.has_ingress();
+        let lazy = self.lazy;
+        if key.len() != K::SIZE as usize || (!lazy && !was_ingress) {
+            return Ok(false);
+        }
         if self.path_error.is_some() {
             return Ok(false);
         }
-        self.flags &= !FLAG_INGRESS;
         let Some(declaration) = self.path.direct_field() else {
             return Ok(false);
         };
+        if lazy && !was_ingress {
+            let Some((access, _child, base, _used, count, stride)) =
+                self.fixed_tail_map_open(K::SIZE, width)?
+            else {
+                return Ok(false);
+            };
+            let entries_start = base as usize + 4;
+            if count >= 2 {
+                Self::check_key_pair_order_typed::<K>(
+                    access.bytes,
+                    entries_start,
+                    entries_start + (count - 1) * stride,
+                    lazy,
+                    access.poisoned,
+                )?;
+            }
+            let (pos, found) = Self::search_fixed_tail_range::<K>(
+                access.bytes,
+                entries_start,
+                count,
+                stride,
+                0,
+                None,
+                key,
+                lazy,
+                access.poisoned,
+            )?;
+            if found {
+                if pos > 0 {
+                    Self::check_key_pair_order_typed::<K>(
+                        access.bytes,
+                        entries_start + (pos - 1) * stride,
+                        entries_start + pos * stride,
+                        lazy,
+                        access.poisoned,
+                    )?;
+                }
+                if pos + 1 < count {
+                    Self::check_key_pair_order_typed::<K>(
+                        access.bytes,
+                        entries_start + pos * stride,
+                        entries_start + (pos + 1) * stride,
+                        lazy,
+                        access.poisoned,
+                    )?;
+                }
+                return Ok(false);
+            }
+            if pos == 0 && count >= 2 {
+                Self::check_key_pair_order_typed::<K>(
+                    access.bytes,
+                    entries_start,
+                    entries_start + stride,
+                    lazy,
+                    access.poisoned,
+                )?;
+            } else if pos == count && count >= 2 {
+                Self::check_key_pair_order_typed::<K>(
+                    access.bytes,
+                    entries_start + (count - 2) * stride,
+                    entries_start + (count - 1) * stride,
+                    lazy,
+                    access.poisoned,
+                )?;
+            }
+        }
+        let access = self.store.edit_access_open()?;
         let Some(mut tail) = (match blubber_core::raw::prepare_fixed_insert(
             access.bytes,
             self.discriminator,
@@ -3519,6 +3727,7 @@ impl<'a> AccountEdit<'a> {
         if T::measure(input)? != width {
             return Err(ErrorKind::InvalidBoundary.into());
         }
+        self.flags &= !FLAG_INGRESS;
         *access.poisoned = true;
         T::encode(input, tail.destination());
         tail.finish();
@@ -4715,8 +4924,10 @@ fn apply_detached_entries(
     encode: impl FnOnce(&mut [u8]) -> Result<()>,
 ) -> Result<()> {
     if let Err(error) = store.resize(required) {
-        let access = store.edit_access();
-        plan.check_detached_error(access.bytes, access.poisoned)?;
+        if !store.is_closed() {
+            let access = store.edit_access();
+            plan.check_detached_error(access.bytes, access.poisoned)?;
+        }
         return Err(error);
     }
     let access = store.edit_access();
@@ -4742,8 +4953,10 @@ fn apply_detached_subtree(
     encode: impl FnOnce(&mut [u8]) -> Result<()>,
 ) -> Result<()> {
     if let Err(error) = store.resize(required) {
-        let access = store.edit_access();
-        plan.check_detached_error(access.bytes, access.poisoned)?;
+        if !store.is_closed() {
+            let access = store.edit_access();
+            plan.check_detached_error(access.bytes, access.poisoned)?;
+        }
         return Err(error);
     }
     let access = store.edit_access();

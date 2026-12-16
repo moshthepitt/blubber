@@ -45,9 +45,28 @@ Runtime CSVs record scope, expected results, and before-and-after bytes and lamp
 | v0 | `fresh_windows_profile2` | 1,150 | n/a | n/a |
 | v3 | `fresh_windows_profile2` | 1,144 | n/a | n/a |
 
+## v0.4.1 primitive budgets (N = 1,000, SBF v3)
+
+These 12 whole-instruction SBF v3 measurements come from the 0.4.1 `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1). Each row is enforced as a regression ceiling in [`benchmarks/budgets.toml`](budgets.toml). The earlier `benchmarks/data/*.csv` datasets (`scaling`, `lease`, `extended` and `runtime`) remain the v0.4 baseline series.
+
+| Scenario | Measured whole CU | Budget ceiling | Account bytes (before -> after) |
+|---|---:|---:|---|
+| `map1000_extend_sorted_k1` | 2,443 | 2,700 | `16,016 -> 16,032 B` |
+| `map1000_remove_sorted_k1` | 1,969 | 2,200 | `16,016 -> 16,016 B` |
+| `map1000_extend_sorted_empty` | 768 | 850 | `16,016 -> 16,016 B` |
+| `map1000_remove_sorted_empty` | 751 | 850 | `16,016 -> 16,016 B` |
+| `map1000_pop_last_n10` | 743 | 850 | `16,016 -> 16,016 B` |
+| `map1000_pop_first_n10` | 839 | 950 | `16,016 -> 16,016 B` |
+| `map1000_fixed_mut_get_set` | 877 | 1,000 | `16,016 -> 16,016 B` |
+| `list1000_swap_remove_mid` | 784 | 900 | `8,016 -> 8,016 B` |
+| `list1000_fixed_mut_set` | 202 | 250 | `8,016 -> 8,016 B` |
+| `prefix1000_load_fixed` | 189 | 250 | `16,024 -> 16,024 B` |
+| `str64_as_str_mut` | 1,407 | 1,550 | `76 -> 76 B` |
+| `multimap1000_remove_sorted_k1` | 4,884 | 5,400 | `16,056 -> 16,056 B` |
+
 ## Reproduce
 
-Run `bash scripts/reproduce.sh sbf` (`bash scripts/reproduce.sh sbf smoke` for a quick check), or `python3 scripts/verify.py sbf`, from the repository root. The command verifies the SBF toolchain, builds the v3 and v0 ELFs, checks `.stack_sizes <= 3,840 B` and `.text` caps, and runs the negative stack-overflow and thin-LTO build checks. It then executes the Mollusk SBF v3 test suites and enforces all 21 headline SBF v3 CU budgets in [`benchmarks/budgets.toml`](budgets.toml).
+Run `bash scripts/reproduce.sh sbf` (`bash scripts/reproduce.sh sbf smoke` for a quick check), or `python3 scripts/verify.py sbf`, from the repository root. The command verifies the SBF toolchain, builds the v3 and v0 ELFs, checks `.stack_sizes <= 3,840 B` and `.text` caps, and runs the negative stack-overflow and thin-LTO build checks. It then executes the Mollusk SBF v3 test suites and enforces all 33 headline SBF v3 CU budgets in [`benchmarks/budgets.toml`](budgets.toml).
 
 Once `verify.py sbf` has populated `target/verify-sbf-v3`, you can run the `compute_units` Mollusk benchmark directly:
 

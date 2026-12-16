@@ -100,11 +100,16 @@ impl AccountEdit<'_> {
     ) -> Result<()> {
         let required = plan.required_len() as usize;
         if let Err(error) = self.store.resize(required) {
-            let access = self.store.edit_access();
-            plan.check_detached_error(access.bytes, access.poisoned)?;
+            if !self.store.is_closed() {
+                let access = self.store.edit_access();
+                plan.check_detached_error(access.bytes, access.poisoned)?;
+            }
             return Err(error);
         }
         let access = self.store.edit_access();
+        if access.bytes.len() < required {
+            return Err(ErrorKind::InvalidPlan.into());
+        }
         *access.poisoned = true;
         let result = complete_list_pass(
             plan.begin(&mut access.bytes[..required], access.poisoned),

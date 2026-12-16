@@ -328,7 +328,7 @@ function makeOption<S>(fixed: boolean, child: AnySchema, tagged: boolean): S {
 /** Define a Blubber struct schema. Fields are stored with fixed-width fields packed first, then variable fields. */
 export function struct<F extends FieldMap>(fields: F): StructSchema<F, AllFixed<F>> {
   const entries = Object.entries(fields);
-  req(inRange(entries.length, 1, 0xffff));
+  req(inRange(entries.length, 1, 0xffff) && !Object.hasOwn(fields, '__proto__'));
   const fixedFields: [string, AnySchema, number][] = [];
   const varFields: [string, AnySchema][] = [];
   let fixedBytes = 0;
@@ -504,7 +504,7 @@ export const schemaBuilders = {
   variant: ((name: string, tagOrFields: number | FieldMap, maybeFields?: FieldMap) => {
     const [tag, fields] = splitTag(tagOrFields, maybeFields);
     const entries = Object.entries(fields);
-    req(entries.length > 0 && !Object.hasOwn(fields, '__kind'));
+    req(entries.length > 0 && !Object.hasOwn(fields, '__kind') && !Object.hasOwn(fields, '__proto__'));
     return {
       name,
       tag,

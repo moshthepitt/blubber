@@ -31,6 +31,12 @@ SBF_STACK_DIAG_RE = re.compile(
 )
 SYM_RE = re.compile(r"^([0-9a-fA-F]{16})\s+[lgw!uCWIidDfFoO ]+\.text\s+[0-9a-fA-F]+\s+(.+)$", re.MULTILINE)
 HASH_SUFFIX_RE = re.compile(r"::h[0-9a-f]{16}$")
+EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288f1bee4904"
+SEMVER_OFFLINE_RE = re.compile(
+    r"offline|failed to fetch|failed to retrieve index|\bindex\b|network|could not connect|crates\.io|dns error|temporary failure in name resolution",
+    re.IGNORECASE,
+)
+SEMVER_FAILURE_RE = re.compile(r"\bFAIL\b|breaking|semver", re.IGNORECASE)
 
 
 def log(msg: str) -> None:
@@ -39,8 +45,13 @@ def log(msg: str) -> None:
 
 def base_env() -> dict[str, str]:
     env = os.environ.copy()
+    if "CARGO_HOME" not in env:
+        default_cargo = Path.home() / ".cargo"
+        if (default_cargo / "registry").is_dir():
+            env["CARGO_HOME"] = str(default_cargo)
+        elif TOOLS_DIR.is_dir():
+            env["CARGO_HOME"] = str(TOOLS_DIR / "cargo-home")
     if TOOLS_DIR.is_dir():
-        env.setdefault("CARGO_HOME", str(TOOLS_DIR / "cargo-home"))
         env.setdefault("XDG_CACHE_HOME", str(TOOLS_DIR / "cache"))
         env.setdefault("KANI_HOME", str(TOOLS_DIR / "kani-home"))
     env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
@@ -269,7 +280,15 @@ def check_fmt_clippy_doc(run_doc: bool = True) -> None:
         run_cmd(["cargo", f"+{HOST_RUST}", "doc", "--no-deps", "--workspace", "--all-features", "--locked"], env=env)
     if shutil.which("cargo-deny"):
         log("Running cargo deny check...")
-        run_cmd(["cargo", "deny", "check"])
+        offline = os.environ.get("CARGO_NET_OFFLINE", "").lower() in ("1", "true", "yes")
+        deny_cmd = [
+            "cargo", "deny", "--locked",
+            *(["--offline"] if offline else []),
+            "--all-features", "--exclude-dev", "--exclude-unpublished",
+            "--config", "deny.toml", "check",
+            *(["bans", "licenses", "sources"] if offline else []),
+        ]
+        run_cmd(deny_cmd)
 
 
 def check_host_tests(matrix: bool = False) -> None:
@@ -287,20 +306,14 @@ def check_host_tests(matrix: bool = False) -> None:
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--all-features", "--lib",
              "--test", "adversarial", "--test", "perf_primitives_031", "--test", "ergonomics_03", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--all-features", "--doc", "--locked"])
-
-
-def codegen_env() -> dict[str, str]:
-    env = base_env()
-    default_home = Path.home() / ".cargo"
-    if default_home.is_dir():
-        env["CARGO_HOME"] = str(default_home)
-    return env
+    run_cmd(["cargo", f"+{HOST_RUST}", "test", "--locked", "-p", "blubber-fuzz-replay",
+             "-p", "blubber-doc-examples", "-p", "blubber-ide-consumer"])
 
 
 def check_msrv() -> None:
     log("Checking MSRV 1.89.0...")
     run_cmd(["cargo", "+1.89.0", "check", "--locked", "-p", "blubber-core", "-p", "blubber-derive", "-p", "blubber", "--all-features"])
-    run_cmd(["cargo", "+1.89.0", "check", "--manifest-path", "tools/blubber-codegen/Cargo.toml", "--locked"], env=codegen_env())
+    run_cmd(["cargo", "+1.89.0", "check", "--manifest-path", "tools/blubber-codegen/Cargo.toml", "--locked"])
 
 
 def check_typescript() -> None:
@@ -311,10 +324,9 @@ def check_typescript() -> None:
 def check_codegen() -> None:
     log("Testing blubber-codegen (isolated workspace)...")
     manifest = "tools/blubber-codegen/Cargo.toml"
-    env = codegen_env()
-    run_cmd(["cargo", f"+{HOST_RUST}", "fmt", "--manifest-path", manifest, "--", "--check"], env=env)
-    run_cmd(["cargo", f"+{HOST_RUST}", "clippy", "--manifest-path", manifest, "--all-targets", "--locked", "--", "-D", "warnings"], env=env)
-    run_cmd(["cargo", f"+{HOST_RUST}", "test", "--manifest-path", manifest, "--locked"], env=env)
+    run_cmd(["cargo", f"+{HOST_RUST}", "fmt", "--manifest-path", manifest, "--", "--check"])
+    run_cmd(["cargo", f"+{HOST_RUST}", "clippy", "--manifest-path", manifest, "--all-targets", "--locked", "--", "-D", "warnings"])
+    run_cmd(["cargo", f"+{HOST_RUST}", "test", "--manifest-path", manifest, "--locked"])
 
 
 def check_verus(use_cache: bool = True) -> None:
@@ -384,9 +396,10 @@ def build_sbf_elf(
 
 def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
     digest = hash_paths([
+        "Cargo.toml", "crates/*/Cargo.toml", "tests/mollusk/Cargo.toml",
         "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs", "crates/blubber/src/**/*.rs",
         "programs/**/*.rs", "programs/**/Cargo.toml", "tests/mollusk/**/*.rs", "benchmarks/budgets.toml", "Cargo.lock",
-    ], f"sbf-v1-smoke={smoke}")
+    ], f"sbf-v2-smoke={smoke}")
     if cache_hit(f"sbf-{'smoke' if smoke else 'full'}", digest, use_cache):
         log("SBF stack + Mollusk + CU check: CACHE HIT")
         return
@@ -397,6 +410,12 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
     out_v3 = ROOT / "target/verify-sbf-v3"
     out_v0 = ROOT / "target/verify-sbf-v0"
     tmp_out = ROOT / "target/verify-sbf-tmp"
+
+    for stale_dir in (out_v0, tmp_out):
+        if stale_dir.exists():
+            shutil.rmtree(stale_dir)
+    if not smoke and out_v3.exists():
+        shutil.rmtree(out_v3)
 
     # 1. Build headline stack-checked programs on BOTH v3 and v0, inspecting UNSTRIPPED ELFs!
     for name, cfg in budgets["stack"]["programs"].items():
@@ -482,6 +501,143 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
     cache_store("sbf-full", digest)
 
 
+def is_sbf_only_mutant_file(path: str) -> bool:
+    norm = Path(path).as_posix()
+    return norm == "crates/blubber/src/pinocchio.rs" or norm.startswith("crates/blubber/src/pinocchio/")
+
+
+def git_commit_exists(repo_root: Path, ref: str) -> bool:
+    res = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return res.returncode == 0
+
+
+def resolve_mutants_diff_base(repo_root: Path, base_ref: str) -> str:
+    if git_commit_exists(repo_root, base_ref):
+        return base_ref
+    if base_ref != "HEAD~1":
+        raise SystemExit(f"Invalid --base ref: {base_ref}")
+    if git_commit_exists(repo_root, "HEAD"):
+        has_wt_diff = (
+            subprocess.run(
+                ["git", "-C", str(repo_root), "diff", "--quiet", "HEAD"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            != 0
+        )
+        if has_wt_diff:
+            log("PR-diff mutants: HEAD~1 unavailable (shallow/root commit); falling back to HEAD for working-tree diff.")
+            return "HEAD"
+    log(f"PR-diff mutants: HEAD~1 unavailable (shallow/root commit); falling back to empty tree {EMPTY_TREE_SHA}.")
+    return EMPTY_TREE_SHA
+
+
+def collect_mutants_diff(repo_root: Path, base_ref: str) -> tuple[list[str], str]:
+    effective_base = resolve_mutants_diff_base(repo_root, base_ref)
+    diff_out = subprocess.check_output(
+        ["git", "-C", str(repo_root), "diff", "--name-only", effective_base],
+        text=True,
+    )
+    tracked_raw = [f for f in diff_out.splitlines() if f.startswith("crates/blubber/src/") and f.endswith(".rs")]
+    untracked_out = subprocess.check_output(
+        ["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard", "--", "crates/blubber/src/"],
+        text=True,
+    )
+    untracked_raw = [f for f in untracked_out.splitlines() if f.startswith("crates/blubber/src/") and f.endswith(".rs")]
+
+    skipped_sbf = [f for f in dict.fromkeys(tracked_raw + untracked_raw) if is_sbf_only_mutant_file(f)]
+    if skipped_sbf:
+        log(f"PR-diff mutants: skipping SBF-only adapter file(s) (require SBF/Mollusk): {skipped_sbf}")
+
+    tracked = [f for f in tracked_raw if not is_sbf_only_mutant_file(f)]
+    untracked = [f for f in untracked_raw if not is_sbf_only_mutant_file(f)]
+    target_files = list(dict.fromkeys(tracked + untracked))
+    if not target_files:
+        return [], ""
+
+    patch_parts: list[str] = []
+    if tracked:
+        tracked_patch = subprocess.check_output(
+            [
+                "git", "-C", str(repo_root),
+                "-c", "diff.noprefix=false",
+                "-c", "diff.mnemonicPrefix=false",
+                "-c", "diff.relative=false",
+                "diff", "--src-prefix=a/", "--dst-prefix=b/",
+                effective_base, "--", *tracked,
+            ],
+            text=True,
+        )
+        if tracked_patch:
+            patch_parts.append(tracked_patch if tracked_patch.endswith("\n") else tracked_patch + "\n")
+
+    for uf in untracked:
+        res = subprocess.run(
+            [
+                "git", "-C", str(repo_root),
+                "-c", "diff.noprefix=false",
+                "-c", "diff.mnemonicPrefix=false",
+                "-c", "diff.relative=false",
+                "diff", "--no-index", "--src-prefix=a/", "--dst-prefix=b/",
+                "--", "/dev/null", uf,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if res.returncode not in (0, 1):
+            raise SystemExit(
+                f"git diff --no-index failed for untracked file {uf} (exit {res.returncode}): {res.stderr.strip()}"
+            )
+        if res.stdout:
+            patch_parts.append(res.stdout if res.stdout.endswith("\n") else res.stdout + "\n")
+
+    return target_files, "".join(patch_parts)
+
+
+def load_mutant_outcomes(stage_name: str, res: subprocess.CompletedProcess[str], out_dir: Path) -> list[dict]:
+    outcomes_path = out_dir / "mutants.out/outcomes.json"
+    if res.returncode not in (0, 2, 3) or not outcomes_path.is_file():
+        if res.stdout:
+            print(res.stdout[-4000:], file=sys.stderr, flush=True)
+        raise SystemExit(f"Mutants {stage_name} failed (exit {res.returncode})")
+    outcomes = json.loads(outcomes_path.read_text())["outcomes"]
+    for o in outcomes:
+        if o.get("scenario") == "Baseline" and o.get("summary") != "Success":
+            if res.stdout:
+                print(res.stdout[-4000:], file=sys.stderr, flush=True)
+            raise SystemExit(
+                f"Mutants {stage_name} baseline failed (summary={o.get('summary')!r}, exit {res.returncode})"
+            )
+    return outcomes
+
+
+def latest_semver_baseline_tag(repo_root: Path) -> str | None:
+    res = subprocess.run(
+        ["git", "-C", str(repo_root), "tag", "--list", "v*", "--sort=-v:refname"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    if res.returncode != 0:
+        return None
+    for tag in res.stdout.splitlines():
+        tag = tag.strip()
+        if tag and git_commit_exists(repo_root, tag):
+            return tag
+    return None
+
+
+def is_semver_offline_network_error(output: str) -> bool:
+    if not output:
+        return False
+    return bool(SEMVER_OFFLINE_RE.search(output)) and not bool(SEMVER_FAILURE_RE.search(output))
+
+
 def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HEAD~1", use_cache: bool = True) -> None:
     mutants_bin = find_mutants_bin()
     ex_cfg = tomllib.loads((ROOT / "mutants-exemptions.toml").read_text())
@@ -490,6 +646,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
     if len(exemptions) > max_ex:
         raise SystemExit(f"mutants-exemptions.toml exceeds hard cap: {len(exemptions)} > {max_ex}")
 
+    diff_patch = ""
     if mode == "boundary":
         target_files = files or [
             "crates/blubber/src/fixed_mut.rs",
@@ -497,14 +654,28 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
     elif mode == "files":
         target_files = files or []
     else:
-        diff_out = subprocess.check_output(["git", "-C", str(ROOT), "diff", "--name-only", base_ref], text=True)
-        changed = [f for f in diff_out.splitlines() if f.startswith("crates/blubber/src/") and f.endswith(".rs")]
-        if not changed:
-            log("PR-diff mutants: no crates/blubber/src/*.rs changes, skipping.")
+        target_files, diff_patch = collect_mutants_diff(ROOT, base_ref)
+        if not target_files:
+            log("PR-diff mutants: no host-tested crates/blubber/src/*.rs changes, skipping.")
             return
-        target_files = changed
+        if not diff_patch.strip():
+            log("PR-diff mutants: empty diff in host-tested crates/blubber/src/*.rs, skipping.")
+            return
 
-    digest = hash_paths(target_files + ["crates/blubber/tests/adversarial.rs", "mutants-exemptions.toml"], f"mutants-{mode}")
+    digest_extra = f"mutants-v3-{mode}"
+    if mode == "diff":
+        digest_extra += f"-{hashlib.sha256(diff_patch.encode()).hexdigest()}"
+    digest = hash_paths(
+        target_files + [
+            "crates/blubber/tests/adversarial.rs",
+            "crates/blubber/tests/perf_primitives_031.rs",
+            "crates/blubber/tests/ergonomics_03.rs",
+            "crates/blubber/tests/it/**/*.rs",
+            "mutants-exemptions.toml",
+            "Cargo.lock",
+        ],
+        digest_extra,
+    )
     if cache_hit(f"mutants-{mode}", digest, use_cache):
         log(f"Mutants ({mode}): CACHE HIT")
         return
@@ -520,21 +691,41 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
 
     with tempfile.TemporaryDirectory(prefix="blubber-mutants-") as td:
         out1 = Path(td) / "stage1"
-        file_args = [a for f in target_files for a in ("--file", f)]
+        if mode == "diff":
+            patch_path = Path(td) / "diff.patch"
+            patch_path.write_text(diff_patch)
+            scope_args = ["--in-diff", str(patch_path)]
+            list_res = subprocess.run(
+                [
+                    mutants_bin, "mutants", "--no-config", "--package", "blubber",
+                    "--features", "alloc,derive,pinocchio",
+                    "--error", "crate::ErrorKind::InvalidPlan.into()",
+                    *scope_args, "--list", "--json", "--colors", "never",
+                ],
+                cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            if list_res.returncode != 0:
+                print((list_res.stderr or list_res.stdout or "")[-4000:], file=sys.stderr)
+                raise SystemExit(f"Mutants --list failed (exit {list_res.returncode})")
+            listed = json.loads(list_res.stdout) if list_res.stdout.strip() else []
+            if not listed:
+                log(f"PR-diff mutants: 0 mutants in touched hunks of {target_files}, skipping.")
+                cache_store(f"mutants-{mode}", digest)
+                return
+            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031) on {len(listed)} diff mutant(s) across {target_files}...")
+        else:
+            scope_args = [a for f in target_files for a in ("--file", f)]
+            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031) on {target_files}...")
         common = [
             mutants_bin, "mutants", "--no-config", "--package", "blubber", "--features", "alloc,derive,pinocchio",
-            "--error", "crate::ErrorKind::InvalidPlan.into()", *file_args, "--baseline", "run",
+            "--error", "crate::ErrorKind::InvalidPlan.into()", *scope_args, "--baseline", "run",
             "--gitignore", "true", "--jobs", jobs, "--timeout", "90", "--build-timeout", "180",
             "--cargo-arg=--locked", "--no-times", "--colors", "never",
         ]
-        log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031) on {target_files}...")
         res1 = run_cmd(common + ["--cargo-arg=--lib", "--cargo-arg=--test=adversarial",
                                  "--cargo-arg=--test=perf_primitives_031", "--output", str(out1)],
                        env=env, capture=True, check=False)
-        if res1.returncode not in (0, 2):
-            print((res1.stdout or "")[-4000:], file=sys.stderr)
-            raise SystemExit(f"Mutants Stage 1 failed (exit {res1.returncode})")
-        outcomes1 = json.loads((out1 / "mutants.out/outcomes.json").read_text())["outcomes"]
+        outcomes1 = load_mutant_outcomes("Stage 1", res1, out1)
 
         def key_of(o: dict) -> tuple[str, int, str, str]:
             m = o["scenario"]["Mutant"]
@@ -546,12 +737,30 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 return False
             return "line" not in e or m["span"]["start"]["line"] == int(e["line"])
 
+        mutant_outcomes1 = [
+            o for o in outcomes1
+            if isinstance(o.get("scenario"), dict) and "Mutant" in o["scenario"]
+        ]
+        if mode != "diff":
+            active_files = {Path(f).as_posix() for f in target_files}
+            drifted = [
+                e for e in exemptions
+                if Path(e["file"]).as_posix() in active_files
+                and not any(ex_matches(o, e) for o in mutant_outcomes1)
+            ]
+            if drifted:
+                details = "; ".join(
+                    f"{e['file']}:{e.get('line', '?')} ({e['function']})"
+                    for e in drifted
+                )
+                raise SystemExit(
+                    f"stale/drifted exemption in mutants-exemptions.toml: {details} matched 0 mutants"
+                )
+
         caught_outcomes: list[dict] = []
         caught: set[tuple[str, int, str, str]] = set()
         missed_s1: list[dict] = []
-        for o in outcomes1:
-            if not isinstance(o.get("scenario"), dict) or "Mutant" not in o["scenario"]:
-                continue
+        for o in mutant_outcomes1:
             if o["summary"] == "CaughtMutant":
                 caught.add(key_of(o))
                 caught_outcomes.append(o)
@@ -575,10 +784,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                           "--output", str(out2)],
                 env=env, capture=True, check=False,
             )
-            if res2.returncode not in (0, 2):
-                print((res2.stdout or "")[-4000:], file=sys.stderr)
-                raise SystemExit(f"Mutants Stage 2 failed (exit {res2.returncode})")
-            outcomes2 = json.loads((out2 / "mutants.out/outcomes.json").read_text())["outcomes"]
+            outcomes2 = load_mutant_outcomes("Stage 2", res2, out2)
             for o in outcomes2:
                 if not isinstance(o.get("scenario"), dict) or "Mutant" not in o["scenario"]:
                     continue
@@ -595,13 +801,17 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 m = o["scenario"]["Mutant"]
                 print(f"  SURVIVED: {m['file']}:{m['span']['start']['line']} {m['function']['function_name']} -> {m['replacement']}", file=sys.stderr)
             raise SystemExit(f"Mutation check FAILED: {len(unexempted)} unexempted survivor(s)")
-        log(f"Mutants ({mode}): 100% caught ({len(caught)} caught, {len(exemptions)} exempted).")
+        active_exempted = sum(1 for o in missed_s1 if key_of(o) not in caught and any(ex_matches(o, e) for e in exemptions))
+        log(f"Mutants ({mode}): 100% caught ({len(caught)} caught, {active_exempted} exempted).")
     cache_store(f"mutants-{mode}", digest)
 
 
 def check_kani(use_cache: bool = True) -> None:
-    digest = hash_paths(["crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs",
-                         "crates/blubber/src/**/*.rs", "verification/kani/**/*.rs", "Cargo.lock"], "kani-v1")
+    digest = hash_paths([
+        "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs",
+        "crates/blubber/src/**/*.rs", "verification/kani/**/*.rs",
+        "verification/kani/Cargo.toml", "verification/kani/Cargo.lock", "Cargo.lock",
+    ], "kani-v2")
     if cache_hit("kani", digest, use_cache):
         log("Pruned Kani: CACHE HIT")
         return
@@ -614,8 +824,11 @@ def check_kani(use_cache: bool = True) -> None:
 
 
 def check_miri(full: bool = False, use_cache: bool = True) -> None:
-    digest = hash_paths(["crates/blubber-core/src/**/*.rs", "crates/blubber/src/**/*.rs",
-                         "crates/blubber/tests/adversarial.rs", "Cargo.lock"], f"miri-v1-full={full}")
+    digest = hash_paths([
+        "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs", "crates/blubber/src/**/*.rs",
+        "crates/blubber/tests/adversarial.rs", "crates/blubber/tests/perf_primitives_031.rs",
+        "crates/blubber/tests/ergonomics_03.rs", "Cargo.lock",
+    ], f"miri-v2-full={full}")
     name = "miri-full" if full else "miri-focused"
     if cache_hit(name, digest, use_cache):
         log(f"Miri ({'full' if full else 'focused'}): CACHE HIT")
@@ -624,7 +837,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
         log("Running focused Miri (blubber::storage + indexed_walk + adversarial)...")
         env = miri_env(tree_borrows=False)
         run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive", "--locked",
-                 "--lib", "storage::tests", "--", "--test-threads=4"], env=env)
+                 "--lib", "--", "storage::tests", "edit::indexed_walk::tests", "--test-threads=4"], env=env)
         run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive", "--locked",
                  "--test", "adversarial"], env=env)
         cache_store(name, digest)
@@ -653,7 +866,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
     cache_store(name, digest)
 
 
-def export_public(dest: Path) -> None:
+def export_public(dest: Path, verify_build: bool = True) -> None:
     cfg = tomllib.loads((ROOT / "export.toml").read_text())
     allow = cfg["allow"]
     exclude = cfg.get("exclude", [])
@@ -713,7 +926,16 @@ def export_public(dest: Path) -> None:
     link_checker = dest / ".github/check-links.py"
     if link_checker.is_file():
         run_cmd(["python3", str(link_checker)], cwd=dest)
-    log(f"Exported {exported} clean public files to {dest} (0 leaks, links OK).")
+    if verify_build:
+        log("Verifying exported tree builds and passes blubber-fuzz-replay...")
+        env = base_env()
+        env["CARGO_TARGET_DIR"] = str(ROOT / "target/export-check")
+        run_cmd(
+            ["cargo", f"+{HOST_RUST}", "test", "--locked", "-p", "blubber-fuzz-replay"],
+            cwd=dest,
+            env=env,
+        )
+    log(f"Exported {exported} clean public files to {dest} (0 leaks, links OK{', build OK' if verify_build else ''}).")
 
 
 def write_crates_receipt(lanes_passed: int) -> None:
@@ -749,6 +971,7 @@ def main() -> None:
     p_dev = sub.add_parser("dev", help="Tier 0 inner loop (~30-45s)")
     p_dev.add_argument("--verus", action="store_true", help="Force Verus even if blubber-core untouched")
     p_ci = sub.add_parser("ci", help="Tier 1 PR/push CI (~6-8m)")
+    p_ci.add_argument("--base", default="HEAD~1")
     p_ci.add_argument("--no-cache", action="store_true")
     p_ci.add_argument("--skip-sbf", action="store_true")
     p_sbf = sub.add_parser("sbf", help="SBF stack + Mollusk + CU checks")
@@ -769,6 +992,7 @@ def main() -> None:
     p_rel.add_argument("--no-cache", action="store_true")
     p_exp = sub.add_parser("export", help="Export clean public tree via export.toml")
     p_exp.add_argument("dest", type=Path)
+    p_exp.add_argument("--no-verify-build", action="store_true", help="Skip cargo test build verification on exported tree")
 
     args = parser.parse_args()
     t0 = time.monotonic()
@@ -793,7 +1017,7 @@ def main() -> None:
         mode = "boundary" if args.boundary else ("files" if args.file else "diff")
         check_mutants(mode, args.file or None, args.base, use_cache=not args.no_cache)
     elif args.cmd == "export":
-        export_public(args.dest)
+        export_public(args.dest, verify_build=not args.no_verify_build)
     elif args.cmd == "ci":
         use_cache = not args.no_cache
         check_forbid_unsafe()
@@ -805,7 +1029,7 @@ def main() -> None:
         check_verus(use_cache=use_cache)
         if not args.skip_sbf:
             check_sbf(smoke=False, use_cache=use_cache)
-        check_mutants("diff", None, "HEAD~1", use_cache=use_cache)
+        check_mutants("diff", None, args.base, use_cache=use_cache)
         check_miri(full=False, use_cache=use_cache)
     elif args.cmd == "release-check":
         use_cache = not args.no_cache
@@ -822,11 +1046,26 @@ def main() -> None:
         check_miri(full=True, use_cache=use_cache); lanes += 1
         check_mutants("boundary", None, "HEAD~1", use_cache=use_cache); lanes += 1
         if shutil.which("cargo-semver-checks"):
-            log("Running cargo-semver-checks...")
-            run_cmd(["cargo", f"+{HOST_RUST}", "semver-checks", "--workspace", "--exclude", "blubber-model",
-                     "--exclude", "blubber-kani", "--exclude", "blubber-mollusk", "--exclude", "blubber-fuzz-replay"],
-                    check=False)
-        lanes += 1
+            offline = os.environ.get("CARGO_NET_OFFLINE", "").lower() in ("1", "true", "yes")
+            semver_cmd = [
+                "cargo", f"+{HOST_RUST}", "semver-checks", "--workspace",
+                "--exclude", "blubber-model", "--exclude", "blubber-mollusk", "--exclude", "blubber-fuzz-replay",
+            ]
+            baseline_tag = latest_semver_baseline_tag(ROOT) if offline else None
+            if baseline_tag:
+                semver_cmd += ["--baseline-rev", baseline_tag]
+                log(f"Running cargo-semver-checks (offline baseline {baseline_tag})...")
+            else:
+                log("Running cargo-semver-checks...")
+            semver_res = run_cmd(semver_cmd, capture=True, check=False)
+            if semver_res.returncode == 0:
+                lanes += 1
+            elif offline and is_semver_offline_network_error(semver_res.stdout or ""):
+                log("  cargo-semver-checks skipped (offline mode; crates.io index/network unreachable).")
+            else:
+                if semver_res.stdout:
+                    print(semver_res.stdout[-4000:], file=sys.stderr, flush=True)
+                raise SystemExit(f"cargo-semver-checks FAILED (exit {semver_res.returncode})")
         write_crates_receipt(lanes)
         with tempfile.TemporaryDirectory(prefix="blubber-export-dryrun-") as td:
             export_public(Path(td) / "public")

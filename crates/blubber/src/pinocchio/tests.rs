@@ -1,22 +1,34 @@
 use super::*;
 
 #[test]
-fn rent_skip_requires_all_three_conditions_after_the_actual_trim() {
+fn rent_skip_requires_all_four_conditions_after_the_actual_trim() {
     for opening in [0, 128, MAX_STORAGE] {
         for balance in [0, 1, u64::MAX] {
             for physical in [0, 64, 128, 200, MAX_STORAGE] {
                 for changed in [false, true] {
                     for refund in [false, true] {
-                        let final_balance = if changed { balance ^ 1 } else { balance };
-                        assert_eq!(
-                            settlement_unchanged(opening, balance, physical, final_balance, refund),
-                            physical == opening && !changed && !refund,
-                        );
+                        for initialized in [false, true] {
+                            let final_balance = if changed { balance ^ 1 } else { balance };
+                            assert_eq!(
+                                settlement_unchanged(
+                                    opening,
+                                    balance,
+                                    physical,
+                                    final_balance,
+                                    refund,
+                                    initialized,
+                                ),
+                                !initialized && physical == opening && !changed && !refund,
+                            );
+                        }
                     }
                 }
             }
         }
     }
+    // Fresh initialization at unchanged physical length and balance must never
+    // skip settlement (e.g. Funding::TopUp on a pre-allocated account).
+    assert!(!settlement_unchanged(64, 1, 64, 1, false, true));
     for retained in [0, 160] {
         for fail in [false, true] {
             let (physical, error) = trim(200, 100usize.max(retained), |target| {
@@ -29,7 +41,7 @@ fn rent_skip_requires_all_three_conditions_after_the_actual_trim() {
             assert_eq!(error.is_err(), fail);
             // Opening length is 128, before speculative growth to 200. Neither
             // the requested 100-byte trim nor used_len can justify skipping.
-            assert!(!settlement_unchanged(128, 99, physical, 99, false));
+            assert!(!settlement_unchanged(128, 99, physical, 99, false, false));
         }
     }
 }

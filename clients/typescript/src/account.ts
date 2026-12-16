@@ -245,7 +245,7 @@ export function account<Namespace extends string, F extends FieldMap>(
   fields: F,
   opts?: AccountOptions,
 ): AccountSchema<Namespace, F> {
-  const epoch = opts?.epoch ?? 0;
+  const epoch = checkU32(opts?.epoch ?? 0);
   const defaultDepth = checkDepth(opts?.maxDepth ?? DEFAULT_MAX_DEPTH);
   const root = struct(fields);
   const [fixedFields, , fixedBytes] = getMeta<StructLayout>(root);
@@ -278,9 +278,15 @@ export function account<Namespace extends string, F extends FieldMap>(
     const dv = bufView(bytes);
     req(dv.getBigUint64(bytes.byteOffset, true) === discId, 'Discriminator', 0);
     const usedLen = readU32LE(bytes, 8);
-    req(usedLen >= minLen && (storageLen === null || usedLen <= storageLen), 'UsedLength', 8);
+    req(
+      usedLen >= minLen
+        && (storageLen === null || usedLen <= storageLen)
+        && (mode < 2 || root.fixedWidth === null || usedLen === minLen),
+      'UsedLength',
+      8,
+    );
     const data = mode > 1
-      ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), decodeFixedFields(fixedFields, bytes, 12, 12, md - 1, dv))
+      ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), fixedFields.length ? decodeFixedFields(fixedFields, bytes, 12, 12, md - 1, dv) : (req(md > 1, 'DepthExceeded'), {}))
       : decodeNode(root, bytes.subarray(12, usedLen), 12, md, dv);
     return mode
       ? { data, discriminator: disc.slice(), usedLen, storageLen, spareLen: storageLen === null ? null : storageLen - usedLen }

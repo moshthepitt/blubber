@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.1
+
+Released 2026-12-15.
+
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` and `blubber-codegen` move to `0.4.1`, with `blubber` pinning `blubber-core` and `blubber-derive` at `=0.4.1`. Existing account bytes and schema identities stay byte-for-byte compatible under [wire format 1](SPEC.md#wire-formats), and all workspace crates keep `#![forbid(unsafe_code)]`.
+
+### Lazy sorted-map fast paths and core correctness (`blubber` 0.4.1)
+
+- Restored the `O(K log(N/K))` sparse fixed-value tail path for `MapMut::extend_sorted` and `MapMut::remove_sorted` on lazy loads (`load_trusted_mut` and Pinocchio `with_edit*`). On SBF v3 at 1,000 entries, single-key `extend_sorted` drops to 2,443 CU and single-key `remove_sorted` drops to 1,969 CU. Empty batches skip the full-map key scan (768 CU for `extend_sorted` and 751 CU for `remove_sorted`).
+- Added endpoint, monotone binary-search probe, immediate-neighbour and matched-value checks across lazy `extend_sorted`, `remove_sorted`, `try_fixed_tail_map_upsert`, wide fixed-value `try_fixed_map`, `FixedMapMut::search_encoded` and `MapMut::remove_range`. This aligns `DuplicateKey` and `UnsortedKeys` error parity and covers half-unbounded range bounds.
+- Eliminated partial-mutation races on multi-entry fallback batches in `MapMut::{extend_sorted, remove_sorted}` by pre-validating stored keys and directory spans before mutating, and skipped premature `grow_to` calls on single-entry batches.
+- Enforced restricted `MapKey::decode_key` checks on caller keys across `MapMut::{insert, remove, remove_into, insert_owned, remove_owned, entry, into_entry, get_mut, into_get_mut, extend_sorted, remove_sorted}`, and on probed stored keys across `entry`, `into_entry`, `get_mut`, `into_get_mut`, `extend_sorted`, `remove_sorted` and lazy fixed-tail `insert` in both lazy and checked modes, and verified element layout (`Leaf::Unsigned(1)` or flat tag `1` with width `1`) in `ListRef<u8>::try_as_slice`.
+- Guarded post-resize storage lengths across `apply_detached_list`, `initialize_encoding` and `grow_to`, and guarded all 5 detached-resize error paths with `!store.is_closed()` before inspecting storage.
+
+### Pinocchio adapter (`blubber::pinocchio` 0.4.1)
+
+- Re-checked account and destination preflight conditions after the `authorize` callback in `with_close_account`.
+- Fixed `Store::commit_closed` so newly initialised pre-allocated accounts settle `Funding::TopUp` rent deficits instead of skipping settlement when the byte length did not change, and re-authenticated the account on unchanged same-size commits.
+
+### TypeScript client and codegen (`blubber-client` and `blubber-codegen` 0.4.1)
+
+- `blubber-client` rejects `__proto__` field names in `b.struct` and `b.variant`, enforces exact `usedLen === minAccountLen` in `decodeFixedPrefix` on all-fixed accounts, aligns `decodeValue` struct shape-before-leaves error precedence with Rust `blubber-core` and `blubber-client/view`, adds eager struct `DepthExceeded` and `U32_MAX` guards in `viewAccount` and `viewValue`, preserves error `path` on fixed-prefix `DepthExceeded`, validates `epoch` unconditionally in `b.account`, and bounds map key domains (`1..=4`) in `encodeWireDescriptor`. `dist/index.js` stays under 8 KiB gzipped (`8,072 B`).
+- `blubber-codegen` emits `maxDepth` automatically for accounts of depth `9..=16`, escapes Codama import specifiers and control or line-separator characters via `js_string`, honours file-level `#![cfg(test)]` and 3-valued `#[cfg(...)]` test filtering, rejects `#[cfg(...)]` on tuple enum variant fields and malformed `#[blubber::schema = ...]`, normalises `r#` raw identifiers, rejects type aliases shadowing built-ins or Blubber types (while deferring unused duplicate non-Blubber alias conflicts until referenced), rejects collisions between `NamedType` definitions and account names, emitted TypeScript identifier collisions, JavaScript and TypeScript reserved type names and `__proto__` fields, and fixes `assert_ts_contract` when multiple accounts share a `namespace` across epochs.
+
+### Benchmarks, verification and CI
+
+- Added 12 `N = 1,000` SBF v3 CU regression gates for v0.4 primitives in [`benchmarks/budgets.toml`](benchmarks/budgets.toml) (33 headline SBF v3 CU budgets total, with all checked ELFs at or below `3,840 B` on SBF v3 and v0).
+- Updated `scripts/verify.py` with `--in-diff` mutation checks (excluding SBF-only `pinocchio.rs` and `pinocchio/*`), a dead or drifted `mutants-exemptions.toml` guard, shallow-clone and untracked-file diff support, timeout exit-code `3` and `Baseline` checks, offline `cargo-semver-checks --baseline-rev`, `~/.cargo` precedence and `security.yml`-aligned `cargo deny`.
+- Updated `nightly.yml` rotating mutation targets to 5 host-tested files with 100% caught mutants, and bumped yanked `serde 1.0.229` to `1.0.230` across all lockfiles.
+
 ## 0.4.0
 
 Released 2026-12-15.
