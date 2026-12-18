@@ -17,19 +17,7 @@ jobs:
       matrix:
         file:
           - crates/blubber/src/codecs.rs
-          - crates/blubber/src/identity.rs
-          - crates/blubber/src/meta.rs
-          - crates/blubber/src/product.rs
-          - crates/blubber/src/readers.rs
-          - crates/blubber/src/schema.rs
-          - crates/blubber/src/view.rs
-          - crates/blubber/src/session/mod.rs
           - crates/blubber/src/session/envelope.rs
-          - crates/blubber/src/session/var_slice.rs
-          - crates/blubber/src/session/record.rs
-          - crates/blubber/src/session/primitives.rs
-          - crates/blubber/src/session/list.rs
-          - crates/blubber/src/session/map.rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

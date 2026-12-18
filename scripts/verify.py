@@ -835,13 +835,17 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                        env=env, capture=True, check=False)
         outcomes1 = load_mutant_outcomes("Stage 1", res1, out1)
 
+        def fn_name_of(m: dict) -> str:
+            fn = m.get("function")
+            return fn["function_name"] if isinstance(fn, dict) and "function_name" in fn else "<none>"
+
         def key_of(o: dict) -> tuple[str, int, str, str]:
             m = o["scenario"]["Mutant"]
-            return (m["file"], m["span"]["start"]["line"], m["function"]["function_name"], m["replacement"])
+            return (m["file"], m["span"]["start"]["line"], fn_name_of(m), m["replacement"])
 
         def ex_matches(o: dict, e: dict) -> bool:
             m = o["scenario"]["Mutant"]
-            if m["file"] != e["file"] or m["function"]["function_name"] != e["function"] or m["replacement"] != e["replacement"]:
+            if m["file"] != e["file"] or fn_name_of(m) != e["function"] or m["replacement"] != e["replacement"]:
                 return False
             return "line" not in e or m["span"]["start"]["line"] == int(e["line"])
 
@@ -912,7 +916,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 m = o["scenario"]["Mutant"]
                 status = stage2_summaries.get(key_of(o), o["summary"])
                 label = "TIMEOUT" if status == "Timeout" else "SURVIVED"
-                print(f"  {label}: {m['file']}:{m['span']['start']['line']} {m['function']['function_name']} -> {m['replacement']}", file=sys.stderr)
+                print(f"  {label}: {m['file']}:{m['span']['start']['line']} {fn_name_of(m)} -> {m['replacement']}", file=sys.stderr)
             raise SystemExit(f"Mutation check FAILED: {len(unexempted)} unexempted survivor(s)")
         active_exempted = sum(1 for o in missed_s1 if key_of(o) not in caught and any(ex_matches(o, e) for e in exemptions))
         log(f"Mutants ({mode}): 100% caught ({len(caught)} caught, {active_exempted} exempted).")

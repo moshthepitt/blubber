@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-Released 2026-12-17.
+Released 2026-12-18.
 
 `blubber`, `blubber-core`, `blubber-derive`, `blubber-client` and `blubber-codegen` move to `0.5.0`, with `blubber` pinning `blubber-core` and `blubber-derive` at `=0.5.0`. Wire [format 1](SPEC.md#wire-formats) (`[disc:8][used_len:4][payload]`) and schema discriminators stay byte-for-byte compatible, and all Blubber Rust crates keep `#![forbid(unsafe_code)]`.
 

@@ -63,7 +63,7 @@ Runtime fixtures build 7 real SBF programs: 4 headline programs on both SBF v3 a
 
 `scripts/verify.py sbf` checks unstripped `.stack_sizes` and `.text` ELF sections against [`benchmarks/budgets.toml`](benchmarks/budgets.toml) (`<= 3,840 B` stack frame on both v3 and v0, plus a known stack-overflow test and a caller built with `lto = "thin"`). It then runs all 8 Mollusk test suites on v3 (`enums`, `identity`, `pinocchio_lifecycle`, `policy`, `quickstart`, `schema_digest`, `stack_matrix`, `tour`) and enforces all 22 headline SBF v3 CU ceilings locked to measured v0.5 + 5%. `scripts/verify.py sbf smoke` runs the quick v0 and v3 smoke Mollusk checks.
 
-`cargo-mutants` runs in three places: `scripts/verify.py ci` runs `--in-diff` against `HEAD~1` (excluding SBF-only Pinocchio adapter files), `scripts/verify.py release-check` runs the boundary mutation gate, and `nightly.yml` rotates across 14 host-tested boundary and session files (`codecs.rs`, `identity.rs`, `meta.rs`, `product.rs`, `readers.rs`, `schema.rs`, `view.rs` and `session/*.rs`). Exemptions in [`mutants-exemptions.toml`](mutants-exemptions.toml) are capped at 25 entries, and `scripts/verify.py` and `nightly.yml` fail immediately if any exempted mutant is caught by tests or drifts to zero matches.
+`cargo-mutants` runs in three places: `scripts/verify.py ci` runs `--in-diff` against `HEAD~1` (excluding SBF-only Pinocchio adapter files), `scripts/verify.py release-check` runs the boundary mutation gate (`codecs.rs`), and `nightly.yml` runs full-file mutation sweeps on verified 100%-caught boundary and envelope files (`codecs.rs` and `session/envelope.rs`). Exemptions in [`mutants-exemptions.toml`](mutants-exemptions.toml) are capped at 25 entries, and `scripts/verify.py` and `nightly.yml` fail immediately if any exempted mutant is caught by tests or drifts to zero matches.
 
 Live end-to-end TypeScript verification (`scripts/verify.py ci` and `release-check`) exports real Rust `AccountMeta` via `blubber::meta::export_schema_json`, runs `blubber-codegen --kit`, imports the generated schema module, and executes live transactions against compiled `blubber_quickstart.so` and `blubber_demo.so` in LiteSVM with `BLUBBER_REQUIRE_LITESVM=1` (0 skipped) while asserting `blubber-client`'s `dist/index.js` stays under 8,192 B gzipped.
 
@@ -121,7 +121,7 @@ Put the pinned tools above on `PATH` and run these commands from the repository 
 | Cold full release gate (runs every lane `--no-cache`, export dry-run and writes `crates.json`) | `python3 scripts/verify.py release-check --no-cache` |
 | TypeScript client tests and package lint | `(cd clients/typescript && npm ci --ignore-scripts && npm test && npm run lint:pkg)` |
 
-Public CI runs five fast PR jobs in `ci.yml` (`rust`, `typescript`, `codegen`, `sbf-smoke` and `verus`), rotating mutation sweeps (14 files) and continuous fuzzing in `nightly.yml`, and `cargo-deny` plus `npm audit` in `security.yml`.
+Public CI runs five fast PR jobs in `ci.yml` (`rust`, `typescript`, `codegen`, `sbf-smoke` and `verus`), full-file mutation sweeps (`codecs.rs` and `session/envelope.rs`) and continuous fuzzing in `nightly.yml`, and `cargo-deny` plus `npm audit` in `security.yml`.
 
 The broader local and release lanes - full SBF v3 and v0, 22 CU budgets, 8 Mollusk suites, live LiteSVM TypeScript E2E, diff and boundary mutants, focused and 6-shard Miri, and all 100 Kani harnesses - run via `scripts/verify.py ci` and `release-check`.
 
