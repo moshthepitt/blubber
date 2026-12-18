@@ -5,6 +5,7 @@ use crate::layout::fixed_width;
 use crate::layout::{descriptor_valid, width_spec};
 #[cfg(verus_only)]
 use crate::words::le_word;
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{check_layout, read_u32, Error, ErrorKind, Layout, Result, Span, MAX_DEPTH};
 use vstd::prelude::*;
@@ -170,15 +171,18 @@ fn partition_map_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: R
 {
     hide(le_word);
     check_layout(layout, MAX_DEPTH)?;
-    let (key,width)=if let Layout::Flat{checked}=layout {
+    let (key, width) = if let Layout::Flat(checked) = layout {
         proof{reveal(crate::layout_head::head_spec);}
         if checked.header(0)!=8{return Err(ErrorKind::InvalidSchema.into());}
         proof{reveal(crate::layout_head::head_spec);}
         (checked.header(6),crate::layout::flat_fixed_width(checked.only_child()))
-    }else{match layout.head() {
-        LayoutHead::Map { key, value } => (key.width, fixed_width(&value)),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+    } else {
+        proof { reveal(crate::layout_head::head_spec); }
+        match layout {
+            Layout::Map { key, value } => (key.width, fixed_width(value)),
+            _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+        }
+    };
 
     if bytes.len() > u32::MAX as usize {
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));

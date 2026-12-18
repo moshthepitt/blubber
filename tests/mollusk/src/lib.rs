@@ -1,9 +1,3 @@
-//! Host runtime tests and compute-unit benchmarks for Blubber programs.
+//! Host SBF runtime tests and compute-unit benchmarks for Blubber v0.5.
 
 #![forbid(unsafe_code)]
-
-/// Shared independent runtime fixture oracle.
-pub mod matrix;
-
-/// Isolated traversal measurement inventory and independent oracles.
-pub mod traversal;

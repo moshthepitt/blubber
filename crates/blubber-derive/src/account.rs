@@ -40,10 +40,7 @@ pub(crate) fn expand(
                 const SEMANTIC_EPOCH: ::core::primitive::u32 = Self::SEMANTIC_EPOCH;
                 const WIRE_DESCRIPTOR_BYTES: &'static [::core::primitive::u8] = Self::WIRE_DESCRIPTOR_BYTES;
                 const MIN_ACCOUNT_LEN: ::core::primitive::u32 = Self::MIN_ACCOUNT_LEN;
-                #[inline(always)]
-                fn __read_account(bytes: &[::core::primitive::u8], checked: ::core::primitive::bool) -> #library::Result<Self::Read<'_>> {
-                    if checked { Self::load(bytes) } else { Self::load_trusted(bytes) }
-                }
+                const FIXED_PREFIX_LEN: ::core::primitive::u32 = Self::FIXED_PREFIX_LEN;
             }
         };
     }

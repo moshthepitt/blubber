@@ -4,7 +4,7 @@ use crate::identity::WireDescriptor;
 #[cfg(feature = "alloc")]
 use crate::OwnedSchema;
 use crate::{Fixed, Kind, Result, Schema};
-use blubber_core::encoding_product::{self as kernel, Fields, Pair, Source};
+use blubber_core::encode::product::{self as kernel, Fields, Pair, Source};
 use blubber_core::{FixedField, VariableField};
 use core::marker::PhantomData;
 
@@ -20,7 +20,7 @@ pub(crate) const fn markers<S: Schema>() -> kernel::Markers {
     }
 }
 
-use blubber_core::encoding_metadata::Metadata as FieldMetadata;
+use blubber_core::encode::product::Metadata as FieldMetadata;
 /// Shared field metadata with the public identity descriptor as its wire view.
 pub type Metadata = FieldMetadata<WireDescriptor>;
 
@@ -89,11 +89,11 @@ impl<L: NativeTypes, R: NativeTypes> NativeTypes for Pair<L, R> {
 }
 
 impl<S: Schema> Types for Field<S> {
-    const META: Metadata = blubber_core::encoding_metadata::leaf(
+    const META: Metadata = kernel::leaf(
         S::LAYOUT,
         S::WIRE_DESCRIPTOR,
         matches!(S::KIND, Kind::Fixed),
-        blubber_core::encoding_metadata::field_width(matches!(S::KIND, Kind::Fixed), S::FIXED_SIZE),
+        kernel::field_width(matches!(S::KIND, Kind::Fixed), S::FIXED_SIZE),
         S::MIN_SIZE,
         markers::<S>(),
     );
@@ -109,7 +109,7 @@ impl<S: OwnedSchema> OwnedTypes for Field<S> {
 }
 
 impl<L: Types, R: Types> Types for Pair<L, R> {
-    const META: Metadata = blubber_core::encoding_metadata::pair(&L::META, &R::META);
+    const META: Metadata = kernel::pair(&L::META, &R::META);
     type Input<'v, 'i>
         = Pair<L::Input<'v, 'i>, R::Input<'v, 'i>>
     where
@@ -291,27 +291,27 @@ pub const fn minimum<R: Types>() -> u32 {
 
 /// Canonical identity children in declaration order.
 pub const fn wire<R: Types, const N: usize>() -> [&'static WireDescriptor; N] {
-    blubber_core::encoding_metadata::wire::<_, N>(&R::META, &WireDescriptor::Unspecified)
+    kernel::wire::<_, N>(&R::META, &WireDescriptor::Unspecified)
 }
 
 /// Packed fixed field metadata from the shared type.
 pub const fn fixed<R: Types, const N: usize>() -> [FixedField; N] {
-    blubber_core::encoding_metadata::fixed::<_, N>(&R::META)
+    kernel::fixed::<_, N>(&R::META)
 }
 
 /// Variable field metadata from the shared type.
 pub const fn variable<R: Types, const N: usize>() -> [VariableField; N] {
-    blubber_core::encoding_metadata::variable::<_, N>(&R::META)
+    kernel::variable::<_, N>(&R::META)
 }
 
 /// Struct header from the shared field types.
 pub const fn header<R: Types, const N: usize>() -> [u32; N] {
-    blubber_core::encoding_metadata::header::<_, N>(&R::META)
+    kernel::header::<_, N>(&R::META)
 }
 
 /// Positive packed offsets for native fixed field codecs.
 pub const fn offsets<R: Types, const N: usize>() -> [u32; N] {
-    blubber_core::encoding_metadata::offsets::<_, N>(&R::META)
+    kernel::offsets::<_, N>(&R::META)
 }
 
 /// Borrowed list input; indexing only projects an existing initializer reference.
@@ -319,7 +319,7 @@ pub struct BorrowedList<'v, 'i, S: Schema> {
     values: &'v [S::Init<'i>],
 }
 
-impl<'v, 'i, S: Schema> blubber_core::encoding_list::Elements for BorrowedList<'v, 'i, S> {
+impl<'v, 'i, S: Schema> blubber_core::encode::list::Elements for BorrowedList<'v, 'i, S> {
     type Child = Borrowed<'v, 'i, S>;
     #[inline(always)]
     fn count(&self) -> usize {
@@ -346,7 +346,7 @@ pub struct OwnedList<'v, S: OwnedSchema> {
 }
 
 #[cfg(feature = "alloc")]
-impl<'v, S: OwnedSchema> blubber_core::encoding_list::Elements for OwnedList<'v, S> {
+impl<'v, S: OwnedSchema> blubber_core::encode::list::Elements for OwnedList<'v, S> {
     type Child = Owned<'v, S>;
     #[inline(always)]
     fn count(&self) -> usize {
@@ -372,7 +372,7 @@ pub struct BorrowedMap<'v, 'i, K: crate::MapKey, S: Schema> {
     values: &'v [(K, S::Init<'i>)],
 }
 
-impl<'v, 'i, K: crate::MapKey, S: Schema> blubber_core::encoding_map::Entries
+impl<'v, 'i, K: crate::MapKey, S: Schema> blubber_core::encode::map::Entries
     for BorrowedMap<'v, 'i, K, S>
 {
     type Child = Borrowed<'v, 'i, S>;
@@ -411,7 +411,7 @@ pub struct OwnedMap<'v, K: crate::MapKey, S: OwnedSchema> {
 }
 
 #[cfg(feature = "alloc")]
-impl<'v, K: crate::MapKey, S: OwnedSchema> blubber_core::encoding_map::Entries
+impl<'v, K: crate::MapKey, S: OwnedSchema> blubber_core::encode::map::Entries
     for OwnedMap<'v, K, S>
 {
     type Child = Owned<'v, S>;

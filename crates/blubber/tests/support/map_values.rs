@@ -23,7 +23,7 @@ fn values_ignore_all_bool_key_bytes_and_continue_after_each_value_error() {
     {
         let bytes = [3, 0, 0, 0, key, 1, key, value, key, 0];
         let map = map::<bool, bool>(&bytes, 37);
-        let mut values = map.try_values();
+        let mut values = map.values();
         assert_eq!(values.size_hint(), (3, Some(3)));
         assert_eq!(values.next(), Some(Ok(true)));
         let expected = if value <= 1 {
@@ -38,7 +38,7 @@ fn values_ignore_all_bool_key_bytes_and_continue_after_each_value_error() {
         assert_eq!(values.clone().next(), None);
         assert_eq!(values.next(), None);
         if key > 1 {
-            let mut ordinary = map.try_iter();
+            let mut ordinary = map.iter();
             assert_eq!(
                 ordinary.next(),
                 Some(Err(Error::new(ErrorKind::InvalidBool, 41)))
@@ -52,13 +52,13 @@ fn values_ignore_all_bool_key_bytes_and_continue_after_each_value_error() {
 fn values_empty_singleton_partial_clones_and_full_width_bases() {
     fn fused<T: FusedIterator + ExactSizeIterator + Clone>(_: &T) {}
     let empty = [0; 4];
-    let mut iter = map::<u8, u64>(&empty, u32::MAX - 4).try_values();
+    let mut iter = map::<u8, u64>(&empty, u32::MAX - 4).values();
     fused(&iter);
     assert_eq!(iter.size_hint(), (0, Some(0)));
     assert_eq!(iter.next(), None);
     assert_eq!(iter.next(), None);
     let one = [1, 0, 0, 0, 255, 2];
-    let mut iter = map::<bool, bool>(&one, u32::MAX - 6).try_values();
+    let mut iter = map::<bool, bool>(&one, u32::MAX - 6).values();
     let mut cloned = iter.clone();
     assert_eq!(
         iter.next(),
@@ -71,7 +71,7 @@ fn values_empty_singleton_partial_clones_and_full_width_bases() {
     assert_eq!(iter.next(), None);
     assert_eq!(cloned.next(), None);
     let bytes = [3, 0, 0, 0, 255, 10, 254, 20, 253, 30];
-    let mut iter = map::<u8, u8>(&bytes, 19).try_values();
+    let mut iter = map::<u8, u8>(&bytes, 19).values();
     assert_eq!(iter.next(), Some(Ok(10)));
     assert_eq!(iter.clone().collect::<Vec<_>>(), [Ok(20), Ok(30)]);
     assert_eq!(iter.collect::<Vec<_>>(), [Ok(20), Ok(30)]);
@@ -81,43 +81,28 @@ fn values_empty_singleton_partial_clones_and_full_width_bases() {
 fn values_check_actual_widths_for_empty_and_nonempty_tree_and_flat_layouts() {
     for bytes in [&[0u8, 0, 0, 0][..], &[1, 0, 0, 0, 8, 9, 10][..]] {
         let view = View::new(bytes, <Map<u16, u8>>::LAYOUT, 17).unwrap();
-        let mut iter = blubber::MapRef::<u8, u8>::from_view(view)
-            .unwrap()
-            .try_values();
+        let mut iter = blubber::MapRef::<u8, u8>::from_view(view).unwrap().values();
         assert_eq!(iter.size_hint(), (1, Some(1)));
         assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidSchema.into())));
         assert_eq!(iter.size_hint(), (0, Some(0)));
         assert_eq!(iter.next(), None);
-        let flat = View::new(
-            bytes,
-            blubber_core::Layout::Flat {
-                checked: blubber::__layout_of!(Map<u16, u8>),
-            },
-            17,
-        )
-        .unwrap();
-        let mut iter = blubber::MapRef::<u8, u8>::from_view(flat)
-            .unwrap()
-            .try_values();
+        let flat = View::new(bytes, blubber::__layout_of!(Map<u16, u8>), 17).unwrap();
+        let mut iter = blubber::MapRef::<u8, u8>::from_view(flat).unwrap().values();
         assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidSchema.into())));
         assert_eq!(iter.next(), None);
     }
     let bytes = [1, 0, 0, 0, 7, 9, 10];
     let view = View::new(&bytes, <Map<u8, u16>>::LAYOUT, 17).unwrap();
-    let mut iter = blubber::MapRef::<u8, u8>::from_view(view)
-        .unwrap()
-        .try_values();
+    let mut iter = blubber::MapRef::<u8, u8>::from_view(view).unwrap().values();
     assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidSchema.into())));
     assert_eq!(iter.next(), None);
     for layout in [
         *<Map<bool, bool>>::LAYOUT,
-        blubber_core::Layout::Flat {
-            checked: blubber::__layout_of!(Map<bool, bool>),
-        },
+        blubber::__layout_of!(Map<bool, bool>),
     ] {
         let bytes = [2, 0, 0, 0, 255, 2, 254, 1];
         let view = View::new(&bytes, layout, 17).unwrap();
-        let mut iter = MapRef::<bool, bool>::from_view(view).unwrap().try_values();
+        let mut iter = MapRef::<bool, bool>::from_view(view).unwrap().values();
         assert_eq!(
             iter.next(),
             Some(Err(Error::new(ErrorKind::InvalidBool, 22)))
@@ -126,27 +111,18 @@ fn values_check_actual_widths_for_empty_and_nonempty_tree_and_flat_layouts() {
         assert_eq!(iter.next(), None);
     }
     for bytes in [&[0u8, 0, 0, 0][..], &[1, 0, 0, 0, 9, 9, 10][..]] {
-        let view = View::new(
-            bytes,
-            blubber_core::Layout::Flat {
-                checked: blubber::__layout_of!(Map<u8, u16>),
-            },
-            17,
-        )
-        .unwrap();
-        let mut iter = MapRef::<u8, u8>::from_view(view).unwrap().try_values();
+        let view = View::new(bytes, blubber::__layout_of!(Map<u8, u16>), 17).unwrap();
+        let mut iter = MapRef::<u8, u8>::from_view(view).unwrap().values();
         assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidSchema.into())));
         assert_eq!(iter.next(), None);
     }
     for layout in [
         *<Map<u8, blubber::Str>>::LAYOUT,
-        blubber_core::Layout::Flat {
-            checked: blubber::__layout_of!(Map<u8, blubber::Str>),
-        },
+        blubber::__layout_of!(Map<u8, blubber::Str>),
     ] {
         for bytes in [&[0u8, 0, 0, 0][..], &[1, 0, 0, 0, 9, 1, 0, 0, 0, b'a'][..]] {
             let view = View::new(bytes, layout, 17).unwrap();
-            let mut iter = MapRef::<u8, u8>::from_view(view).unwrap().try_values();
+            let mut iter = MapRef::<u8, u8>::from_view(view).unwrap().values();
             assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidSchema.into())));
             assert_eq!(iter.next(), None);
         }
@@ -181,9 +157,9 @@ fn values_never_call_key_codecs_and_preserve_immutable_frames() {
     let before = bytes;
     let view = View::new(&bytes, <Map<u8, u8>>::LAYOUT, 23).unwrap();
     let map = MapRef::<UnreadKey, u8>::from_view(view).unwrap();
-    assert_eq!(map.try_values().collect::<Vec<_>>(), [Ok(7), Ok(9)]);
+    assert_eq!(map.values().collect::<Vec<_>>(), [Ok(7), Ok(9)]);
     assert_eq!(bytes, before);
-    let ordinary = std::panic::catch_unwind(|| map.try_iter().next());
+    let ordinary = std::panic::catch_unwind(|| map.iter().next());
     assert!(ordinary.is_err());
 }
 
@@ -196,7 +172,7 @@ fn values_fixed_records_keep_nested_field_offsets() {
         enabled: bool,
     }
     let bytes = [2, 0, 0, 0, 255, 0x34, 0x12, 2, 254, 0x78, 0x56, 1];
-    let mut iter = map::<u8, Record>(&bytes, 29).try_values();
+    let mut iter = map::<u8, Record>(&bytes, 29).values();
     assert_eq!(
         iter.next(),
         Some(Err(Error::new(ErrorKind::InvalidBool, 36)))
@@ -241,12 +217,8 @@ impl Schema for EffectValue {
     const __HEADER: &'static [u32] = <u8 as Schema>::__HEADER;
     type __Children = blubber::__private::Nil;
     type Read<'a> = Self;
-    type Mut<'a> = blubber::raw::Edit<'a>;
     type Init<'a> = Self;
     type Removed = Self;
-    fn project(edit: blubber::__private::Projection<'_, Self>) -> Self::Mut<'_> {
-        blubber::raw::into_edit(edit)
-    }
     fn read(view: View<'_>) -> blubber::Result<Self> {
         view.read_fixed::<Self>()
     }
@@ -274,7 +246,7 @@ blubber::__private::with_alloc! {
 fn values_decode_once_preserve_error_kinds_and_consume_before_unwind() {
     VALUES.with(|calls| calls.borrow_mut().clear());
     let bytes = [5, 0, 0, 0, 9, 252, 8, 253, 7, 254, 6, 255, 5, 7];
-    let mut iter = map::<UnreadKey, EffectValue>(&bytes, 53).try_values();
+    let mut iter = map::<UnreadKey, EffectValue>(&bytes, 53).values();
     assert_eq!(iter.next(), Some(Err(ErrorKind::InvalidTag.into())));
     assert_eq!(iter.next(), Some(Err(Error::Program { code: 17 })));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| iter.next()));

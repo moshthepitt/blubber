@@ -1,18 +1,29 @@
+//! End-to-end compiler-resolved schema export & codegen QA suite.
+//!
+//! Exercises:
+//! 1. Rust `#[blubber::account]` / `#[blubber::record]` / `#[derive(Fixed)]` / `#[blubber(padded)]`
+//!    -> `blubber::meta::export_schema_json`
+//!    -> `blubber_codegen::load_schema_json`
+//!    -> `emit_typescript` (`--kit`) + `emit_codama_adapter`
+//!    -> real `tsc --noEmit` + `node` byte-for-byte round-trip against `blubber-client`.
+//! 2. Deep nesting (`depth > 8` up to `16`), type aliases, module imports, doc comments.
+//! 3. CLI `--out-ts`, `--out-json`, `--out-codama`, `--kit`, `--check`.
+//! 4. Adversarial JSON IR validation (version mismatch, missing ref, cycle, tampered contract).
+
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use blubber::{Address, FixedOption, List, Map, SliceStore, Str};
+use blubber::meta::export_schema_json;
+use blubber::prelude::*;
 use blubber_codegen::{
-    assert_ts_contract, emit_codama_adapter, emit_typescript, format_hex, parse_paths,
-    parse_sources, FieldDef, NamedType, NamedTypeKind, SchemaDocument, SchemaType, TsEmitOptions,
-    TypeEnv, VariantDef, VariantPayload, SCHEMA_IR_VERSION,
+    emit_codama_adapter, emit_typescript, load_schema_json, TsEmitOptions, SCHEMA_IR_VERSION,
 };
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
@@ -25,211 +36,117 @@ fn ts_client_dir() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Live compiled Rust schemas for zero-circularity rustc <-> codegen parity
+// Compiler-resolved schemas (type aliases, nested modules, fixed/var enums)
 // ---------------------------------------------------------------------------
 
-type BasisPoints = u16;
-type Hash32 = [u8; 32];
+mod nested_types {
+    use blubber::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-struct FixedPair {
-    flag: bool,
-    bps: BasisPoints,
+    /// Type alias resolved directly by rustc (impossible for AST scrapers).
+    pub type Lamports = u64;
+    pub type MaybeNested = Option<Option<u32>>;
+    pub type FeeGrid = [u16; 4];
+
+    /// Fixed packed limits struct.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+    pub struct Limits {
+        /// Whether trading is enabled.
+        pub enabled: bool,
+        /// Maximum active positions.
+        pub max_positions: u16,
+    }
+
+    /// Fixed-width unpadded enum.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+    #[repr(u8)]
+    pub enum Side {
+        Bid = 0,
+        Ask = 1,
+    }
+
+    /// Fixed-width zero-padded enum.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+    #[blubber(padded)]
+    #[repr(u8)]
+    pub enum PaddedOutcome {
+        Pending = 0,
+        Settled(u64) = 1,
+        Failed { code: u16, retryable: bool } = 2,
+    }
+
+    /// Variable-width tagged enum with unit, tuple, and struct variants.
+    #[blubber::record]
+    #[repr(u8)]
+    pub enum Action {
+        /// No-op action.
+        Idle = 0,
+        /// Text memo action.
+        Note(Str) = 1,
+        /// Transfer action with amount and label.
+        Transfer { amount: Lamports, memo: Str } = 2,
+    }
+
+    /// Variable-width record nested inside a List.
+    #[blubber::record]
+    pub struct Entry {
+        pub limits: Limits,
+        pub side: Side,
+        pub label: Str,
+        pub tags: List<u32>,
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-#[repr(u8)]
-enum EqualFixedEnum {
-    A = 0,
-    B = 1,
-}
+use nested_types::{
+    Action, ActionInit, Entry, EntryInit, FeeGrid, Lamports, Limits, MaybeNested, PaddedOutcome,
+    Side,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-#[blubber(padded)]
-#[repr(u8)]
-enum PaddedFixedEnum {
-    Empty = 0,
-    Small(u8) = 2,
-    Big { x: u64, y: u16 } = 0x0A,
-}
-
-#[blubber::schema]
-#[repr(u8)]
-enum VarAction {
-    Idle = 0,
-    SingleNamed { amount: u64 } = 3,
-    TupleNote(Str) = 5,
-    Transfer { to: Address, memo: Option<Str> } = 9,
-}
-
-#[blubber::schema]
-struct NestedItem {
-    label: Str,
-    nested_opt: Option<Option<u32>>,
-    fixed_opt: FixedOption<u64>,
-    nested_fixed_opt: FixedOption<FixedOption<u8>>,
-}
-
-#[blubber::schema(account, namespace = "qa:KitchenSink", semantic_epoch = 7)]
-struct KitchenSink {
-    owner: Address,
-    digest: Hash32,
-    tag7: [u8; 7],
-    u8_v: u8,
-    u16_v: u16,
-    u32_v: u32,
-    u64_v: u64,
-    u128_v: u128,
-    i8_v: i8,
-    i16_v: i16,
-    i32_v: i32,
-    i64_v: i64,
-    i128_v: i128,
-    f32_v: f32,
-    f64_v: f64,
-    pair: FixedPair,
-    eq_enum: EqualFixedEnum,
-    pad_enum: PaddedFixedEnum,
-    action: VarAction,
-    items: List<NestedItem>,
-    blob: List<u8>,
-    balances: Map<Address, u64>,
-    labels: Map<i16, Str>,
-    note: Str,
-}
-
-#[blubber::schema(account, discriminator = [0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4])]
-struct ExplicitDiscAccount {
-    flag: bool,
-    value: u32,
-}
-
-const KITCHEN_SINK_SRC: &str = r#"
-use blubber::{Address, FixedOption, List, Map, Str};
-
-type BasisPoints = u16;
-type Hash32 = [u8; 32];
-
-/// Fixed pair doc.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-pub struct FixedPair {
-    pub flag: bool,
-    pub bps: BasisPoints,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-#[repr(u8)]
-pub enum EqualFixedEnum {
-    A = 0,
-    B = 1,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
-#[blubber(padded)]
-#[repr(u8)]
-pub enum PaddedFixedEnum {
-    Empty = 0,
-    Small(u8) = 2,
-    Big { x: u64, y: u16 } = 0x0A,
-}
-
-#[blubber::schema]
-#[repr(u8)]
-pub enum VarAction {
-    Idle = 0,
-    SingleNamed { amount: u64 } = 3,
-    TupleNote(Str) = 5,
-    Transfer { to: Address, memo: Option<Str> } = 9,
-}
-
-#[blubber::schema]
-pub struct NestedItem {
-    pub label: Str,
-    pub nested_opt: Option<Option<u32>>,
-    pub fixed_opt: FixedOption<u64>,
-    pub nested_fixed_opt: FixedOption<FixedOption<u8>>,
-}
-
-/// Kitchen sink account doc.
-#[blubber::schema(account, namespace = "qa:KitchenSink", semantic_epoch = 7)]
+/// Kitchen-sink v0.5 account exercising every built-in, alias, fixed array, and enum shape.
+#[blubber::account(namespace = "qa:kitchen-sink", semantic_epoch = 2)]
 pub struct KitchenSink {
-    pub owner: Address,
-    pub digest: Hash32,
-    pub tag7: [u8; 7],
-    pub u8_v: u8,
-    pub u16_v: u16,
-    pub u32_v: u32,
-    pub u64_v: u64,
-    pub u128_v: u128,
-    pub i8_v: i8,
-    pub i16_v: i16,
-    pub i32_v: i32,
-    pub i64_v: i64,
-    pub i128_v: i128,
-    pub f32_v: f32,
-    pub f64_v: f64,
-    pub pair: FixedPair,
-    pub eq_enum: EqualFixedEnum,
-    pub pad_enum: PaddedFixedEnum,
-    pub action: VarAction,
-    pub items: List<NestedItem>,
-    pub blob: List<u8>,
+    /// Controlling authority.
+    pub authority: Address,
+    pub total: Lamports,
+    pub fees: FeeGrid,
+    pub limits: Limits,
+    pub side: Side,
+    pub outcome: PaddedOutcome,
+    pub maybe_fixed: FixedOption<u64>,
+    pub nested_opt: MaybeNested,
+    pub raw_blob: List<u8>,
+    pub entries: List<Entry>,
     pub balances: Map<Address, u64>,
-    pub labels: Map<i16, Str>,
+    pub labels: Map<i32, Str>,
+    pub action: Action,
     pub note: Str,
 }
 
-#[blubber::schema(account, discriminator = [0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4])]
-pub struct ExplicitDiscAccount {
-    pub flag: bool,
-    pub value: u32,
+/// Second account with explicit discriminator override (triggers AccountsRegistry).
+#[blubber::account(discriminator = [0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4])]
+pub struct ExplicitVault {
+    pub owner: Address,
+    pub nonce: u64,
 }
 
-#[cfg(test)]
-mod ignored_tests {
-    #[blubber::schema(account)]
-    pub struct ShouldBeIgnored {
-        pub x: u64,
-    }
+/// Deeply nested account (`depth = 10 > 8`, exercising `maxDepth` emission).
+#[blubber::account]
+pub struct DeepAccount {
+    pub grid: List<List<List<List<List<List<List<List<u64>>>>>>>>,
 }
-"#;
 
 #[test]
-fn kitchen_sink_matches_rustc_bit_for_bit_and_roundtrips_in_node() {
-    let doc = parse_sources(&[KITCHEN_SINK_SRC]).expect("parse kitchen sink");
+fn compiler_resolved_export_roundtrips_rust_to_typescript_and_codama() {
+    let json = export_schema_json(&[KitchenSink::META, ExplicitVault::META])
+        .expect("export compiler-resolved schema JSON");
+    let doc = load_schema_json(&json).expect("validate exported schema JSON");
     assert_eq!(doc.version, SCHEMA_IR_VERSION);
-    assert_eq!(doc.accounts.len(), 2, "cfg(test) account must be ignored");
+    assert_eq!(doc.accounts.len(), 2);
 
-    // 1. Exact bit-for-bit wire descriptor & contract match against rustc's blubber-derive!
-    let env = TypeEnv::new(&doc.types).unwrap();
-    let ks_acct = doc
-        .accounts
-        .iter()
-        .find(|a| a.name == "KitchenSink")
-        .unwrap();
-    let desc = env.encode_struct_wire_descriptor(&ks_acct.fields).unwrap();
-    assert_eq!(desc.as_slice(), KitchenSink::WIRE_DESCRIPTOR_BYTES);
-    assert_eq!(
-        ks_acct.discriminator_hex,
-        format_hex(&KitchenSink::DISCRIMINATOR)
-    );
-    assert_eq!(ks_acct.min_account_len, KitchenSink::MIN_ACCOUNT_LEN);
+    // Check topological ordering: Limits/Side appear before Entry.
+    let pos = |name: &str| doc.types.iter().position(|t| t.name == name).unwrap();
+    assert!(pos("Limits") < pos("Entry"));
+    assert!(pos("Side") < pos("Entry"));
 
-    let ed_acct = doc
-        .accounts
-        .iter()
-        .find(|a| a.name == "ExplicitDiscAccount")
-        .unwrap();
-    assert_eq!(
-        ed_acct.discriminator_hex,
-        format_hex(&ExplicitDiscAccount::DISCRIMINATOR)
-    );
-    assert_eq!(
-        ed_acct.min_account_len,
-        ExplicitDiscAccount::MIN_ACCOUNT_LEN
-    );
-
-    // 2. Emit TS (with --kit) + Codama adapter + JSON IR.
     let ts = emit_typescript(
         &doc,
         &TsEmitOptions {
@@ -238,385 +155,165 @@ fn kitchen_sink_matches_rustc_bit_for_bit_and_roundtrips_in_node() {
     );
     let codama = emit_codama_adapter(&doc, "./schema.ts");
 
-    // 3. Zero-circularity assert_ts_contract checks against rustc constants.
-    assert_ts_contract::<KitchenSink>(&ts).expect("KitchenSink contract match");
-    assert_ts_contract::<ExplicitDiscAccount>(&ts).expect("ExplicitDiscAccount contract match");
-
-    // Tampered discriminator or minAccountLen must fail loudly.
-    let tampered = ts.replace(&ks_acct.discriminator_hex, "0000000000000001");
-    assert!(assert_ts_contract::<KitchenSink>(&tampered).is_err());
-    let tampered_len = ts.replace(
-        &format!("minAccountLen: {}", ks_acct.min_account_len),
-        "minAccountLen: 9999",
+    assert!(ts.contains("b.fixedStruct("));
+    assert!(ts.contains("b.fixedEnum(["));
+    assert!(ts.contains("{ padded: true }"));
+    assert!(ts.contains("b.taggedOption(b.option(b.u32()))"));
+    assert!(ts.contains("b.byteList()"));
+    assert!(ts.contains("b.map(b.address(), b.u64())"));
+    assert!(ts.contains("b.map(b.i32(), b.str())"));
+    assert!(
+        ts.contains("export const AccountsRegistry = b.registry([KitchenSink, ExplicitVault]);")
     );
-    assert!(assert_ts_contract::<KitchenSink>(&tampered_len).is_err());
+    assert!(ts.contains("fetchKitchenSink"));
+    assert!(ts.contains("fetchExplicitVault"));
+    assert!(ts.contains("/** Kitchen-sink v0.5 account"));
 
-    // 4. Encode a REAL account buffer in Rust using blubber::SliceStore, then decode & re-encode
-    // it in Node using the GENERATED schema.ts + blubber-client + tsc --noEmit!
-    let mut buf = vec![0u8; 4096];
-    let mut store = SliceStore::new(&mut buf);
-    let owner = Address::new_from_array([7u8; 32]);
-    let to_addr = Address::new_from_array([9u8; 32]);
-    let items_init = [NestedItemInit {
-        label: "alpha",
-        nested_opt: Some(None),
-        fixed_opt: FixedOption::some(42),
-        nested_fixed_opt: FixedOption::some(FixedOption::none()),
-    }];
-    let balances_init = [(owner, 123_456u64)];
-    let labels_init = [(-5i16, "neg"), (10i16, "pos")];
-    let edit = KitchenSink::initialize(
-        &mut store,
+    // Encode a real KitchenSink account in Rust and decode/re-encode it in Node via generated TS!
+    let auth = Address::new_from_array([0x11; 32]);
+    let peer = Address::new_from_array([0x22; 32]);
+    let mut buf = [0u8; 2048];
+    let used = KitchenSink::init(
+        &mut buf,
         KitchenSinkInit {
-            owner,
-            digest: [0xAB; 32],
-            tag7: [1, 2, 3, 4, 5, 6, 7],
-            u8_v: 250,
-            u16_v: 60_000,
-            u32_v: 3_000_000_000,
-            u64_v: 9_000_000_000_000,
-            u128_v: 1u128 << 100,
-            i8_v: -42,
-            i16_v: -12_345,
-            i32_v: -1_000_000,
-            i64_v: -9_000_000_000_000,
-            i128_v: -(1i128 << 100),
-            f32_v: 1.5,
-            f64_v: -2.25,
-            pair: FixedPair {
-                flag: true,
-                bps: 250,
+            authority: auth,
+            total: 9_876_543_210,
+            fees: [10, 20, 30, 40],
+            limits: Limits {
+                enabled: true,
+                max_positions: 12,
             },
-            eq_enum: EqualFixedEnum::B,
-            pad_enum: PaddedFixedEnum::Big { x: 99, y: 7 },
-            action: VarActionInit::Transfer {
-                to: to_addr,
-                memo: Some("hi"),
+            side: Side::Ask,
+            outcome: PaddedOutcome::Failed {
+                code: 503,
+                retryable: true,
             },
-            items: &items_init,
-            blob: &[0xDE, 0xAD],
-            balances: &balances_init,
-            labels: &labels_init,
-            note: "kitchen",
+            maybe_fixed: FixedOption(Some(777)),
+            nested_opt: Some(Some(42)),
+            raw_blob: &[1, 2, 3, 4],
+            entries: &[EntryInit {
+                limits: Limits {
+                    enabled: false,
+                    max_positions: 5,
+                },
+                side: Side::Bid,
+                label: "alpha",
+                tags: &[7, 8, 9],
+            }],
+            balances: &[(auth, 100), (peer, 250)],
+            labels: &[(-5, "neg"), (10, "pos")],
+            action: ActionInit::Transfer {
+                amount: 555,
+                memo: "send-it",
+            },
+            note: "hello-v05",
         },
     )
-    .expect("initialize KitchenSink");
-    let commit = edit.commit().expect("commit KitchenSink");
-    let rust_bytes = &buf[..commit.used_len as usize];
-    let rust_hex = format_hex(rust_bytes);
+    .expect("init KitchenSink") as usize;
 
-    run_ts_e2e(
-        "kitchen-sink",
-        &ts,
-        Some(&codama),
-        &format!(
-            r#"
-import assert from 'node:assert/strict';
-import {{ KitchenSink, ExplicitDiscAccount, AccountsRegistry }} from './schema.ts';
-import {{ viewBlubberAccount }} from 'blubber-client/kit';
-import {{ getKitchenSinkDataCodec }} from './hooked.ts';
-
-const hex = '{rust_hex}';
-const bytes = Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16));
-const decoded = KitchenSink.decode(bytes);
-assert.equal(decoded.u64_v, 9000000000000n);
-assert.equal(decoded.i128_v, -(1n << 100n));
-assert.deepEqual(decoded.pair, {{ flag: true, bps: 250 }});
-assert.deepEqual(decoded.eq_enum, {{ __kind: 'B' }});
-assert.deepEqual(decoded.pad_enum, {{ __kind: 'Big', x: 99n, y: 7 }});
-assert.equal(decoded.action.__kind, 'Transfer');
-assert.equal(decoded.items[0].nested_opt.__option, 'Some');
-assert.equal(decoded.items[0].nested_opt.value, null);
-assert.equal(decoded.items[0].fixed_opt, 42n);
-assert.deepEqual(decoded.items[0].nested_fixed_opt, {{ __option: 'Some', value: null }});
-assert.deepEqual(decoded.blob, new Uint8Array([0xde, 0xad]));
-assert.equal(decoded.note, 'kitchen');
-
-// Re-encode in TS must equal Rust bytes bit-for-bit!
-assert.deepEqual(KitchenSink.encode(decoded), bytes);
-
-// Registry and Codama adapter codec must decode identically!
-assert.equal(AccountsRegistry.identify(bytes), 'qa:KitchenSink');
-assert.deepEqual(getKitchenSinkDataCodec().decode(bytes), decoded);
-
-// Zero-copy view via canonical viewBlubberAccount works without generated wrapper duplication!
-const prog = '11111111111111111111111111111111' as never;
-const viewed = viewBlubberAccount(
-  {{ address: prog, data: bytes, executable: false, lamports: 1n as never, programAddress: prog, space: BigInt(bytes.length) }},
-  KitchenSink,
-  {{ programAddress: prog }},
-);
-assert.equal(viewed.data.get('u64_v'), 9000000000000n);
-assert.equal(viewed.data.get('note'), 'kitchen');
-assert.equal(viewed.data.get('labels').get(-5), 'neg');
-assert.equal(viewed.data.get('labels').get(10), 'pos');
-
-// Explicit discriminator account round-trip.
-const edBytes = ExplicitDiscAccount.encode({{ flag: true, value: 77 }});
-assert.equal(AccountsRegistry.identify(edBytes), 'account:ExplicitDiscAccount');
-assert.deepEqual(ExplicitDiscAccount.decode(edBytes), {{ flag: true, value: 77 }});
-"#
-        ),
-    );
-}
-
-#[test]
-fn real_demo_and_quickstart_programs_compile_and_decode_demo_hex() {
-    let demo_path = repo_root().join("programs/blubber-demo/src/state.rs");
-    let demo_doc = parse_paths(&[demo_path]).expect("parse blubber-demo");
-    assert_eq!(demo_doc.accounts.len(), 1);
-    let my_acct = &demo_doc.accounts[0];
-    assert_eq!(my_acct.name, "MyAccount");
-    assert_eq!(my_acct.discriminator_hex, "2ffd820243a58b8d");
-    assert_eq!(my_acct.min_account_len, 92);
-
-    let demo_ts = emit_typescript(
-        &demo_doc,
-        &TsEmitOptions {
-            emit_kit_helpers: true,
+    let mut vault_buf = [0u8; 128];
+    let vault_used = ExplicitVault::init(
+        &mut vault_buf,
+        ExplicitVaultInit {
+            owner: peer,
+            nonce: 99,
         },
-    );
-    let demo_codama = emit_codama_adapter(&demo_doc, "./schema.ts");
-    let demo_hex = fs::read_to_string(repo_root().join("crates/blubber/tests/fixtures/demo.hex"))
-        .expect("read demo.hex")
-        .split_whitespace()
-        .collect::<String>();
-
-    run_ts_e2e(
-        "blubber-demo",
-        &demo_ts,
-        Some(&demo_codama),
-        &format!(
-            r#"
-import assert from 'node:assert/strict';
-import {{ MyAccount }} from './schema.ts';
-import {{ getMyAccountDataCodec }} from './hooked.ts';
-
-const hex = '{demo_hex}';
-const bytes = Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16));
-const decoded = MyAccount.decode(bytes);
-assert.equal(decoded.counter, 1n);
-assert.equal(decoded.note, 'ok');
-assert.deepEqual(decoded.records, [{{ name: 'A', tags: [7, 9] }}]);
-assert.deepEqual(decoded.limits, {{ enabled: true, limit: 2 }});
-assert.deepEqual(MyAccount.encode(decoded), bytes.subarray(0, MyAccount.decodeEnvelope(bytes).usedLen));
-assert.deepEqual(getMyAccountDataCodec().decode(bytes), decoded);
-"#
-        ),
-    );
-
-    let qs_path = repo_root().join("programs/blubber-quickstart/src/lib.rs");
-    let qs_doc = parse_paths(&[qs_path]).expect("parse blubber-quickstart");
-    assert_eq!(qs_doc.accounts.len(), 1);
-    assert_eq!(qs_doc.accounts[0].name, "Queue");
-    assert_eq!(qs_doc.accounts[0].discriminator_hex, "cbb2afe96ff51a18");
-    assert_eq!(qs_doc.accounts[0].min_account_len, 48);
-}
-
-#[test]
-fn matches_all_non_custom_identity_vectors_bit_for_bit() {
-    let raw = fs::read_to_string(repo_root().join("verification/identity-vectors.json"))
-        .expect("read identity-vectors.json");
-    let json: serde_json::Value = serde_json::from_str(&raw).expect("parse identity-vectors.json");
-
-    let mut checked = 0usize;
-    for section in ["vectors", "enum_vectors", "fixed_option_vectors"] {
-        let Some(arr) = json.get(section).and_then(|v| v.as_array()) else {
-            continue;
-        };
-        for vec_entry in arr {
-            let Some(wire) = vec_entry.get("wire") else {
-                continue;
-            };
-            if contains_custom(wire) {
-                continue;
-            }
-            let mut named_types = Vec::new();
-            let root_ty = ast_to_schema_type(wire, &mut named_types);
-            let env = TypeEnv::new(&named_types).unwrap();
-            let desc_bytes = env.encode_wire_descriptor(&root_ty).unwrap();
-            let expected_desc = vec_entry["descriptor_hex"].as_str().unwrap();
-            assert_eq!(
-                format_hex(&desc_bytes),
-                expected_desc,
-                "descriptor_hex mismatch on vector `{}`",
-                vec_entry["name"]
-            );
-            if let Some(override_arr) = vec_entry.get("override").and_then(|v| v.as_array()) {
-                let bytes: Vec<u8> = override_arr
-                    .iter()
-                    .map(|b| u8::try_from(b.as_u64().unwrap()).unwrap())
-                    .collect();
-                assert_eq!(
-                    format_hex(&bytes),
-                    vec_entry["identity_hex"].as_str().unwrap(),
-                    "override identity_hex mismatch on vector `{}`",
-                    vec_entry["name"]
-                );
-            } else if let Some(expected_id) = vec_entry.get("identity_hex").and_then(|v| v.as_str())
-            {
-                let ns = vec_entry["namespace"].as_str().unwrap();
-                let epoch = vec_entry["epoch"].as_u64().unwrap() as u32;
-                let disc = blubber::identity::account_identity(ns, epoch, &desc_bytes);
-                assert_eq!(
-                    format_hex(&disc),
-                    expected_id,
-                    "identity_hex mismatch on vector `{}`",
-                    vec_entry["name"]
-                );
-            }
-            checked += 1;
-        }
-    }
-    assert!(
-        checked >= 35,
-        "expected >= 35 identity vectors checked, got {checked}"
-    );
-}
-
-#[test]
-fn codegen_codama_adapter_works_end_to_end_with_patched_renderers_js() {
-    let Some(codama_dist) = repo_root()
-        .parent()
-        .map(|p| p.join("codama-pr/renderers-js/dist/index.node.mjs"))
-    else {
-        return;
-    };
-    if !codama_dist.is_file() {
-        return;
-    }
-    let demo_path = repo_root().join("programs/blubber-demo/src/state.rs");
-    let doc = parse_paths(&[demo_path]).expect("parse demo");
-    let schema_ts = emit_typescript(
-        &doc,
-        &TsEmitOptions {
-            emit_kit_helpers: false,
-        },
-    );
-    let hooked_ts = emit_codama_adapter(&doc, "../schema.ts");
-    let demo_hex = fs::read_to_string(repo_root().join("crates/blubber/tests/fixtures/demo.hex"))
-        .unwrap()
-        .split_whitespace()
-        .collect::<String>();
-
-    let dir = std::env::temp_dir().join(format!("blubber-codegen-codama-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("src/hooked")).unwrap();
-    fs::write(dir.join("src/schema.ts"), &schema_ts).unwrap();
-    fs::write(dir.join("src/hooked/index.ts"), &hooked_ts).unwrap();
-    fs::write(dir.join("package.json"), r#"{"type":"module"}"#).unwrap();
-
-    let pkg = ts_client_dir();
-    let nm = dir.join("node_modules");
-    fs::create_dir_all(&nm).unwrap();
-    std::os::unix::fs::symlink(&pkg, nm.join("blubber-client")).unwrap();
-    std::os::unix::fs::symlink(pkg.join("node_modules/@solana"), nm.join("@solana")).unwrap();
-    fs::write(
-        dir.join("tsconfig.json"),
-        serde_json::json!({
-            "compilerOptions": {
-                "target": "ES2024",
-                "module": "NodeNext",
-                "moduleResolution": "NodeNext",
-                "strict": true,
-                "erasableSyntaxOnly": true,
-                "allowImportingTsExtensions": true,
-                "noEmit": true,
-                "skipLibCheck": true,
-                "typeRoots": [pkg.join("node_modules/@types")]
-            },
-            "include": ["src/**/*.ts"]
-        })
-        .to_string(),
     )
-    .unwrap();
+    .expect("init ExplicitVault") as usize;
 
-    let script = format!(
-        r#"
-import assert from 'node:assert/strict';
-import {{ execFileSync }} from 'node:child_process';
-import {{ pathToFileURL }} from 'node:url';
-import {{ renderVisitor }} from '{codama_mjs}';
-import {{ address }} from '@solana/kit';
+    let ks_bytes_js = format!("{:?}", &buf[..used]);
+    let vault_bytes_js = format!("{:?}", &vault_buf[..vault_used]);
 
-await renderVisitor('{dir}', {{
-  formatCode: false,
-  erasableSyntax: true,
-  importExtension: 'ts',
-  kitImportStrategy: 'rootOnly',
-  customAccountData: [{{ name: 'myAccount', importFrom: 'hooked', importAs: 'myAccountData' }}],
-}}).visitRoot({{
-  kind: 'rootNode',
-  standard: 'codama',
-  version: '1.0.0',
-  program: {{
-    kind: 'programNode',
-    name: 'blubberDemo',
-    publicKey: 'B1ubberDemo11111111111111111111111111111111',
-    version: '0.4.0',
-    accounts: [{{
-      kind: 'accountNode',
-      name: 'myAccount',
-      data: {{ kind: 'structTypeNode', fields: [{{ kind: 'structFieldTypeNode', name: 'raw', type: {{ kind: 'bytesTypeNode' }} }}] }},
-      discriminators: [],
-    }}],
-    instructions: [],
-    definedTypes: [],
-    pdas: [],
-    errors: [],
-  }},
-  additionalPrograms: [],
-}});
+    let runner = format!(
+        r#"import assert from 'node:assert/strict';
+import {{ KitchenSink, ExplicitVault, AccountsRegistry }} from './schema.ts';
+import {{ getKitchenSinkDataCodec, getExplicitVaultDataCodec }} from './hooked.ts';
 
-execFileSync('{tsc}', ['--noEmit', '-p', '{dir}/tsconfig.json'], {{ cwd: '{dir}', stdio: 'inherit' }});
-const mod = await import(pathToFileURL('{dir}/src/generated/accounts/myAccount.ts').href);
-const prog = await import(pathToFileURL('{dir}/src/generated/programs/blubberDemo.ts').href);
-assert.equal(typeof prog.blubberDemoProgram, 'function');
-const hex = '{demo_hex}';
-const bytes = Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
-const decoded = mod.decodeMyAccount({{
-  address: address('11111111111111111111111111111111'),
-  data: bytes,
-  executable: false,
-  lamports: 1n,
-  programAddress: address('B1ubberDemo11111111111111111111111111111111'),
-  space: BigInt(bytes.length),
-}});
-assert.equal(decoded.data.counter, 1n);
-assert.equal(decoded.data.note, 'ok');
-"#,
-        codama_mjs = codama_dist.display(),
-        dir = dir.display(),
-        tsc = pkg.join("node_modules/.bin/tsc").display(),
+const ksBytes = new Uint8Array({ks_bytes_js});
+const env = KitchenSink.decodeEnvelope(ksBytes);
+assert.equal(env.usedLen, ksBytes.length);
+const decoded = env.data;
+assert.equal(decoded.total, 9876543210n);
+assert.equal(decoded.limits.enabled, true);
+assert.equal(decoded.limits.max_positions, 12);
+assert.equal(decoded.side.__kind, 'Ask');
+if (decoded.outcome.__kind !== 'Failed') throw new Error('expected Failed');
+assert.equal(decoded.outcome.code, 503);
+assert.equal(decoded.outcome.retryable, true);
+assert.equal(decoded.maybe_fixed, 777n);
+assert.deepEqual(decoded.nested_opt, {{ __option: 'Some', value: 42 }});
+assert.deepEqual(Array.from(decoded.raw_blob), [1, 2, 3, 4]);
+assert.equal(decoded.entries.length, 1);
+assert.equal(decoded.entries[0].label, 'alpha');
+assert.deepEqual(decoded.entries[0].tags, [7, 8, 9]);
+if (decoded.action.__kind !== 'Transfer') throw new Error('expected Transfer');
+assert.equal(decoded.action.amount, 555n);
+assert.equal(decoded.action.memo, 'send-it');
+assert.equal(decoded.note, 'hello-v05');
+
+// Re-encode in TS and assert byte-for-byte equality with Rust wire bytes!
+const reencoded = KitchenSink.encode(decoded);
+assert.deepEqual(Array.from(reencoded), Array.from(ksBytes));
+
+// Codama adapter delegates cleanly to KitchenSink.codec & ExplicitVault.codec.
+const ksCodec = getKitchenSinkDataCodec();
+const viaCodama = ksCodec.decode(ksBytes);
+assert.equal(viaCodama.note, 'hello-v05');
+assert.deepEqual(Array.from(ksCodec.encode(viaCodama)), Array.from(ksBytes));
+
+// Multi-account registry dispatch.
+const vaultBytes = new Uint8Array({vault_bytes_js});
+const regKs = AccountsRegistry.decode(ksBytes);
+assert.equal(regKs.namespace, 'qa:kitchen-sink');
+const regVault = AccountsRegistry.decode(vaultBytes);
+assert.equal(regVault.namespace, 'account:ExplicitVault');
+const vCodec = getExplicitVaultDataCodec();
+assert.equal(vCodec.decode(vaultBytes).nonce, 99n);
+"#
     );
 
-    let out = Command::new("node")
-        .args(["--input-type=module", "-e", &script])
-        .current_dir(&dir)
-        .output()
-        .expect("run combined codegen + codama E2E");
-    assert!(
-        out.status.success(),
-        "combined codegen + Codama E2E failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let _ = fs::remove_dir_all(&dir);
+    run_ts_e2e("kitchen-sink", &ts, Some(&codama), &runner);
 }
 
 #[test]
-fn cli_out_files_and_check_mode() {
+fn deep_account_emits_max_depth_and_passes_ts_e2e() {
+    let json = export_schema_json(&[DeepAccount::META]).expect("export DeepAccount");
+    let doc = load_schema_json(&json).expect("load DeepAccount");
+    assert_eq!(doc.accounts[0].depth, 10);
+
+    let ts = emit_typescript(&doc, &TsEmitOptions::default());
+    assert!(ts.contains("maxDepth: 10"));
+
+    let mut buf = [0u8; 256];
+    let used = DeepAccount::init(&mut buf, DeepAccountInit { grid: &[] }).unwrap() as usize;
+    let bytes_js = format!("{:?}", &buf[..used]);
+    let runner = format!(
+        r#"import assert from 'node:assert/strict';
+import {{ DeepAccount }} from './schema.ts';
+const bytes = new Uint8Array({bytes_js});
+const dec = DeepAccount.decode(bytes);
+assert.deepEqual(dec.grid, []);
+assert.deepEqual(Array.from(DeepAccount.encode(dec)), Array.from(bytes));
+"#
+    );
+    run_ts_e2e("deep-account", &ts, None, &runner);
+}
+
+#[test]
+fn cli_generates_and_checks_ts_json_and_codama_from_exported_schema() {
     let tmp = std::env::temp_dir().join(format!("blubber-codegen-cli-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).unwrap();
 
-    let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
-    let demo_rs = repo_root().join("programs/blubber-demo/src/state.rs");
+    let in_json = tmp.join("blubber-schema.json");
     let out_ts = tmp.join("schema.ts");
-    let out_json = tmp.join("blubber-schema.json");
-    let out_codama = tmp.join("hooked/index.ts");
+    let out_json = tmp.join("normalized.json");
+    let out_codama = tmp.join("codama.ts");
 
-    // Generate all 3 artifacts.
+    let exported = export_schema_json(&[KitchenSink::META, ExplicitVault::META]).unwrap();
+    fs::write(&in_json, &exported).unwrap();
+
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
     let status = Command::new(&bin)
         .args([
             "--kit",
@@ -626,179 +323,255 @@ fn cli_out_files_and_check_mode() {
             out_json.to_str().unwrap(),
             "--out-codama",
             out_codama.to_str().unwrap(),
-            demo_rs.to_str().unwrap(),
+            "--codama-schema-import",
+            "./schema.js",
+            in_json.to_str().unwrap(),
         ])
         .status()
         .expect("run blubber-codegen");
     assert!(status.success());
 
-    // JSON IR must round-trip cleanly.
-    let parsed_doc: SchemaDocument =
-        serde_json::from_str(&fs::read_to_string(&out_json).unwrap()).expect("round-trip IR JSON");
-    assert_eq!(parsed_doc.version, SCHEMA_IR_VERSION);
-    assert_eq!(parsed_doc.accounts[0].discriminator_hex, "2ffd820243a58b8d");
-
     // --check passes when up to date.
     let check_ok = Command::new(&bin)
         .args([
-            "--kit",
             "--check",
+            "--kit",
             "--out-ts",
             out_ts.to_str().unwrap(),
             "--out-json",
             out_json.to_str().unwrap(),
             "--out-codama",
             out_codama.to_str().unwrap(),
-            demo_rs.to_str().unwrap(),
+            "--codama-schema-import",
+            "./schema.js",
+            in_json.to_str().unwrap(),
         ])
         .status()
-        .unwrap();
+        .expect("run blubber-codegen --check");
     assert!(check_ok.success());
 
-    // Mutate schema.ts -> --check must fail loudly.
-    fs::write(&out_ts, "// stale\n").unwrap();
+    // --check fails when generated output is tampered with.
+    fs::write(&out_ts, "// tampered\n").unwrap();
     let check_fail = Command::new(&bin)
         .args([
-            "--kit",
             "--check",
+            "--kit",
             "--out-ts",
             out_ts.to_str().unwrap(),
-            demo_rs.to_str().unwrap(),
+            in_json.to_str().unwrap(),
         ])
         .status()
-        .unwrap();
+        .expect("run tampered --check");
     assert!(!check_fail.success());
 
     let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
-fn rejects_unsupported_and_invalid_schemas_loudly() {
-    let cases: &[(&str, &str)] = &[
-        (
-            "unresolved external type",
-            "#[blubber::schema(account)] pub struct A { pub x: ExternalCrateType }",
-        ),
-        (
-            "generic struct",
-            "#[blubber::schema] pub struct G<T> { pub x: T }",
-        ),
-        (
-            "generic enum",
-            "#[blubber::schema] #[repr(u8)] pub enum G<T> { A(T) = 0 }",
-        ),
-        (
-            "tuple struct",
-            "#[blubber::schema(account)] pub struct Tup(pub u64);",
-        ),
-        (
-            "empty struct",
-            "#[blubber::schema(account)] pub struct Empty {}",
-        ),
-        (
-            "enum account root",
-            "#[blubber::schema(account)] #[repr(u8)] pub enum E { A = 0 }",
-        ),
-        (
-            "missing repr(u8)",
-            "#[blubber::schema] pub enum E { A = 0 }",
-        ),
-        (
-            "missing enum tag",
-            "#[blubber::schema] #[repr(u8)] pub enum E { A }",
-        ),
-        (
-            "duplicate enum tag",
-            "#[blubber::schema] #[repr(u8)] pub enum E { A = 1, B = 1 }",
-        ),
-        (
-            "multi-field tuple variant",
-            "#[blubber::schema] #[repr(u8)] pub enum E { A(u8, u16) = 0 }",
-        ),
-        (
-            "const generic array len",
-            "#[blubber::schema(account)] pub struct A { pub b: [u8; N] }",
-        ),
-        (
-            "zero-length byte array",
-            "#[blubber::schema(account)] pub struct A { pub b: [u8; 0] }",
-        ),
-        (
-            "non-u8 fixed array",
-            "#[blubber::schema(account)] pub struct A { pub b: [u64; 4] }",
-        ),
-        (
-            "Str map key",
-            "#[blubber::schema(account)] pub struct A { pub m: Map<Str, u64> }",
-        ),
-        (
-            "FixedOption with variable child",
-            "#[blubber::schema(account)] pub struct A { pub o: FixedOption<Str> }",
-        ),
-        (
-            "Fixed struct with variable field",
-            "#[derive(blubber::Fixed)] pub struct F { pub s: Str }",
-        ),
-        (
-            "redundant #[blubber(padded)] on equal-width fixed enum",
-            "#[derive(blubber::Fixed)] #[blubber(padded)] #[repr(u8)] pub enum E { A(u16) = 0, B(u16) = 1 }",
-        ),
-        (
-            "unpadded fixed enum with unequal widths",
-            "#[derive(blubber::Fixed)] #[repr(u8)] pub enum E { A = 0, B(u16) = 1 }",
-        ),
-        (
-            "fixed enum exceeding 128 bytes",
-            "#[derive(blubber::Fixed)] #[repr(u8)] pub enum E { A([u8; 128]) = 0 }",
-        ),
-        (
-            "all-zero discriminator",
-            "#[blubber::schema(account, discriminator = [0, 0, 0, 0, 0, 0, 0, 0])] pub struct A { pub x: u8 }",
-        ),
-        (
-            "namespace without account",
-            "#[blubber::schema(namespace = \"x\")] pub struct A { pub x: u8 }",
-        ),
-        (
-            "cyclic type alias",
-            "type Loop = Loop; #[blubber::schema(account)] pub struct A { pub x: Loop }",
-        ),
-        (
-            "cyclic struct ref",
-            "#[blubber::schema] pub struct N { pub next: Option<N> }",
-        ),
-        (
-            "cfg field on struct",
-            "#[blubber::schema(account)] pub struct A { #[cfg(feature = \"extra\")] pub x: u64 }",
-        ),
-        (
-            "cfg variant on enum",
-            "#[blubber::schema] #[repr(u8)] pub enum E { A = 0, #[cfg(feature = \"extra\")] B = 1 }",
-        ),
-        (
-            "cfg tuple variant field on enum",
-            "#[blubber::schema] #[repr(u8)] pub enum E { A(#[cfg(feature = \"extra\")] u64) = 0 }",
-        ),
-        (
-            "malformed name-value schema attribute",
-            "#[blubber::schema = \"account\"] pub struct A { pub x: u8 }",
-        ),
-    ];
+fn load_schema_json_rejects_tampered_and_invalid_ir() {
+    let valid = export_schema_json(&[ExplicitVault::META]).unwrap();
 
-    for (label, src) in cases {
-        let res = parse_sources(&[src]);
-        assert!(
-            res.is_err(),
-            "expected error for invalid case `{label}`, but parsed Ok: {res:?}"
-        );
+    // 1. Unsupported version.
+    let bad_ver = valid.replace("\"version\": 1", "\"version\": 99");
+    assert!(load_schema_json(&bad_ver).is_err());
+
+    // 2. Tampered discriminator_hex.
+    let mut val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    val["accounts"][0]["discriminator_hex"] = serde_json::json!("0000000000000000");
+    assert!(load_schema_json(&val.to_string()).is_err());
+
+    // 3. Tampered min_account_len.
+    let mut val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    val["accounts"][0]["min_account_len"] = serde_json::json!(9999);
+    assert!(load_schema_json(&val.to_string()).is_err());
+
+    // 4. Tampered fixed_prefix_len.
+    let mut val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    val["accounts"][0]["fixed_prefix_len"] = serde_json::json!(12);
+    assert!(load_schema_json(&val.to_string()).is_err());
+
+    // 5. Unresolved Ref.
+    let missing_ref = r#"{
+      "version": 1,
+      "types": [],
+      "accounts": [{
+        "name": "Broken",
+        "namespace": "account:Broken",
+        "semantic_epoch": 0,
+        "discriminator_hex": "0000000000000000",
+        "min_account_len": 12,
+        "fixed_prefix_len": 12,
+        "depth": 2,
+        "fields": [{ "name": "x", "ty": { "kind": "ref", "name": "Missing" } }]
+      }]
+    }"#;
+    assert!(load_schema_json(missing_ref).is_err());
+
+    // 6. Cyclic type reference.
+    let cyclic = r#"{
+      "version": 1,
+      "types": [{
+        "name": "Loop",
+        "fixed": false,
+        "kind": {
+          "type": "struct",
+          "fields": [{ "name": "next", "ty": { "kind": "option", "child": { "kind": "ref", "name": "Loop" } } }]
+        }
+      }],
+      "accounts": []
+    }"#;
+    assert!(load_schema_json(cyclic).is_err());
+}
+
+mod v1_mod {
+    use blubber::prelude::*;
+
+    #[blubber::account(namespace = "v1:Queue")]
+    pub struct Queue {
+        pub authority: Address,
+        pub values: List<u64>,
     }
+}
+
+mod v2_mod {
+    use blubber::prelude::*;
+
+    #[blubber::account(namespace = "v2:Queue")]
+    pub struct Queue {
+        pub authority: Address,
+        pub label: Str,
+        pub values: List<u64>,
+    }
+}
+
+mod epoch0_mod {
+    #[blubber::account(namespace = "app:Ledger", semantic_epoch = 0)]
+    pub struct Ledger {
+        pub total: u64,
+    }
+}
+
+mod epoch1_mod {
+    use blubber::prelude::*;
+
+    #[blubber::account(namespace = "app:Ledger", semantic_epoch = 1)]
+    pub struct Ledger {
+        pub total: u64,
+        pub memo: Str,
+    }
+}
+
+#[test]
+fn duplicate_bare_account_names_disambiguate_by_namespace_and_roundtrip() {
+    let json = export_schema_json(&[
+        v1_mod::Queue::META,
+        v2_mod::Queue::META,
+        epoch0_mod::Ledger::META,
+        epoch1_mod::Ledger::META,
+    ])
+    .expect("export disambiguated schema json");
+
+    let doc = load_schema_json(&json).expect("load disambiguated schema json");
+    let exports: Vec<&str> = doc.accounts.iter().map(|a| a.export_name()).collect();
+    assert_eq!(
+        exports,
+        vec!["V1Queue", "V2Queue", "AppLedgerEpoch0", "AppLedgerEpoch1"]
+    );
+
+    let ts = emit_typescript(
+        &doc,
+        &TsEmitOptions {
+            emit_kit_helpers: true,
+        },
+    );
+    let codama = emit_codama_adapter(&doc, "./schema.ts");
+
+    assert!(ts.contains("export const V1Queue = b.account('v1:Queue',"));
+    assert!(ts.contains("export const V2Queue = b.account('v2:Queue',"));
+    assert!(ts.contains("export const AppLedgerEpoch0 = b.account('app:Ledger',"));
+    assert!(ts.contains("export const AppLedgerEpoch1 = b.account('app:Ledger',"));
+    assert!(ts.contains("export const AccountsRegistry = b.registry([V1Queue, V2Queue, AppLedgerEpoch0, AppLedgerEpoch1]);"));
+    assert!(codama.contains("getV1QueueDataCodec"));
+    assert!(codama.contains("getV2QueueDataCodec"));
+    assert!(codama.contains("getAppLedgerEpoch0DataCodec"));
+    assert!(codama.contains("getAppLedgerEpoch1DataCodec"));
+
+    let mut v1_buf = [0u8; 256];
+    let v1_len = v1_mod::Queue::init(
+        &mut v1_buf,
+        v1_mod::QueueInit {
+            authority: Address::new_from_array([1u8; 32]),
+            values: &[10, 20],
+        },
+    )
+    .unwrap();
+    let v1_bytes = &v1_buf[..v1_len as usize];
+
+    let mut v2_buf = [0u8; 256];
+    let v2_len = v2_mod::Queue::init(
+        &mut v2_buf,
+        v2_mod::QueueInit {
+            authority: Address::new_from_array([2u8; 32]),
+            label: "v2",
+            values: &[30],
+        },
+    )
+    .unwrap();
+    let v2_bytes = &v2_buf[..v2_len as usize];
+
+    let runner = format!(
+        r#"
+import assert from 'node:assert/strict';
+import {{ AccountsRegistry, V1Queue, V2Queue, AppLedgerEpoch0, AppLedgerEpoch1 }} from './schema.ts';
+import {{ getV1QueueDataCodec, getV2QueueDataCodec }} from './hooked.ts';
+
+const v1Wire = new Uint8Array({v1_wire:?});
+const v2Wire = new Uint8Array({v2_wire:?});
+
+assert.equal(AccountsRegistry.identify(v1Wire), 'v1:Queue');
+assert.equal(AccountsRegistry.identify(v2Wire), 'v2:Queue');
+
+const d1 = V1Queue.decode(v1Wire);
+assert.deepEqual(d1.values, [10n, 20n]);
+assert.deepEqual(V1Queue.encode(d1), v1Wire);
+
+const d2 = V2Queue.decode(v2Wire);
+assert.equal(d2.label, 'v2');
+assert.deepEqual(d2.values, [30n]);
+assert.deepEqual(V2Queue.encode(d2), v2Wire);
+
+assert.deepEqual(getV1QueueDataCodec().encode(getV1QueueDataCodec().decode(v1Wire)), v1Wire);
+assert.deepEqual(getV2QueueDataCodec().encode(getV2QueueDataCodec().decode(v2Wire)), v2Wire);
+
+const e0 = AppLedgerEpoch0.encode({{ total: 7n }});
+const e1 = AppLedgerEpoch1.encode({{ total: 9n, memo: 'hi' }});
+assert.notDeepEqual(e0.subarray(0, 8), e1.subarray(0, 8));
+assert.equal(AppLedgerEpoch0.decode(e0).total, 7n);
+assert.equal(AppLedgerEpoch1.decode(e1).memo, 'hi');
+"#,
+        v1_wire = v1_bytes,
+        v2_wire = v2_bytes,
+    );
+
+    run_ts_e2e("disambiguate", &ts, Some(&codama), &runner);
+}
+
+#[test]
+fn duplicate_identity_is_rejected_by_export_and_loader() {
+    assert!(export_schema_json(&[v1_mod::Queue::META, v1_mod::Queue::META]).is_err());
+
+    let single = export_schema_json(&[v1_mod::Queue::META]).unwrap();
+    let mut parsed: serde_json::Value = serde_json::from_str(&single).unwrap();
+    let dup = parsed["accounts"][0].clone();
+    parsed["accounts"].as_array_mut().unwrap().push(dup);
+    assert!(load_schema_json(&parsed.to_string()).is_err());
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn run_ts_e2e(label: &str, schema_ts: &str, codama_ts: Option<&str>, runner_mjs: &str) {
+fn run_ts_e2e(label: &str, schema_ts: &str, codama_ts: Option<&str>, runner_ts: &str) {
     let dir = std::env::temp_dir().join(format!(
         "blubber-codegen-e2e-{label}-{}",
         std::process::id()
@@ -810,7 +583,7 @@ fn run_ts_e2e(label: &str, schema_ts: &str, codama_ts: Option<&str>, runner_mjs:
     if let Some(codama) = codama_ts {
         fs::write(dir.join("hooked.ts"), codama).unwrap();
     }
-    fs::write(dir.join("run.ts"), runner_mjs).unwrap();
+    fs::write(dir.join("run.ts"), runner_ts).unwrap();
     fs::write(dir.join("package.json"), r#"{"type":"module"}"#).unwrap();
 
     let pkg = ts_client_dir();
@@ -872,796 +645,337 @@ fn run_ts_e2e(label: &str, schema_ts: &str, codama_ts: Option<&str>, runner_mjs:
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn contains_custom(v: &serde_json::Value) -> bool {
-    match v {
-        serde_json::Value::Array(a) => a.iter().any(contains_custom),
-        serde_json::Value::Object(m) => {
-            m.contains_key("custom")
-                || m.get("codec").is_some_and(|c| !c.is_null())
-                || m.values().any(contains_custom)
-        }
-        _ => false,
-    }
-}
-
-fn ast_to_schema_type(ast: &serde_json::Value, named: &mut Vec<NamedType>) -> SchemaType {
-    if let Some(s) = ast.as_str() {
-        return match s {
-            "bool" => SchemaType::Bool,
-            "str" => SchemaType::Str,
-            "f32" => SchemaType::F32,
-            "f64" => SchemaType::F64,
-            other => panic!("unexpected string wire node `{other}`"),
-        };
-    }
-    let obj = ast.as_object().expect("wire node object");
-    if let Some(w) = obj.get("unsigned").and_then(|v| v.as_u64()) {
-        return match w {
-            1 => SchemaType::U8,
-            2 => SchemaType::U16,
-            4 => SchemaType::U32,
-            8 => SchemaType::U64,
-            16 => SchemaType::U128,
-            _ => panic!("unexpected unsigned width {w}"),
-        };
-    }
-    if let Some(w) = obj.get("signed").and_then(|v| v.as_u64()) {
-        return match w {
-            1 => SchemaType::I8,
-            2 => SchemaType::I16,
-            4 => SchemaType::I32,
-            8 => SchemaType::I64,
-            16 => SchemaType::I128,
-            _ => panic!("unexpected signed width {w}"),
-        };
-    }
-    if let Some(w) = obj.get("raw").and_then(|v| v.as_u64()) {
-        return SchemaType::Bytes { len: w as u32 };
-    }
-    if let Some(child) = obj.get("option") {
-        return SchemaType::Option {
-            child: Box::new(ast_to_schema_type(child, named)),
-        };
-    }
-    if let Some(child) = obj.get("fixed_option") {
-        return SchemaType::FixedOption {
-            child: Box::new(ast_to_schema_type(child, named)),
-        };
-    }
-    if let Some(child) = obj.get("list") {
-        return SchemaType::List {
-            child: Box::new(ast_to_schema_type(child, named)),
-        };
-    }
-    if let Some(m) = obj.get("map") {
-        let k = &m["key"];
-        let key_ty = match (k["domain"].as_str().unwrap(), k["width"].as_u64().unwrap()) {
-            ("unsigned", 1) => SchemaType::U8,
-            ("unsigned", 2) => SchemaType::U16,
-            ("unsigned", 4) => SchemaType::U32,
-            ("unsigned", 8) => SchemaType::U64,
-            ("unsigned", 16) => SchemaType::U128,
-            ("signed", 1) => SchemaType::I8,
-            ("signed", 2) => SchemaType::I16,
-            ("signed", 4) => SchemaType::I32,
-            ("signed", 8) => SchemaType::I64,
-            ("signed", 16) => SchemaType::I128,
-            ("bool", 1) => SchemaType::Bool,
-            ("raw", w) => SchemaType::Bytes { len: w as u32 },
-            other => panic!("unexpected key {other:?}"),
-        };
-        return SchemaType::Map {
-            key: Box::new(key_ty),
-            value: Box::new(ast_to_schema_type(&m["value"], named)),
-        };
-    }
-    if let Some(fields_arr) = obj.get("struct").and_then(|v| v.as_array()) {
-        let fields = fields_arr
-            .iter()
-            .enumerate()
-            .map(|(i, f)| FieldDef {
-                name: format!("f{i}"),
-                ty: ast_to_schema_type(f, named),
-                docs: vec![],
-            })
-            .collect();
-        let name = format!("AnonStruct{}", named.len());
-        named.push(NamedType {
-            name: name.clone(),
-            docs: vec![],
-            fixed: false,
-            kind: NamedTypeKind::Struct { fields },
-        });
-        return SchemaType::Ref { name };
-    }
-    if let Some(en) = obj.get("enum") {
-        let rule = en["rule"].as_u64().unwrap();
-        let variants = en["variants"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let payload = match v.get("child") {
-                    Some(p) if !p.is_null() => VariantPayload::Tuple {
-                        ty: ast_to_schema_type(p, named),
-                    },
-                    _ => VariantPayload::Unit,
-                };
-                VariantDef {
-                    name: format!("V{i}"),
-                    tag: v["tag"].as_u64().unwrap() as u8,
-                    payload,
-                    docs: vec![],
-                }
-            })
-            .collect();
-        let name = format!("AnonEnum{}", named.len());
-        named.push(NamedType {
-            name: name.clone(),
-            docs: vec![],
-            fixed: rule > 1,
-            kind: NamedTypeKind::Enum {
-                padded: rule == 3,
-                variants,
-            },
-        });
-        return SchemaType::Ref { name };
-    }
-    panic!("unexpected wire AST node: {ast}");
-}
-
 #[test]
-fn multi_file_directory_edge_cases_and_kit_narrowing() {
-    let dir =
-        std::env::temp_dir().join(format!("blubber-codegen-multifile-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::create_dir_all(dir.join("target")).unwrap();
-
-    // Decoy file inside `target/` must be ignored by recursive directory walk.
-    fs::write(
-        dir.join("target/ignored.rs"),
-        "#[blubber::schema(account)] pub struct ShouldBeIgnored { x: u64 }\n",
-    )
-    .unwrap();
-
-    fs::write(
-        dir.join("src/types.rs"),
-        r#"
-/// Multi-line doc with tricky */ sequence.
-///
-/// Second paragraph.
-#[derive(blubber::Fixed)]
-pub struct SharedTag {
-    /// Raw Rust keyword field name (`r#type`) must unraw cleanly to `type`.
-    pub r#type: u8,
-    pub flags: u16,
-}
-"#,
-    )
-    .unwrap();
-
-    fs::write(
-        dir.join("src/accounts.rs"),
-        r#"
-#[blubber::schema(account, namespace = "demo:primary'v1", semantic_epoch = 2)]
-pub struct Primary {
-    pub tag: SharedTag,
-    pub note: blubber::Str,
-}
-
-#[blubber::schema(account, discriminator = [1, 2, 3, 4, 5, 6, 7, 8])]
-pub struct Secondary {
-    pub owner: blubber::Address,
-    pub payload: blubber::List<u8>,
-}
-
-#[cfg(test)]
-mod tests {
-    #[blubber::schema(account)]
-    struct TestOnlyAccount {
-        x: u64,
+fn load_schema_json_rejects_derived_ts_symbol_collisions_and_reserved_idents() {
+    #[blubber::account]
+    pub struct Order {
+        pub amount: u64,
     }
-}
-"#,
-    )
-    .unwrap();
+    #[blubber::account]
+    pub struct OrderFixedPrefix {
+        pub amount: u64,
+    }
+    #[blubber::record]
+    pub struct QueueData {
+        pub x: u64,
+    }
+    #[blubber::account]
+    pub struct Queue {
+        pub item: QueueData,
+    }
 
-    let doc = parse_paths(std::slice::from_ref(&dir)).expect("parse multi-file directory");
-    assert_eq!(doc.types.len(), 1);
-    assert_eq!(doc.types[0].name, "SharedTag");
-    assert_eq!(doc.accounts.len(), 2);
-    assert_eq!(doc.accounts[0].name, "Primary");
-    assert_eq!(doc.accounts[1].name, "Secondary");
-    assert_eq!(doc.accounts[1].discriminator_hex, "0102030405060708");
-
-    // Roundtrip canonical JSON IR through serde_json.
-    let json = serde_json::to_string_pretty(&doc).unwrap();
-    let roundtripped: SchemaDocument = serde_json::from_str(&json).unwrap();
-    assert_eq!(roundtripped, doc);
-
-    // Emit TypeScript with Kit helpers + AccountsRegistry and verify under strict tsc.
-    let ts = emit_typescript(
-        &doc,
-        &TsEmitOptions {
-            emit_kit_helpers: true,
-        },
-    );
-    assert!(ts.contains("type: b.u8()"));
-    assert!(ts.contains("*\\/"));
-    assert!(ts.contains("b.account('demo:primary\\'v1'"));
-    assert!(ts.contains("AccountsRegistry = b.registry([Primary, Secondary])"));
-
-    let check_ts = r#"
-import assert from 'node:assert/strict';
-import { address, type EncodedAccount, type MaybeEncodedAccount } from '@solana/kit';
-import {
-  AccountsRegistry,
-  Primary,
-  Secondary,
-  decodeAccountsRegistry,
-  decodePrimary,
-  decodePrimaryFixedPrefix,
-  type PrimaryData,
-} from './schema.ts';
-
-const PROGRAM = address('11111111111111111111111111111111');
-const primaryBytes = Primary.encode({ tag: { type: 7, flags: 42 }, note: 'hello' });
-const secondaryBytes = Secondary.encode({ owner: PROGRAM, payload: new Uint8Array([9, 8]) });
-
-const encPrimary: EncodedAccount<'11111111111111111111111111111111'> = {
-  address: PROGRAM,
-  data: primaryBytes,
-  executable: false,
-  lamports: 1n as EncodedAccount<'11111111111111111111111111111111'>['lamports'],
-  programAddress: PROGRAM,
-  space: BigInt(primaryBytes.length),
-};
-const encSecondary: EncodedAccount<'11111111111111111111111111111111'> = {
-  ...encPrimary,
-  data: secondaryBytes,
-  space: BigInt(secondaryBytes.length),
-};
-const missing: MaybeEncodedAccount<'11111111111111111111111111111111'> = {
-  address: PROGRAM,
-  exists: false,
-};
-const cfg = { programAddress: PROGRAM };
-
-// Verify overload narrowing + runtime behavior for single-account, fixed-prefix, and registry decoders.
-const p = decodePrimary(encPrimary, cfg);
-const data: PrimaryData = p.data;
-assert.equal(data.tag.type, 7);
-assert.equal(data.tag.flags, 42);
-assert.equal(data.note, 'hello');
-
-const pm = decodePrimary(missing, cfg);
-assert.equal(pm.exists, false);
-
-const fp = decodePrimaryFixedPrefix(encPrimary, cfg);
-assert.equal(fp.data.tag.type, 7);
-assert.equal(fp.data.tag.flags, 42);
-
-const reg1 = decodeAccountsRegistry(encPrimary, cfg);
-assert.equal(reg1.namespace, Primary.namespace);
-assert.equal((reg1.data as PrimaryData).note, 'hello');
-
-const reg2 = decodeAccountsRegistry(encSecondary, cfg);
-assert.equal(reg2.namespace, Secondary.namespace);
-assert.deepEqual(
-  (reg2.data as { readonly payload: Uint8Array }).payload,
-  new Uint8Array([9, 8]),
-);
-
-assert.equal(AccountsRegistry.accounts.length, 2);
-"#;
-
-    run_ts_e2e("multifile", &ts, None, check_ts);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn depth_10_account_emits_max_depth_and_roundtrips_in_node() {
-    let src = r#"
-#[blubber::schema] pub struct L1 { pub v: u8 }
-#[blubber::schema] pub struct L2 { pub v: L1 }
-#[blubber::schema] pub struct L3 { pub v: L2 }
-#[blubber::schema] pub struct L4 { pub v: L3 }
-#[blubber::schema] pub struct L5 { pub v: L4 }
-#[blubber::schema] pub struct L6 { pub v: L5 }
-#[blubber::schema] pub struct L7 { pub v: L6 }
-#[blubber::schema] pub struct L8 { pub v: L7 }
-
-#[blubber::schema(account)]
-pub struct Deep10 {
-    pub v: L8,
-}
-
-#[blubber::schema(account)]
-pub struct Shallow {
-    pub x: u64,
-}
-"#;
-    let doc = parse_sources(&[src]).expect("parse depth-10 schema");
-    let deep = doc.accounts.iter().find(|a| a.name == "Deep10").unwrap();
-    let shallow = doc.accounts.iter().find(|a| a.name == "Shallow").unwrap();
-    assert_eq!(deep.depth, 10);
-    assert_eq!(shallow.depth, 2);
-
-    let ts = emit_typescript(
-        &doc,
-        &TsEmitOptions {
-            emit_kit_helpers: false,
-        },
-    );
+    // Account `Order` emits `decodeOrderFixedPrefix`, colliding with `OrderFixedPrefix`!
+    // Wait: `decodeOrderFixedPrefix` collides with `decode` + `OrderFixedPrefix`!
+    let json_prefix = export_schema_json(&[Order::META, OrderFixedPrefix::META]).unwrap();
+    let err_prefix = load_schema_json(&json_prefix).unwrap_err();
     assert!(
-        ts.contains("maxDepth: 10"),
-        "expected maxDepth: 10 in:\n{ts}"
+        err_prefix.to_string().contains("decodeOrderFixedPrefix"),
+        "expected derived helper collision error, got: {err_prefix}"
     );
-    let shallow_start = ts.find("export const Shallow =").unwrap();
+
+    // Account `Queue` emits `QueueData` (account data type), colliding with named type `QueueData`!
+    let json_data = export_schema_json(&[Queue::META]).unwrap();
+    let err_data = load_schema_json(&json_data).unwrap_err();
     assert!(
-        !ts[shallow_start..].contains("maxDepth"),
-        "depth <= 8 account must not emit maxDepth"
+        err_data.to_string().contains("QueueData"),
+        "expected QueueData collision error, got: {err_data}"
     );
 
-    let check_ts = r#"
-import assert from 'node:assert/strict';
-import { viewAccount } from 'blubber-client/view';
-import { Deep10, Shallow } from './schema.ts';
-
-assert.equal(Deep10.maxDepth, 10);
-assert.equal(Shallow.maxDepth, 8);
-
-const input = { v: { v: { v: { v: { v: { v: { v: { v: { v: 77 } } } } } } } } };
-const bytes = Deep10.encode(input);
-assert.deepEqual(Deep10.decode(bytes), input);
-
-const viewed = viewAccount(Deep10, bytes);
-assert.equal(
-  viewed.get('v').get('v').get('v').get('v').get('v').get('v').get('v').get('v').get('v'),
-  77,
-);
-"#;
-    run_ts_e2e("depth-10", &ts, None, check_ts);
-}
-
-#[test]
-fn cfg_all_test_is_skipped_while_cfg_not_test_is_kept() {
-    let src = r#"
-#[cfg(all(test, feature = "alloc"))]
-#[blubber::schema(account)]
-pub struct SkippedDirect {
-    pub x: u64,
-}
-
-#[cfg(all(test, feature = "alloc"))]
-mod skipped_mod {
-    type Address = [u8; 32];
-    #[blubber::schema(account)]
-    pub struct SkippedInMod {
-        pub a: Address,
-    }
-}
-
-#[cfg(all(feature = "alloc", all(test, unix)))]
-#[blubber::schema(account)]
-pub struct SkippedNestedAll {
-    pub y: u32,
-}
-
-#[cfg(any(test, all(test, unix)))]
-#[blubber::schema(account)]
-pub struct SkippedAnyAllTest {
-    pub z: u16,
-}
-
-#[cfg(any(test, unix))]
-#[blubber::schema(account)]
-pub struct KeptAnyTestOrUnix {
-    pub w: u16,
-}
-
-#[cfg(not(test))]
-#[blubber::schema(account)]
-pub struct KeptNotTest {
-    pub x: u64,
-}
-
-#[cfg(all(not(test), feature = "alloc"))]
-#[blubber::schema(account)]
-pub struct KeptAllNotTest {
-    pub y: u32,
-}
-
-#[cfg(not(not(test)))]
-#[blubber::schema(account)]
-pub struct SkippedNotNotTest {
-    pub a: u64,
-}
-
-#[cfg(not(any(not(test), unix)))]
-#[blubber::schema(account)]
-pub struct SkippedNotAnyNotTestOrUnix {
-    pub b: u64,
-}
-
-#[cfg(any())]
-#[blubber::schema(account)]
-pub struct SkippedEmptyAny {
-    pub c: u64,
-}
-
-#[cfg(all())]
-#[blubber::schema(account)]
-pub struct KeptEmptyAll {
-    pub d: u64,
-}
-"#;
-    let doc = parse_sources(&[src]).expect("parse cfg(all(test, ...)) schema");
-    let names: Vec<&str> = doc.accounts.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(
-        names,
-        vec![
-            "KeptAnyTestOrUnix",
-            "KeptNotTest",
-            "KeptAllNotTest",
-            "KeptEmptyAll",
-        ]
-    );
-}
-
-#[test]
-fn skips_file_level_inner_cfg_test_attributes() {
-    let prod = r#"
-#[blubber::schema(account)]
-pub struct ProdVault {
-    pub owner: blubber::Address,
-    pub amount: u64,
-}
-"#;
-    let test_file = r#"
-#![cfg(test)]
-type Address = [u8; 32];
-#[blubber::schema(account)]
-pub struct FileTestOnly {
-    pub owner: Address,
-}
-"#;
-    let all_test_file = r#"
-#![cfg(all(test, feature = "alloc"))]
-type Address = [u8; 32];
-#[blubber::schema(account)]
-pub struct FileAllTestOnly {
-    pub owner: Address,
-}
-"#;
-    let doc = parse_sources(&[prod, test_file, all_test_file])
-        .expect("file-level #![cfg(test)] sources should be ignored");
-    let names: Vec<&str> = doc.accounts.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, vec!["ProdVault"]);
-}
-
-#[test]
-fn rejects_shadowing_and_conflicting_type_aliases() {
-    for (label, src) in [
-        (
-            "shadow Address",
-            "type Address = [u8; 32]; #[blubber::schema(account)] pub struct A { pub x: Address }",
-        ),
-        (
-            "shadow Str",
-            "type Str = u64; #[blubber::schema(account)] pub struct A { pub x: Str }",
-        ),
-        (
-            "shadow Bytes",
-            "type Bytes = [u8; 4]; #[blubber::schema(account)] pub struct A { pub x: u8 }",
-        ),
-        (
-            "shadow u64",
-            "type u64 = u32; #[blubber::schema(account)] pub struct A { pub x: u64 }",
-        ),
-        (
-            "conflicting duplicate aliases across modules",
-            r#"
-mod a { pub type BasisPoints = u16; }
-mod b { pub type BasisPoints = u32; }
-#[blubber::schema(account)]
-pub struct A { pub bps: BasisPoints }
-"#,
-        ),
-        (
-            "type alias shadowing Blubber schema struct",
-            r#"
-mod helpers { type Order = u64; }
-mod state {
-    #[blubber::schema]
-    pub struct Order { pub price: u64, pub qty: u64 }
-    #[blubber::schema(account)]
-    pub struct Book { pub top: Order }
-}
-"#,
-        ),
-        (
-            "type alias shadowing Fixed derive struct",
-            r#"
-mod helpers { type Tick = u32; }
-mod state {
-    #[derive(blubber::Fixed)]
-    pub struct Tick { pub index: i32 }
-    #[blubber::schema(account)]
-    pub struct Pool { pub tick: Tick }
-}
-"#,
-        ),
-        (
-            "type alias shadowing Blubber account",
-            r#"
-mod helpers { type Vault = u64; }
-mod state {
-    #[blubber::schema(account)]
-    pub struct Vault { pub amount: u64 }
-}
-"#,
-        ),
+    // Reserved JS/TS identifier (`Uint8Array`, `class`, TS type keywords, and `--kit` imports) are rejected.
+    let valid = export_schema_json(&[Order::META]).unwrap();
+    for bad in [
+        "class",
+        "Uint8Array",
+        "r#type",
+        "any",
+        "unknown",
+        "string",
+        "EncodedAccount",
+        "decodeBlubberAccount",
     ] {
-        let err = parse_sources(&[src]).expect_err(&format!("expected rejection for `{label}`"));
-        assert!(!err.message.is_empty());
+        let mut val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        val["accounts"][0]["name"] = serde_json::json!(bad);
+        let err = load_schema_json(&val.to_string()).unwrap_err();
+        assert!(
+            err.to_string().contains("TypeScript identifier"),
+            "expected invalid/reserved TS identifier error for `{bad}`, got: {err}"
+        );
     }
 
-    // Identical non-conflicting aliases across modules are accepted.
-    let ok_src = r#"
-mod a { pub type BasisPoints = u16; }
-mod b { pub type BasisPoints = u16; }
-#[blubber::schema(account)]
-pub struct A { pub bps: BasisPoints }
-"#;
-    let doc = parse_sources(&[ok_src]).expect("identical aliases across modules should succeed");
-    assert_eq!(doc.accounts.len(), 1);
-    assert_eq!(doc.accounts[0].fields[0].ty, SchemaType::U16);
+    // Duplicate struct field names and forbidden enum variant `__kind` field are rejected.
+    let dup_field_json = r#"{
+      "version": 1,
+      "types": [],
+      "accounts": [{
+        "name": "DupAcct",
+        "namespace": "account:DupAcct",
+        "semantic_epoch": 0,
+        "discriminator_override": null,
+        "discriminator_hex": "0000000000000000",
+        "min_account_len": 28,
+        "fixed_prefix_len": 28,
+        "depth": 1,
+        "docs": [],
+        "fields": [
+          { "name": "x", "docs": [], "ty": { "kind": "u64" } },
+          { "name": "x", "docs": [], "ty": { "kind": "u64" } }
+        ]
+      }]
+    }"#;
+    let err_dup = load_schema_json(dup_field_json).unwrap_err();
+    assert!(
+        err_dup.to_string().contains("duplicate field"),
+        "expected duplicate field error, got: {err_dup}"
+    );
 
-    // Unused non-Blubber duplicate aliases (e.g. function pointers) and unused conflicting aliases
-    // across unrelated modules must not block valid Blubber accounts.
-    let unused_fn_alias_src = r#"
-mod a { type Hook = fn(&[u8]); }
-mod b { type Hook = fn(&[u8]); }
-#[blubber::schema(account)]
-pub struct Vault { pub amount: u64 }
-"#;
-    let doc_fn = parse_sources(&[unused_fn_alias_src])
-        .expect("unused duplicate fn-pointer aliases should succeed");
-    assert_eq!(doc_fn.accounts.len(), 1);
-    assert_eq!(doc_fn.accounts[0].name, "Vault");
-
-    let unused_conflict_src = r#"
-mod a { type LocalResult = u32; }
-mod b { type LocalResult = u64; }
-#[blubber::schema(account)]
-pub struct Vault { pub amount: u64 }
-"#;
-    let doc_unused =
-        parse_sources(&[unused_conflict_src]).expect("unused conflicting aliases should succeed");
-    assert_eq!(doc_unused.accounts.len(), 1);
-    assert_eq!(doc_unused.accounts[0].name, "Vault");
-}
-
-#[test]
-fn supports_raw_identifier_types_and_aliases() {
-    let src = r#"
-type r#type = u64;
-
-#[blubber::schema]
-pub struct r#match {
-    pub x: u32,
-}
-
-#[blubber::schema(account)]
-pub struct RawIdentAccount {
-    pub kind: r#type,
-    pub matched: r#match,
-}
-"#;
-    let doc = parse_sources(&[src]).expect("raw-identifier struct and alias should parse cleanly");
-    assert_eq!(doc.types.len(), 1);
-    assert_eq!(doc.types[0].name, "match");
-    assert_eq!(doc.accounts.len(), 1);
-    assert_eq!(doc.accounts[0].fields[0].ty, SchemaType::U64);
-    assert_eq!(
-        doc.accounts[0].fields[1].ty,
-        SchemaType::Ref {
-            name: "match".to_string()
+    let kind_variant_json = r#"{
+      "version": 1,
+      "types": [{
+        "name": "BadEnum",
+        "fixed": false,
+        "docs": [],
+        "kind": {
+          "type": "enum",
+          "padded": false,
+          "variants": [{
+            "name": "One",
+            "tag": 0,
+            "docs": [],
+            "payload": {
+              "kind": "struct",
+              "fields": [{ "name": "__kind", "docs": [], "ty": { "kind": "u8" } }]
+            }
+          }]
         }
-    );
-}
-
-#[test]
-fn codama_adapter_escapes_schema_import_path() {
-    let src = "#[blubber::schema(account)] pub struct Vault { pub amount: u64 }";
-    let doc = parse_sources(&[src]).unwrap();
-    let tricky_import = "../dir'with\\quote/schema.js";
-    let codama = emit_codama_adapter(&doc, tricky_import);
+      }],
+      "accounts": []
+    }"#;
+    let err_kind = load_schema_json(kind_variant_json).unwrap_err();
     assert!(
-        codama.contains(r"from '../dir\'with\\quote/schema.js';"),
-        "expected escaped import specifier in:\n{codama}"
+        err_kind.to_string().contains("forbidden field name"),
+        "expected forbidden __kind field error, got: {err_kind}"
     );
 
-    let control_import = "../a\nb\u{2028}c\u{2029}d\0e\u{001f}/schema.js";
-    let control_codama = emit_codama_adapter(&doc, control_import);
+    // Multi-account AccountsRegistry collision with a named type is rejected.
+    let mut reg_val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    reg_val["types"] = serde_json::json!([{
+      "name": "AccountsRegistry",
+      "fixed": true,
+      "docs": [],
+      "kind": {
+        "type": "struct",
+        "fields": [{ "name": "x", "docs": [], "ty": { "kind": "u8" } }]
+      }
+    }]);
+    let mut second = reg_val["accounts"][0].clone();
+    second["name"] = serde_json::json!("OrderTwo");
+    second["namespace"] = serde_json::json!("account:OrderTwo");
+    reg_val["accounts"].as_array_mut().unwrap().push(second);
+    let err_reg = load_schema_json(&reg_val.to_string()).unwrap_err();
     assert!(
-        control_codama.contains(r"from '../a\nb\u2028c\u2029d\u0000e\u001f/schema.js';"),
-        "expected escaped line separators and control chars in:\n{control_codama}"
+        err_reg.to_string().contains("AccountsRegistry"),
+        "expected AccountsRegistry collision error, got: {err_reg}"
     );
 
-    // Also verify end-to-end through CLI --codama-schema-import.
-    let tmp =
-        std::env::temp_dir().join(format!("blubber-codegen-codama-esc-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp).unwrap();
-    let in_rs = tmp.join("vault.rs");
-    let out_codama = tmp.join("hooked.ts");
-    fs::write(&in_rs, src).unwrap();
-
-    let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
-    let status = Command::new(&bin)
-        .args([
-            "--out-codama",
-            out_codama.to_str().unwrap(),
-            "--codama-schema-import",
-            tricky_import,
-            in_rs.to_str().unwrap(),
-        ])
-        .status()
-        .expect("run blubber-codegen CLI");
-    assert!(status.success());
-    let cli_codama = fs::read_to_string(&out_codama).unwrap();
-    assert_eq!(cli_codama, codama);
-    let _ = fs::remove_dir_all(&tmp);
-}
-
-#[blubber::schema(account, namespace = "vault", semantic_epoch = 0)]
-struct SharedVaultV0 {
-    amount: u64,
-}
-
-#[blubber::schema(account, namespace = "vault", semantic_epoch = 1)]
-struct SharedVaultV1 {
-    amount: u64,
-}
-
-#[test]
-fn assert_ts_contract_handles_multiple_accounts_sharing_namespace() {
-    let src = r#"
-#[blubber::schema(account, namespace = "vault", semantic_epoch = 0)]
-pub struct SharedVaultV0 {
-    pub amount: u64,
-}
-
-#[blubber::schema(account, namespace = "vault", semantic_epoch = 1)]
-pub struct SharedVaultV1 {
-    pub amount: u64,
-}
-"#;
-    let doc = parse_sources(&[src]).expect("parse shared namespace accounts");
-    assert_eq!(doc.accounts.len(), 2);
-    let ts = emit_typescript(
-        &doc,
-        &TsEmitOptions {
-            emit_kit_helpers: false,
-        },
-    );
-    assert_ts_contract::<SharedVaultV0>(&ts).expect("SharedVaultV0 contract match");
-    assert_ts_contract::<SharedVaultV1>(&ts).expect("SharedVaultV1 contract match");
-
-    // Tampering V1's discriminator must fail V1 while V0 still passes.
-    let v1_disc = &doc.accounts[1].discriminator_hex;
-    let tampered = ts.replace(v1_disc, "0000000000000001");
-    assert_ts_contract::<SharedVaultV0>(&tampered).expect("V0 should still match");
+    // Codama adapter derived export collisions (`get<Name>DataDecoder`, etc.) are rejected.
+    let mut codama_val: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    let mut colliding = codama_val["accounts"][0].clone();
+    colliding["name"] = serde_json::json!("getOrderDataDecoder");
+    colliding["namespace"] = serde_json::json!("account:getOrderDataDecoder");
+    codama_val["accounts"]
+        .as_array_mut()
+        .unwrap()
+        .push(colliding);
+    let err_codama = load_schema_json(&codama_val.to_string()).unwrap_err();
     assert!(
-        assert_ts_contract::<SharedVaultV1>(&tampered).is_err(),
-        "tampered V1 must fail assert_ts_contract"
+        err_codama.to_string().contains("getOrderDataDecoder"),
+        "expected Codama collision error, got: {err_codama}"
     );
-}
 
-#[test]
-fn rejects_cross_namespace_and_emitted_ts_symbol_collisions() {
-    let cases: &[(&str, &str)] = &[
-        (
-            "NamedType and AccountDef same name across modules",
-            r#"
-mod a { #[blubber::schema] pub struct Order { pub price: u64 } }
-mod b { #[blubber::schema(account)] pub struct Order { pub id: u64 } }
-"#,
-        ),
-        (
-            "OrderData type colliding with Order account emitted Data alias",
-            r#"
-#[blubber::schema] pub struct OrderData { pub price: u64 }
-#[blubber::schema(account)] pub struct Order { pub id: u64 }
-"#,
-        ),
-        (
-            "OrderSchema type colliding with Order type emitted Schema const",
-            r#"
-#[blubber::schema] pub struct Order { pub price: u64 }
-#[blubber::schema] pub struct OrderSchema { pub x: u8 }
-"#,
-        ),
-        (
-            "OrderInput account colliding with Order type emitted Input alias",
-            r#"
-#[blubber::schema] pub struct Order { pub price: u64 }
-#[blubber::schema(account)] pub struct OrderInput { pub x: u8 }
-"#,
-        ),
-        (
-            "reserved TS symbol b",
-            "#[blubber::schema(account)] pub struct b { pub x: u64 }",
-        ),
-        (
-            "reserved TS symbol Infer",
-            "#[blubber::schema] pub struct Infer { pub x: u64 }",
-        ),
-        (
-            "reserved TS symbol InferInput",
-            "#[blubber::schema(account)] pub struct InferInput { pub x: u64 }",
-        ),
-        (
-            "reserved TS symbol AccountsRegistry",
-            "#[blubber::schema(account)] pub struct AccountsRegistry { pub x: u64 }",
-        ),
-    ];
-
-    for (label, src) in cases {
-        let err =
-            parse_sources(&[src]).expect_err(&format!("expected collision error for `{label}`"));
+    // TypeScript utility/strict-mode/operator reserved names are rejected.
+    for bad in [
+        "ReturnType",
+        "eval",
+        "arguments",
+        "keyof",
+        "unique",
+        "infer",
+        "readonly",
+    ] {
+        let bad_json = format!(
+            r#"{{
+              "version": 1,
+              "types": [{{
+                "name": "{bad}",
+                "fixed": true,
+                "docs": [],
+                "kind": {{
+                  "type": "struct",
+                  "fields": [{{ "name": "x", "docs": [], "ty": {{ "kind": "u8" }} }}]
+                }}
+              }}],
+              "accounts": []
+            }}"#
+        );
+        let err = load_schema_json(&bad_json).unwrap_err();
         assert!(
-            err.message.contains("collides"),
-            "unexpected error for `{label}`: {}",
-            err.message
+            err.to_string().contains("reserved"),
+            "expected reserved error for {bad}, got: {err}"
         );
     }
 }
 
 #[test]
-fn rejects_js_reserved_type_names_and_proto_fields() {
-    let cases: &[(&str, &str)] = &[
-        (
-            "default account name",
-            "#[blubber::schema(account)] pub struct default { pub x: u64 }",
-        ),
-        (
-            "class account name",
-            "#[blubber::schema(account)] pub struct class { pub x: u64 }",
-        ),
-        (
-            "r#return account name",
-            "#[blubber::schema(account)] pub struct r#return { pub x: u64 }",
-        ),
-        (
-            "function schema struct name",
-            "#[blubber::schema] pub struct function { pub x: u64 }",
-        ),
-        (
-            "r#enum schema enum name",
-            "#[blubber::schema] #[repr(u8)] pub enum r#enum { A = 0 }",
-        ),
-        (
-            "__proto__ account field",
-            "#[blubber::schema(account)] pub struct Bad { pub __proto__: u64 }",
-        ),
-        (
-            "__proto__ named variant field",
-            "#[blubber::schema] #[repr(u8)] pub enum BadEnum { A { __proto__: u64 } = 0 }",
-        ),
-        (
-            "__kind named variant field",
-            "#[blubber::schema] #[repr(u8)] pub enum BadKindEnum { A { __kind: u64 } = 0 }",
-        ),
-    ];
-
-    for (label, src) in cases {
-        let err = parse_sources(&[src]).expect_err(&format!("expected rejection for `{label}`"));
-        assert!(!err.message.is_empty());
+fn multi_field_tuple_enums_roundtrip_rust_codegen_tsc_and_node() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+    #[repr(u8)]
+    pub enum EqualFixedTuple {
+        First(u16, u16) = 0,
+        Second(u32) = 1,
     }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, blubber::Fixed)]
+    #[blubber(padded)]
+    #[repr(u8)]
+    pub enum FixedTuple {
+        Empty = 0,
+        Pair(u16, bool) = 1,
+        Wide(u32, u16) = 3,
+    }
+
+    #[blubber::record]
+    #[repr(u8)]
+    pub enum VarTuple {
+        Idle = 0,
+        Single(u16) = 1,
+        Mixed(#[blubber(accessor = "code")] u16, Str, bool) = 2,
+        NamedF { f0: u16, f1: Str } = 4,
+    }
+
+    #[blubber::account(namespace = "qa:multi-tuple")]
+    pub struct MultiTupleAccount {
+        pub eq_t: EqualFixedTuple,
+        pub fixed_t: FixedTuple,
+        pub var_t: VarTuple,
+        pub nested: List<VarTuple>,
+    }
+
+    let json =
+        export_schema_json(&[MultiTupleAccount::META]).expect("export multi-tuple schema JSON");
+    let doc = load_schema_json(&json).expect("valid multi-tuple schema JSON");
+    let ts = emit_typescript(&doc, &TsEmitOptions::default());
+    assert!(
+        ts.contains("b.tuple('First', 0, b.u16(), b.u16())"),
+        "expected unpadded equal-width multi-tuple emission, got:\n{ts}"
+    );
+    assert!(
+        ts.contains("b.tuple('Pair', 1, b.u16(), b.bool())"),
+        "expected fixed multi-tuple b.tuple emission, got:\n{ts}"
+    );
+    assert!(
+        ts.contains("b.tuple('Mixed', 2, b.u16(), b.str(), b.bool())"),
+        "expected variable multi-tuple b.tuple emission, got:\n{ts}"
+    );
+    assert!(
+        ts.contains("b.variant('NamedF', 4, {\n    f0: b.u16(),\n    f1: b.str(),\n  })"),
+        "expected named f0/f1 struct variant emission alongside tuple variants, got:\n{ts}"
+    );
+
+    // Encode account bytes from Rust and verify exact TS decode + view + JSON + discriminator match!
+    let nested_items = [
+        VarTupleInit::NamedF { f0: 7, f1: "named" },
+        VarTupleInit::Mixed(9, "nested", false),
+    ];
+    let init = MultiTupleAccountInit {
+        eq_t: EqualFixedTuple::First(0x0102, 0x0304),
+        fixed_t: FixedTuple::Pair(0x1234, true),
+        var_t: VarTupleInit::Mixed(0x0506, "hello", true),
+        nested: &nested_items,
+    };
+    let mut rust_bytes = vec![0u8; 128];
+    let used = MultiTupleAccount::init(&mut rust_bytes, init).unwrap() as usize;
+    rust_bytes.truncate(used);
+
+    let hex_bytes: String = rust_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let runner = format!(
+        r#"import assert from 'node:assert/strict';
+import {{ viewAccount }} from 'blubber-client/view';
+import {{ toJsonValue, fromJsonValue }} from 'blubber-client/json';
+import {{ MultiTupleAccount }} from './schema.ts';
+const rustBytes = Uint8Array.from(Buffer.from('{hex_bytes}', 'hex'));
+const decoded = MultiTupleAccount.decode(rustBytes);
+assert.deepEqual(decoded.eq_t, {{ __kind: 'First', 0: 0x0102, 1: 0x0304 }});
+assert.deepEqual(decoded.fixed_t, {{ __kind: 'Pair', 0: 0x1234, 1: true }});
+assert.deepEqual(decoded.var_t, {{ __kind: 'Mixed', 0: 0x0506, 1: 'hello', 2: true }});
+assert.deepEqual(decoded.nested, [
+  {{ __kind: 'NamedF', f0: 7, f1: 'named' }},
+  {{ __kind: 'Mixed', 0: 9, 1: 'nested', 2: false }},
+]);
+const reencoded = MultiTupleAccount.encode(decoded);
+assert.deepEqual(reencoded, rustBytes);
+const view = viewAccount(MultiTupleAccount, rustBytes);
+assert.deepEqual(view.get('eq_t'), decoded.eq_t);
+assert.deepEqual(view.get('var_t'), decoded.var_t);
+assert.equal(view.get('nested').len, 2);
+assert.deepEqual(view.get('nested').get(0), decoded.nested[0]);
+assert.deepEqual(view.get('nested').get(1), decoded.nested[1]);
+const roundtripJson = fromJsonValue(MultiTupleAccount, toJsonValue(MultiTupleAccount, decoded));
+assert.deepEqual(roundtripJson, decoded);
+"#
+    );
+    run_ts_e2e("multi-tuple", &ts, None, &runner);
+
+    // Reject hand-crafted JSON IR with JS array-index field names in regular structs or out-of-order variant structs.
+    let bad_struct_ir = r#"{
+      "version": 1,
+      "types": [{
+        "name": "BadStruct",
+        "fixed": true,
+        "docs": [],
+        "kind": {
+          "type": "struct",
+          "fields": [
+            { "name": "flag", "docs": [], "ty": { "kind": "bool" } },
+            { "name": "0", "docs": [], "ty": { "kind": "u8" } }
+          ]
+        }
+      }],
+      "accounts": []
+    }"#;
+    let err = load_schema_json(bad_struct_ir).unwrap_err();
+    assert!(
+        err.to_string().contains("JS array-index"),
+        "unexpected error: {err}"
+    );
+
+    let bad_variant_ir = r#"{
+      "version": 1,
+      "types": [{
+        "name": "BadEnum",
+        "fixed": false,
+        "docs": [],
+        "kind": {
+          "type": "enum",
+          "padded": false,
+          "variants": [{
+            "name": "Swapped",
+            "tag": 0,
+            "docs": [],
+            "payload": {
+              "kind": "struct",
+              "fields": [
+                { "name": "1", "docs": [], "ty": { "kind": "u8" } },
+                { "name": "0", "docs": [], "ty": { "kind": "bool" } }
+              ]
+            }
+          }]
+        }
+      }],
+      "accounts": []
+    }"#;
+    let err2 = load_schema_json(bad_variant_ir).unwrap_err();
+    assert!(
+        err2.to_string().contains("JS array-index"),
+        "unexpected error: {err2}"
+    );
 }

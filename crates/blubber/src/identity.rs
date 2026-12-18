@@ -488,7 +488,7 @@ impl<const N: usize> Writer<N> {
     }
 }
 
-/// Computes the D21 layout-bound identity in constant evaluation.
+/// Computes the layout-bound SHA-256 account identity in constant evaluation.
 ///
 /// Generated accounts call this only from associated constants. The preimage is
 /// `blubber\0schema\0`, format 1 (u32 LE), length-prefixed namespace, semantic

@@ -14,8 +14,8 @@ fn encode(lib: u8, shape: u8, op: u8) -> Vec<u8> {
     match (lib, shape) {
         (1, VARIABLE) => {
             let mut bytes = vec![0; 128];
-            let used = BlubberVariableRoot::initialize(
-                &mut blubber::SliceStore::new(&mut bytes),
+            let used = BlubberVariableRoot::init(
+                &mut bytes,
                 BlubberVariableRootInit {
                     value: if switch {
                         BlubberVariableInit::Empty
@@ -24,17 +24,14 @@ fn encode(lib: u8, shape: u8, op: u8) -> Vec<u8> {
                     },
                 },
             )
-            .unwrap()
-            .commit()
-            .unwrap()
-            .used_len;
+            .unwrap();
             bytes.truncate(used as usize);
             bytes
         }
         (1, FIXED) => {
             let mut bytes = vec![0; 64];
-            let used = BlubberFixedRoot::initialize(
-                &mut blubber::SliceStore::new(&mut bytes),
+            let used = BlubberFixedRoot::init(
+                &mut bytes,
                 BlubberFixedRootInit {
                     value: if switch {
                         BlubberFixed::Ask(amount)
@@ -43,10 +40,7 @@ fn encode(lib: u8, shape: u8, op: u8) -> Vec<u8> {
                     },
                 },
             )
-            .unwrap()
-            .commit()
-            .unwrap()
-            .used_len;
+            .unwrap();
             bytes.truncate(used as usize);
             bytes
         }

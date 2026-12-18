@@ -1,6 +1,6 @@
 //! Canonical word digests, read dynamically on host and SBF.
 use blubber::{Address, List, Map, RootSchema, Str};
-use blubber_core::CheckedLayout;
+use blubber_core::Layout;
 
 #[allow(dead_code)]
 #[path = "../../blubber-demo/src/state.rs"]
@@ -29,15 +29,11 @@ struct Generic<T> {
 
 /// Number of concrete representative schemas in this build.
 pub const fn count() -> usize {
-    if cfg!(feature = "depth16") {
-        9
-    } else {
-        8
-    }
+    9
 }
 
 /// Concrete table; references are constructed in code, without static handles.
-pub fn table(index: usize) -> Option<(&'static str, CheckedLayout<'static>)> {
+pub fn table(index: usize) -> Option<(&'static str, Layout)> {
     Some(match index {
         0 => ("demo", demo::MyAccount::__layout()),
         1 => ("sentinels", Sentinels::__layout()),
@@ -53,7 +49,6 @@ pub fn table(index: usize) -> Option<(&'static str, CheckedLayout<'static>)> {
             "depth8",
             blubber::__layout_of!(List<List<List<List<List<List<List<u64>>>>>>>),
         ),
-        #[cfg(feature = "depth16")]
         8 => (
             "depth16",
             blubber::__layout_of!(
@@ -76,10 +71,11 @@ pub fn table(index: usize) -> Option<(&'static str, CheckedLayout<'static>)> {
 
 /// Hashes canonical little-endian words through dynamic, safe table reads.
 /// The input seed prevents replacing the result with a compile-time constant.
-pub fn digest(table: CheckedLayout<'_>, seed: u8) -> u64 {
-    let words = core::hint::black_box(table.words());
+pub fn digest(table: Layout, seed: u8) -> u64 {
+    let words = core::hint::black_box(table.flat_words().unwrap_or(&[]));
+    let root = table.flat_root().unwrap_or(0);
     let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ u64::from(seed);
-    for value in [words.len() as u32, table.root() as u32]
+    for value in [words.len() as u32, root as u32]
         .into_iter()
         .chain(words.iter().copied())
     {

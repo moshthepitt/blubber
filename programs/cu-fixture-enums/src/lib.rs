@@ -1,10 +1,10 @@
-//! Enum reads and edits measured as separate SBF instructions.
+//! Enum reads and edits measured as separate SBF instructions on Blubber v0.5.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-use blubber::pinocchio::{Funding, Headroom, ReadStore, Store};
-use blubber::{raw, ErrorKind, List, Map, Result, Str, View};
+use blubber::prelude::*;
+use blubber::session::VarValueMut;
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 
 #[cfg(target_os = "solana")]
@@ -34,7 +34,7 @@ pub enum OrderState {
 }
 
 /// Primary order and variable-valued map. The map follows the primary on wire.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct OrderBook {
     /// Order selected by the scalar operations.
     pub primary: OrderState,
@@ -58,12 +58,19 @@ pub enum Route {
 }
 
 /// Fixed-stride collection shapes.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct Routes {
     /// Routes by position.
     pub list: List<Route>,
     /// Routes by key.
     pub map: Map<u64, Route>,
+}
+
+/// Standalone fixed enum root.
+#[blubber::account(discriminator = [101, 110, 117, 109, 114, 111, 117, 116])]
+pub struct RouteRoot {
+    /// Active route.
+    pub route: Route,
 }
 
 /// Discriminator for the standalone fixed scalar root.
@@ -96,60 +103,60 @@ pub fn run(id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramRe
 
 #[inline(never)]
 fn read_order(state: &AccountView, id: &Address, all: bool) -> Result<u64> {
-    let store = ReadStore::new(state, id)?;
-    let root = store.load::<OrderBook>()?;
-    Ok(match root.try_primary()? {
-        OrderStateRef::Open => 0,
-        OrderStateRef::Filled(quantity) => quantity,
-        OrderStateRef::Queued(order) => {
-            let mut out = order.try_id()?;
-            if all {
-                for byte in order.try_note()?.bytes() {
-                    out = out.wrapping_add(u64::from(byte));
+    blubber::pinocchio::read_unchecked_with::<OrderBook, u64>(state, id, |root| {
+        Ok(match root.primary()? {
+            OrderStateRef::Open => 0,
+            OrderStateRef::Filled(quantity) => quantity,
+            OrderStateRef::Queued(order) => {
+                let mut out = order.id()?;
+                if all {
+                    for byte in order.note()?.bytes() {
+                        out = out.wrapping_add(u64::from(byte));
+                    }
+                    for bid in order.bids()?.iter() {
+                        out = out.wrapping_add(bid?);
+                    }
                 }
-                for bid in order.try_bids()?.try_iter() {
-                    out = out.wrapping_add(bid?);
-                }
+                out
             }
-            out
-        }
+        })
     })
 }
 
 #[inline(never)]
 fn edit_order(state: &mut AccountView, id: &Address, op: u8) -> ProgramResult {
-    let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(64))?;
-    let mut root = store.load::<OrderBook>()?;
-    match op {
-        2 => root.primary_mut().set(OrderStateInit::Filled(190))?,
-        3 => root.primary_mut().set(OrderStateInit::Queued {
-            id: 91,
-            note: "resting",
-            bids: &[100, 105],
-        })?,
-        4 => root.primary_mut().set(OrderStateInit::Filled(190))?,
-        5 => root.primary_mut().set(OrderStateInit::Filled(250))?,
-        6 => root.primary_mut().set(OrderStateInit::Open)?,
-        7 => project_order(root.primary_mut())?,
-        8 => {
-            let mut order = root.orders_mut().at_mut(&4)?;
-            let OrderStateVariantMut::Queued(mut queued) = order.variant_mut()? else {
-                return Err(ProgramError::InvalidAccountData);
-            };
-            queued.bids_mut().push(120)?;
+    let grow = Grow::Spare {
+        bytes: 64,
+        payer: Payer::Prepaid,
+    };
+    blubber::pinocchio::edit_unchecked::<OrderBook>(state, id, grow, |root| {
+        match op {
+            2 => root.set_primary(OrderStateInit::Filled(190))?,
+            3 => root.set_primary(OrderStateInit::Queued {
+                id: 91,
+                note: "resting",
+                bids: &[100, 105],
+            })?,
+            4 => root.set_primary(OrderStateInit::Filled(190))?,
+            5 => root.set_primary(OrderStateInit::Filled(250))?,
+            6 => root.set_primary(OrderStateInit::Open)?,
+            7 => project_order(root.primary_mut())?,
+            8 => {
+                let order = root.orders().at_mut(&4)?;
+                project_order(order)?;
+            }
+            _ => return Err(ProgramError::InvalidInstructionData.into()),
         }
-        _ => return Err(ProgramError::InvalidInstructionData),
-    }
-    root.commit()?;
+        Ok(())
+    })?;
     Ok(())
 }
 
 #[inline(never)]
-fn project_order(mut order: OrderStateMut<'_>) -> Result<()> {
-    let OrderStateVariantMut::Queued(mut queued) = order.variant_mut()? else {
-        return Err(ErrorKind::WrongVariant.into());
-    };
-    queued.bids_mut().push(120)
+fn project_order(order: VarValueMut<'_, OrderState>) -> Result<()> {
+    // Variant tag 2 = Queued { id: u64 (8B fixed), note: Str (ord 0), bids: List<u64> (ord 1) }.
+    let mut queued = order.into_variant_record(2, 8, 2)?;
+    queued.var_list::<u64>(1)?.push(120)
 }
 
 fn route_checksum(value: Route) -> u64 {
@@ -162,45 +169,45 @@ fn route_checksum(value: Route) -> u64 {
 #[inline(never)]
 fn fixed_routes(state: &mut AccountView, id: &Address, op: u8) -> Result<u64> {
     if matches!(op, 9..=11) {
-        let store = ReadStore::new(state, id)?;
         let value = match op {
-            9 => store
-                .load::<Routes>()?
-                .try_list()?
-                .try_get(0)?
-                .ok_or(ErrorKind::IndexOutOfBounds)?,
-            10 => store
-                .load::<Routes>()?
-                .try_map()?
-                .try_get(&4)?
-                .ok_or(ErrorKind::IndexOutOfBounds)?,
-            _ => View::load_trusted::<Route>(store.bytes(), ROUTE_ROOT)?.read_fixed()?,
+            9 => blubber::pinocchio::read_unchecked_with::<Routes, Route>(state, id, |r| {
+                r.list()?.get(0)?.ok_or(ErrorKind::IndexOutOfBounds.into())
+            })?,
+            10 => blubber::pinocchio::read_unchecked_with::<Routes, Route>(state, id, |r| {
+                r.map()?.get(&4)?.ok_or(ErrorKind::IndexOutOfBounds.into())
+            })?,
+            _ => blubber::pinocchio::read_unchecked_with::<RouteRoot, Route>(state, id, |r| {
+                r.route()
+            })?,
         };
         return Ok(route_checksum(value));
     }
 
     let next = Route::Bytes([9; 64]);
-    let mut store = Store::new(state, id, Funding::Prepaid)?;
     if op == 14 {
-        let mut root = raw::Edit::load_trusted::<Route>(&mut store, ROUTE_ROOT)?;
-        raw::scalar::<Route>(root.reborrow()).set(next)?;
-        root.commit()?;
+        blubber::pinocchio::edit_unchecked::<RouteRoot>(state, id, Grow::None, |r| {
+            r.set_route(next)
+        })?;
     } else {
-        let mut root = store.load::<Routes>()?;
-        if op == 12 {
-            root.list_mut().at_mut(0)?.set(next)?;
-        } else {
-            root.map_mut().at_mut(&4)?.set(next)?;
-        }
-        root.commit()?;
+        blubber::pinocchio::edit_unchecked::<Routes>(state, id, Grow::None, |root| {
+            if op == 12 {
+                root.list().fixed_mut()?.set(0, next)
+            } else {
+                root.map()
+                    .fixed_mut()?
+                    .get_mut(&4)?
+                    .ok_or(ErrorKind::MissingKey)?
+                    .set(next);
+                Ok(())
+            }
+        })?;
     }
     Ok(0)
 }
 
-// Every arm carries an editor large enough to require outlined dispatch.
+/// A tagged list with 32 distinct wire tags.
 #[blubber::schema]
 #[repr(u8)]
-/// A tagged list with 32 distinct wire tags.
 pub enum Wide {
     /// List for tag 0.
     Arm0(List<Str>) = 0,
@@ -269,7 +276,7 @@ pub enum Wide {
 }
 
 /// An account whose active arm spans one of 32 variable payloads.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct WideAccount {
     choice: Wide,
 }
@@ -286,8 +293,8 @@ pub fn wide_init(last: bool) -> WideAccountInit<'static> {
 }
 
 /// Reads the two exercised arms after editing.
-pub fn wide_items(root: WideAccountRef<'_>) -> Result<blubber::ListRef<'_, Str>> {
-    match root.try_choice()? {
+pub fn wide_items(root: WideAccountView<'_>) -> Result<blubber::ListRef<'_, Str>> {
+    match root.choice()? {
         WideRef::Arm0(items) | WideRef::Arm31(items) => Ok(items),
         _ => Err(ErrorKind::WrongVariant.into()),
     }
@@ -295,15 +302,19 @@ pub fn wide_items(root: WideAccountRef<'_>) -> Result<blubber::ListRef<'_, Str>>
 
 #[inline(never)]
 fn wide_handler(state: &mut AccountView, id: &Address) -> Result<()> {
-    let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(32))?;
-    let mut root = store.load::<WideAccount>()?;
-    let mut choice = root.choice_mut();
-    match choice.variant_mut()? {
-        WideVariantMut::Arm0(mut items) | WideVariantMut::Arm31(mut items) => {
-            items.push("after")?
+    let grow = Grow::Spare {
+        bytes: 32,
+        payer: Payer::Prepaid,
+    };
+    blubber::pinocchio::edit_unchecked::<WideAccount>(state, id, grow, |root| {
+        let choice = root.choice_mut();
+        let tag = choice.tag()?;
+        match tag {
+            0 | 31 => {
+                let mut items = choice.into_variant_payload::<List<Str>>(tag)?;
+                items.push("after")
+            }
+            _ => Err(ErrorKind::WrongVariant.into()),
         }
-        _ => return Err(ErrorKind::WrongVariant.into()),
-    }
-    root.commit()?;
-    Ok(())
+    })
 }

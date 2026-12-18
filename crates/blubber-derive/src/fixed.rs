@@ -2,7 +2,7 @@
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::{spanned::Spanned, Data, DeriveInput, Fields};
+use syn::{ext::IdentExt, spanned::Spanned, Data, DeriveInput, Fields};
 
 pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<TokenStream> {
     if matches!(input.data, Data::Enum(_)) {
@@ -86,6 +86,25 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
     let field_refs = fields.iter().collect::<Vec<_>>();
     let field_types = field_refs.iter().map(|field| &field.ty).collect::<Vec<_>>();
     let representation = crate::product::types(&field_types, library);
+    let struct_name_str = name.unraw().to_string();
+    let struct_docs = crate::extract_docs(&input.attrs);
+    let meta_fields: Vec<TokenStream> = fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let f_name = field.ident.as_ref().unwrap().unraw().to_string();
+            let f_ty = &field.ty;
+            let f_docs = crate::extract_docs(&field.attrs);
+            quote! {
+                #library::meta::FieldMeta {
+                    name: #f_name,
+                    fixed_offset: ::core::option::Option::Some(#offsets[#index]),
+                    docs: &[#(#f_docs),*],
+                    schema: <#f_ty as #library::Schema>::META,
+                }
+            }
+        })
+        .collect();
 
     let children = crate::schema::children(field_types.iter().copied(), library);
     let root = crate::schema::root(name, library);
@@ -112,15 +131,10 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
             impl #library::Fixed for #name {
                 const __ENCODER_AUDITED: ::core::primitive::bool = <#representation as #library::__private::product::NativeTypes>::AUDITED;
                 const SIZE: ::core::primitive::u32 = #offsets[#count];
+                const UNCONSTRAINED: ::core::primitive::bool = true #(&& <#field_types as #library::Fixed>::UNCONSTRAINED)*;
 
                 #inline_attr
                 fn decode(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
-                    #check_width
-                    ::core::result::Result::Ok(Self { #(#decode),* })
-                }
-
-                #inline_attr
-                fn __decode_region(bytes: &[::core::primitive::u8]) -> #library::Result<Self> {
                     #check_width
                     ::core::result::Result::Ok(Self { #(#decode),* })
                 }
@@ -142,16 +156,19 @@ pub(crate) fn expand(input: &DeriveInput, library: &TokenStream) -> syn::Result<
                 const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
                     &#library::identity::WireDescriptor::Struct(
                         &#library::__private::product::wire::<#representation, #count>());
+                #library::__private::with_meta! {
+                    const META: &'static #library::meta::SchemaMeta = &#library::meta::SchemaMeta::Struct {
+                        name: #struct_name_str,
+                        fixed: true,
+                        docs: &[#(#struct_docs),*],
+                        fields: &[#(#meta_fields),*],
+                    };
+                }
                 const KIND: #library::Kind = #library::Kind::Fixed;
                 const FIXED_SIZE: ::core::option::Option<::core::primitive::u32> =
                     ::core::option::Option::Some(<Self as #library::Fixed>::SIZE);
                 const MIN_SIZE: ::core::primitive::u32 = <Self as #library::Fixed>::SIZE;
-                const LAYOUT: &'static #library::__private::Layout =
-                    &#library::__private::Layout::Struct {
-                        fixed_bytes: <Self as #library::Fixed>::SIZE,
-                        fixed: &#library::__private::product::fixed::<#representation, #count>(),
-                        variable: &[],
-                    };
+                const LAYOUT: &'static #library::__private::Layout = &#library::__layout_of!(#name);
                 const __LEN: ::core::primitive::usize =
                     <Self::__Children as #library::__private::SchemaList>::LEN + 8*(1+#count);
                 const __HEADER: &'static [::core::primitive::u32] =
@@ -180,11 +197,6 @@ pub(crate) fn check_width(library: &TokenStream) -> TokenStream {
 pub(crate) fn scalar_schema(lifetime: &syn::Lifetime, library: &TokenStream) -> TokenStream {
     quote! {
         type Read<#lifetime> = Self;
-        type Mut<#lifetime> = #library::ScalarMut<#lifetime, Self>;
-
-        fn project<#lifetime>(edit: #library::__private::Projection<#lifetime, Self>) -> Self::Mut<#lifetime> {
-            #library::ScalarMut::from_edit(edit)
-        }
         type Init<#lifetime> = Self;
         type Removed = Self;
 
@@ -216,6 +228,17 @@ pub(crate) fn scalar_schema(lifetime: &syn::Lifetime, library: &TokenStream) -> 
 
 pub(crate) fn scalar_owned_schema(name: &syn::Ident, library: &TokenStream) -> TokenStream {
     quote! {
+        impl #library::session::VarMutSchema for #name {
+            type VarMut<'__m> = #library::session::VarValueMut<'__m, Self>;
+
+            #[inline(always)]
+            fn from_var_path<'__m>(
+                var: #library::session::VarSlice<'__m>,
+                path: #library::session::VarPath,
+            ) -> Self::VarMut<'__m> {
+                #library::session::VarValueMut::from_parts(var, path)
+            }
+        }
         #library::__private::with_alloc! {
             impl #library::OwnedSchema for #name {
                 type Owned = Self;

@@ -96,7 +96,7 @@ export interface ListView<T extends AnySchema = AnySchema> extends Iterable<Valu
    * Return a zero-copy `TypedArray` view over contiguous fixed-width numeric elements (`u8`..`u64`, `i8`..`i64`, `f32`, `f64`).
    * Throws `BlubberError('InvalidSchema')` for non-numeric elements (`u128`, `i128`, `bool`, `Address`, structs, variable types).
    * Falls back to an aligned copy only if `byteOffset` is not aligned to the element width (or on big-endian hosts).
-   * Note: for `f32`/`f64`, this returns the raw IEEE-754 view without scanning for non-canonical NaNs.
+   * Note: for `f32`/`f64`, this validates every element for canonical NaN bit patterns (`InvalidFloat`) before returning the view.
    */
   typedArray(): TypedArrayFor<T>;
   /** Materialise all elements into a plain JavaScript array. */
@@ -251,6 +251,17 @@ const reqSpan = (prev: number, end: number, limit: number, prevOff: number, endO
   req(end >= prev && end <= limit, 'InvalidBoundary', endOff);
 };
 
+const readFloat = (isF64: boolean, bytes: Uint8Array, off: number, absOff: number, dv: DataView): number => {
+  const dvOff = bytes.byteOffset + off;
+  const v = isF64 ? dv.getFloat64(dvOff, true) : dv.getFloat32(dvOff, true);
+  req(
+    v === v || (isF64 ? dv.getBigUint64(dvOff, true) === CANONICAL_NAN_F64 : dv.getUint32(dvOff, true) === CANONICAL_NAN_F32),
+    'InvalidFloat',
+    absOff,
+  );
+  return v;
+};
+
 function readLeafOrView(
   schema: AnySchema,
   bytes: Uint8Array,
@@ -271,15 +282,7 @@ function readLeafOrView(
     if (kind === 'bool') return readBool(bytes, off, absOff);
     if (kind === 'address') return base58.encode(bytes.subarray(off, end)) as Address;
     if (kind === 'raw') return bytes.subarray(off, end);
-    const isF64 = kind === 'f64';
-    const dvOff = bytes.byteOffset + off;
-    const v = isF64 ? dv.getFloat64(dvOff, true) : dv.getFloat32(dvOff, true);
-    req(
-      v === v || (isF64 ? dv.getBigUint64(dvOff, true) === CANONICAL_NAN_F64 : dv.getUint32(dvOff, true) === CANONICAL_NAN_F32),
-      'InvalidFloat',
-      absOff,
-    );
-    return v;
+    return readFloat(kind === 'f64', bytes, off, absOff, dv);
   }
   const sub = bytes.subarray(off, end);
   if (kind === 'str') {
@@ -292,7 +295,7 @@ function readLeafOrView(
   if (kind === 'byteList') {
     req(len >= 4, 'Truncated', absOff);
     const count = readU32(sub, 0);
-    const ext = checkedExtent(count, 1, absOff);
+    const ext = checkedExtent(count, 1);
     reqFixedExt(len, ext, absOff);
     req(!count || depth > 1, 'DepthExceeded');
     return sub.subarray(4, ext);
@@ -362,8 +365,8 @@ function decodeAt<S extends AnySchema>(schema: S, bytes: Uint8Array, absOff: num
   }
 }
 
-const checkedExtent = (len: number, stride: number, absOff: number): number => {
-  req(!stride || len <= Math.floor((U32_MAX - 4) / stride), 'ArithmeticOverflow', absOff);
+const checkedExtent = (len: number, stride: number): number => {
+  req(!stride || len <= Math.floor((U32_MAX - 4) / stride), 'ArithmeticOverflow');
   return 4 + len * stride;
 };
 
@@ -386,12 +389,12 @@ function createListView<T extends AnySchema>(
   const child = schema.child;
   const ew = child.fixedWidth;
   if (ew !== null) {
-    reqFixedExt(bytes.length, checkedExtent(len, ew, absOff), absOff);
+    reqFixedExt(bytes.length, checkedExtent(len, ew), absOff);
     req(!len || depth > 1, 'DepthExceeded');
   } else if (!len) {
     req(bytes.length === 4, 'InvalidBoundary', absOff + 4);
   } else {
-    req(bytes.length >= checkedExtent(len - 1, 4, absOff), 'Truncated', truncDir(bytes.length, 4, 4, absOff));
+    req(bytes.length >= checkedExtent(len - 1, 4), 'Truncated', truncDir(bytes.length, 4, 4, absOff));
     req(depth > 1, 'DepthExceeded');
   }
   const payloadStart = ew === null && len > 0 ? 4 + (len - 1) * 4 : 4;
@@ -432,6 +435,10 @@ function createListView<T extends AnySchema>(
             : undefined;
       req(ctor);
       const bpe = ew!;
+      if (ck === 'f32' || ck === 'f64') {
+        const isF64 = ck === 'f64';
+        for (let i = 0, pos = 4; i < len; i++, pos += bpe) readFloat(isF64, bytes, pos, absOff + pos, dv);
+      }
       const byteOff = bytes.byteOffset + 4;
       if (IS_LE && byteOff % bpe === 0) return new ctor(bytes.buffer, byteOff, len) as TypedArrayFor<T>;
       const copy = bytes.slice(4, 4 + len * bpe);
@@ -461,7 +468,7 @@ function createMapView<K extends AnyKeySchema, V extends AnySchema>(
   const vs = schema.value;
   const vw = vs.fixedWidth;
   const stride = kw + (vw ?? 4);
-  const ext = checkedExtent(len, stride, absOff);
+  const ext = checkedExtent(len, stride);
   if (!len) {
     req(bytes.length === 4, 'InvalidBoundary', absOff + 4);
   } else if (vw !== null) {
@@ -592,7 +599,13 @@ export function viewAccount<Namespace extends string, F extends FieldMap>(
   req(cmpBytes(bytes, 0, disc, 0, 8) === 0, 'Discriminator', 0);
   const usedLen = readU32(bytes, 8);
   const storageLen = bytes.length;
-  req(usedLen >= schema.minAccountLen && usedLen <= storageLen, 'UsedLength', 8);
+  req(
+    usedLen >= schema.minAccountLen &&
+      usedLen <= storageLen &&
+      (schema.schema.fixedWidth === null || usedLen === schema.minAccountLen),
+    'UsedLength',
+    8,
+  );
   const body = bytes.subarray(12, usedLen);
   const root = createStructView(schema.schema, body, 12, new DataView(bytes.buffer), depth);
   return {

@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use blubber::{Error, ErrorKind};
-use blubber_quickstart::{Queue, QueueRef};
+use blubber_quickstart::{Queue, QueueView};
 use mollusk_svm::{result::Check, Mollusk};
 use pinocchio::{account::MAX_PERMITTED_DATA_INCREASE, error::ProgramError};
 use solana_account::Account;
@@ -36,11 +36,11 @@ fn instruction(authority: Pubkey, value: Option<u64>) -> Instruction {
 }
 
 // docs:start queue-client-read
-fn read_queue(address: Pubkey, account: &Account) -> Option<QueueRef<'_>> {
+fn read_queue(address: Pubkey, account: &Account) -> Option<QueueView<'_>> {
     if address != STATE || account.owner != PROGRAM {
         return None;
     }
-    let queue = Queue::load(&account.data).ok()?;
+    let queue = Queue::read(&account.data).ok()?;
     (queue.authority().to_bytes() == AUTHORITY.to_bytes()).then_some(queue)
 }
 // docs:end queue-client-read
@@ -88,11 +88,12 @@ fn creates_and_pushes_with_exact_lengths_and_rent() {
         let queue = read_queue(STATE, state).unwrap();
         assert_eq!(queue.authority().to_bytes(), AUTHORITY.to_bytes());
         assert_eq!(queue.used_len() as usize, length);
-        assert_eq!(queue.storage_len() as usize, length);
+        assert_eq!(state.data.len(), length);
         assert_eq!(
             queue
                 .values()
-                .try_iter()
+                .unwrap()
+                .iter()
                 .collect::<blubber::Result<Vec<_>>>()
                 .unwrap(),
             values[..count]
@@ -196,13 +197,14 @@ fn migrates_borsh_queues_in_place() {
         let state = result.get_account(&STATE).unwrap();
         assert_eq!(&state.data[..8], &Queue::DISCRIMINATOR);
         assert_eq!(state.data.len(), new_len);
-        let queue = Queue::load(&state.data).unwrap();
+        let queue = Queue::read(&state.data).unwrap();
         assert_eq!(queue.authority().to_bytes(), AUTHORITY.to_bytes());
         assert_eq!(queue.used_len() as usize, new_len);
         assert_eq!(
             queue
                 .values()
-                .try_iter()
+                .unwrap()
+                .iter()
                 .collect::<blubber::Result<Vec<_>>>()
                 .unwrap(),
             values

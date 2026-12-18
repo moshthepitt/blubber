@@ -20,7 +20,7 @@ pub enum EncoderRoute {
 /// complete encoder/measurement contracts.
 #[inline(always)]
 pub const fn encoder_route<S: crate::Schema>() -> EncoderRoute {
-    if blubber_core::encoding_product::contract(blubber_core::encoding_product::Markers {
+    if blubber_core::encode::product::contract(blubber_core::encode::product::Markers {
         encoder: S::__ENCODER_AUDITED,
         replay: S::__MEASURE_REUSABLE,
     }) {
@@ -31,21 +31,12 @@ pub const fn encoder_route<S: crate::Schema>() -> EncoderRoute {
 }
 
 pub use crate::codecs::exact_array_error;
-pub use crate::edit::MeasuredInit;
-pub use crate::projection::{ActiveVariant, ProjectField, ProjectVariant, Projection};
-pub use crate::storage::Writer;
+pub use crate::schema::ProjectField;
 /// Shared type-directed derive support.
 pub mod product {
     pub use crate::product::*;
 }
-pub use blubber_core::encoding_product::Pair;
-
-/// Returns a checked read through the infallible getter convention.
-#[track_caller]
-#[inline(always)]
-pub fn infallible_read<T>(read: crate::Result<T>) -> T {
-    read.expect("invalid Blubber field")
-}
+pub use blubber_core::encode::product::Pair;
 
 /// Writes the tag and passes the exact payload suffix to a derived encoder.
 #[inline(always)]
@@ -61,7 +52,7 @@ pub use blubber_core::check_zero_padding;
 /// Writes a unit tag byte and zero-fills trailing padding bytes.
 #[inline(always)]
 pub fn encode_padded_unit(tag: u8, destination: &mut [u8]) {
-    blubber_core::encoding_tagged::encode_padded::<blubber_core::encoding_leaf::Array<'_, 1>>(
+    blubber_core::encode::primitives::encode_padded::<blubber_core::encode::primitives::Array<'_, 1>>(
         tag,
         None,
         0,
@@ -73,7 +64,12 @@ pub fn encode_padded_unit(tag: u8, destination: &mut [u8]) {
 #[inline(always)]
 pub fn encode_padded_fixed<T: crate::Fixed>(tag: u8, value: T, destination: &mut [u8]) {
     let source = crate::product::native_source(&value);
-    blubber_core::encoding_tagged::encode_padded(tag, Some(&source), T::SIZE as usize, destination);
+    blubber_core::encode::primitives::encode_padded(
+        tag,
+        Some(&source),
+        T::SIZE as usize,
+        destination,
+    );
 }
 
 /// Computes the tag-plus-payload minimum across all declared variants.
@@ -95,9 +91,19 @@ pub const fn account_space(minimum: u32, reserve: usize) -> crate::Result<usize>
 
 pub use crate::schema::check_depth as check_schema_depth;
 pub use crate::schema::checked_add;
-pub use crate::schema_table::{flatten, schema_layout, Cons, Nil, SchemaList, Split};
-pub use blubber_core::{certify, CheckedLayout};
+pub use crate::schema_table::{flatten, schema_layout, schema_table, Cons, Nil, SchemaList, Split};
+pub use blubber_core::{certify, check_flat_table, FlatTable};
 pub use blubber_core::{FixedField, Layout, VariableField, MAX_DEPTH};
+
+/// Compile-time type identity marker used by `#[blubber::account]` / `#[blubber::record]`
+/// fast paths so locally shadowed types (`struct Str`, `struct List`, etc.) fail to compile
+/// instead of silently reinterpreting wire bytes.
+pub trait SameType<T: ?Sized> {}
+impl<T: ?Sized> SameType<T> for T {}
+
+/// Compile-time assertion that `A` and `B` resolve to the exact same type.
+#[inline(always)]
+pub const fn assert_same_type<A: ?Sized + SameType<B>, B: ?Sized>() {}
 
 /// Resolves a derived field in the consumer's scope before binding masks exist.
 pub trait SchemaField<const INDEX: usize> {
@@ -122,6 +128,23 @@ macro_rules! __with_alloc {
 }
 
 pub use crate::__with_alloc as with_alloc;
+
+// Strip off-chain schema metadata on Solana SBF using the library's cfg rather than consumer cfgs.
+#[doc(hidden)]
+#[cfg(not(target_os = "solana"))]
+#[macro_export]
+macro_rules! __with_meta {
+    ($($item:tt)*) => { $($item)* };
+}
+
+#[doc(hidden)]
+#[cfg(target_os = "solana")]
+#[macro_export]
+macro_rules! __with_meta {
+    ($($item:tt)*) => {};
+}
+
+pub use crate::__with_meta as with_meta;
 
 // Select on the library's feature, independent of downstream feature names.
 #[doc(hidden)]
@@ -168,20 +191,9 @@ const fn sum(left: u32, right: u32) -> u32 {
 
 // Const counterpart of core metadata validation, with minimum-size calculation.
 const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
-    assert!(
-        budget > 0,
-        "schema depth exceeds MAX_DEPTH; consider max-depth-16"
-    );
+    assert!(budget > 0, "schema depth exceeds MAX_DEPTH");
     match layout {
-        Layout::Flat { checked } => {
-            let width = checked.header(1);
-            let width = if flat_is_fixed(*checked) {
-                Some(width)
-            } else {
-                None
-            };
-            (width, flat_minimum(*checked, budget))
-        }
+        Layout::Flat(_) => (layout.fixed_size(), flat_minimum(*layout, budget)),
         Layout::Leaf(leaf) => {
             let width = match *leaf {
                 blubber_core::Leaf::Unsigned(width) | blubber_core::Leaf::Signed(width) => {
@@ -293,52 +305,66 @@ const fn layout_sizes(layout: &Layout, budget: usize) -> (Option<u32>, u32) {
     }
 }
 
-const fn flat_is_fixed(checked: CheckedLayout<'static>) -> bool {
-    match checked.header(0) {
-        9 => checked.header(4) == 0,
-        11 => checked.header(1) != 0,
-        15 => true,
-        tag => blubber_core::fixed_leaf_tag(tag),
-    }
-}
-
 // Certification has already checked record geometry and every inactive branch.
-const fn flat_minimum(checked: CheckedLayout<'static>, budget: usize) -> u32 {
-    assert!(
-        checked.header(2) as usize <= budget,
-        "schema depth exceeds MAX_DEPTH; consider max-depth-16"
-    );
-    let width = checked.header(1);
-    if flat_is_fixed(checked) {
+const fn flat_minimum(layout: Layout, budget: usize) -> u32 {
+    let Some(depth) = layout.flat_header(2) else {
+        panic!("expected flat layout");
+    };
+    assert!(depth as usize <= budget, "schema depth exceeds MAX_DEPTH");
+    if let Some(width) = layout.fixed_size() {
         return width;
     }
-    match checked.header(0) {
+    let Some(tag) = layout.flat_header(0) else {
+        panic!("expected flat layout");
+    };
+    let Some(width) = layout.flat_header(1) else {
+        panic!("expected flat layout");
+    };
+    match tag {
         5 => 0,
         6 => 1,
         7 | 8 => 4,
         9 => {
-            let count = checked.header(4) as usize;
-            let first = checked.header(5) as usize + checked.header(3) as usize * 8;
+            let Some(nf) = layout.flat_header(3) else {
+                panic!("expected flat layout");
+            };
+            let Some(nv) = layout.flat_header(4) else {
+                panic!("expected flat layout");
+            };
+            let Some(start) = layout.flat_header(5) else {
+                panic!("expected flat layout");
+            };
+            let count = nv as usize;
+            let first = start as usize + nf as usize * 8;
             let mut minimum = sum(width, (count as u32 - 1) * 4);
             let mut index = 0;
             while index < count {
-                let child = flat_child(checked, first + index * 8);
+                let child = flat_child(layout, first + index * 8);
                 minimum = sum(minimum, flat_minimum(child, budget - 1));
                 index += 1;
             }
             minimum
         }
         11 => {
-            let count = checked.header(3) as usize;
-            let first = checked.header(5) as usize;
+            let Some(words) = layout.flat_words() else {
+                panic!("expected flat layout");
+            };
+            let Some(count) = layout.flat_header(3) else {
+                panic!("expected flat layout");
+            };
+            let Some(first) = layout.flat_header(5) else {
+                panic!("expected flat layout");
+            };
+            let count = count as usize;
+            let first = first as usize;
             let mut minimum = u32::MAX;
             let mut index = 0;
             while index < count {
                 let record = first + index * 8;
-                if checked.words()[record + 2] == 0 {
+                if words[record + 2] == 0 {
                     return 1;
                 }
-                let child = flat_child(checked, record);
+                let child = flat_child(layout, record);
                 let size = flat_minimum(child, budget - 1);
                 if size < minimum {
                     minimum = size;
@@ -348,19 +374,21 @@ const fn flat_minimum(checked: CheckedLayout<'static>, budget: usize) -> u32 {
             sum(1, minimum)
         }
         _ => {
-            // Every other certified node has fixed width.
-            assert!(flat_is_fixed(checked), "unknown variable layout");
+            assert!(layout.fixed_size().is_some(), "unknown variable layout");
             width
         }
     }
 }
 
-const fn flat_child(checked: CheckedLayout<'static>, record: usize) -> CheckedLayout<'static> {
-    let child = checked.subroot(checked.words()[record + 3] as usize);
+const fn flat_child(layout: Layout, record: usize) -> Layout {
+    let Some(words) = layout.flat_words() else {
+        panic!("expected flat layout");
+    };
+    let child = layout.flat_subroot(words[record + 3] as usize);
     assert!(child.is_some(), "invalid certified child");
     match child {
         Some(child) => child,
-        None => checked,
+        None => layout,
     }
 }
 
@@ -369,20 +397,20 @@ const fn flat_child(checked: CheckedLayout<'static>, record: usize) -> CheckedLa
 /// The budget bounds recursion even for a manually supplied descriptor cycle.
 /// This is metadata checking only; typed byte reads remain checked at runtime.
 pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
-    assert!(
-        budget > 0,
-        "Fixed schema depth exceeds MAX_DEPTH; consider max-depth-16"
-    );
+    assert!(budget > 0, "Fixed schema depth exceeds MAX_DEPTH");
     assert!(width > 0, "Fixed fields must have positive width");
     match layout {
-        Layout::Flat { checked } => {
+        Layout::Flat(_) => {
             assert!(
-                flat_is_fixed(*checked) && checked.header(1) == width,
+                matches!(layout.fixed_size(), Some(w) if w == width),
                 "Fixed descriptor width differs from codec width"
             );
+            let Some(depth) = layout.flat_header(2) else {
+                panic!("expected flat layout");
+            };
             assert!(
-                checked.header(2) as usize <= budget,
-                "Fixed schema depth exceeds MAX_DEPTH; consider max-depth-16"
+                depth as usize <= budget,
+                "Fixed schema depth exceeds MAX_DEPTH"
             );
         }
         Layout::Leaf(leaf) => {
@@ -430,17 +458,8 @@ pub const fn assert_fixed_layout(layout: &Layout, width: u32, budget: usize) {
                     field.declaration as usize == index && field.offset == offset,
                     "Fixed descriptor fields must follow packed declaration order"
                 );
-                let child_width = match field.layout {
-                    Layout::Leaf(blubber_core::Leaf::Unsigned(size))
-                    | Layout::Leaf(blubber_core::Leaf::Signed(size)) => *size as u32,
-                    Layout::Leaf(blubber_core::Leaf::Bool) => 1,
-                    Layout::Leaf(blubber_core::Leaf::Raw(size)) => *size,
-                    Layout::Leaf(blubber_core::Leaf::F32) => 4,
-                    Layout::Leaf(blubber_core::Leaf::F64) => 8,
-                    Layout::Struct { fixed_bytes, .. } => *fixed_bytes,
-                    Layout::FixedOption { width, .. } => *width,
-                    Layout::Flat { checked } if flat_is_fixed(*checked) => checked.header(1),
-                    _ => panic!("Fixed fields require fixed-kind descriptors"),
+                let Some(child_width) = field.layout.fixed_size() else {
+                    panic!("Fixed fields require fixed-kind descriptors");
                 };
                 assert_fixed_layout(field.layout, child_width, budget - 1);
                 offset = match offset.checked_add(child_width) {
@@ -475,7 +494,3 @@ pub use crate::readers::kani_batched_text;
 #[cfg(kani)]
 #[doc(hidden)]
 pub use crate::readers::{kani_batched_list_state, kani_batched_map_state};
-
-/// Creates a system account for a generated initializer.
-#[cfg(feature = "pinocchio")]
-pub use crate::pinocchio::creation::{create, create_with_options};

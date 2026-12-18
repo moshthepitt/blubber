@@ -3,8 +3,8 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    ext::IdentExt, parse::Parser, punctuated::Punctuated, spanned::Spanned, Expr, Fields, Ident,
-    Item, Lit, Meta, Token,
+    ext::IdentExt, parse::Parser, punctuated::Punctuated, spanned::Spanned, Expr, Fields, Item,
+    Lit, Meta, Token,
 };
 
 #[derive(Default)]
@@ -142,8 +142,8 @@ pub(crate) fn root(name: &syn::Ident, library: &TokenStream) -> TokenStream {
     quote! {
         impl #library::RootSchema for #name {
             #[inline(always)]
-            fn __layout() -> #library::__private::CheckedLayout<'static> {
-                #library::__layout_of!(#name)
+            fn __table() -> #library::__private::FlatTable {
+                #library::__table_of!(#name)
             }
         }
     }
@@ -189,7 +189,6 @@ fn expand_inner(
     let variable_count = crate::fresh_ident(&item, "__BLUBBER_VARIABLE_COUNT");
     let directory = crate::fresh_ident(&item, "__BLUBBER_DIRECTORY");
     let fixed = crate::fresh_ident(&item, "__BLUBBER_FIXED");
-    let variable = crate::fresh_ident(&item, "__BLUBBER_VARIABLE");
     let minimum = crate::fresh_ident(&item, "__BLUBBER_MINIMUM");
     if !item.generics.params.is_empty() {
         if options.account {
@@ -202,7 +201,7 @@ fn expand_inner(
     }
     let name = &item.ident;
     let init_name = format_ident!("{}Init", name.unraw());
-    let (ref_name, mut_name) = crate::schema_read::view_names(name, payload);
+    let ref_name = crate::schema_read::view_name(name, payload);
     let owned_name = format_ident!("{}Owned", name.unraw());
     let readers = crate::schema_read::expand(&item, library, options.account, payload)?;
     let read_field_visibility = payload.is_some().then(|| quote!(#[doc(hidden)]));
@@ -280,6 +279,27 @@ fn expand_inner(
     let root = root(name, library);
 
     let field_count = fields.named.len();
+    let struct_name_str = name.unraw().to_string();
+    let struct_docs = crate::extract_docs(&item.attrs);
+    let meta_offsets = crate::fresh_ident(&item, "__BLUBBER_META_OFFSETS");
+    let meta_fields: Vec<TokenStream> = fields
+        .named
+        .iter()
+        .enumerate()
+        .map(|(ordinal, field)| {
+            let f_name = field.ident.as_ref().unwrap().unraw().to_string();
+            let f_ty = &field.ty;
+            let f_docs = crate::extract_docs(&field.attrs);
+            quote! {
+                #library::meta::FieldMeta {
+                    name: #f_name,
+                    fixed_offset: #meta_offsets[#ordinal],
+                    docs: &[#(#f_docs),*],
+                    schema: <#f_ty as #library::Schema>::META,
+                }
+            }
+        })
+        .collect();
     let metadata = options
         .account
         .then(|| crate::account::expand(&item, library, options.discriminator));
@@ -290,54 +310,33 @@ fn expand_inner(
             .map(|value| value.value())
             .unwrap_or_else(|| format!("account:{}", name.unraw()));
         let semantic_epoch = options.semantic_epoch.unwrap_or(0);
+        let disc_override = match options.discriminator {
+            Some(bytes) => quote!(::core::option::Option::Some([#(#bytes),*])),
+            None => quote!(::core::option::Option::None),
+        };
         let discriminator = match options.discriminator {
             Some(bytes) => quote!([#(#bytes),*]),
             None => quote!(#library::identity::account_identity(
                 Self::NAMESPACE, Self::SEMANTIC_EPOCH, Self::WIRE_DESCRIPTOR_BYTES)),
         };
-        let creation_helpers = [
-            ("create", false, false),
-            ("create_pda", false, true),
-            ("allocate_account", true, false),
-            ("allocate_pda", true, true),
-        ]
-        .map(|(method, deprecated, pda)| {
-            let method = Ident::new(method, name.span());
-            let deprecate = deprecated.then(|| {
-                quote!(#[deprecated(since = "0.3.0", note = "use create_with_options with CreateOptions instead")])
-            });
-            let seeds_arg = pda.then(|| quote!(seeds_with_bump: &[&[::core::primitive::u8]],));
-            let options = if pda {
-                quote!(#library::pinocchio::CreateOptions::new(
-                    #library::pinocchio::Funding::TopUp { payer, system_program }
-                ).with_pda_seeds(seeds_with_bump))
-            } else {
-                quote!(#library::pinocchio::CreateOptions::new(
-                    #library::pinocchio::Funding::TopUp { payer, system_program }
-                ))
-            };
-            quote! {
-                /// Creates or allocates the account, initializes it, and commits rent.
-                ///
-                /// Validates input before CPI. Existing lamports on an empty
-                /// System-owned account count toward rent. PDA methods take the complete
-                /// seeds including bump, derived against the calling program_id.
-                /// Propagate errors on-chain to roll back CPIs and initialization.
-                #deprecate
-                pub fn #method(
-                    state: &mut #library::pinocchio_sdk::AccountView,
-                    payer: &#library::pinocchio_sdk::AccountView,
-                    system_program: &#library::pinocchio_sdk::AccountView,
-                    program_id: &#library::pinocchio_sdk::Address,
-                    #seeds_arg
-                    init: #init_name<'_>,
-                ) -> #library::Result<#library::CommitInfo> {
-                    Self::create_with_options(state, program_id, #options, init)
-                }
-            }
-        });
         quote! {
             impl #name {
+                #library::__private::with_meta! {
+                    /// Compile-time metadata tree for off-chain schema export (stripped on SBF).
+                    pub const META: #library::meta::AccountMeta = #library::meta::AccountMeta {
+                        name: #struct_name_str,
+                        namespace: Self::NAMESPACE,
+                        semantic_epoch: Self::SEMANTIC_EPOCH,
+                        discriminator_override: #disc_override,
+                        discriminator: Self::DISCRIMINATOR,
+                        min_account_len: Self::MIN_ACCOUNT_LEN,
+                        fixed_prefix_len: Self::FIXED_PREFIX_LEN,
+                        depth: <Self as #library::Schema>::__DEPTH as ::core::primitive::u8,
+                        wire_descriptor_bytes: Self::WIRE_DESCRIPTOR_BYTES,
+                        docs: &[#(#struct_docs),*],
+                        schema: <Self as #library::Schema>::META,
+                    };
+                }
                 /// Account identity, excluding the used-length word and root bytes.
                 pub const DISCRIMINATOR: [::core::primitive::u8; 8] = #discriminator;
                 /// Stable application namespace; freeze it before renaming an account.
@@ -357,21 +356,16 @@ fn expand_inner(
                     };
                 /// Byte length of the envelope plus all fixed-width fields (for RPC `dataSlice` queries).
                 pub const FIXED_PREFIX_LEN: ::core::primitive::u32 = match
-                    #fixed.1.checked_add(12) {
+                    #fixed.checked_add(12) {
                         ::core::option::Option::Some(size) => size,
                         ::core::option::Option::None => ::core::panic!("account fixed prefix exceeds u32"),
                     };
                 /// Loads only the envelope and contiguous fixed-width prefix (e.g. from a `dataSlice` RPC query).
-                ///
-                /// Validates the discriminator, minimum `used_len`, prefix length and fixed-prefix leaf domains.
-                /// Does not check `used_len <= full_storage_len`. Fixed getters read directly;
-                /// fallible `try_*` variable getters return `Err(ErrorKind::Truncated)` (infallible
-                /// variable getters panic), and `verify()` returns `Err(ErrorKind::InvalidBoundary)`.
                 #[inline(always)]
                 pub fn load_fixed_prefix(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
                     const PREFIX_LAYOUT: #library::__private::Layout = #library::__private::Layout::Struct {
-                        fixed_bytes: #fixed.1,
-                        fixed: &#fixed.0,
+                        fixed_bytes: #fixed,
+                        fixed: &#library::__private::product::fixed::<#representation, #fixed_count>(),
                         variable: &[],
                     };
                     let (view, used_len) = #library::View::load_fixed_prefix::<Self>(
@@ -388,284 +382,12 @@ fn expand_inner(
                     })
                 }
                 /// Adds reservation to the empty account size, including the envelope.
-                ///
-                /// Reports ArithmeticOverflow if the result exceeds u32. SDK
-                /// allocation limits apply separately. Usable in account space constraints.
                 pub const fn space(reserve: ::core::primitive::usize) -> #library::Result<::core::primitive::usize> {
                     #library::__private::account_space(Self::MIN_ACCOUNT_LEN, reserve)
                 }
                 /// Measures and validates borrowed input, including its envelope.
                 pub fn encoded_len_of(init: &#init_name<'_>) -> #library::Result<::core::primitive::u32> {
                     #library::__private::checked_add(12, <Self as #library::Schema>::measure(init)?)
-                }
-                /// Loads and validates the complete account encoding.
-                #[inline(always)]
-                pub fn load(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
-                    let view = #library::View::load::<Self>(bytes, Self::DISCRIMINATOR)?;
-                    ::core::result::Result::Ok(#ref_name {
-                        view,
-                        used_len: 12 + view.bytes().len() as ::core::primitive::u32,
-                        storage_len: bytes.len() as ::core::primitive::u32,
-                        root_origin: true,
-                    })
-                }
-                /// Loads under the explicit valid-current-schema caller obligation.
-                /// With `verify-on-load`, scans the complete root before return.
-                ///
-                /// Trust requires bytes written by this program through blubber,
-                /// with owner and discriminator checked. Reads and edits check only
-                /// touched structure; malformed directories can alias siblings
-                /// within the account.
-                #[inline(always)]
-                pub fn load_trusted(bytes: &[::core::primitive::u8]) -> #library::Result<#ref_name<'_>> {
-                    let view = #library::View::load_trusted::<Self>(bytes, Self::DISCRIMINATOR)?;
-                    ::core::result::Result::Ok(#ref_name {
-                        view,
-                        used_len: 12 + view.bytes().len() as ::core::primitive::u32,
-                        storage_len: bytes.len() as ::core::primitive::u32,
-                        root_origin: true,
-                    })
-                }
-                /// Opens an exclusive root: checked on hosts, lazy on authenticated SDK stores.
-                ///
-                /// SDK callers guarantee checked initialization/migration for this schema
-                /// followed only by approved writers. Touched checks do not certify
-                /// global map order or disjoint directories. Use `load_checked_mut`
-                /// for untrusted contents or explicit poison recovery. `verify-on-load`
-                /// also scans SDK roots; it does not clear their poison.
-                #[inline(always)]
-                pub fn load_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
-                    #library::__private::Projection::<Self>::load(store)
-                        .map(|edit| #mut_name { edit })
-                }
-                /// Fully validates an exclusive root, recovering valid poisoned storage.
-                #[inline(always)]
-                pub fn load_checked_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
-                    #library::__private::Projection::<Self>::load_checked(store)
-                        .map(|edit| #mut_name { edit })
-                }
-                /// Opens under the explicit valid-current-schema caller obligation.
-                /// With `verify-on-load`, scans the complete root before return.
-                ///
-                /// Trust requires bytes written by this program through blubber,
-                /// with owner and discriminator checked. Edits check only touched
-                /// structure; malformed directories can alias siblings within the account.
-                #[inline(always)]
-                pub fn load_trusted_mut(store: &mut dyn #library::WriteStorage) -> #library::Result<#mut_name<'_>> {
-                    #library::__private::Projection::<Self>::load_trusted(store)
-                        .map(|edit| #mut_name { edit })
-                }
-                /// Measures and initializes zero-identity storage, publishing its envelope last.
-                ///
-                /// Preflight failures preserve storage. An unexpected encoder
-                /// panic leaves the session poisoned until full validation.
-                pub fn initialize<#lifetime>(store: &#lifetime mut dyn #library::WriteStorage, init: #init_name<'_>)
-                    -> #library::Result<#mut_name<#lifetime>> {
-                    #library::__private::Projection::<Self>::initialize(store, init)
-                        .map(|edit| #mut_name { edit })
-                }
-                #library::__private::with_pinocchio! {
-                    /// Authenticates and reads an account under a scoped shared guard.
-                    /// The result cannot borrow account data beyond the callback.
-                    ///
-                    /// Checks schema identity/envelope before the callback; contents are lazy.
-                    /// Requires checked initialization/migration for this schema and only
-                    /// approved writers thereafter. Touched checks do not certify global
-                    /// map order or disjoint directories. Use `with_read_checked` for
-                    /// untrusted contents. `verify-on-load` adds a complete scan.
-                    pub fn with_read<R>(
-                        account: &#library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        read: impl ::core::ops::FnOnce(#ref_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<R> {
-                        let store = #library::pinocchio::ReadStore::new(account, program_id)?;
-                        read(store.load::<Self>()?)
-                    }
-
-                    /// Opens an edit session and commits once when the callback succeeds.
-                    ///
-                    /// On callback Err, skips commit and drops the store: completed
-                    /// edits remain and Drop can release unused headroom.
-                    /// Propagate errors on-chain for transaction rollback.
-                    /// Default opening uses existing spare without speculative growth.
-                    /// Use `with_edit_options` to request a growth budget.
-                    /// The result cannot borrow the temporary account session.
-                    /// Checks schema identity/envelope before the callback; contents are lazy.
-                    /// Requires checked initialization/migration for this schema and only
-                    /// approved writers thereafter. Touched checks do not certify global
-                    /// map order or disjoint directories. Use `with_edit_checked` for
-                    /// untrusted contents. `verify-on-load` adds a complete scan.
-                    pub fn with_edit<R>(
-                        account: &mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        funding: #library::pinocchio::Funding<'_>,
-                        edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<(R, #library::CommitInfo)> {
-                        Self::with_edit_options(
-                            account,
-                            program_id,
-                            #library::pinocchio::EditOptions::from(funding),
-                            edit,
-                        )
-                    }
-
-                    /// Edits under an explicit bounded lease and commits on callback success.
-                    ///
-                    /// Uses the same authenticated lazy policy as `with_edit`, including
-                    /// `verify-on-load`. Use `Headroom::UpTo(0)` for equal-width edits,
-                    /// or sum positive encoded growth for a known sequence, including
-                    /// directory and ancestor bytes, less existing opening spare.
-                    /// UpTo may grant less than requested.
-                    /// Edits exceeding the lease fail before writes. Select Max
-                    /// for unknown sequences. Callback errors skip
-                    /// settlement and retain completed edits; propagate them for rollback.
-                    /// No result can borrow the temporary session. Refund recipients
-                    /// must be authorized by the application.
-                    ///
-                    #[doc = concat!(
-                        "```\nuse ", stringify!(#library), "::{schema, List};\n",
-                        "use ", stringify!(#library), "::pinocchio::{EditOptions, Funding, Headroom};\n",
-                        "use ", stringify!(#library), "::pinocchio_sdk::{AccountView, Address};\n",
-                        "#[schema(account)]\nstruct Queue { values: List<u64> }\n",
-                        "fn push_two(account: &mut AccountView, owner: &Address) -> ",
-                        stringify!(#library), "::Result<()> {\n",
-                        "    Queue::with_edit_checked_options(\n",
-                        "        account, owner, EditOptions::default().with_headroom(Headroom::UpTo(16)),\n",
-                        "        |queue| {\n",
-                        "        queue.values_mut().push(1)?;\n",
-                        "        queue.values_mut().push(2)\n",
-                        "    })?;\n    Ok(())\n}\n```",
-                    )]
-                    pub fn with_edit_options<'a, R>(
-                        account: &'a mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        options: #library::pinocchio::EditOptions<'a>,
-                        edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = options.__open_account::<Self>(account, program_id)?;
-                        let mut account = Self::load_mut(&mut store)?;
-                        let value = edit(&mut account)?;
-                        let receipt = account.commit()?;
-                        ::core::result::Result::Ok((value, receipt))
-                    }
-
-                    /// Authenticates and reads an account under a scoped shared guard.
-                    /// The result cannot borrow account data beyond the callback.
-                    /// Validates the complete encoding before invoking the callback.
-                    pub fn with_read_checked<R>(
-                        account: &#library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        read: impl ::core::ops::FnOnce(#ref_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<R> {
-                        let store = #library::pinocchio::ReadStore::new(account, program_id)?;
-                        read(Self::load(store.bytes())?)
-                    }
-
-                    /// Opens an edit session and commits once when the callback succeeds.
-                    ///
-                    /// On callback Err, skips commit and drops the store: completed
-                    /// edits remain and Drop can release unused headroom.
-                    /// Propagate errors on-chain for transaction rollback.
-                    /// The result cannot borrow the temporary account session.
-                    /// Validates the complete encoding before invoking the callback.
-                    pub fn with_edit_checked<R>(
-                        account: &mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        funding: #library::pinocchio::Funding<'_>,
-                        edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<(R, #library::CommitInfo)> {
-                        Self::with_edit_checked_options(
-                            account,
-                            program_id,
-                            #library::pinocchio::EditOptions::from(funding),
-                            edit,
-                        )
-                    }
-
-                    /// Fully validates the encoding before invoking an explicitly budgeted edit.
-                    ///
-                    /// Uses the same lease, refund and completion rules as `with_edit_options`.
-                    /// The compiled example on that helper selects this checked twin.
-                    /// Default options use existing spare without speculative growth.
-                    /// Callback errors retain completed edits and skip rent settlement;
-                    /// propagate them on-chain for rollback. The result cannot borrow
-                    /// the temporary session or its refund recipient.
-                    pub fn with_edit_checked_options<'a, R>(
-                        account: &'a mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        options: #library::pinocchio::EditOptions<'a>,
-                        edit: impl ::core::ops::FnOnce(&mut #mut_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<(R, #library::CommitInfo)> {
-                        let mut store = options.__open_account::<Self>(account, program_id)?;
-                        let mut account = Self::load_checked_mut(&mut store)?;
-                        let value = edit(&mut account)?;
-                        let receipt = account.commit()?;
-                        ::core::result::Result::Ok((value, receipt))
-                    }
-
-                    /// Creates or allocates the account with explicit funding, spare reserve,
-                    /// and optional PDA seeds, then initializes and commits rent.
-                    ///
-                    /// Validates input and funding before CPI. `Funding::Prepaid` supports
-                    /// zero-payer creation of a prefunded System-owned account.
-                    /// `CreateOptions::with_reserve` retains extra spare bytes past commit.
-                    /// Propagate errors on-chain to roll back CPIs and initialization.
-                    pub fn create_with_options(
-                        state: &mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        options: #library::pinocchio::CreateOptions<'_>,
-                        init: #init_name<'_>,
-                    ) -> #library::Result<#library::CommitInfo> {
-                        let measured = #library::__private::MeasuredInit::<Self>::new(init)?;
-                        let space = #library::__private::checked_add(
-                            measured.used()?,
-                            options.reserve,
-                        )?;
-                        #library::__private::create_with_options(state, program_id, space, options)?;
-                        let mut store = #library::pinocchio::Store::new_with_headroom(
-                            state,
-                            program_id,
-                            #library::pinocchio::Funding::Prepaid,
-                            #library::pinocchio::Headroom::UpTo(0),
-                        )?;
-                        #library::__private::Projection::<Self>::initialize_measured(&mut store, measured)?.commit()
-                    }
-
-                    /// Closes an authenticated account, reclaiming all lamports into `destination`.
-                    ///
-                    /// Verifies owner, non-executable, non-zero lamports, writable access,
-                    /// refund destination safety, and schema envelope (plus full root scan
-                    /// under `verify-on-load`), then scrubs the envelope, calls
-                    /// `AccountView::close`, and credits `destination`.
-                    pub fn close(
-                        account: &mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        destination: &mut #library::pinocchio_sdk::AccountView,
-                    ) -> #library::Result<::core::primitive::u64> {
-                        #library::pinocchio::close_account::<Self>(account, program_id, destination)
-                    }
-
-                    /// Authorizes and closes an authenticated account in one exclusive borrow.
-                    ///
-                    /// Runs `authorize` on a trusted root reader (or a fully validated root
-                    /// under `verify-on-load`). Returning `Err` leaves the account untouched.
-                    /// Returning `Ok(value)` scrubs the envelope, closes the account, credits
-                    /// `destination`, and returns `(value, drained_lamports)`.
-                    pub fn with_close<R>(
-                        account: &mut #library::pinocchio_sdk::AccountView,
-                        program_id: &#library::pinocchio_sdk::Address,
-                        destination: &mut #library::pinocchio_sdk::AccountView,
-                        authorize: impl ::core::ops::FnOnce(#ref_name<'_>) -> #library::Result<R>,
-                    ) -> #library::Result<(R, ::core::primitive::u64)> {
-                        #library::pinocchio::with_close_account::<Self, R>(
-                            account,
-                            program_id,
-                            destination,
-                            authorize,
-                        )
-                    }
-
-                    #(#creation_helpers)*
                 }
             }
             const _: () = { let _ = #name::MIN_ACCOUNT_LEN; };
@@ -709,14 +431,28 @@ fn expand_inner(
                 #library::__private::product::variable_count::<#representation>();
             const #directory: ::core::primitive::u32 =
                 #library::__private::product::directory::<#representation>();
-            const #fixed: ([#library::__private::FixedField; #fixed_count], ::core::primitive::u32) = (
-                #library::__private::product::fixed::<#representation, #fixed_count>(),
-                #library::__private::product::fixed_bytes::<#representation>(),
-            );
-            const #variable: [#library::__private::VariableField; #variable_count] =
-                #library::__private::product::variable::<#representation, #variable_count>();
+            const #fixed: ::core::primitive::u32 =
+                #library::__private::product::fixed_bytes::<#representation>();
             const #minimum: ::core::primitive::u32 =
                 #library::__private::product::minimum::<#representation>();
+            #library::__private::with_meta! {
+                const #meta_offsets: [::core::option::Option<::core::primitive::u32>; #field_count] = {
+                    let sizes: [::core::option::Option<::core::primitive::u32>; #field_count] = [
+                        #(<#field_types as #library::Schema>::FIXED_SIZE),*
+                    ];
+                    let mut out = [::core::option::Option::None; #field_count];
+                    let mut acc = 0u32;
+                    let mut i = 0usize;
+                    while i < #field_count {
+                        if let ::core::option::Option::Some(w) = sizes[i] {
+                            out[i] = ::core::option::Option::Some(acc);
+                            acc += w;
+                        }
+                        i += 1;
+                    }
+                    out
+                };
+            }
             const _: () = {
                 let _ = #minimum;
                 #library::__private::assert_schema::<#name>(#library::__private::MAX_DEPTH);
@@ -733,34 +469,32 @@ fn expand_inner(
                 const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
                     &#library::identity::WireDescriptor::Struct(
                         &#library::__private::product::wire::<#representation, #field_count>());
+                #library::__private::with_meta! {
+                    const META: &'static #library::meta::SchemaMeta = &#library::meta::SchemaMeta::Struct {
+                        name: #struct_name_str,
+                        fixed: #variable_count == 0,
+                        docs: &[#(#struct_docs),*],
+                        fields: &[#(#meta_fields),*],
+                    };
+                }
                 const KIND: #library::Kind = if #variable_count == 0 {
                     #library::Kind::Fixed
                 } else {
                     #library::Kind::Variable
                 };
                 const FIXED_SIZE: ::core::option::Option<::core::primitive::u32> = if #variable_count == 0 {
-                    ::core::option::Option::Some(#fixed.1)
+                    ::core::option::Option::Some(#fixed)
                 } else {
                     ::core::option::Option::None
                 };
                 const MIN_SIZE: ::core::primitive::u32 = #minimum;
-                const LAYOUT: &'static #library::__private::Layout =
-                    &#library::__private::Layout::Struct {
-                        fixed_bytes: #fixed.1,
-                        fixed: &#fixed.0,
-                        variable: &#variable,
-                    };
+                const LAYOUT: &'static #library::__private::Layout = &#library::__layout_of!(#name);
                 const __LEN: ::core::primitive::usize =
                     <Self::__Children as #library::__private::SchemaList>::LEN + 8*(1+#field_count);
                 const __HEADER: &'static [::core::primitive::u32] =
                     &#library::__private::product::header::<#representation, { 8 + 2 * #field_count }>();
                 type __Children = #children;
                 type Read<#lifetime> = #ref_name<#lifetime>;
-                type Mut<#lifetime> = #mut_name<#lifetime>;
-
-                fn project<#lifetime>(edit: #library::__private::Projection<#lifetime, Self>) -> Self::Mut<#lifetime> {
-                    #mut_name { edit }
-                }
                 type Init<#lifetime> = #init_name<#lifetime>;
                 type Removed = ();
 

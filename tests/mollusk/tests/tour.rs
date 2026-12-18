@@ -22,7 +22,6 @@ const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
 const PAYER: Pubkey = Pubkey::new_from_array([9; 32]);
 const DISCRIMINATOR: [u8; 8] = [47, 253, 130, 2, 67, 165, 139, 141];
 const BALANCE: u64 = 100_000_000_000;
-use pinocchio::account::MAX_PERMITTED_DATA_INCREASE as WINDOW;
 
 // Define the wire schema and values without importing production descriptors,
 // seed inputs, codecs or the exercise's implementation.
@@ -149,17 +148,6 @@ impl Case {
         }
     }
 
-    fn retaining_tour(&mut self) -> Instruction {
-        self.accounts.push((
-            OWNER,
-            mollusk_svm::program::create_program_account_loader_v2(&[]),
-        ));
-        let mut ix = self.instruction(60);
-        ix.data.push(0); // Max, then commit retained growth before the read CPI.
-        ix.accounts.push(AccountMeta::new_readonly(OWNER, false));
-        ix
-    }
-
     fn run(&self, ix: &Instruction, error: Option<Error>, cpis: usize) -> InstructionResult {
         let result = self.mollusk.process_and_validate_instruction(
             ix,
@@ -198,7 +186,11 @@ fn each_tour_opcode_matches_the_model_in_all_memory_profiles() {
         let mut case = Case::new(profile, "blubber_demo");
         for opcode in [0, 1, 2, 1] {
             let before = case.accounts.clone();
-            let result = case.run(&case.instruction(opcode), None, usize::from(opcode == 0));
+            let result = case.run(
+                &case.instruction(opcode),
+                None,
+                usize::from(opcode == 0 || opcode == 2),
+            );
             case.assert_model(&result, opcode == 2 || before[0].1.data == bytes(true));
             if opcode == 0 {
                 let minimum = case
@@ -219,6 +211,14 @@ fn each_tour_opcode_matches_the_model_in_all_memory_profiles() {
                     &(bytes(false).len() as u64).to_le_bytes()
                 );
                 assert_eq!(&cpi.data[20..], OWNER.as_ref());
+            } else if opcode == 2 {
+                // Explicit v0.5 edit + trim refunds surplus rent down to final canonical size.
+                let final_min = case.mollusk.sysvars.rent.minimum_balance(bytes(true).len());
+                assert_eq!(result.get_account(&STATE).unwrap().lamports, final_min);
+                assert_eq!(
+                    result.get_account(&PAYER).unwrap().lamports,
+                    BALANCE - final_min
+                );
             } else {
                 for (address, old) in &before {
                     assert_eq!(result.get_account(address).unwrap().lamports, old.lamports);
@@ -255,13 +255,9 @@ fn create_read_edit_read_share_one_atomic_transaction() {
                 .iter()
                 .map(Vec::len)
                 .collect::<Vec<_>>(),
-            [1, 0, 0, 0]
+            [1, 0, 1, 0]
         );
-        let rent = case
-            .mollusk
-            .sysvars
-            .rent
-            .minimum_balance(bytes(false).len());
+        let rent = case.mollusk.sysvars.rent.minimum_balance(bytes(true).len());
         let balance = |address| {
             result
                 .resulting_accounts
@@ -304,39 +300,8 @@ fn a_later_transaction_error_rolls_back_creation_funding_and_all_edits() {
             .iter()
             .map(Vec::len)
             .collect::<Vec<_>>(),
-        [1, 0, 0, 0]
+        [1, 0, 1, 0]
     );
-}
-
-#[test]
-fn top_up_funds_retained_tour_growth_with_one_net_transfer() {
-    let mut case = Case::seeded(1, "blubber_borrow_resize");
-    case.accounts[0].1.lamports = 1;
-    let ix = case.retaining_tour();
-    let result = case.run(&ix, None, 2); // One System transfer and one read CPI.
-    case.assert_model(&result, true);
-    let minimum = case
-        .mollusk
-        .sysvars
-        .rent
-        .minimum_balance(bytes(false).len() + WINDOW);
-    assert_eq!(result.get_account(&STATE).unwrap().lamports, minimum);
-    assert_eq!(
-        result.get_account(&PAYER).unwrap().lamports,
-        BALANCE - (minimum - 1)
-    );
-    let cpi = &result.inner_instructions[0].instruction;
-    assert_eq!(&cpi.data[..4], &2u32.to_le_bytes());
-    assert_eq!(&cpi.data[4..], &(minimum - 1).to_le_bytes());
-}
-
-#[test]
-fn failed_final_funding_rolls_back_the_entire_exercise() {
-    let mut case = Case::seeded(1, "blubber_borrow_resize");
-    case.accounts[0].1.lamports = 1;
-    case.accounts[1].1.lamports = 0;
-    let ix = case.retaining_tour();
-    case.run(&ix, Some(ErrorKind::RentShortfall.into()), 0);
 }
 
 #[test]
@@ -461,45 +426,4 @@ fn malformed_and_unknown_opcodes_have_no_side_effects() {
     let mut ix = case.instruction(1);
     ix.accounts.pop();
     case.run(&ix, Some(Error::Program { code: 11u64 << 32 }), 0);
-}
-
-#[test]
-fn commit_cpi_and_reopen_preserve_the_invocation_window_in_every_mode() {
-    let modes = if cfg!(feature = "alloc") { 3 } else { 2 };
-    for mode in 0..modes {
-        for profile in 0..3 {
-            let mut case = Case::seeded(
-                profile,
-                if mode == 2 {
-                    "blubber_borrow_resize_alloc"
-                } else {
-                    "blubber_borrow_resize"
-                },
-            );
-            case.accounts.push((
-                OWNER,
-                mollusk_svm::program::create_program_account_loader_v2(&[]),
-            ));
-            let mut ix = case.instruction(60);
-            ix.data.push(mode);
-            ix.accounts.push(AccountMeta::new_readonly(OWNER, false));
-            let result = case.run(&ix, None, 2); // One net System top-up, then the read CPI.
-            case.assert_model(&result, true);
-            let minimum = case
-                .mollusk
-                .sysvars
-                .rent
-                .minimum_balance(bytes(false).len() + WINDOW);
-            assert_eq!(result.get_account(&STATE).unwrap().lamports, minimum);
-            assert_eq!(
-                result.get_account(&PAYER).unwrap().lamports,
-                BALANCE - (minimum - case.accounts[0].1.lamports)
-            );
-            assert_eq!(
-                &result.inner_instructions[0].instruction.data[..4],
-                &2u32.to_le_bytes()
-            );
-            assert_eq!(result.inner_instructions[1].instruction.data, [61]);
-        }
-    }
 }

@@ -28,7 +28,7 @@ fn schema_input_consumers_and_diagnostics() {
     );
     consumer.write("consumer/Cargo.toml", &format!(
         "[package]\nname = \"schema-input-consumer\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
-         [features]\ndepth16 = [\"wire/max-depth-16\"]\n[dependencies]\n\
+         [dependencies]\n\
          wire = {{ package = \"blubber\", path = {:?} }}\n\
          foreign = {{ package = \"schema-input-foreign\", path = \"../foreign\" }}\n", root.join("crates/blubber")));
     consumer.write(
@@ -117,7 +117,7 @@ fn schema_input_consumers_and_diagnostics() {
         ),
         (
             "forged_witness",
-            "pub struct Safe { pub value: u8 } /// Rejected witness.\npub fn bad() -> wire::__private::CheckedLayout<'static> { wire::__private::CheckedLayout { words: &[], root: 0, budget: 8 } }",
+            "pub struct Safe { pub value: u8 } /// Rejected witness.\npub fn bad() -> wire::__private::Layout { wire::__private::Layout::Flat(wire::__private::FlatTable { words: &[], root: 0, budget: 8 }) }",
             Some("error[E0451]"),
         ),
         (
@@ -164,12 +164,12 @@ const _: u32 = <Generic<Missing> as wire::Schema>::MIN_SIZE;
         (
             "zero_width",
             "pub struct Bad { pub value: [u8; 0] }",
-            Some("fixed arrays must have positive width"),
+            Some("fixed arrays must have positive length"),
         ),
         (
             "oversized_width",
             "pub struct Bad { pub value: [u8; 4294967296] }",
-            Some("fixed array width exceeds u32"),
+            Some("fixed array length exceeds u32"),
         ),
         (
             "sum_overflow",
@@ -392,7 +392,7 @@ const _: u32 = <Generic<Missing> as wire::Schema>::MIN_SIZE;
         pub fn input(text: &str) -> ShadowedInit<'_> {{ ShadowedInit {{ a: text, b: text, c: text }} }}\n"), None, false);
 
     let mut nested = header.to_owned();
-    for level in 1..=7 {
+    for level in 1..=15 {
         let child = if level == 1 {
             "wire::Str".to_owned()
         } else {
@@ -402,41 +402,56 @@ const _: u32 = <Generic<Missing> as wire::Schema>::MIN_SIZE;
             "#[wire::schema] pub struct Level{level} {{ pub value: {child} }}\n"
         ));
     }
-    check(&consumer, "depth8", &nested, None, false);
-    nested.push_str("#[wire::schema] pub struct Level8 { pub value: Level7 }\n");
-    check(
-        &consumer,
-        "depth9",
-        &nested,
-        Some("schema depth exceeds MAX_DEPTH; consider max-depth-16"),
-        false,
-    );
-    check(&consumer, "depth9_feature", &nested, None, true);
-    for level in 9..=15 {
-        nested.push_str(&format!(
-            "#[wire::schema] pub struct Level{level} {{ pub value: Level{} }}\n",
-            level - 1
-        ));
-    }
-    check(&consumer, "depth16", &nested, None, true);
+    check(&consumer, "depth16", &nested, None, false);
     nested.push_str("#[wire::schema] pub struct Level16 { pub value: Level15 }\n");
     check(
         &consumer,
         "depth17",
         &nested,
-        Some("schema depth exceeds MAX_DEPTH; consider max-depth-16"),
-        true,
+        Some("schema depth exceeds MAX_DEPTH"),
+        false,
     );
     check(
         &consumer,
-        "container_depth9",
+        "container_depth17",
         &format!(
             "{header}\
         #[wire::schema] pub struct Deep {{ pub value:\n\
         wire::List<wire::Map<u8, ::core::option::Option<wire::List<\n\
-        wire::List<wire::List<wire::List<wire::Str>>>>>>> }}\n"
+        wire::List<wire::List<wire::List<wire::List<wire::List<wire::List<wire::List<\n\
+        wire::List<wire::List<wire::List<wire::List<wire::Str>>>>>>>>>>>>>>> }}\n"
         ),
-        Some("schema depth exceeds MAX_DEPTH; consider max-depth-16"),
+        Some("schema depth exceeds MAX_DEPTH"),
+        false,
+    );
+    check(
+        &consumer,
+        "record_rejects_account_attr",
+        &format!(
+            "{header}\
+        #[wire::record(account)] pub struct BadRecord {{ pub x: u32 }}\n"
+        ),
+        Some("takes no arguments"),
+        false,
+    );
+    check(
+        &consumer,
+        "enum_variant_rejects_blubber_accessor",
+        &format!(
+            "{header}\
+        #[wire::record] #[repr(u8)] pub enum BadVariantAttr {{ #[blubber(accessor = \"custom\")] A(u8) = 0 }}\n"
+        ),
+        Some("accessor override requires a field of a multi-field schema variant"),
+        false,
+    );
+    check(
+        &consumer,
+        "enum_variant_rejects_blubber_padded",
+        &format!(
+            "{header}\
+        #[wire::record] #[repr(u8)] pub enum BadVariantPadded {{ #[blubber(padded)] A(u8) = 0 }}\n"
+        ),
+        Some("accessor override requires a field of a multi-field schema variant"),
         false,
     );
 }

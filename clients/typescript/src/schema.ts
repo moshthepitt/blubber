@@ -1,10 +1,10 @@
-import { addU32, inRange, req, checkU32, type Address, type ReadonlyUint8Array } from './codec-primitives.js';
+import { addU32, checkU32, hasOwn, inRange, isObj, req, type Address, type ReadonlyUint8Array } from './codec-primitives.js';
 import type { CodecIdentity, KeyDomainName } from './descriptor.js';
 import { mapGet, mapHas } from './wire.js';
 
-/** Default maximum nesting depth matching `blubber-core` without `max-depth-16`. */
+/** Default nesting depth for hand-written schemas (override up to `MAX_DEPTH` via `maxDepth`). */
 export const DEFAULT_MAX_DEPTH = 8;
-/** Maximum supported nesting depth matching `blubber`'s `max-depth-16` feature. */
+/** Maximum supported nesting depth matching `blubber_core::MAX_DEPTH`. */
 export const MAX_DEPTH = 16;
 
 export declare const TYPE_BRAND: unique symbol;
@@ -207,6 +207,15 @@ export type TupleVariant<N extends string, P extends AnySchema> = VariantDef<
   { readonly __kind: N; readonly value: InferInput<P> },
   readonly ['value', P]
 >;
+export type TupleFields<P extends readonly AnySchema[]> = {
+  readonly [K in keyof P as K extends `${number}` ? K : never]: P[K] extends AnySchema ? P[K] : never;
+};
+export type MultiTupleVariant<N extends string, P extends readonly AnySchema[]> = VariantDef<
+  N,
+  Simplify<{ readonly __kind: N } & StructOut<TupleFields<P>>>,
+  Simplify<{ readonly __kind: N } & StructIn<TupleFields<P>>>,
+  TupleFields<P>
+>;
 export type NamedVariant<N extends string, F extends FieldMap> = VariantDef<
   N,
   Simplify<{ readonly __kind: N } & StructOut<F>>,
@@ -294,6 +303,15 @@ export interface MapFn {
 export interface TupleVariantFn {
   <N extends string, P extends AnySchema>(name: N, payload: P): TupleVariant<N, P>;
   <N extends string, P extends AnySchema>(name: N, tag: number, payload: P): TupleVariant<N, P>;
+  <N extends string, const P extends readonly [AnySchema, AnySchema, ...AnySchema[]]>(
+    name: N,
+    ...payloads: P
+  ): MultiTupleVariant<N, P>;
+  <N extends string, const P extends readonly [AnySchema, AnySchema, ...AnySchema[]]>(
+    name: N,
+    tag: number,
+    ...payloads: P
+  ): MultiTupleVariant<N, P>;
 }
 
 export interface NamedVariantFn {
@@ -328,14 +346,14 @@ function makeOption<S>(fixed: boolean, child: AnySchema, tagged: boolean): S {
 /** Define a Blubber struct schema. Fields are stored with fixed-width fields packed first, then variable fields. */
 export function struct<F extends FieldMap>(fields: F): StructSchema<F, AllFixed<F>> {
   const entries = Object.entries(fields);
-  req(inRange(entries.length, 1, 0xffff) && !Object.hasOwn(fields, '__proto__'));
+  req(inRange(entries.length, 1, 0xffff) && !hasOwn(fields, '__proto__'));
   const fixedFields: [string, AnySchema, number][] = [];
   const varFields: [string, AnySchema][] = [];
   let fixedBytes = 0;
   let varMin = 0;
   let maxDepth = 0;
   for (const [name, fieldSchema] of entries) {
-    maxDepth = Math.max(maxDepth, fieldSchema.depth);
+    if (fieldSchema.depth > maxDepth) maxDepth = fieldSchema.depth;
     if (fieldSchema.fixedWidth !== null) {
       fixedFields.push([name, fieldSchema, fixedBytes]);
       fixedBytes = addU32(fixedBytes, fieldSchema.fixedWidth);
@@ -348,8 +366,8 @@ export function struct<F extends FieldMap>(fields: F): StructSchema<F, AllFixed<
   const minSize = addU32(addU32(fixedBytes, varCount > 1 ? (varCount - 1) * 4 : 0), varMin);
   const schema = makeNode<StructSchema<F, AllFixed<F>>>('struct', varCount > 0 ? null : fixedBytes, minSize, maxDepth + 1, {
     fields,
+    [META]: [fixedFields, varFields, fixedBytes],
   });
-  (schema as unknown as Record<symbol, StructLayout>)[META] = [fixedFields, varFields, fixedBytes];
   return schema;
 }
 
@@ -380,60 +398,53 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
     byName.set(variant.name, variant);
     const payload = variant.payload;
     const pw = payload ? payload.fixedWidth : 0;
-    if (payload) maxDepth = Math.max(maxDepth, payload.depth);
-    minSize = Math.min(minSize, payload ? addU32(1, payload.minSize) : 1);
+    if (payload && payload.depth > maxDepth) maxDepth = payload.depth;
+    const ms = payload ? addU32(1, payload.minSize) : 1;
+    if (ms < minSize) minSize = ms;
     if (fixed) {
       req(pw !== null && (!payload || pw > 0));
-      minWidth = Math.min(minWidth, pw);
-      maxWidth = Math.max(maxWidth, pw);
+      if (pw < minWidth) minWidth = pw;
+      if (pw > maxWidth) maxWidth = pw;
     }
   }
   const total = fixed ? addU32(1, maxWidth) : null;
   if (fixed) req(total! <= 128 && (minWidth < maxWidth) === padded);
-  const built = makeNode<EnumSchema<V, Fixed>>('enum', total, total ?? minSize, maxDepth + 1, {
+  return makeNode<EnumSchema<V, Fixed>>('enum', total, total ?? minSize, maxDepth + 1, {
     rule: fixed ? (padded ? 3 : 2) : 1,
     variants: sorted,
+    [META]: [byTag, byName],
   });
-  (built as unknown as Record<symbol, EnumLookup>)[META] = [byTag, byName];
-  return built;
 }
 
-const splitTag = <T>(tagOrPayload: number | T, maybePayload?: T): readonly [number | undefined, T] => {
-  const hasTag = typeof tagOrPayload === 'number';
-  const payload = (hasTag ? maybePayload : tagOrPayload) as T;
-  req((hasTag || maybePayload === undefined) && payload !== null && typeof payload === 'object');
-  return [hasTag ? tagOrPayload : undefined, payload];
-};
+const splitTag = <T>(a: number | T, rest: T[]): readonly [number | undefined, T[]] =>
+  typeof a === 'number' ? [a, rest] : [undefined, [a, ...rest]];
 
 /** Convert primitive-key sorted map entries into a `ReadonlyMap` (compile-time rejects `Uint8Array` keys). */
 export const mapToJsMap = <K extends string | number | bigint | boolean, V>(
   entries: readonly (readonly [K, V])[],
 ): ReadonlyMap<K, V> => new Map(entries);
 
-const U8 = /* @__PURE__ */ makeInt<'unsigned', number, 1>(1);
+const intBuilders = /* @__PURE__ */ Object.fromEntries(
+  ([1, 2, 4, 8, 16] as const).flatMap((w) => [
+    [`u${w * 8}`, makeInt(w)],
+    [`i${w * 8}`, makeInt(w, 1)],
+  ]),
+) as {
+  readonly u8: () => UnsignedSchema<number, 1>;
+  readonly u16: () => UnsignedSchema<number, 2>;
+  readonly u32: () => UnsignedSchema<number, 4>;
+  readonly u64: () => UnsignedSchema<bigint, 8>;
+  readonly u128: () => UnsignedSchema<bigint, 16>;
+  readonly i8: () => SignedSchema<number, 1>;
+  readonly i16: () => SignedSchema<number, 2>;
+  readonly i32: () => SignedSchema<number, 4>;
+  readonly i64: () => SignedSchema<bigint, 8>;
+  readonly i128: () => SignedSchema<bigint, 16>;
+};
 
 /** Core Blubber schema builder functions (re-exported on `b`). */
 export const schemaBuilders = {
-  /** Unsigned 8-bit integer (`number`). */
-  u8: U8,
-  /** Unsigned 16-bit integer (`number`). */
-  u16: /* @__PURE__ */ makeInt<'unsigned', number, 2>(2),
-  /** Unsigned 32-bit integer (`number`). */
-  u32: /* @__PURE__ */ makeInt<'unsigned', number, 4>(4),
-  /** Unsigned 64-bit integer (`bigint`). */
-  u64: /* @__PURE__ */ makeInt<'unsigned', bigint, 8>(8),
-  /** Unsigned 128-bit integer (`bigint`). */
-  u128: /* @__PURE__ */ makeInt<'unsigned', bigint, 16>(16),
-  /** Signed 8-bit integer (`number`). */
-  i8: /* @__PURE__ */ makeInt<'signed', number, 1>(1, 1),
-  /** Signed 16-bit integer (`number`). */
-  i16: /* @__PURE__ */ makeInt<'signed', number, 2>(2, 1),
-  /** Signed 32-bit integer (`number`). */
-  i32: /* @__PURE__ */ makeInt<'signed', number, 4>(4, 1),
-  /** Signed 64-bit integer (`bigint`). */
-  i64: /* @__PURE__ */ makeInt<'signed', bigint, 8>(8, 1),
-  /** Signed 128-bit integer (`bigint`). */
-  i128: /* @__PURE__ */ makeInt<'signed', bigint, 16>(16, 1),
+  ...intBuilders,
   /** Strict boolean (`0` or `1` on wire). */
   bool: /* @__PURE__ */ makeLeaf<BoolSchema>('bool', 1, { width: 1, domain: 'bool' }),
   /** IEEE-754 32-bit float with canonical quiet NaN (`0x7fc00000`). */
@@ -460,7 +471,7 @@ export const schemaBuilders = {
   map: ((key: AnyKeySchema, value: AnySchema, opts?: MapOptions<AnyKeySchema, MapMode>) => {
     req(key.domain && key.fixedWidth > 0);
     const mode: MapMode = opts?.as ?? 'entries';
-    if (mode === 'map') req(key.kind !== 'raw', 'InvalidSchema', null, 'primitive key only');
+    req(mode !== 'map' || key.kind !== 'raw', 'InvalidSchema', null, 'primitive key only');
     return makeNode('map', null, 4, value.depth + 1, {
       key,
       value,
@@ -495,21 +506,30 @@ export const schemaBuilders = {
   ): EnumSchema<V, true> => buildEnum(variants, true, !!opts?.padded),
   /** Unit enum variant (`{ __kind: name }`). Omit `tag` for sequential Rust discriminant numbering. */
   unit: <N extends string>(name: N, tag?: number): UnitVariant<N> => ({ name, tag }) as UnitVariant<N>,
-  /** Single-field tuple enum variant (`{ __kind: name, value }`). Omit `tag` for sequential numbering. */
-  tuple: ((name: string, tagOrPayload: number | AnySchema, maybePayload?: AnySchema) => {
-    const [tag, payload] = splitTag(tagOrPayload, maybePayload);
-    return { name, tag, payload, key: 'value' };
-  }) as TupleVariantFn,
-  /** Named-field struct enum variant (`{ __kind: name, ...fields }`). Omit `tag` for sequential numbering. */
-  variant: ((name: string, tagOrFields: number | FieldMap, maybeFields?: FieldMap) => {
-    const [tag, fields] = splitTag(tagOrFields, maybeFields);
-    const entries = Object.entries(fields);
-    req(entries.length > 0 && !Object.hasOwn(fields, '__kind') && !Object.hasOwn(fields, '__proto__'));
+  /** Single- or multi-field tuple enum variant (`{ __kind: name, value }` for 1 field; `{ __kind: name, 0, 1, ... }` for 2+). */
+  tuple: ((name: string, a: number | AnySchema, ...rest: AnySchema[]) => {
+    const [tag, ps] = splitTag(a, rest);
+    req(ps.length > 0 && ps.every(isObj));
     return {
       name,
       tag,
-      payload: entries.length === 1 ? entries[0]![1] : struct(fields),
-      key: entries.length === 1 ? entries[0]![0] : undefined,
+      payload: ps.length > 1 ? struct(Object.fromEntries(ps.entries())) : ps[0],
+      key: ps.length > 1 ? undefined : 'value',
+    };
+  }) as TupleVariantFn,
+  /** Named-field struct enum variant (`{ __kind: name, ...fields }`). Omit `tag` for sequential numbering. */
+  variant: ((name: string, a: number | FieldMap, ...rest: FieldMap[]) => {
+    const [tag, ps] = splitTag(a, rest);
+    const fields = ps[0] as FieldMap;
+    req(ps.length === 1 && isObj(fields));
+    const entries = Object.entries(fields);
+    const one = entries.length === 1;
+    req(entries.length > 0 && !hasOwn(fields, '__kind') && !hasOwn(fields, '__proto__'));
+    return {
+      name,
+      tag,
+      payload: one ? entries[0]![1] : struct(fields),
+      key: one ? entries[0]![0] : undefined,
     };
   }) as NamedVariantFn,
   /** Custom wire-compatible codec wrapper matching Rust `WireDescriptor::Custom` (`codec` identity + underlying wire schema). */

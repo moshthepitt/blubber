@@ -1,7 +1,23 @@
 //! Symbolic native values and corrupted bytes through real Fixed derive output.
 
-#[path = "../../../crates/blubber/tests/support/fixed.rs"]
-mod shapes;
+mod shapes {
+    use blubber::Fixed;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    pub struct Limits {
+        pub enabled: bool,
+        pub limit: u16,
+    }
+
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    pub struct Padded {
+        pub flag: bool,
+        pub total: u64,
+        pub limits: Limits,
+        pub raw: [u8; 3],
+    }
+}
 
 use blubber::{Error, ErrorKind, Fixed, Schema};
 use shapes::{Limits, Padded};

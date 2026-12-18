@@ -1,6 +1,6 @@
 //! Generated borrowed inputs, packed metadata and exact nested encodings.
 
-use blubber::{AccountSchema, Error, ErrorKind, Kind, List, Map, Schema, SliceStore, Str, View};
+use blubber::{AccountSchema, Error, ErrorKind, Kind, List, Map, Schema, Str, View};
 use blubber_core::{check_layout, validate, Layout, MAX_DEPTH};
 
 /// A native fixed value stays a copied field in a borrowed input.
@@ -117,24 +117,23 @@ fn record_matches_the_hand_calculated_struct_wire_example() {
 
 #[test]
 fn interleaved_fields_have_exact_fixed_offsets_and_variable_ordinals() {
-    let Layout::Struct {
-        fixed_bytes,
-        fixed,
-        variable,
-    } = Mixed::LAYOUT
-    else {
-        panic!()
-    };
-    assert_eq!(*fixed_bytes, 5);
+    assert_eq!(Mixed::LAYOUT.flat_header(0), Some(9));
+    assert_eq!(Mixed::LAYOUT.flat_header(1), Some(5));
+    assert_eq!(Mixed::LAYOUT.flat_header(3), Some(2));
+    assert_eq!(Mixed::LAYOUT.flat_header(4), Some(3));
     assert_eq!(
-        fixed
-            .iter()
-            .map(|f| (f.declaration, f.offset))
+        (0..2)
+            .map(|i| {
+                let (decl, off, _) = Mixed::LAYOUT.flat_field(i, false).unwrap();
+                (decl, off)
+            })
             .collect::<Vec<_>>(),
         [(1, 0), (3, 2)]
     );
     assert_eq!(
-        variable.iter().map(|f| f.declaration).collect::<Vec<_>>(),
+        (0..3)
+            .map(|i| Mixed::LAYOUT.flat_field(i, true).unwrap().0)
+            .collect::<Vec<_>>(),
         [0, 2, 4]
     );
     assert_eq!(Mixed::MIN_SIZE, 18);
@@ -242,12 +241,20 @@ fn nested_inputs_borrow_local_strings_slices_options_and_records() {
     let bytes = encoded::<Mixed>(&init);
     let view = View::new(&bytes, Mixed::LAYOUT, 12).unwrap();
     let read = view.read::<Mixed>().unwrap();
-    assert_eq!(read.name(), "header");
-    let list = read.records();
-    let record = list.get(0).unwrap();
-    assert_eq!(record.name(), name);
-    assert_eq!(record.tags().iter().collect::<Vec<_>>(), tags);
-    assert_eq!(read.memo(), Some(name.as_str()));
+    assert_eq!(read.name().unwrap(), "header");
+    let list = read.records().unwrap();
+    let record = list.get(0).unwrap().unwrap();
+    assert_eq!(record.name().unwrap(), name);
+    assert_eq!(
+        record
+            .tags()
+            .unwrap()
+            .iter()
+            .collect::<blubber::Result<Vec<_>>>()
+            .unwrap(),
+        tags
+    );
+    assert_eq!(read.memo().unwrap(), Some(name.as_str()));
 }
 
 fn empty_account_input() -> MyAccountInit<'static> {
@@ -347,15 +354,15 @@ fn wide_account_array_round_trips_beside_a_string() {
     assert_eq!(WideAccount::encoded_len_of(&init), Ok(used));
 
     let mut bytes = [0; 2100];
-    let mut store = SliceStore::new(&mut bytes);
-    let receipt = WideAccount::initialize(&mut store, init)
+    let written = blubber::session::init_slice::<WideAccount>(&mut bytes, init).unwrap();
+    assert_eq!(written, used);
+    let payload = crate::support::validate_account::<WideAccount>(&bytes).unwrap();
+    let read = View::new(payload, WideAccount::LAYOUT, 12)
         .unwrap()
-        .commit()
+        .read::<WideAccount>()
         .unwrap();
-    assert_eq!(receipt.used_len, used);
-    let read = WideAccount::load(&bytes).unwrap();
-    assert_eq!(read.wide(), wide);
-    assert_eq!(read.text(), text);
+    assert_eq!(read.wide().unwrap(), wide);
+    assert_eq!(read.text().unwrap(), text);
 }
 
 #[test]
@@ -523,11 +530,6 @@ impl Schema for Zeroes {
     const __HEADER: &'static [u32] = <blubber::Str as blubber::Schema>::__HEADER;
     type __Children = blubber::__private::Nil;
     type Read<'a> = &'a str;
-    type Mut<'a> = blubber::raw::Edit<'a>;
-
-    fn project<'a>(edit: blubber::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        blubber::raw::into_edit(edit)
-    }
     type Init<'a> = u32;
     type Removed = ();
 
@@ -662,12 +664,8 @@ macro_rules! route_codec {
             const __HEADER: &'static [u32] = <u32 as Schema>::__HEADER;
             type __Children = blubber::__private::Nil;
             type Read<'a> = u32;
-            type Mut<'a> = blubber::raw::Edit<'a>;
             type Init<'a> = u32;
             type Removed = u32;
-            fn project<'a>(value: blubber::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-                blubber::raw::into_edit(value)
-            }
             fn read(view: View<'_>) -> blubber::Result<u32> { view.read_fixed::<u32>() }
             fn read_removed(view: View<'_>) -> blubber::Result<u32> { Self::read(view) }
             fn measure(_: &u32) -> blubber::Result<u32> { $measurement }
@@ -835,7 +833,7 @@ fn marker_routes_follow_generic_wrappers_aliases_and_keys_before_hooks() {
 
 #[test]
 fn borrowed_encoder_composition_and_loans_preserve_sources_and_frames() {
-    use blubber_core::encoding::{bytes, encode_frame, encode_pair};
+    use blubber_core::encode::primitives::{bytes, encode_frame, encode_pair};
     let data = [3u8, 5, 7, 11];
     for left_len in 0..=data.len() {
         for right_len in 0..=data.len() {
@@ -921,7 +919,6 @@ impl Schema for ChangingWidth {
     const __HEADER: &'static [u32] = &[4, 1, 1, 0, 0, 0, 0, 0];
     type __Children = blubber::__private::Nil;
     type Read<'a> = u8;
-    type Mut<'a> = ();
     type Init<'a> = &'a ChangingWidthState;
     type Removed = u8;
     fn read<'a>(view: View<'a>) -> blubber::Result<u8> {
@@ -930,7 +927,6 @@ impl Schema for ChangingWidth {
     fn read_removed(view: View<'_>) -> blubber::Result<u8> {
         view.read_fixed::<u8>()
     }
-    fn project(_: blubber::__private::Projection<'_, Self>) {}
     fn measure(value: &Self::Init<'_>) -> blubber::Result<u32> {
         let calls = value.measured.get();
         value.measured.set(calls + 1);
@@ -1109,5 +1105,74 @@ fn opaque_list_first_error_preserves_unvisited_calls_and_element_frames() {
                 &format!("previously measured list input: {error:?}")
             );
         }
+    }
+}
+
+#[test]
+fn variable_multi_field_tuple_enum_packs_fixed_before_variable_and_roundtrips() {
+    #[blubber::schema]
+    #[repr(u8)]
+    enum Event {
+        Idle = 0,
+        Single(u16) = 1,
+        Mixed(u16, Str, bool) = 2,
+        WithAccessor(#[blubber(accessor = "price")] u64, Str) = 4,
+    }
+
+    let mixed_init = EventInit::Mixed(0x0201, "hi", true);
+    let len = Event::measure(&mixed_init).unwrap();
+    // 1 tag + 2 (u16) + 1 (bool) + 2 ("hi") = 6 (fixed packed before sole variable Str!)
+    assert_eq!(len, 6);
+    let mut wire = vec![0u8; len as usize];
+    Event::encode(&mixed_init, &mut wire);
+    assert_eq!(wire, [2, 1, 2, 1, b'h', b'i']);
+    validate(&wire, Event::LAYOUT, MAX_DEPTH).unwrap();
+
+    let view = View::new(&wire, Event::LAYOUT, 10).unwrap();
+    let EventRef::Mixed(m) = view.read::<Event>().unwrap() else {
+        panic!("expected Mixed variant");
+    };
+    assert_eq!(m.f0(), Ok(0x0201));
+    assert_eq!(m.f1(), Ok("hi"));
+    assert_eq!(m.f2(), Ok(true));
+
+    let acc_init = EventInit::WithAccessor(42, "ok");
+    let acc_len = Event::measure(&acc_init).unwrap();
+    let mut acc_wire = vec![0u8; acc_len as usize];
+    Event::encode(&acc_init, &mut acc_wire);
+    let acc_view = View::new(&acc_wire, Event::LAYOUT, 0).unwrap();
+    let EventRef::WithAccessor(a) = acc_view.read::<Event>().unwrap() else {
+        panic!("expected WithAccessor variant");
+    };
+    assert_eq!(a.price(), Ok(42));
+    assert_eq!(a.f1(), Ok("ok"));
+
+    #[cfg(feature = "alloc")]
+    {
+        let owned = m.to_owned().unwrap();
+        assert!(matches!(owned, EventOwned::Mixed(0x0201, ref s, true) if s == "hi"));
+        let owned_len = <Event as blubber::OwnedSchema>::measure_owned(&owned).unwrap();
+        let mut owned_wire = vec![0u8; owned_len as usize];
+        <Event as blubber::OwnedSchema>::encode_owned(&owned, &mut owned_wire);
+        assert_eq!(owned_wire, wire);
+        let decoded = <Event as blubber::OwnedSchema>::decode_owned(view).unwrap();
+        assert!(matches!(decoded, EventOwned::Mixed(0x0201, ref s, true) if s == "hi"));
+    }
+
+    #[cfg(not(target_os = "solana"))]
+    {
+        let blubber::meta::SchemaMeta::Enum { variants, .. } = Event::META else {
+            panic!("expected Enum meta");
+        };
+        let blubber::meta::VariantPayloadMeta::Struct(fields) = variants[2].payload else {
+            panic!("expected Struct payload meta for Mixed");
+        };
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[0].name, "0");
+        assert_eq!(fields[0].fixed_offset, Some(0));
+        assert_eq!(fields[1].name, "1");
+        assert_eq!(fields[1].fixed_offset, None);
+        assert_eq!(fields[2].name, "2");
+        assert_eq!(fields[2].fixed_offset, Some(2));
     }
 }

@@ -1,18 +1,16 @@
 import {
   addU32,
-  allocBytes,
   asUint8Array,
   bufView,
   checkU32,
-  concatBytes,
   encodeBase58,
   encodeBase64,
   fail,
   inRange,
+  readInt,
   readU32LE,
   req,
   toHex,
-  writeU32LE,
   type Base58EncodedBytes,
   type Base64EncodedBytes,
   type ReadonlyUint8Array,
@@ -34,13 +32,21 @@ import {
   type StructSchema,
   type TYPE_BRAND,
 } from './schema.js';
-import { checkDepth, decodeFixedFields, decodeNode, encodeNode, type DecodeOptions, type EncodeOptions } from './wire.js';
+import {
+  checkDepth,
+  decodeFixedFields,
+  decodeNode,
+  encodeNode,
+  walkEncode,
+  type DecodeOptions,
+  type EncodeOptions,
+} from './wire.js';
 
 /** Options for defining an on-chain Blubber account schema (`b.account`). */
 export interface AccountOptions {
   /** Schema epoch mixed into the layout-bound SHA-256 discriminator (default `0`). */
   readonly epoch?: number;
-  /** Explicit 8-byte non-zero discriminator override (`#[blubber::schema(account, discriminator = ...)]`). */
+  /** Explicit 8-byte non-zero discriminator override (`#[blubber::account(discriminator = ...)]`). */
   readonly discriminator?: ReadonlyUint8Array | Uint8Array;
   /** Default maximum container nesting depth for this account (`1..16`, default `8`). */
   readonly maxDepth?: number;
@@ -226,7 +232,7 @@ export interface AccountRegistry<A extends readonly AnyAccountSchema[]> {
   tryDecode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): DecodeResult<RegistryDecoded<A[number]>>;
 }
 
-const discKey = (bytes: Uint8Array): bigint => bufView(bytes).getBigUint64(bytes.byteOffset, true);
+const discKey = (bytes: Uint8Array): bigint => readInt(bytes, 0, 8, false, false) as bigint;
 
 const tryFn =
   <A extends readonly unknown[], R>(fn: (...args: A) => R) =>
@@ -266,26 +272,22 @@ export function account<Namespace extends string, F extends FieldMap>(
     mode: 0 | 1 | 2,
   ): unknown => {
     const md = checkDepth(decodeOpts?.maxDepth ?? defaultDepth);
-    const bytes = asUint8Array(input);
+    const bytes = asUint8Array(input).slice();
     checkU32(bytes.length);
-    const storageLen = mode < 2
-      ? bytes.length
-      : decodeOpts?.storageLen == null
-        ? null
-        : checkU32(decodeOpts.storageLen);
+    const pfx = mode > 1;
+    const sl = pfx ? decodeOpts?.storageLen : bytes.length;
+    const storageLen = sl == null ? null : checkU32(sl);
     req(storageLen === null || storageLen >= bytes.length, 'InvalidBoundary');
     req(bytes.length >= 12, 'Truncated', 0);
+    req(discKey(bytes) === discId, 'Discriminator', 0);
     const dv = bufView(bytes);
-    req(dv.getBigUint64(bytes.byteOffset, true) === discId, 'Discriminator', 0);
     const usedLen = readU32LE(bytes, 8);
     req(
-      usedLen >= minLen
-        && (storageLen === null || usedLen <= storageLen)
-        && (mode < 2 || root.fixedWidth === null || usedLen === minLen),
+      usedLen >= minLen && (storageLen === null || usedLen <= storageLen) && (root.fixedWidth === null || usedLen === minLen),
       'UsedLength',
       8,
     );
-    const data = mode > 1
+    const data = pfx
       ? (req(bytes.length >= fixedPrefixLen, 'Truncated', 12), fixedFields.length ? decodeFixedFields(fixedFields, bytes, 12, 12, md - 1, dv) : (req(md > 1, 'DepthExceeded'), {}))
       : decodeNode(root, bytes.subarray(12, usedLen), 12, md, dv);
     return mode
@@ -293,66 +295,72 @@ export function account<Namespace extends string, F extends FieldMap>(
       : data;
   };
 
-  const decodeEnvelope = (input: ReadonlyUint8Array | Uint8Array, decodeOpts?: DecodeOptions): AccountEnvelope<StructOut<F>> =>
-    parse(input, decodeOpts, 1) as AccountEnvelope<StructOut<F>>;
+  const mkParse =
+    <R>(mode: 0 | 1 | 2) =>
+    (input: ReadonlyUint8Array | Uint8Array, decodeOpts?: FixedPrefixDecodeOptions): R =>
+      parse(input, decodeOpts, mode) as R;
 
-  const decode = (input: ReadonlyUint8Array | Uint8Array, decodeOpts?: DecodeOptions): StructOut<F> =>
-    parse(input, decodeOpts, 0) as StructOut<F>;
+  const decode = mkParse<StructOut<F>>(0);
+  const decodeEnvelope = mkParse<AccountEnvelope<StructOut<F>>>(1);
 
-  const encode = (value: StructIn<F>, encodeOpts?: AccountEncodeOptions): Uint8Array<ArrayBuffer> => {
-    const body = encodeNode(root, value, checkDepth(encodeOpts?.maxDepth ?? defaultDepth), !!encodeOpts?.strictKeyOrder);
-    const usedLen = addU32(12, body.length);
-    const storageLen = checkU32(encodeOpts?.storageLen ?? usedLen);
-    req(storageLen >= usedLen, 'Capacity');
-    const out = allocBytes(storageLen);
-    out.set(disc);
-    writeU32LE(out, 8, usedLen);
-    out.set(body, 12);
-    return out;
-  };
+  const encode = (
+    value: StructIn<F>,
+    encodeOpts?: AccountEncodeOptions,
+    target?: Uint8Array,
+    offset = 0,
+  ): Uint8Array<ArrayBuffer> =>
+    encodeNode(
+      root,
+      value,
+      checkDepth(encodeOpts?.maxDepth ?? defaultDepth),
+      !!encodeOpts?.strictKeyOrder,
+      disc,
+      target,
+      offset,
+      encodeOpts?.storageLen,
+    );
 
   const lookupFixedField = (field: string): readonly [AnySchema, number] => {
     const hit = fixedFields.find(([n]) => n === field);
-    return hit
-      ? [hit[1], 12 + hit[2]]
-      : fail('InvalidSchema', null, `${field} (${fixedFields.map(([n]) => n).join(', ')})`);
+    return hit ? [hit[1], 12 + hit[2]] : fail('InvalidSchema', null, `${field} (${fixedFields.map(([n]) => n).join(', ')})`);
   };
 
-  const makeFilter = (offset: number, bytes: Uint8Array, encoding: 'base64' | 'base58'): MemcmpFilter =>
-    ({
+  const makeFilter = (offset: number, bytes: Uint8Array, encoding: 'base64' | 'base58' = 'base64'): MemcmpFilter => (
+    req(bytes.length <= 128, 'InvalidBoundary'),
+    {
       memcmp: {
         offset: BigInt(offset),
-        bytes: encoding === 'base58' ? encodeBase58(bytes) : encodeBase64(bytes),
+        bytes: (encoding === 'base58' ? encodeBase58 : encodeBase64)(bytes),
         encoding,
       },
-    }) as MemcmpFilter;
+    } as MemcmpFilter
+  );
 
   const encodeFixedField = (field: string, value: unknown): readonly [number, Uint8Array] => {
     const [fieldSchema, offset] = lookupFixedField(field);
     return [offset, withPath(() => encodeNode(fieldSchema, value, defaultDepth, false), field)];
   };
 
-  const memcmp = ((fieldOrOpts?: string | MemcmpOptions, value?: unknown, filterOpts?: MemcmpOptions): MemcmpFilter => {
-    const isField = typeof fieldOrOpts === 'string';
-    const [offset, bytes] = isField ? encodeFixedField(fieldOrOpts, value) : ([0, disc] as const);
-    return makeFilter(offset, bytes, (isField ? filterOpts : fieldOrOpts)?.encoding ?? 'base64');
-  }) as AccountSchema<Namespace, F>['memcmp'];
+  const memcmp = ((a?: string | MemcmpOptions, v?: unknown, o?: MemcmpOptions): MemcmpFilter =>
+    typeof a === 'string'
+      ? makeFilter(...encodeFixedField(a, v), o?.encoding)
+      : makeFilter(0, disc, a?.encoding)) as AccountSchema<Namespace, F>['memcmp'];
 
   const memcmpFilters = ((where?: Partial<FixedFieldsIn<F>>, filterOpts?: MemcmpOptions): readonly MemcmpFilter[] => {
-    const enc = filterOpts?.encoding ?? 'base64';
+    const enc = filterOpts?.encoding;
     const out: MemcmpFilter[] = [makeFilter(0, disc, enc)];
     if (!where) return out;
-    const spans: (readonly [number, Uint8Array])[] = [];
-    for (const [k, v] of Object.entries(where)) if (v !== undefined) spans.push(encodeFixedField(k, v));
-    spans.sort((a, b) => a[0] - b[0]);
+    const spans = Object.entries(where)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => encodeFixedField(k, v))
+      .sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < spans.length; ) {
-      let [start, cur] = spans[i++]!;
-      for (let next; (next = spans[i]) && next[0] === start + cur.length && cur.length + next[1].length <= 128; i++) {
-        cur = concatBytes([cur, next[1]]);
-      }
-      for (let off = 0; off < cur.length; off += 128) {
-        out.push(makeFilter(start + off, cur.subarray(off, off + 128), enc));
-      }
+      const [start, first] = spans[i++]!;
+      const merged = [...first];
+      for (let next; (next = spans[i]) && next[0] === start + merged.length && merged.length + next[1].length <= 128; i++)
+        merged.push(...next[1]);
+      for (let off = 0; off < merged.length; off += 128)
+        out.push(makeFilter(start + off, new Uint8Array(merged.slice(off, off + 128)), enc));
     }
     return out;
   }) as AccountSchema<Namespace, F>['memcmpFilters'];
@@ -365,13 +373,8 @@ export function account<Namespace extends string, F extends FieldMap>(
       return [decode(raw.subarray(offset)), raw.length];
     },
     encode,
-    write: (value, bytes, offset) => {
-      const encoded = encode(value);
-      req(inRange(offset, 0, bytes.length - encoded.length), 'Capacity', offset);
-      bytes.set(encoded, offset);
-      return offset + encoded.length;
-    },
-    getSizeFromValue: (value) => encode(value).length,
+    write: (value, bytes, offset) => (encode(value, undefined, bytes, offset), offset + readU32LE(bytes, offset + 8)),
+    getSizeFromValue: (value) => addU32(12, walkEncode(root, value, null, 0, defaultDepth, false)),
   };
 
   const api: AccountSchema<Namespace, F> = {
@@ -398,17 +401,19 @@ export function account<Namespace extends string, F extends FieldMap>(
     tryDecode: tryFn(decode),
     decodeEnvelope,
     tryDecodeEnvelope: tryFn(decodeEnvelope),
-    decodeFixedPrefix: (input, decodeOpts) => parse(input, decodeOpts, 2) as FixedPrefixEnvelope<FixedFieldsOut<F>>,
+    decodeFixedPrefix: mkParse<FixedPrefixEnvelope<FixedFieldsOut<F>>>(2),
     encode,
-    assertContract: (expected) => {
-      const h = expected.discriminatorHex.toLowerCase();
-      req(
-        h === discHex && (expected.minAccountLen === undefined || expected.minAccountLen === minLen),
-        'InvalidSchema',
-        null,
-        `${namespace}: discriminatorHex ${h}!=${discHex} minAccountLen ${expected.minAccountLen}!=${minLen}`,
+    assertContract: ({ discriminatorHex, minAccountLen }) => {
+      const h = discriminatorHex.toLowerCase();
+      return (
+        req(
+          h === discHex && (minAccountLen === undefined || minAccountLen === minLen),
+          'InvalidSchema',
+          null,
+          `${namespace}: discriminatorHex ${h}!=${discHex} minAccountLen ${minAccountLen}!=${minLen}`,
+        ),
+        api
       );
-      return api;
     },
     fieldOffset: (field) => lookupFixedField(field)[1],
     memcmp,

@@ -1,5 +1,5 @@
-# Blubber headline SBF v3 CU, SBF v3/v0 stack frame, and .text budgets.
-# Replaces 64,000+ rows of legacy TSV churn with one auditable file.
+# Blubber v0.5 headline SBF v3 CU, SBF v3/v0 stack frame, and .text budgets.
+# Locked to measured v0.5 + 5% (SBF v3 and v0, cargo-build-sbf 4.0.0 / platform-tools v1.53).
 
 [stack]
 # Solana SBF hardware stack frame limit is 4,096 B; enforce 3,840 B headroom on BOTH v3 and v0.
@@ -7,57 +7,41 @@ max_frame_bytes = 3840
 # Thin-LTO consumer profile canary ceiling (non-fat LTO downstream builds).
 thin_lto_max_frame_bytes = 3840
 
-# Unstripped ELF targets checked on BOTH v3 and v0 (Anti-Trap #7: v0 has larger frames on 33 symbols).
+# Unstripped ELF targets checked on BOTH v3 and v0 (.text locked to max(v3, v0) + 5%).
 [stack.programs]
-blubber-quickstart = { manifest = "programs/blubber-quickstart/Cargo.toml", package = "blubber-quickstart", elf = "blubber_quickstart.so", arches = ["v3", "v0"], max_text_bytes = 600000 }
-blubber-demo = { manifest = "programs/blubber-demo/Cargo.toml", package = "blubber-demo", elf = "blubber_demo.so", arches = ["v3", "v0"], max_text_bytes = 3200000 }
-borrow-resize = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", arches = ["v3", "v0"], max_text_bytes = 5242880 }
-stack-matrix-16-wide = { manifest = "programs/stack-matrix/Cargo.toml", package = "blubber-stack-matrix", elf = "blubber_stack_matrix.so", features = "depth16,wide", arches = ["v3", "v0"], max_text_bytes = 10485760 }
+blubber-quickstart = { manifest = "programs/blubber-quickstart/Cargo.toml", package = "blubber-quickstart", elf = "blubber_quickstart.so", arches = ["v3", "v0"], max_text_bytes = 133384 }
+blubber-demo = { manifest = "programs/blubber-demo/Cargo.toml", package = "blubber-demo", elf = "blubber_demo.so", arches = ["v3", "v0"], max_text_bytes = 320847 }
+borrow-resize = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", arches = ["v3", "v0"], max_text_bytes = 190848 }
+stack-matrix-16-wide = { manifest = "programs/stack-matrix/Cargo.toml", package = "blubber-stack-matrix", elf = "blubber_stack_matrix.so", features = "wide", arches = ["v3", "v0"], max_text_bytes = 241971 }
 
 # Additional v3 ELFs built once for Mollusk runtime & CU checks.
 [sbf_v3.extra_programs]
-borrow-resize-alloc = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", out_name = "blubber_borrow_resize_alloc.so", features = "alloc" }
-borrow-resize-runtime = { manifest = "programs/borrow-resize/Cargo.toml", package = "blubber-borrow-resize", elf = "blubber_borrow_resize.so", out_name = "blubber_borrow_resize_runtime.so", features = "runtime" }
 cu-fixture = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_fixture.so" }
 cu-fixture-enums = { manifest = "programs/cu-fixture-enums/Cargo.toml", package = "blubber-cu-fixture-enums", elf = "blubber_cu_fixture_enums.so", out_name = "blubber_cu_fixture_enums.so" }
-cu-fixture-matrix = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_matrix.so", features = "matrix" }
-cu-fixture-matrix-alloc = { manifest = "programs/cu-fixture/Cargo.toml", package = "blubber-cu-fixture", elf = "blubber_cu_fixture.so", out_name = "blubber_cu_matrix_alloc.so", features = "matrix,alloc" }
+policy = { manifest = "programs/policy/Cargo.toml", package = "blubber-policy", elf = "blubber_policy.so", out_name = "blubber_policy.so" }
 
 # Headline uninstrumented SBF v3 whole-instruction CU ceilings (compute_units bench).
-# ~5% safety headroom over observed v0.4.0 v3 measurements to prevent compiler noise flakes
-# while catching real regressions immediately.
+# Locked to ceil(measured_v05 * 1.05).
 [cu.v3]
-scalar = 260
-string_same8 = 370
-string_grow32 = 680
-string_shrink1 = 410
-list100_push = 1080
-pubkey100_append = 1320
-pubkey100_middle = 2500
-pubkey100_front = 1400
-pubkey100_common_prefix = 1340
-address100_append = 1320
-address100_middle = 2500
-address100_front = 1400
-address100_common_prefix = 1340
-patch100 = 2050
-validated_scalar = 650
-validated_string_same8 = 600
-lease_prepaid_same = 850
-lease_topup_grow200 = 2500
-lease_refund_shrink64 = 1150
-lease_retained32 = 2550
-tour = 152000
-# v0.4.1 lazy performance-primitive SBF v3 CU regression gates (N=1000).
-map1000_extend_sorted_k1 = 2700
-map1000_remove_sorted_k1 = 2200
-map1000_extend_sorted_empty = 850
-map1000_remove_sorted_empty = 850
-map1000_pop_last_n10 = 850
-map1000_pop_first_n10 = 950
-map1000_fixed_mut_get_set = 1000
-list1000_swap_remove_mid = 900
-list1000_fixed_mut_set = 250
-prefix1000_load_fixed = 250
-str64_as_str_mut = 1550
-multimap1000_remove_sorted_k1 = 5400
+scalar = 102                    # measured: 97 CU
+string_same8 = 574              # measured: 546 CU
+string_grow32 = 867             # measured: 825 CU
+string_shrink1 = 574            # measured: 546 CU
+list100_push = 990              # measured: 942 CU
+pubkey100_append = 1851         # measured: 1762 CU
+pubkey100_middle = 2004         # measured: 1908 CU
+pubkey100_front = 2183          # measured: 2079 CU
+pubkey100_common_prefix = 2004  # measured: 1908 CU
+validated_scalar = 373          # measured: 355 CU
+validated_string_same8 = 725    # measured: 690 CU
+map1000_fixed_mut_get_set = 486 # measured: 462 CU
+map1000_disjoint3 = 3123        # measured: 2974 CU
+list1000_swap_remove_mid = 639  # measured: 608 CU
+list1000_fixed_mut_set = 298    # measured: 283 CU
+list1000_extend16 = 1008        # measured: 960 CU
+prefix1000_read_unchecked = 261 # measured: 248 CU
+pda_shard_insert_256 = 2277     # measured: 2168 CU
+grow_spare_prepaid_same = 754   # measured: 718 CU
+grow_spare_topup_200 = 2346     # measured: 2234 CU
+trim_refund_64 = 388            # measured: 369 CU
+tour = 76750                    # measured: 73095 CU

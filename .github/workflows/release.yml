@@ -45,9 +45,53 @@ jobs:
       - name: Dry-run all three packages together
         run: cargo publish --dry-run --locked --registry crates-io -p blubber-core -p blubber-derive -p blubber
 
+  miri:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.1.0')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: nightly-2025-12-08
+          components: miri, rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run 6-shard full Miri (Stacked and Tree Borrows)
+        run: python3 scripts/verify.py miri --full --no-cache
+
+  kani:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name != 'v0.1.0')
+    runs-on: ubuntu-latest
+    env:
+      KANI_VERSION: 0.68.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: kani-${{ runner.os }}-${{ runner.arch }}-${{ env.KANI_VERSION }}
+      - name: Install pinned Kani
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked kani-verifier --version "$KANI_VERSION"
+            cargo kani setup
+          fi
+      - name: Run pruned high-ROI Kani harnesses
+        run: python3 scripts/verify.py kani --no-cache
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: verify
+    needs: [verify, miri, kani]
     runs-on: ubuntu-latest
     environment: release
     permissions:

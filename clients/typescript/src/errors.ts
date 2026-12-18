@@ -1,9 +1,9 @@
 const ERROR_NAMES =
-  'Truncated Discriminator UsedLength ArithmeticOverflow InvalidBoundary InvalidBool InvalidUtf8 InvalidTag UnsortedKeys DuplicateKey IndexOutOfBounds MissingKey MissingValue Utf8Boundary Capacity Allocation DepthExceeded WrongOwner NotWritable BorrowConflict GrowthLimit RentShortfall Unauthorized InvalidPayer DuplicateAccount AlreadyInitialized Closed Poisoned InvalidPlan InvalidSchema WrongVariant InvalidFloat InvalidPadding'.split(
+  'Truncated Discriminator UsedLength ArithmeticOverflow InvalidBoundary InvalidBool InvalidUtf8 InvalidTag UnsortedKeys DuplicateKey IndexOutOfBounds MissingKey MissingValue Utf8Boundary Capacity Allocation DepthExceeded WrongOwner NotWritable BorrowConflict GrowthLimit RentShortfall Unauthorized InvalidPayer DuplicateAccount AlreadyInitialized Closed   InvalidSchema WrongVariant InvalidFloat InvalidPadding DuplicateIndex'.split(
     ' ',
-  ) as readonly BlubberErrorKind[];
+  ) as readonly (BlubberErrorKind | '')[];
 
-/** Map of symbolic Blubber error names to their numeric `0xB101`..`0xB121` codes. */
+/** Map of symbolic Blubber error names to their numeric `0xB101`..`0xB122` codes. */
 export interface BlubberErrorCodeMap {
   readonly Truncated: 0xb101;
   readonly Discriminator: 0xb102;
@@ -32,20 +32,19 @@ export interface BlubberErrorCodeMap {
   readonly DuplicateAccount: 0xb119;
   readonly AlreadyInitialized: 0xb11a;
   readonly Closed: 0xb11b;
-  readonly Poisoned: 0xb11c;
-  readonly InvalidPlan: 0xb11d;
   readonly InvalidSchema: 0xb11e;
   readonly WrongVariant: 0xb11f;
   readonly InvalidFloat: 0xb120;
   readonly InvalidPadding: 0xb121;
+  readonly DuplicateIndex: 0xb122;
 }
 
 /** Symbolic Blubber error kind mirroring `blubber_core::ErrorKind`. */
 export type BlubberErrorKind = keyof BlubberErrorCodeMap;
 
-/** Numeric Solana `ProgramError::Custom(code)` error codes matching `blubber_core::ErrorKind` (`0xB101`..`0xB121`). */
+/** Numeric Solana `ProgramError::Custom(code)` error codes matching `blubber_core::ErrorKind` (`0xB101`..`0xB122`). */
 export const BlubberErrorCode: BlubberErrorCodeMap = /* @__PURE__ */ Object.fromEntries(
-  ERROR_NAMES.map((kind, index) => [kind, 0xb101 + index]),
+  ERROR_NAMES.flatMap((kind, index) => (kind ? [[kind, 0xb101 + index]] : [])),
 ) as unknown as BlubberErrorCodeMap;
 
 /** Single segment in a structured schema error path (field name or collection index). */
@@ -90,7 +89,13 @@ export class BlubberError extends Error {
     detail?: string,
     path: readonly PathSegment[] = [],
   ) {
-    const resolved = typeof kind === 'number' ? ERROR_NAMES[kind]! : kind;
+    const resolved =
+      typeof kind === 'number'
+        ? errorKindFromCustomCode(kind >= 0xb101 ? kind : 0xb100 + kind)
+        : Object.hasOwn(BlubberErrorCode, kind)
+          ? kind
+          : null;
+    if (!resolved) throw new RangeError(`Invalid BlubberError kind: ${String(kind)}`);
     super(formatMessage(resolved, offset, path, detail));
     Object.assign(this, { name: 'BlubberError', kind: resolved, code: BlubberErrorCode[resolved], offset, path: path.slice(), detail });
   }
@@ -118,5 +123,6 @@ export const withPath = <T>(fn: () => T, seg?: PathSegment): T => {
 export const isBlubberError = (error: unknown, kind?: BlubberErrorKind): error is BlubberError =>
   error instanceof BlubberError && (!kind || error.kind === kind);
 
-/** Convert an on-chain Solana `ProgramError::Custom(code)` (`0xB101`..`0xB121`) back to its symbolic name. */
-export const errorKindFromCustomCode = (code: number): BlubberErrorKind | null => ERROR_NAMES[code - 0xb101] ?? null;
+/** Convert an on-chain Solana `ProgramError::Custom(code)` (`0xB101`..`0xB122`) back to its symbolic name. */
+export const errorKindFromCustomCode = (code: number): BlubberErrorKind | null =>
+  ERROR_NAMES[code - 0xb101] || null;

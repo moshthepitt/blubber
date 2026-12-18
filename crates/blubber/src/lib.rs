@@ -1,39 +1,28 @@
-//! Blubber stores lists, strings and maps in account data and edits them in place. Account data is the byte slice where a program's state lives. A borrowed view reads those bytes while the borrow is live.
+//! Blubber stores growable lists, strings and maps inside Solana account bytes (`&mut [u8]`)
+//! and edits them in place through a Verus-checked byte splicer.
 //!
-//! ## Try it on the host
-//!
-//! Host storage runs off-chain in tests and tools. [`SliceStore`] wraps a mutable byte slice. [`VecStore`](https://docs.rs/blubber/latest/blubber/struct.VecStore.html) wraps a growable vector when you enable `alloc`.
+//! ## Try it on any `&mut [u8]` slice (host, Anchor or Pinocchio)
 //!
 //! ```
 //! # #[cfg(feature = "derive")]
 //! # fn main() -> blubber::Result<()> {
-//! // docs:start host-round-trip
-//! use blubber::{List, SliceStore};
+//! use blubber::prelude::*;
 //!
-//! #[blubber::schema(account)]
-//! struct Scores { values: List<u64> }
+//! #[blubber::account]
+//! pub struct Scores {
+//!     pub values: List<u64>,
+//! }
 //!
-//! let mut bytes = [0; 128];
-//! let mut store = SliceStore::new(&mut bytes);
-//! let mut scores = Scores::initialize(&mut store, ScoresInit { values: &[3, 4] })?;
-//! scores.values_mut().push(5)?;
-//! let receipt = scores.commit()?;
-//! let scores = Scores::load(&bytes[..receipt.used_len as usize])?;
-//! assert_eq!(scores.values().try_get(2)?, Some(5));
-//! // docs:end host-round-trip
+//! let mut bytes = [0u8; 128];
+//! let _used = Scores::init(&mut bytes, ScoresInit { values: &[3, 4] })?;
+//! Scores::edit(&mut bytes, |s| s.values().push(5))?;
+//! let view = Scores::read(&bytes)?;
+//! assert_eq!(view.values()?.get(2)?, Some(5));
 //! # Ok(())
 //! # }
 //! # #[cfg(not(feature = "derive"))]
 //! # fn main() {}
 //! ```
-//!
-//! `ScoresInit` is the initializer for the new account and borrows the initial list items. `Scores::initialize` writes the initial bytes, `push` appends without decoding into a `Vec`, and `commit` finishes the edit and returns [`CommitInfo`] with the final lengths. `Scores::load` and `Scores::load_checked_mut` scan the used bytes against the schema before returning. `Scores::load_trusted` checks the header, then checks fields as you read them with methods such as `try_get`. It requires valid encoding from approved writers. With `verify-on-load`, it scans the full used encoding before returning.
-//!
-//! ## Use it in a Solana program
-//!
-//! The crate is `no_std`, keeps allocation opt-in, and requires Rust 1.89.0 or newer. `derive` is on by default and re-exports [`#[blubber::schema]`](https://docs.rs/blubber-derive/latest/blubber_derive/attr.schema.html) and [`#[derive(blubber::Fixed)]`](https://docs.rs/blubber-derive/latest/blubber_derive/derive.Fixed.html). Enable `pinocchio` for the [`pinocchio`](https://docs.rs/blubber/latest/blubber/pinocchio/index.html) module's account guards, rent top-ups, sizing options and creation helpers. Adding `max-depth-16` raises the nested schema walk limit from 8 nodes to 16 with the same byte layout. A Blubber fault carries an [`ErrorKind`] and a byte offset when the fault has a byte location. [`Error`] can also carry an SDK error code.
-//!
-//! See the [crate README](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#check-the-handler), the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#create-an-account) and the [trust model](https://github.com/moshthepitt/blubber/blob/main/docs/trust-model.md#choose-a-load).
 
 #![cfg_attr(not(any(test, blubber_progress_guards)), no_std)]
 #![forbid(unsafe_code)]
@@ -47,50 +36,39 @@ extern crate alloc;
 pub mod __private;
 mod account;
 mod codecs;
-mod cursor;
-mod edit;
-mod edit_handle;
-mod entry;
-mod fixed_mut;
 /// Canonical wire contracts and compile-time schema identity.
 pub mod identity;
-mod list_bounds;
-mod list_bulk;
-mod mutable;
+/// Compile-time structural metadata (`const META`) for off-chain schema export (stripped on Solana SBF).
+#[cfg(not(target_os = "solana"))]
+pub mod meta;
 #[cfg(feature = "alloc")]
 mod owned;
 #[cfg(feature = "pinocchio")]
 pub mod pinocchio;
+pub mod prelude;
 mod product;
-mod projection;
-pub mod raw;
 mod readers;
-mod rewrite;
 mod schema;
 mod schema_table;
-mod storage;
+/// Split-borrow `&mut [u8]` account session backed by `blubber_core::splice`.
+pub mod session;
 mod view;
 
 pub use account::AccountSchema;
 pub use blubber_core::{Error, ErrorKind, Result};
 pub use codecs::{Fixed, FixedOption, MapKey};
-pub use cursor::{ListCursorMut, MapCursorMut};
-pub(crate) use edit_handle::Edit;
-pub use entry::{Entry, OccupiedEntry, VacantEntry};
-pub use fixed_mut::{FixedListMut, FixedMapMut};
-pub use mutable::{ListMut, MapMut, OptionMut, ScalarMut, StrMut};
 pub use readers::{
-    ListIter, ListRef, MapIter, MapKeys, MapRef, MapValues, TryBatchedListIter, TryBatchedMapIter,
-    TryListIter, TryMapIter, TryMapKeys, TryMapValues,
+    BatchedListIter, BatchedMapIter, ListIter, ListRef, MapIter, MapKeys, MapRef, MapValues,
 };
 #[cfg(feature = "alloc")]
 pub use schema::OwnedSchema;
 pub use schema::{Kind, List, Map, RootSchema, Schema, Str};
+pub use session::{
+    Account, AccountBuf, AccountViewBuf, FixedCell, SliceFixedListMut, SliceFixedMapMut,
+    VarListMut, VarMapMut, VarOptionMut, VarStrMut, VarValueMut,
+};
 /// A 32-byte Solana account address, usable as a scalar or a map key.
 pub use solana_address::Address;
-#[cfg(feature = "alloc")]
-pub use storage::VecStore;
-pub use storage::{CommitInfo, ReadStorage, SliceStore, WriteStorage};
 pub use view::View;
 
 /// The SDK used by the account runtime adapter, including the entrypoint macros.
@@ -98,15 +76,15 @@ pub use view::View;
 pub use ::pinocchio as pinocchio_sdk;
 
 #[cfg(feature = "derive")]
-pub use blubber_derive::{schema, Fixed};
+pub use blubber_derive::{account, record, schema, Fixed};
 
-/// Example expansion of the [schema attribute](macro@schema) for a concrete account.
+/// Example expansion of `#[blubber::account]` for docs.rs.
 #[cfg(all(doc, docsrs, feature = "derive"))]
 pub mod example_generated {
-    use crate::{Address, List};
+    use crate::prelude::*;
 
     /// An append-only queue of numbers.
-    #[crate::schema(account)]
+    #[crate::account]
     pub struct Queue {
         /// Signer allowed to append.
         pub authority: Address,
@@ -114,6 +92,3 @@ pub mod example_generated {
         pub values: List<u64>,
     }
 }
-
-#[cfg(all(test, feature = "derive"))]
-mod edit_routes;

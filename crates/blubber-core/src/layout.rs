@@ -3,7 +3,9 @@
 // Verus generates ghost accessors for enum variants; runtime items stay linted.
 #![cfg_attr(verus_only, allow(missing_docs))]
 
-use crate::LayoutHead;
+use crate::flat_layout::FlatTable;
+#[cfg(verus_only)]
+use crate::layout_head::{Field, Fields, LayoutHead};
 use crate::{Error, ErrorKind, Result};
 use vstd::prelude::*;
 
@@ -28,6 +30,12 @@ pub enum Leaf {
 }
 
 /// Order-preserving map-key encoding domain.
+///
+/// `#[repr(u64)]` paired with `#[repr(C)]` on [`KeyLayout`] puts 4 bytes of padding
+/// between `KeyLayout::width` and `KeyLayout::domain`, so `Layout::Map`'s thin
+/// `value` pointer (`loc + 12..loc + 16`) always lands in zero padding on Solana
+/// `sBPF v0` `ld.lld` regardless of field order while keeping `Layout` at 40 bytes.
+#[repr(u64)]
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum KeyDomain {
@@ -42,6 +50,7 @@ pub enum KeyDomain {
 }
 
 /// Fixed-width map-key descriptor.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct KeyLayout {
     /// Positive encoded width in bytes.
@@ -51,6 +60,11 @@ pub struct KeyLayout {
 }
 
 /// A fixed field's declaration ordinal and packed wire position.
+///
+/// `#[repr(C)]` keeps `layout` at `+8` and 4 bytes of trailing padding at `+20..+24`
+/// (`loc + 12`) so Solana `sBPF v0` `ld.lld` `R_SBF_64_64` relocation writes never
+/// clobber `declaration` or `offset` in `.data.rel.ro`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FixedField {
     /// Zero-based ordinal in the original declaration.
@@ -62,12 +76,16 @@ pub struct FixedField {
 }
 
 /// A variable field in declaration order, which is also payload order.
+///
+/// `#[repr(C)]` keeps `layout` at `+0` and trailing padding at `+12..+16` (`loc + 12`)
+/// so Solana `sBPF v0` `ld.lld` `R_SBF_64_64` relocations never clobber `declaration`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct VariableField {
-    /// Zero-based ordinal in the original declaration.
-    pub declaration: u16,
     /// Exact child descriptor, which must have variable kind.
     pub layout: &'static Layout,
+    /// Zero-based ordinal in the original declaration.
+    pub declaration: u16,
 }
 
 /// Byte-aligned format-1 schema algebra.
@@ -77,11 +95,8 @@ pub struct VariableField {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub enum Layout {
-    /// Code-constructed view of an exact certified integer table.
-    Flat {
-        /// Exact immutable table, root and admitted depth.
-        checked: crate::CheckedLayout<'static>,
-    },
+    /// Certified flat integer schema table constructed via [`crate::certify`] or [`Layout::from_words`].
+    Flat(#[doc(hidden)] FlatTable),
     /// A fixed scalar or raw byte array.
     Leaf(Leaf),
     /// Fixed prefix, elided-end directory, then variable payload.
@@ -146,8 +161,8 @@ pub open spec fn width_spec(layout: Layout) -> Option<u32> {
 }
 
 #[inline(always)]
-pub(crate) fn flat_fixed_width(checked: crate::CheckedLayout<'static>) -> (result: Option<u32>)
-    ensures result == width_spec(Layout::Flat { checked }),
+pub(crate) fn flat_fixed_width(checked: FlatTable) -> (result: Option<u32>)
+    ensures result == width_spec(Layout::Flat(checked)),
 {
     checked.witness();
     proof {
@@ -163,34 +178,218 @@ pub(crate) fn flat_fixed_width(checked: crate::CheckedLayout<'static>) -> (resul
 }
 
 #[inline(always)]
-fn unflat_fixed_width(layout: &Layout) -> (result: Option<u32>)
-    requires !matches!(layout, Layout::Flat { .. }),
+const fn unflat_fixed_width(layout: &Layout) -> (result: Option<u32>)
+    requires !matches!(layout, Layout::Flat(_)),
     ensures result == width_spec(*layout),
 {
     proof { reveal(crate::layout_head::head_spec); }
-    match layout.head() {
-        LayoutHead::Leaf(leaf) => Some(match leaf {
-            Leaf::Unsigned(width) | Leaf::Signed(width) => width as u32,
+    match layout {
+        Layout::Leaf(leaf) => Some(match leaf {
+            Leaf::Unsigned(width) | Leaf::Signed(width) => *width as u32,
             Leaf::Bool => 1,
-            Leaf::Raw(width) => width,
+            Leaf::Raw(width) => *width,
             Leaf::F32 => 4,
             Leaf::F64 => 8,
         }),
-        LayoutHead::Struct { fixed_bytes, fixed: _, variable } =>
-            if variable.is_empty() { Some(fixed_bytes) } else { None },
-        LayoutHead::FixedOption { width, value: _ } => Some(width),
+        Layout::Struct { fixed_bytes, fixed: _, variable } =>
+            if variable.is_empty() { Some(*fixed_bytes) } else { None },
+        Layout::FixedOption { width, value: _ } => Some(*width),
         _ => None,
     }
 }
 
 #[inline(always)]
-pub(crate) fn fixed_width(layout: &Layout) -> (result: Option<u32>)
+pub(crate) const fn fixed_width(layout: &Layout) -> (result: Option<u32>)
     ensures result == width_spec(*layout),
 {
-    if let Layout::Flat { checked } = layout {
-        return flat_fixed_width(*checked);
+    if let Layout::Flat(checked) = layout {
+        checked.witness();
+        proof {
+            certified_width(*checked);
+            checked.metadata();
+            reveal(crate::layout_head::head_spec);
+        }
+        return if checked.is_fixed() {
+            Some(checked.header(1))
+        } else {
+            None
+        };
     }
     unflat_fixed_width(layout)
+}
+
+impl Layout {
+    /// Certifies a flat integer schema table, returning `Layout::Flat` on success.
+    #[inline(always)]
+    pub const fn from_words(words: &'static [u32], root: usize, budget: usize) -> (result: Option<Self>)
+        ensures result.is_some() == crate::flat_layout::layout_valid(words@, root as int, budget as int),
+            match result {
+                Some(Layout::Flat(checked)) => checked.view() == words@
+                    && checked.root_index() == root && checked.depth_budget() == budget
+                    && checked.valid(),
+                Some(_) => false,
+                None => true,
+            },
+    {
+        crate::flat_layout::certify(words, root, budget)
+    }
+
+    /// Checks whether a flat integer schema table is valid without requiring `'static` storage.
+    #[inline(always)]
+    pub const fn check_words(words: &[u32], root: usize, budget: usize) -> (result: bool)
+        ensures result == crate::flat_layout::layout_valid(words@, root as int, budget as int),
+    {
+        crate::flat_layout::check_flat_table(words, root, budget)
+    }
+
+    /// Returns the certified flat word table when this layout is flat.
+    #[inline(always)]
+    pub const fn flat_words(&self) -> Option<&'static [u32]> {
+        match self {
+            Layout::Flat(checked) => Some(checked.words()),
+            _ => None,
+        }
+    }
+
+    /// Returns the root word index when this layout is flat.
+    #[inline(always)]
+    pub const fn flat_root(&self) -> Option<usize> {
+        match self {
+            Layout::Flat(checked) => Some(checked.root()),
+            _ => None,
+        }
+    }
+
+    /// Returns the certified depth budget when this layout is flat.
+    #[inline(always)]
+    pub const fn flat_budget(&self) -> Option<usize> {
+        match self {
+            Layout::Flat(checked) => Some(checked.budget()),
+            _ => None,
+        }
+    }
+
+    /// Reads one word (`slot < 8`) from a flat root header, or `None` if unflat or out of range.
+    #[inline(always)]
+    pub const fn flat_header(&self, slot: usize) -> Option<u32> {
+        if slot >= 8 {
+            return None;
+        }
+        match self {
+            Layout::Flat(checked) => Some(checked.header(slot)),
+            _ => None,
+        }
+    }
+
+    /// Selects another aligned node inside the same certified flat table.
+    #[inline(always)]
+    pub const fn flat_subroot(&self, root: usize) -> Option<Self> {
+        match self {
+            Layout::Flat(checked) => match checked.subroot(root) {
+                Some(child) => Some(Layout::Flat(child)),
+                None => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Maps a struct declaration ordinal to its wire field index in a flat struct table.
+    #[inline(always)]
+    pub fn flat_declaration_index(&self, declaration: u16) -> Option<usize> {
+        match self {
+            Layout::Flat(checked) => checked.declaration_index(declaration),
+            _ => None,
+        }
+    }
+
+    /// Selects a flat struct field `(declaration, offset, child)` without panicking.
+    #[inline(always)]
+    pub fn flat_field(&self, index: usize, variable: bool) -> Option<(u16, u32, Self)> {
+        match self {
+            Layout::Flat(checked) => {
+                checked.witness();
+                let count = checked.header(if variable { 4 } else { 3 }) as usize;
+                if index >= count || checked.header(0) == 11 {
+                    return None;
+                }
+                let (decl, offset, child) = checked.field(index, variable);
+                Some((decl, offset, Layout::Flat(child)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Selects a flat child layout by field index without panicking.
+    #[inline(always)]
+    pub fn flat_child(&self, index: usize, variable: bool) -> Option<Self> {
+        match self {
+            Layout::Flat(checked) => {
+                checked.witness();
+                let count = checked.header(if variable { 4 } else { 3 }) as usize;
+                if index >= count || checked.header(0) == 11 {
+                    return None;
+                }
+                Some(Layout::Flat(checked.child(index, variable)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns whether this fixed descriptor admits every bit pattern without semantic checks.
+    #[inline(always)]
+    pub const fn is_unrestricted(&self) -> bool {
+        match self {
+            Layout::Flat(checked) => checked.is_unrestricted(),
+            Layout::Leaf(Leaf::Unsigned(_) | Leaf::Signed(_) | Leaf::Raw(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Returns the exact fixed wire width when this layout has fixed kind, or `None` if variable.
+    #[inline(always)]
+    pub const fn fixed_size(&self) -> (result: Option<u32>)
+        ensures result == width_spec(*self),
+    {
+        fixed_width(self)
+    }
+
+    /// Classifies a node tag without decoding unused child or key metadata.
+    #[inline(always)]
+    pub fn tag(&self) -> (result: u32)
+        ensures
+            matches!(self.head(), LayoutHead::Leaf(Leaf::Bool)) <==> (result == 3),
+            matches!(self.head(), LayoutHead::Leaf(Leaf::F32 | Leaf::F64)) <==> (result == 13 || result == 14),
+            match self.head() {
+                LayoutHead::Leaf(_) => crate::flat_layout::is_fixed_leaf_tag(result),
+                LayoutHead::Str => result == 5,
+                LayoutHead::Option { .. } => result == 6,
+                LayoutHead::FixedOption { .. } => result == 15,
+                LayoutHead::List { .. } => result == 7,
+                LayoutHead::Map { .. } => result == 8,
+                LayoutHead::Struct { .. } => result == 9,
+                LayoutHead::Enum { .. } => result == 11,
+            },
+    {
+        proof { reveal(crate::layout_head::head_spec); }
+        match self {
+            Layout::Flat(checked) => {
+                checked.witness();
+                checked.header(0)
+            }
+            Layout::Leaf(Leaf::Unsigned(_)) => 1,
+            Layout::Leaf(Leaf::Signed(_)) => 2,
+            Layout::Leaf(Leaf::Bool) => 3,
+            Layout::Leaf(Leaf::Raw(_)) => 4,
+            Layout::Leaf(Leaf::F32) => 13,
+            Layout::Leaf(Leaf::F64) => 14,
+            Layout::Str => 5,
+            Layout::Option { .. } => 6,
+            Layout::FixedOption { .. } => 15,
+            Layout::List { .. } => 7,
+            Layout::Map { .. } => 8,
+            Layout::Struct { .. } => 9,
+        }
+    }
 }
 
 /// Metadata relation for the remaining declaration-ordered merge of two arrays.
@@ -198,7 +397,7 @@ pub(crate) fn fixed_width(layout: &Layout) -> (result: Option<u32>)
 /// The merge consumes every ordinal exactly once and accumulates packed fixed
 /// widths. It describes metadata only, independently of all byte predicates.
 pub open spec fn descriptor_fields(
-    fixed: Seq<crate::Field>, variable: Seq<crate::Field>, fixed_bytes: u32,
+    fixed: Seq<Field>, variable: Seq<Field>, fixed_bytes: u32,
     i: int, j: int, offset: int, budget: nat,
 ) -> bool
     decreases budget, 0int, fixed.len() + variable.len() - i - j,
@@ -225,7 +424,7 @@ pub open spec fn descriptor_fields(
 
 /// Exposes one merge transition while keeping recursive descriptor facts folded.
 pub(crate) proof fn descriptor_fields_step(
-    fixed: Seq<crate::Field>, variable: Seq<crate::Field>, fixed_bytes: u32,
+    fixed: Seq<Field>, variable: Seq<Field>, fixed_bytes: u32,
     i: int, j: int, offset: int, budget: nat,
 )
     ensures descriptor_fields(fixed, variable, fixed_bytes, i, j, offset, budget) == (
@@ -251,7 +450,7 @@ pub(crate) proof fn descriptor_fields_step(
 
 /// Flat enum metadata holds independently of the current traversal budget.
 #[verifier::opaque]
-pub open spec fn enum_certificate(checked: crate::CheckedLayout) -> bool {
+pub open spec fn enum_certificate(checked: FlatTable) -> bool {
     checked.valid()
 }
 
@@ -316,7 +515,7 @@ pub(crate) proof fn descriptor_valid_monotone(layout: Layout, small: nat, large:
 }
 
 proof fn descriptor_fields_monotone(
-    fixed: Seq<crate::Field>, variable: Seq<crate::Field>, fixed_bytes: u32,
+    fixed: Seq<Field>, variable: Seq<Field>, fixed_bytes: u32,
     i: int, j: int, offset: int, small: nat, large: nat,
 )
     requires
@@ -341,9 +540,9 @@ proof fn descriptor_fields_monotone(
 }
 
 /// Certified integer widths agree with the descriptor head seen by byte proofs.
-pub(crate) proof fn certified_width(checked: crate::CheckedLayout)
+pub(crate) proof fn certified_width(checked: FlatTable)
     requires checked.valid(),
-    ensures width_spec(Layout::Flat { checked }) ==
+    ensures width_spec(Layout::Flat(checked)) ==
         if crate::flat_layout::is_fixed(checked.view(), checked.root_index()) {
             Some(checked.view()[checked.root_index()+1])
         } else { None },
@@ -354,7 +553,7 @@ pub(crate) proof fn certified_width(checked: crate::CheckedLayout)
 
 /// Local flat field rules compose into the existing recursive metadata relation.
 proof fn certified_fields(
-    checked: crate::CheckedLayout, i: int, j: int, offset: int, budget: nat,
+    checked: FlatTable, i: int, j: int, offset: int, budget: nat,
 )
     requires checked.valid(), checked.view()[checked.root_index()] == 9,
         0 < budget <= crate::MAX_DEPTH,
@@ -365,8 +564,8 @@ proof fn certified_fields(
             checked.view()[checked.root_index()+4] as int,
             i,j,offset,checked.view()[checked.root_index()+2] as int),
     ensures descriptor_fields(
-        crate::Fields::Flat { layout: &checked, variable: false }.view(),
-        crate::Fields::Flat { layout: &checked, variable: true }.view(),
+        Fields::Flat { layout: &checked, variable: false }.view(),
+        Fields::Flat { layout: &checked, variable: true }.view(),
         checked.view()[checked.root_index()+1], i,j,offset,budget),
     decreases budget, 0int,
         checked.view()[checked.root_index()+3] + checked.view()[checked.root_index()+4] - i-j,
@@ -392,10 +591,10 @@ proof fn certified_fields(
 }
 
 /// A valid exact table certificate establishes the recursive kernel relation.
-pub(crate) proof fn certified_descriptor(checked: crate::CheckedLayout, budget: nat)
+pub(crate) proof fn certified_descriptor(checked: FlatTable, budget: nat)
     requires checked.valid(), 0 < budget <= crate::MAX_DEPTH,
         checked.view()[checked.root_index()+2] <= budget,
-    ensures descriptor_valid(Layout::Flat { checked }, budget),
+    ensures descriptor_valid(Layout::Flat(checked), budget),
     decreases budget, 1int, 0int,
 {
     checked.metadata();
@@ -410,6 +609,67 @@ pub(crate) proof fn certified_descriptor(checked: crate::CheckedLayout, budget: 
         },
         9 => { certified_fields(checked,0,0,0,budget); },
         11 => { reveal(enum_certificate); },
+        _ => {},
+    }
+}
+
+proof fn descriptor_fields_member(
+    fixed: Seq<Field>, variable: Seq<Field>, fixed_bytes: u32,
+    i: int, j: int, offset: int, budget: nat, index: int,
+)
+    requires descriptor_fields(fixed, variable, fixed_bytes, i, j, offset, budget),
+        (i <= index < fixed.len() || fixed.len() + j <= index < fixed.len() + variable.len()),
+    ensures budget > 0,
+        if index < fixed.len() { descriptor_valid(fixed[index].layout, (budget - 1) as nat) }
+        else { descriptor_valid(variable[index - fixed.len()].layout, (budget - 1) as nat) },
+    decreases fixed.len() + variable.len() - i - j,
+{
+    reveal_with_fuel(descriptor_fields, 2);
+    if i < fixed.len() && (j == variable.len() || fixed[i].declaration <= variable[j].declaration) {
+        if index != i {
+            let width = width_spec(fixed[i].layout).unwrap();
+            descriptor_fields_member(fixed, variable, fixed_bytes, i + 1, j, offset + width, budget, index);
+        }
+    } else if index != fixed.len() + j {
+        descriptor_fields_member(fixed, variable, fixed_bytes, i, j + 1, offset, budget, index);
+    }
+}
+
+/// Certified flat node depth is exact: `descriptor_valid` holds iff `header(2) <= budget`.
+proof fn certified_depth_exact(checked: FlatTable, budget: nat)
+    requires checked.valid(), descriptor_valid(Layout::Flat(checked), budget),
+    ensures checked.view()[checked.root_index() + 2] <= budget,
+    decreases budget,
+{
+    checked.metadata();
+    reveal(crate::layout_head::head_spec);
+    reveal_with_fuel(descriptor_valid, 2);
+    let w = checked.view(); let r = checked.root_index();
+    match w[r] {
+        6 | 7 | 8 | 15 => {
+            let child = w[w[r + 5] as int + 3] as int;
+            checked.retarget_valid(child);
+            certified_depth_exact(checked.retarget(child), (budget - 1) as nat);
+        },
+        9 => {
+            let nf = w[r + 3] as int;
+            let nv = w[r + 4] as int;
+            let start = w[r + 5] as int;
+            let k = choose|i: int| 0 <= i < nf + nv
+                && #[trigger] crate::flat_layout::field_depth(w, start, i) + 1 == w[r + 2];
+            let fixed = Fields::Flat { layout: &checked, variable: false }.view();
+            let variable = Fields::Flat { layout: &checked, variable: true }.view();
+            descriptor_fields_member(fixed, variable, w[r + 1], 0, 0, 0, budget, k);
+            let child = w[start + 8 * k + 3] as int;
+            checked.field_metadata(if k < nf { k } else { k - nf }, k >= nf);
+            checked.retarget_valid(child);
+            if k < nf {
+                assert(fixed[k].layout == Layout::Flat(checked.retarget(child)));
+            } else {
+                assert(variable[k - nf].layout == Layout::Flat(checked.retarget(child)));
+            }
+            certified_depth_exact(checked.retarget(child), (budget - 1) as nat);
+        },
         _ => {},
     }
 }
@@ -429,7 +689,7 @@ pub fn check_layout(layout: &Layout, max_depth: usize) -> (result: Result<()>)
         }),
 {
     if max_depth == crate::MAX_DEPTH {
-        if let Layout::Flat { checked } = layout {
+        if let Layout::Flat(checked) = layout {
             checked.witness();
             proof { certified_descriptor(*checked, max_depth as nat); }
             return Ok(());
@@ -449,16 +709,24 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
     if max_depth == 0 || max_depth > crate::MAX_DEPTH {
         return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
     }
-    if max_depth == crate::MAX_DEPTH {
-        if let Layout::Flat { checked } = layout {
+    proof { reveal(crate::layout_head::head_spec); }
+    match layout {
+        Layout::Flat(checked) => {
             checked.witness();
-            proof { certified_descriptor(*checked, max_depth as nat); }
-            return Ok(());
-        }
-    }
-    match layout.head() {
-        LayoutHead::Leaf(leaf) => {
-            let valid = match leaf {
+            if checked.header(2) as usize <= max_depth {
+                proof { certified_descriptor(*checked, max_depth as nat); }
+            } else {
+                proof {
+                    if descriptor_valid(*layout, max_depth as nat) {
+                        certified_depth_exact(*checked, max_depth as nat);
+                        assert(false);
+                    }
+                }
+                return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+            }
+        },
+        Layout::Leaf(leaf) => {
+            let valid = match *leaf {
                 Leaf::Unsigned(width) | Leaf::Signed(width) =>
                     width == 1 || width == 2 || width == 4 || width == 8 || width == 16,
                 Leaf::Bool | Leaf::F32 | Leaf::F64 => true,
@@ -466,27 +734,24 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
             };
             if !valid { return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)); }
         },
-        LayoutHead::Str => {},
-        LayoutHead::Option { value } => { check_layout_inner(&value, max_depth - 1)?; },
-        LayoutHead::FixedOption { width, value } => {
-            let child_width = match fixed_width(&value) {
+        Layout::Str => {},
+        Layout::Option { value } => {
+            check_layout_inner(value, max_depth - 1)?;
+        },
+        Layout::FixedOption { width, value } => {
+            let child_width = match fixed_width(value) {
                 Some(child_width) if child_width > 0 => child_width,
                 _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
             };
-            if child_width.checked_add(1) != Some(width) {
+            if child_width.checked_add(1) != Some(*width) {
                 return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
             }
-            check_layout_inner(&value, max_depth - 1)?;
+            check_layout_inner(value, max_depth - 1)?;
         },
-        LayoutHead::List { element } => { check_layout_inner(&element, max_depth - 1)?; },
-        LayoutHead::Enum { layout: checked } => {
-            checked.witness();
-            proof { reveal(enum_certificate); }
-            if checked.header(2) as usize > max_depth {
-                return Err(ErrorKind::InvalidSchema.into());
-            }
+        Layout::List { element } => {
+            check_layout_inner(element, max_depth - 1)?;
         },
-        LayoutHead::Map { key, value } => {
+        Layout::Map { key, value } => {
             let valid = match key.domain {
                 KeyDomain::Unsigned | KeyDomain::Signed =>
                     key.width == 1 || key.width == 2 || key.width == 4
@@ -495,9 +760,10 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
                 KeyDomain::Raw => key.width > 0,
             };
             if !valid { return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)); }
-            check_layout_inner(&value, max_depth - 1)?;
+            check_layout_inner(value, max_depth - 1)?;
         },
-        LayoutHead::Struct { fixed_bytes, fixed, variable } => {
+        Layout::Struct { fixed_bytes, fixed, variable } => {
+            let fixed_bytes = *fixed_bytes;
             if fixed.len() > 65535 || variable.len() > 65535 - fixed.len()
                 || fixed.len() + variable.len() == 0
                 || (variable.is_empty() && fixed_bytes == 0) {
@@ -512,18 +778,18 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
                     fixed.len() + variable.len() <= 65535,
                     max_depth > 0,
                     descriptor_valid(*layout, max_depth as nat)
-                        == descriptor_fields(fixed.view(), variable.view(), fixed_bytes, 0, 0, 0, max_depth as nat),
-                    descriptor_fields(fixed.view(), variable.view(), fixed_bytes, 0, 0, 0, max_depth as nat)
-                        == descriptor_fields(fixed.view(), variable.view(), fixed_bytes,
+                        == descriptor_fields(Fields::Fixed(fixed).view(), Fields::Variable(variable).view(), fixed_bytes, 0, 0, 0, max_depth as nat),
+                    descriptor_fields(Fields::Fixed(fixed).view(), Fields::Variable(variable).view(), fixed_bytes, 0, 0, 0, max_depth as nat)
+                        == descriptor_fields(Fields::Fixed(fixed).view(), Fields::Variable(variable).view(), fixed_bytes,
                             i as int, j as int, offset as int, max_depth as nat),
                 decreases fixed.len() + variable.len() - i - j,
             {
                 proof { reveal_with_fuel(descriptor_fields, 2); }
                 let declaration = (i + j) as u16;
                 if i < fixed.len()
-                    && (j == variable.len() || fixed.get(i).declaration <= variable.get(j).declaration) {
-                    let field = &fixed.get(i);
-                    let width = match fixed_width(&field.layout) {
+                    && (j == variable.len() || fixed[i].declaration <= variable[j].declaration) {
+                    let field = &fixed[i];
+                    let width = match fixed_width(field.layout) {
                         Some(width) => width,
                         None => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
                     };
@@ -534,15 +800,15 @@ fn check_layout_inner(layout: &Layout, max_depth: usize) -> (result: Result<()>)
                         Some(end) => end,
                         None => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
                     };
-                    check_layout_inner(&field.layout, max_depth - 1)?;
+                    check_layout_inner(field.layout, max_depth - 1)?;
                     offset = end;
                     i += 1;
                 } else {
-                    let field = &variable.get(j);
-                    if field.declaration != declaration || fixed_width(&field.layout).is_some() {
+                    let field = &variable[j];
+                    if field.declaration != declaration || fixed_width(field.layout).is_some() {
                         return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
                     }
-                    check_layout_inner(&field.layout, max_depth - 1)?;
+                    check_layout_inner(field.layout, max_depth - 1)?;
                     j += 1;
                 }
             }

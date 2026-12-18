@@ -68,12 +68,8 @@ impl Schema for Value {
     const __HEADER: &'static [u32] = <u8 as Schema>::__HEADER;
     type __Children = blubber::__private::Nil;
     type Read<'a> = &'a [u8];
-    type Mut<'a> = blubber::raw::Edit<'a>;
     type Init<'a> = u8;
     type Removed = ();
-    fn project(edit: blubber::__private::Projection<'_, Self>) -> Self::Mut<'_> {
-        blubber::raw::into_edit(edit)
-    }
     fn read(view: View<'_>) -> blubber::Result<Self::Read<'_>> {
         event(b'v', view.base());
         assert_ne!(view.bytes()[0], 254, "value decoder unwind");
@@ -121,12 +117,13 @@ fn map_fold_matches_next_for_empty_singleton_partial_and_exhausted_states() {
             for consumed in 0..=count {
                 let mut iter = map.iter();
                 for _ in 0..consumed {
-                    iter.next().unwrap();
+                    iter.next().unwrap().unwrap();
                 }
                 take_events();
                 let mut repeated = iter.clone();
                 let mut expected = Vec::new();
-                while let Some((key, value)) = repeated.next() {
+                while let Some(item) = repeated.next() {
+                    let (key, value) = item.unwrap();
                     event(b'f', u32::from(key.0));
                     expected.push((key, value));
                 }
@@ -134,7 +131,8 @@ fn map_fold_matches_next_for_empty_singleton_partial_and_exhausted_states() {
                 assert!(repeated.next().is_none());
                 assert_eq!(repeated.size_hint(), (0, Some(0)));
                 let expected_events = take_events();
-                let actual = iter.fold(Vec::new(), |mut out, (key, value)| {
+                let actual = iter.fold(Vec::new(), |mut out, item| {
+                    let (key, value) = item.unwrap();
                     event(b'f', u32::from(key.0));
                     out.push((key, value));
                     out
@@ -160,32 +158,42 @@ fn map_fold_stops_at_the_same_codec_or_callback_unwind() {
                 }
                 let mut bytes = [3, 0, 0, 0, 1, 7, 2, 8, 3, 9];
                 bytes[4 + 2 * slot + usize::from(!key)] = fault;
-                let mut expected_panic = None;
+                let mut expected_outcome = None;
                 for fold in [false, true] {
                     take_events();
                     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                         let iter = map(&bytes, 71).iter();
+                        let mut first_err = None;
                         if fold {
-                            iter.fold((), |(), (key, _)| event(b'f', u32::from(key.0)));
+                            iter.fold((), |(), item| match item {
+                                Ok((key, _)) => event(b'f', u32::from(key.0)),
+                                Err(err) => first_err = Some(err),
+                            });
                         } else {
                             let mut iter = iter;
-                            while let Some((key, _)) = iter.next() {
-                                event(b'f', u32::from(key.0));
+                            while let Some(item) = iter.next() {
+                                match item {
+                                    Ok((key, _)) => event(b'f', u32::from(key.0)),
+                                    Err(err) => first_err = Some(err),
+                                }
                             }
-                            unreachable!("fault must stop stepping");
                         }
+                        first_err
                     }));
-                    assert!(result.is_err());
-                    let payload = result.unwrap_err();
-                    let message = payload
-                        .downcast_ref::<String>()
-                        .map(String::as_str)
-                        .or_else(|| payload.downcast_ref::<&str>().copied())
-                        .unwrap();
-                    if let Some(expected) = &expected_panic {
-                        assert_eq!(message, expected);
+                    let outcome = match result {
+                        Ok(Some(err)) => format!("Err({err:?})"),
+                        Ok(None) => panic!("fault must produce error or unwind"),
+                        Err(payload) => payload
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| payload.downcast_ref::<&str>().copied())
+                            .unwrap()
+                            .to_owned(),
+                    };
+                    if let Some(expected) = &expected_outcome {
+                        assert_eq!(&outcome, expected);
                     }
-                    expected_panic = Some(message.to_owned());
+                    expected_outcome = Some(outcome);
                     let actual = take_events();
                     let mut expected = Vec::new();
                     for i in 0..slot {
@@ -215,7 +223,8 @@ fn map_fold_stops_at_the_same_codec_or_callback_unwind() {
             let bytes = [3, 0, 0, 0, 1, 7, 2, 8, 3, 9];
             let mut callbacks = 0;
             let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let callback = |(), (key, _): (Key, &[u8])| {
+                let callback = |(), item: blubber::Result<(Key, &[u8])>| {
+                    let (key, _) = item.unwrap();
                     event(b'f', u32::from(key.0));
                     let at = callbacks;
                     callbacks += 1;
@@ -258,13 +267,15 @@ fn map_fold_preserves_bool_faults_and_once_only_rebasing() {
                     .read::<Map<bool, bool>>()
                     .unwrap();
                 let mut callbacks = Vec::new();
-                let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    map.iter().fold((), |(), pair| callbacks.push(pair));
-                }));
-                assert_eq!(result.is_err(), key > 1 || value > 1);
+                let mut fold_err = None;
+                map.iter().fold((), |(), item| match item {
+                    Ok(pair) => callbacks.push(pair),
+                    Err(e) => fold_err = Some(e),
+                });
+                assert_eq!(fold_err.is_some(), key > 1 || value > 1);
                 assert_eq!(callbacks[0], (false, true));
-                assert_eq!(callbacks.len(), if result.is_err() { 1 } else { 2 });
-                let mut iter = map.try_iter();
+                assert_eq!(callbacks.len(), if fold_err.is_some() { 1 } else { 2 });
+                let mut iter = map.iter();
                 assert_eq!(iter.next(), Some(Ok((false, true))));
                 let expected = if key > 1 {
                     Err(Error::new(ErrorKind::InvalidBool, base + 6))
@@ -283,7 +294,7 @@ fn map_fold_preserves_bool_faults_and_once_only_rebasing() {
     for byte in [252, 253, 255] {
         let bytes = [1, 0, 0, 0, byte, 7];
         take_events();
-        let mut iter = map(&bytes, 91).try_iter();
+        let mut iter = map(&bytes, 91).iter();
         let expected = match byte {
             252 => Error::Program { code: 17 },
             253 => ErrorKind::InvalidTag.into(),
@@ -301,7 +312,7 @@ fn map_fold_fallback_keeps_variable_and_foreign_descriptors() {
     let map = super::support::read::<Map<u16, blubber::Str>>(&bytes).unwrap();
     assert_eq!(
         map.iter().fold(Vec::new(), |mut out, pair| {
-            out.push(pair);
+            out.push(pair.unwrap());
             out
         }),
         [(1, ""), (2, "é")]
@@ -311,11 +322,12 @@ fn map_fold_fallback_keeps_variable_and_foreign_descriptors() {
         .unwrap()
         .read::<Map<u8, u32>>()
         .unwrap();
-    assert!(std::panic::catch_unwind(|| map.iter().fold(0usize, |count, _| count + 1)).is_err());
+    let results: Vec<_> = map.iter().collect();
+    assert!(results.len() == 1 && results[0].is_err());
     let bytes = [1, 0, 0, 0, 7, 9];
     take_events();
     let map = map_for_inherited_value(&bytes);
-    assert_eq!(map.iter().fold(0, |_, (_, value)| value[0]), 9);
+    assert_eq!(map.iter().fold(0, |_, item| item.unwrap().1[0]), 9);
     assert_eq!(take_events(), [(b'v', 34)]);
 }
 
@@ -359,7 +371,8 @@ fn map_fold_drops_the_accumulator_once_on_each_unwind_path() {
             let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 let iter = map(&bytes, 71).iter();
                 let guard = CallbackGuard;
-                let callback = move |mut acc: Accumulator, (key, _): (Key, &[u8])| {
+                let callback = move |mut acc: Accumulator, item: blubber::Result<(Key, &[u8])>| {
+                    let (key, _) = item.unwrap();
                     guard.observe();
                     acc.0 += 1;
                     event(b'f', u32::from(key.0));

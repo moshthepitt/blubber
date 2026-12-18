@@ -1,22 +1,22 @@
 import {
   addU32,
-  allocBytes,
   asUint8Array,
   bufView,
   checkU32,
   checkZeroPadding,
   compareBytes,
-  concatBytes,
   decodeUtf8,
   encodeAddress,
   encodeBase58,
-  encodeUtf8,
+  hasOwn,
   inRange,
+  isObj,
   mulU32,
   readInt,
   readU32LE,
   req,
   toHex,
+  utf8Encode,
   writeInt,
   writeU32LE,
   type ReadonlyUint8Array,
@@ -63,12 +63,9 @@ const isIntSchema = (
 ): schema is UnsignedSchema<number> | UnsignedSchema<bigint> | SignedSchema<number> | SignedSchema<bigint> =>
   schema.kind === 'unsigned' || schema.kind === 'signed';
 
-const NAN64 = 0x7ff8_0000_0000_0000n;
-const NAN32 = 0x7fc0_0000;
-
 const encodeKey = (ks: AnyKeySchema, value: unknown): Uint8Array => {
-  const out = allocBytes(ks.fixedWidth);
-  return writeFixedInto(ks, out, bufView(out), 0, value, 1, true), out;
+  const out = new Uint8Array(ks.fixedWidth);
+  return walkEncode(ks, value, out, 0, 1, false, undefined, true), out;
 };
 
 const checkKeyOrder = (a: Uint8Array, ao: number, b: Uint8Array, bo: number, w: number, offset?: number): void => {
@@ -86,14 +83,9 @@ const readCount = (bytes: Uint8Array, absOffset: number): number => (
   readU32LE(bytes, 0)
 );
 
-const isObj = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
+const own = (obj: Record<string, unknown>, key: string): unknown => (req(hasOwn(obj, key)), obj[key]);
 
-const encodeTagged = (tag: number, payload: Uint8Array | null, fixedWidth: number | null): Uint8Array => {
-  const out = allocBytes(fixedWidth ?? addU32(1, payload ? payload.length : 0));
-  out[0] = tag;
-  if (payload) out.set(payload, 1);
-  return out;
-};
+export type MapQueue = [Uint8Array, unknown][][];
 
 function readFixed(
   s: AnySchema,
@@ -105,13 +97,12 @@ function readFixed(
   keyOrder = false,
 ): unknown {
   const kind = s.kind;
-  if (isIntSchema(s)) return readInt(bytes, off, s.width, kind === 'signed', keyOrder, dv);
+  if (isIntSchema(s)) return readInt(bytes, off, s.width, kind === 'signed', keyOrder);
   if (kind === 'bool') return req(bytes[off]! <= 1, 'InvalidBool', absOff), bytes[off] === 1;
   if (kind === 'f32' || kind === 'f64') {
     const f64 = kind === 'f64';
-    const at = bytes.byteOffset + off;
-    const v = f64 ? dv.getFloat64(at, true) : dv.getFloat32(at, true);
-    req(v === v || (f64 ? dv.getBigUint64(at, true) === NAN64 : dv.getUint32(at, true) === NAN32), 'InvalidFloat', absOff);
+    const v = dv[f64 ? 'getFloat64' : 'getFloat32'](bytes.byteOffset + off, true);
+    req(v === v || (f64 ? !readU32LE(bytes, off) && readU32LE(bytes, off + 4) === 0x7ff8_0000 : readU32LE(bytes, off) === 0x7fc0_0000), 'InvalidFloat', absOff);
     return v;
   }
   if (kind === 'address') return encodeBase58(bytes.subarray(off, off + 32));
@@ -129,64 +120,10 @@ export function decodeFixedFields(
   dv = bufView(bytes),
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  let cur = '';
-  try {
-    for (const [name, fs, rel] of fields) {
-      cur = name;
-      req(sub > 0, 'DepthExceeded');
-      out[name] = readFixed(fs, bytes, base + rel, absBase + rel, sub, dv);
-    }
-  } catch (e) {
-    prependErrorPath(e, cur);
+  for (const [name, fs, rel] of fields) {
+    out[name] = withPath(() => (req(sub > 0, 'DepthExceeded'), readFixed(fs, bytes, base + rel, absBase + rel, sub, dv)), name);
   }
   return out;
-}
-
-const allocCount = (count: number, stride: number): Uint8Array => {
-  const out = allocBytes(addU32(4, mulU32(count, stride)));
-  return writeU32LE(out, 0, count), out;
-};
-
-function writeFixedInto(
-  schema: AnySchema,
-  out: Uint8Array,
-  dv: DataView,
-  offset: number,
-  value: unknown,
-  depth: number,
-  keyOrder = false,
-): void {
-  req(depth > 0, 'DepthExceeded');
-  const kind = schema.kind;
-  if (kind === 'custom') return writeFixedInto(schema.wire, out, dv, offset, value, depth, keyOrder);
-  if (isIntSchema(schema)) writeInt(out, offset, schema.width, kind === 'signed', value as number | bigint, keyOrder, dv);
-  else if (kind === 'bool') (req(typeof value === 'boolean', 'InvalidBool'), (out[offset] = value ? 1 : 0));
-  else if (kind === 'f32' || kind === 'f64') {
-    req(typeof value === 'number', 'InvalidFloat');
-    const f64 = kind === 'f64';
-    value !== value
-      ? f64
-        ? dv.setBigUint64(offset, NAN64, true)
-        : dv.setUint32(offset, NAN32, true)
-      : f64
-        ? dv.setFloat64(offset, value, true)
-        : dv.setFloat32(offset, value, true);
-  }
-  else if (kind === 'address') out.set(encodeAddress(value as string), offset);
-  else if (kind === 'raw') {
-    const raw = asUint8Array(value as ReadonlyUint8Array | Uint8Array);
-    req(raw.length === schema.width, 'InvalidBoundary');
-    out.set(raw, offset);
-  } else if (kind === 'struct') {
-    req(isObj(value));
-    const [fixedFields] = getMeta<StructLayout>(schema);
-    let cur = '';
-    try {
-      for (const [name, fs, off] of fixedFields) writeFixedInto(fs, out, dv, offset + off, value[(cur = name)], depth - 1);
-    } catch (e) {
-      prependErrorPath(e, cur);
-    }
-  } else out.set(encodeNode(schema, value, depth, false), offset);
 }
 
 function validateEnds(
@@ -221,8 +158,7 @@ function decodeElided(
     return fixedFields ? decodeFixedFields(fixedFields, bytes, 0, absOffset, sub, dv) : [];
   }
   const payloadStart = addU32(dirOffset, mulU32(count - 1, 4));
-  const rem = bytes.length - dirOffset;
-  req(bytes.length >= payloadStart, 'Truncated', absOffset + dirOffset + rem - (rem % 4));
+  req(bytes.length >= payloadStart, 'Truncated', absOffset + bytes.length - ((bytes.length - dirOffset) % 4));
   const payloadLen = bytes.length - payloadStart;
   validateEnds(bytes, dirOffset, count - 1, 4, payloadLen, absOffset);
   const isFields = Array.isArray(childOrFields);
@@ -248,31 +184,6 @@ function decodeElided(
   return out;
 }
 
-function encodeElided(
-  value: unknown,
-  childOrFields: AnySchema | readonly (readonly [string, AnySchema])[],
-  sub: number,
-  strictKeyOrder: boolean,
-): Uint8Array[] {
-  const isFields = Array.isArray(childOrFields);
-  const count = isFields ? childOrFields.length : (value as unknown[]).length;
-  const parts = new Array<Uint8Array>(count);
-  const dir = allocBytes(count > 1 ? mulU32(count - 1, 4) : 0);
-  let seg: PathSegment = 0;
-  try {
-    for (let i = 0, end = 0; i < count; i++) {
-      const f = isFields ? childOrFields[i]! : null;
-      seg = f ? f[0] : i;
-      const part = encodeNode(f ? f[1] : (childOrFields as AnySchema), (value as Record<PathSegment, unknown>)[seg], sub, strictKeyOrder);
-      parts[i] = part;
-      if (i + 1 < count) writeU32LE(dir, i * 4, (end = addU32(end, part.length)));
-    }
-  } catch (e) {
-    prependErrorPath(e, seg);
-  }
-  return count > 1 ? [dir, ...parts] : parts;
-}
-
 export function decodeNode(
   schema: AnySchema,
   bytes: Uint8Array,
@@ -294,19 +205,14 @@ export function decodeNode(
     const count = readCount(bytes, absOffset);
     const child = kind === 'list' ? schema.child : null;
     const elemWidth = child ? child.fixedWidth : 1;
-    if (elemWidth === null) {
-      return decodeElided(bytes, 4, count, absOffset, child!, sub, dv);
-    }
+    if (elemWidth === null) return decodeElided(bytes, 4, count, absOffset, child!, sub, dv);
     const end = addU32(4, mulU32(count, elemWidth));
     checkLength(len, end, absOffset, 4);
     req(!count || sub > 0, 'DepthExceeded');
     if (!child) return bytes.slice(4, end);
     const out = new Array<unknown>(count);
-    let i = 0;
-    try {
-      for (let pos = 4; i < count; i++, pos += elemWidth) out[i] = readFixed(child, bytes, pos, absOffset + pos, sub, dv);
-    } catch (e) {
-      prependErrorPath(e, i);
+    for (let i = 0, pos = 4; i < count; i++, pos += elemWidth) {
+      out[i] = withPath(() => readFixed(child, bytes, pos, absOffset + pos, sub, dv), i);
     }
     return out;
   }
@@ -366,7 +272,10 @@ export function decodeNode(
     req(tag === 1, 'InvalidTag', absOffset);
     const cw = schema.child.fixedWidth;
     if (fw === null && cw !== null) checkLength(len - 1, cw, absOffset + 1);
-    const decoded = decodeNode(schema.child, bytes.subarray(1), absOffset + 1, sub, dv);
+    const decoded = withPath(
+      () => decodeNode(schema.child, bytes.subarray(1), absOffset + 1, sub, dv),
+      schema.tagged ? 'value' : undefined,
+    );
     return schema.tagged ? some(decoded) : decoded;
   }
 
@@ -399,135 +308,215 @@ export function decodeNode(
   return readFixed(schema, bytes, 0, absOffset, 1, dv);
 }
 
-export function encodeNode(schema: AnySchema, value: unknown, depth: number, strictKeyOrder: boolean): Uint8Array {
-  req(depth > 0, 'DepthExceeded');
-  const kind = schema.kind;
-  if (kind === 'custom') return encodeNode(schema.wire, value, depth, strictKeyOrder);
+/**
+ * Unified two-pass encoder walker:
+ * - Pass 1 (`out === null`): validates & measures exact Format 1 byte length with zero output allocation.
+ * - Pass 2 (`out !== null`): writes directly into pre-allocated `out` at cursor `at`, returning end cursor.
+ */
+export function walkEncode(
+  rootSchema: AnySchema,
+  rootValue: unknown,
+  out: Uint8Array | null,
+  startAt: number,
+  rootDepth: number,
+  strictKeyOrder: boolean,
+  maps?: MapQueue,
+  rootKeyOrder = false,
+): number {
+  const dv = out ? bufView(out) : null;
+  const put32 = (o: number, v: number) => out && writeU32LE(out, o, v);
 
-  const sub = depth - 1;
-  const fw = schema.fixedWidth;
-  if (kind === 'str') return encodeUtf8(value as string);
-
-  if (kind === 'byteList') {
-    const raw = asUint8Array(value as ReadonlyUint8Array | Uint8Array);
-    req(!raw.length || sub > 0, 'DepthExceeded');
-    const out = allocCount(raw.length, 1);
-    return out.set(raw, 4), out;
-  }
-
-  if (kind === 'list') {
-    req(Array.isArray(value));
-    const count = value.length;
-    const child = schema.child;
-    const elemWidth = child.fixedWidth;
-    if (elemWidth !== null) {
-      const out = allocCount(count, elemWidth);
-      const dv = bufView(out);
-      let i = 0;
-      try {
-        for (let pos = 4; i < count; i++, pos += elemWidth) writeFixedInto(child, out, dv, pos, value[i], sub);
-      } catch (e) {
-        prependErrorPath(e, i);
-      }
-      return out;
-    }
-    return concatBytes([allocCount(count, 0), ...encodeElided(value, child, sub, strictKeyOrder)]);
-  }
-
-  if (kind === 'map') {
-    req(isObj(value) && Symbol.iterator in value);
-    const ks = schema.key;
-    const kw = ks.fixedWidth;
-    const vs = schema.value;
-    const vw = vs.fixedWidth;
-    const rows: [Uint8Array, unknown][] = [];
-    let i = 0;
-    let col = 0;
+  const walkElided = (
+    dir: number,
+    count: number,
+    childOrFields: AnySchema | readonly (readonly [string, AnySchema])[],
+    value: unknown,
+    sub: number,
+    elide: boolean,
+    fixedFields?: readonly (readonly [string, AnySchema, number])[],
+    baseAt = 0,
+  ): number => {
+    const isFields = Array.isArray(childOrFields);
+    let cur = addU32(dir, elide && count > 1 ? mulU32(count - 1, 4) : 0);
+    const base = cur;
+    let seg: PathSegment = 0;
     try {
-      for (const pair of value as Iterable<readonly [unknown, unknown]>) {
-        req(Array.isArray(pair) && pair.length >= 2);
-        rows.push([encodeKey(ks, pair[0]), pair[1]]);
-        i++;
+      if (fixedFields) {
+        for (const [n, fs, off] of fixedFields) walk(fs, own(value as Record<string, unknown>, (seg = n)), baseAt + off, sub);
       }
-      col = -1;
-      const count = rows.length;
-      if (!strictKeyOrder) rows.sort((a, b) => compareBytes(a[0], 0, b[0], 0, kw));
-      const stride = addU32(kw, vw ?? 4);
-      const out = allocCount(count, stride);
-      const dv = bufView(out);
-      const parts = vw === null ? [out] : null;
-      for (let pos = 4, end = 0, j = 0; j < count; j++, pos += stride) {
-        const [k, rv] = rows[j]!;
-        i = j;
-        col = 0;
-        if (j) checkKeyOrder(rows[j - 1]![0], 0, k, 0, kw);
-        out.set(k, pos);
-        col = 1;
-        if (parts) {
-          const vb = encodeNode(vs, rv, sub, strictKeyOrder);
-          col = -1;
-          writeU32LE(out, pos + kw, (end = addU32(end, vb.length)));
-          parts.push(vb);
-        } else writeFixedInto(vs, out, dv, pos + kw, rv, sub);
+      for (let i = 0; i < count; i++) {
+        const f = isFields ? childOrFields[i]! : null;
+        seg = f ? f[0] : i;
+        cur = walk(
+          f ? f[1] : (childOrFields as AnySchema),
+          f ? own(value as Record<string, unknown>, f[0]) : (value as unknown[])[i],
+          cur,
+          sub,
+        );
+        if (elide && i + 1 < count) put32(dir + i * 4, cur - base);
       }
-      col = -1;
-      return parts ? concatBytes(parts) : out;
     } catch (e) {
-      if (col >= 0) prependErrorPath(e, i, col);
-      throw e;
+      prependErrorPath(e, seg);
     }
-  }
+    return cur;
+  };
 
-  if (kind === 'option' || kind === 'fixedOption') {
-    const tagged = schema.tagged;
-    const t = value as TaggedOption<unknown>;
-    const present = tagged
-      ? (req(isObj(t) && (t.__option === 'None' || t.__option === 'Some'), 'InvalidTag'), t.__option === 'Some')
-      : (req(value !== undefined, 'InvalidSchema', null, 'use null'), value !== null);
-    return present
-      ? encodeTagged(
-          1,
-          withPath(() => encodeNode(schema.child, tagged ? (t as { value: unknown }).value : value, sub, strictKeyOrder), tagged ? 'value' : undefined),
-          fw,
-        )
-      : allocBytes(fw ?? 1);
-  }
+  const walk = (schema: AnySchema, value: unknown, at: number, depth: number, keyOrder = false): number => {
+    req(depth > 0, 'DepthExceeded');
+    const kind = schema.kind;
+    if (kind === 'custom') return walk(schema.wire, value, at, depth, keyOrder);
 
-  if (kind === 'struct' && fw === null) {
-    const [, varFields, fixedBytes] = getMeta<StructLayout>(schema);
-    const fx = allocBytes(fixedBytes);
-    writeFixedInto(schema, fx, bufView(fx), 0, value, depth);
-    return concatBytes([fx, ...encodeElided(value, varFields, sub, strictKeyOrder)]);
-  }
+    const sub = depth - 1;
+    const fw = schema.fixedWidth;
 
-  if (kind === 'enum') {
-    const variant = isObj(value) ? getMeta<EnumLookup>(schema)[1].get(value.__kind as string) : undefined;
-    req(variant, 'InvalidTag', null, schema.variants.map((v) => v.name).join(', '));
-    return encodeTagged(
-      variant.tag,
-      variant.payload
-        ? withPath(() => encodeNode(variant.payload!, variant.key !== undefined ? (value as Record<string, unknown>)[variant.key] : value, sub, strictKeyOrder), variant.key)
-        : null,
-      fw,
-    );
-  }
+    if (kind === 'str') return addU32(at, utf8Encode(value as string, out, at));
 
-  const out = allocBytes(fw!);
-  return writeFixedInto(schema, out, bufView(out), 0, value, depth), out;
+    if (kind === 'byteList') {
+      const raw = asUint8Array(value as ReadonlyUint8Array | Uint8Array);
+      req(!raw.length || sub > 0, 'DepthExceeded');
+      put32(at, raw.length);
+      out?.set(raw, at + 4);
+      return addU32(at, addU32(4, raw.length));
+    }
+
+    if (kind === 'list') {
+      req(Array.isArray(value));
+      put32(at, value.length);
+      return walkElided(at + 4, value.length, schema.child, value, sub, schema.child.fixedWidth === null);
+    }
+
+    if (kind === 'map') {
+      const ks = schema.key;
+      const kw = ks.fixedWidth;
+      const vs = schema.value;
+      const vw = vs.fixedWidth;
+      let rows: [Uint8Array, unknown][];
+      let i = 0;
+      let col = 0;
+      try {
+        if (out) rows = maps!.shift()!;
+        else {
+          req(isObj(value) && Symbol.iterator in value);
+          rows = [];
+          for (const pair of value as Iterable<readonly [unknown, unknown]>) {
+            req(Array.isArray(pair) && pair.length >= 2);
+            rows.push([encodeKey(ks, pair[0]), pair[1]]);
+            i++;
+          }
+          col = -1;
+          if (!strictKeyOrder) rows.sort((a, b) => compareBytes(a[0], 0, b[0], 0, kw));
+          maps?.push(rows);
+        }
+        const count = rows.length;
+        const stride = addU32(kw, vw ?? 4);
+        put32(at, count);
+        let pos = at + 4;
+        let cur = addU32(pos, mulU32(count, stride));
+        const base = cur;
+        for (i = 0; i < count; i++, pos += stride) {
+          const [k, rv] = rows[i]!;
+          col = 0;
+          if (!out && i) checkKeyOrder(rows[i - 1]![0], 0, k, 0, kw);
+          out?.set(k, pos);
+          col = 1;
+          if (vw !== null) walk(vs, rv, pos + kw, sub);
+          else put32(pos + kw, (cur = walk(vs, rv, cur, sub)) - base);
+        }
+        col = -1;
+        return cur;
+      } catch (e) {
+        if (col >= 0) prependErrorPath(e, i, col);
+        throw e;
+      }
+    }
+
+    if (kind === 'option' || kind === 'fixedOption') {
+      const tagged = schema.tagged;
+      const t = value as TaggedOption<unknown>;
+      const present = tagged
+        ? (req(isObj(t) && hasOwn(t, '__option') && (t.__option === 'None' || t.__option === 'Some'), 'InvalidTag'), t.__option === 'Some')
+        : (req(value !== undefined, 'InvalidSchema', null, 'use null'), value !== null);
+      if (!present) return addU32(at, fw ?? 1);
+      if (out) out[at] = 1;
+      const end = withPath(
+        () => walk(schema.child, tagged ? own(t as unknown as Record<string, unknown>, 'value') : value, at + 1, sub),
+        tagged ? 'value' : undefined,
+      );
+      return fw !== null ? addU32(at, fw) : end;
+    }
+
+    if (kind === 'struct') {
+      req(isObj(value) && !Array.isArray(value));
+      const [fixedFields, varFields, fixedBytes] = getMeta<StructLayout>(schema);
+      return walkElided(addU32(at, fixedBytes), varFields.length, varFields, value, sub, true, fixedFields, at);
+    }
+
+    if (kind === 'enum') {
+      const variant = isObj(value) && hasOwn(value, '__kind') ? getMeta<EnumLookup>(schema)[1].get(value.__kind as string) : undefined;
+      req(variant, 'InvalidTag', null, schema.variants.map((v) => v.name).join(', '));
+      if (out) out[at] = variant.tag;
+      const end = variant.payload
+        ? withPath(
+            () => walk(variant.payload!, variant.key !== undefined ? own(value as Record<string, unknown>, variant.key) : value, at + 1, sub),
+            variant.key,
+          )
+        : addU32(at, 1);
+      return fw !== null ? addU32(at, fw) : end;
+    }
+
+    if (isIntSchema(schema)) writeInt(out, at, schema.width, kind === 'signed', value as number | bigint, keyOrder);
+    else if (kind === 'bool') (req(typeof value === 'boolean', 'InvalidBool'), out && (out[at] = +value));
+    else if (kind === 'f32' || kind === 'f64') {
+      req(typeof value === 'number', 'InvalidFloat');
+      if (out) {
+        const f64 = kind === 'f64';
+        if (value !== value) (f64 && writeU32LE(out, at, 0), writeU32LE(out, at + (f64 ? 4 : 0), f64 ? 0x7ff8_0000 : 0x7fc0_0000));
+        else dv![f64 ? 'setFloat64' : 'setFloat32'](out.byteOffset + at, value, true);
+      }
+    } else {
+      const raw = kind === 'address' ? encodeAddress(value as string) : asUint8Array(value as ReadonlyUint8Array | Uint8Array);
+      req(raw.length === fw, 'InvalidBoundary');
+      out?.set(raw, at);
+    }
+    return addU32(at, fw!);
+  };
+
+  return walk(rootSchema, rootValue, startAt, rootDepth, rootKeyOrder);
 }
 
-/** Decode a standalone Format 1 value (without the 12-byte account header). */
+export function encodeNode(
+  schema: AnySchema,
+  value: unknown,
+  depth: number,
+  strictKeyOrder: boolean,
+  disc?: Uint8Array,
+  target?: Uint8Array,
+  offset = 0,
+  storageLen?: number,
+): Uint8Array<ArrayBuffer> {
+  const hdr = disc ? 12 : 0;
+  const maps: MapQueue = [];
+  const usedLen = addU32(hdr, walkEncode(schema, value, null, 0, depth, strictKeyOrder, maps));
+  const out = target ?? new Uint8Array(checkU32(storageLen ?? usedLen));
+  req(inRange(offset, 0, out.length - usedLen), 'Capacity', target ? offset : null);
+  const frame = target ? out.subarray(offset, offset + usedLen).fill(0) : out;
+  if (disc) (frame.set(disc), writeU32LE(frame, 8, usedLen));
+  req(walkEncode(schema, value, frame, hdr, depth, strictKeyOrder, maps) === usedLen, 'InvalidBoundary');
+  return out as Uint8Array<ArrayBuffer>;
+}
+
+/** Decode a standalone Format 1 value (without the 12-byte account header) from a private snapshot. */
 export const decodeValue = <S extends AnySchema>(
   schema: S,
   bytes: ReadonlyUint8Array | Uint8Array,
   opts?: DecodeOptions,
 ): Infer<S> => {
-  const raw = asUint8Array(bytes);
+  const raw = asUint8Array(bytes).slice();
   checkU32(raw.length);
   return decodeNode(schema, raw, 0, checkDepth(opts?.maxDepth ?? DEFAULT_MAX_DEPTH, schema.depth)) as Infer<S>;
 };
 
-/** Encode a standalone Format 1 value (without the 12-byte account header). */
+/** Encode a standalone Format 1 value (without the 12-byte account header) via two-pass measure + write. */
 export const encodeValue = <S extends AnySchema>(
   schema: S,
   value: InferInput<S>,

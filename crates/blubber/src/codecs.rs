@@ -30,14 +30,24 @@ pub trait Fixed: Sized + Copy + 'static {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
-    /// undefined behavior: all library paths remain safe Rust.
+    /// errors or wrong data in that program's own accounts, never undefined
+    /// behavior: all library paths remain safe Rust.
     /// Encoded widths and domains agree with Schema metadata. Built-ins are
     /// true; fixed derives AND all child markers. Default false stays checked.
     #[doc(hidden)]
     const __ENCODER_AUDITED: bool = false;
     /// Exact encoded width, in bytes.
     const SIZE: u32;
+
+    /// Whether every `Self::SIZE`-byte sequence is a valid wire value for `Self`.
+    ///
+    /// Trusted implementer contract: setting `UNCONSTRAINED = true` guarantees
+    /// that [`Self::decode`] never returns `Err` for any slice of length
+    /// `Self::SIZE` (infallible fixed-prefix getters rely on this contract).
+    /// True for integers, `Address`, `[T; N]` of unconstrained elements, and
+    /// derived fixed structs whose fields are all unconstrained. False for `bool`,
+    /// `f32`, `f64`, `FixedOption`, fixed enums, and custom implementations by default.
+    const UNCONSTRAINED: bool = false;
 
     /// Decodes an exact region, rejecting short, trailing, or invalid bytes.
     ///
@@ -73,7 +83,7 @@ pub trait MapKey: Fixed + Ord {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
+    /// errors or wrong data in that program's own accounts, never
     /// undefined behavior: all library paths remain safe Rust.
     /// Key bytes also have exact width, canonical domains and injective order
     /// agreement. Built-ins are true; default false keeps containing maps checked.
@@ -85,7 +95,7 @@ pub trait MapKey: Fixed + Ord {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
+    /// errors or wrong data in that program's own accounts, never
     /// undefined behavior: all library paths remain safe Rust.
     /// `Ord` must agree with canonical key bytes. Built-ins are true; default
     /// false propagates to containing maps before any new key hook runs.
@@ -98,6 +108,9 @@ pub trait MapKey: Fixed + Ord {
     const KEY_DESCRIPTOR: Option<crate::identity::WireKey> = None;
     /// Width and canonical byte domain used by the core map validator.
     const KEY_LAYOUT: KeyLayout;
+    /// Whether this key type represents a Solana [`Address`](crate::Address) for off-chain schema export.
+    #[cfg(not(target_os = "solana"))]
+    const KEY_IS_ADDRESS: bool = false;
     /// Owned canonical key bytes, produced without allocating.
     type KeyBytes: AsRef<[u8]>;
 
@@ -172,14 +185,10 @@ macro_rules! integer {
         impl Fixed for $unsigned {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
+            const UNCONSTRAINED: bool = true;
 
             #[inline(always)]
             fn decode(bytes: &[u8]) -> Result<Self> {
-                Ok(Self::from_le_bytes(exact_array(bytes)?))
-            }
-
-            #[inline(always)]
-            fn __decode_region(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
             }
 
@@ -217,14 +226,10 @@ macro_rules! integer {
         impl Fixed for $signed {
             const __ENCODER_AUDITED: bool = true;
             const SIZE: u32 = $size;
+            const UNCONSTRAINED: bool = true;
 
             #[inline(always)]
             fn decode(bytes: &[u8]) -> Result<Self> {
-                Ok(Self::from_le_bytes(exact_array(bytes)?))
-            }
-
-            #[inline(always)]
-            fn __decode_region(bytes: &[u8]) -> Result<Self> {
                 Ok(Self::from_le_bytes(exact_array(bytes)?))
             }
 
@@ -314,24 +319,46 @@ impl MapKey for bool {
     }
 }
 
-impl<const N: usize> Fixed for [u8; N] {
-    const __ENCODER_AUDITED: bool = true;
+impl<T: Fixed, const N: usize> Fixed for [T; N] {
+    const __ENCODER_AUDITED: bool = T::__ENCODER_AUDITED;
     const SIZE: u32 = {
-        assert!(N > 0, "fixed arrays must have positive width");
-        assert!(N <= u32::MAX as usize, "fixed array width exceeds u32");
-        N as u32
+        assert!(N > 0, "fixed arrays must have positive length");
+        assert!(T::SIZE > 0, "fixed array element must have positive width");
+        assert!(N <= u32::MAX as usize, "fixed array length exceeds u32");
+        match (N as u32).checked_mul(T::SIZE) {
+            Some(size) => size,
+            None => panic!("fixed array width exceeds u32"),
+        }
     };
+    const UNCONSTRAINED: bool = T::UNCONSTRAINED;
 
     #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
-        let _ = Self::SIZE;
-        exact_array(bytes)
+        let total = Self::SIZE as usize;
+        if bytes.len() != total {
+            return Err(exact_array_error(bytes.len(), total));
+        }
+        let elem = T::SIZE as usize;
+        let first = T::decode(&bytes[..elem])?;
+        let mut out = [first; N];
+        for (i, slot) in out.iter_mut().enumerate().skip(1) {
+            let off = i * elem;
+            *slot = T::decode(&bytes[off..off + elem]).map_err(|e| e.rebase(off as u32))?;
+        }
+        Ok(out)
     }
 
     #[inline(always)]
     fn encode_into(self, destination: &mut [u8]) {
-        let _ = Self::SIZE;
-        destination.copy_from_slice(&self);
+        let total = Self::SIZE as usize;
+        assert!(
+            destination.len() == total,
+            "fixed array destination length mismatch"
+        );
+        let elem = T::SIZE as usize;
+        for (item, chunk) in self.into_iter().zip(destination.chunks_exact_mut(elem)) {
+            item.encode_into(chunk);
+        }
     }
 }
 
@@ -369,6 +396,7 @@ impl<const N: usize> MapKey for [u8; N] {
 impl Fixed for crate::Address {
     const __ENCODER_AUDITED: bool = true;
     const SIZE: u32 = <[u8; 32] as Fixed>::SIZE;
+    const UNCONSTRAINED: bool = true;
 
     #[inline(always)]
     fn decode(bytes: &[u8]) -> Result<Self> {
@@ -392,6 +420,8 @@ impl MapKey for crate::Address {
         codec: None,
     });
     const KEY_LAYOUT: KeyLayout = <[u8; 32] as MapKey>::KEY_LAYOUT;
+    #[cfg(not(target_os = "solana"))]
+    const KEY_IS_ADDRESS: bool = true;
     type KeyBytes = [u8; 32];
 
     #[inline(always)]
@@ -542,14 +572,8 @@ impl<T: Fixed> Fixed for FixedOption<T> {
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let size = Self::SIZE as usize;
-        if bytes.len() < size {
-            return Err(Error::new(
-                ErrorKind::Truncated,
-                u32::try_from(bytes.len()).unwrap_or(Error::NO_OFFSET),
-            ));
-        }
-        if bytes.len() > size {
-            return Err(Error::new(ErrorKind::InvalidBoundary, Self::SIZE));
+        if bytes.len() != size {
+            return Err(exact_array_error(bytes.len(), size));
         }
         match bytes[0] {
             0 => {
@@ -576,5 +600,92 @@ impl<T: Fixed> Fixed for FixedOption<T> {
                 value.encode_into(&mut destination[1..]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Address;
+
+    #[test]
+    fn codec_boundary_and_float_fixed_option_contracts() {
+        assert!(is_unrestricted_key::<u64>());
+        assert!(is_unrestricted_key::<[u8; 4]>());
+        assert!(is_unrestricted_key::<Address>());
+        assert!(!is_unrestricted_key::<bool>());
+
+        assert_eq!(exact_array_error(3, 4), Error::new(ErrorKind::Truncated, 3));
+        assert_eq!(
+            exact_array_error(4, 4),
+            Error::new(ErrorKind::InvalidBoundary, 4)
+        );
+        assert_eq!(
+            exact_array_error(5, 4),
+            Error::new(ErrorKind::InvalidBoundary, 4)
+        );
+
+        let raw_key = [1u8, 2, 3, 4];
+        assert_eq!(raw_key.as_key_bytes(), Some(&raw_key[..]));
+        let addr = Address::new_from_array([7u8; 32]);
+        assert_eq!(addr.as_key_bytes(), Some(&[7u8; 32][..]));
+
+        let mut f32_buf = [0u8; 4];
+        1.5f32.encode_into(&mut f32_buf);
+        assert_eq!(f32::decode(&f32_buf), Ok(1.5f32));
+        assert_eq!(
+            f32::decode(&0x7fc0_0001u32.to_le_bytes()),
+            Err(Error::new(ErrorKind::InvalidFloat, 0))
+        );
+        assert_eq!(
+            f32::decode(&[0; 3]),
+            Err(Error::new(ErrorKind::Truncated, 3))
+        );
+
+        let mut f64_buf = [0u8; 8];
+        2.5f64.encode_into(&mut f64_buf);
+        assert_eq!(f64::decode(&f64_buf), Ok(2.5f64));
+        assert_eq!(
+            f64::decode(&0x7ff8_0000_0000_0001u64.to_le_bytes()),
+            Err(Error::new(ErrorKind::InvalidFloat, 0))
+        );
+        assert_eq!(
+            f64::decode(&[0; 7]),
+            Err(Error::new(ErrorKind::Truncated, 7))
+        );
+
+        let opt = FixedOption::some(42u16);
+        assert_eq!(opt.into_inner(), Some(42u16));
+        assert_eq!(FixedOption::from(Some(7u16)), FixedOption::some(7u16));
+        assert_eq!(Option::from(FixedOption::some(7u16)), Some(7u16));
+
+        assert_eq!(
+            FixedOption::<u16>::decode(&[0, 0]),
+            Err(Error::new(ErrorKind::Truncated, 2))
+        );
+        assert_eq!(
+            FixedOption::<u16>::decode(&[0, 0, 0, 0]),
+            Err(Error::new(ErrorKind::InvalidBoundary, 3))
+        );
+        assert_eq!(
+            FixedOption::<u16>::decode(&[0, 0, 0]),
+            Ok(FixedOption::none())
+        );
+        assert_eq!(
+            FixedOption::<u16>::decode(&[0, 0, 1]),
+            Err(Error::new(ErrorKind::InvalidPadding, 2))
+        );
+        assert_eq!(
+            FixedOption::<u16>::decode(&[1, 0x34, 0x12]),
+            Ok(FixedOption::some(0x1234))
+        );
+        assert_eq!(
+            FixedOption::<bool>::decode(&[1, 2]),
+            Err(Error::new(ErrorKind::InvalidBool, 1))
+        );
+        assert_eq!(
+            FixedOption::<u16>::decode(&[2, 0, 0]),
+            Err(Error::new(ErrorKind::InvalidTag, 0))
+        );
     }
 }

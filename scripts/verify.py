@@ -262,11 +262,44 @@ def parse_elf_frames(elf_path: Path, objdump: Path) -> tuple[dict[str, int], int
 # ---------------------------------------------------------------------------
 
 
+def tool_fingerprint(cmd: list[str], env: dict[str, str] | None = None) -> str:
+    res = subprocess.run(cmd, cwd=ROOT, env=env or base_env(), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if res.returncode != 0:
+        raise SystemExit(f"Toolchain probe failed ({res.returncode}): {' '.join(cmd)}\n{(res.stdout or '')[-1000:]}")
+    return (res.stdout or "").strip()
+
+
 def check_forbid_unsafe() -> None:
-    log("Checking #![forbid(unsafe_code)] across workspace crates...")
-    for lib_rs in sorted((ROOT / "crates").glob("*/src/lib.rs")):
+    log("Checking #![forbid(unsafe_code)] across first-party crate roots and 0 external copy_within...")
+    roots = sorted(
+        list((ROOT / "crates").glob("*/src/lib.rs"))
+        + list((ROOT / "programs").glob("*/src/lib.rs"))
+        + list((ROOT / "tests").glob("*/src/lib.rs"))
+        + list((ROOT / "tools").glob("*/src/lib.rs"))
+        + list((ROOT / "tools").glob("*/src/main.rs"))
+    )
+    for lib_rs in roots:
         if "#![forbid(unsafe_code)]" not in lib_rs.read_text():
             raise SystemExit(f"Missing #![forbid(unsafe_code)] in {lib_rs}")
+    scan_dirs = [
+        ROOT / "crates/blubber/src",
+        ROOT / "programs",
+        ROOT / "tools",
+    ]
+    for base in scan_dirs:
+        if not base.exists():
+            continue
+        for rs in sorted(base.rglob("*.rs")):
+            if "tests" in rs.parts or "target" in rs.parts:
+                continue
+            for lineno, line in enumerate(rs.read_text().splitlines(), 1):
+                stripped = line.lstrip()
+                if stripped.startswith("//") or stripped.startswith("pub fn copy_within"):
+                    continue
+                if ".copy_within(" in line:
+                    raise SystemExit(
+                        f"External .copy_within() outside Verus-verified blubber-core: {rs.relative_to(ROOT)}:{lineno}"
+                    )
 
 
 def check_fmt_clippy_doc(run_doc: bool = True) -> None:
@@ -293,10 +326,12 @@ def check_fmt_clippy_doc(run_doc: bool = True) -> None:
 
 def check_host_tests(matrix: bool = False) -> None:
     if not matrix:
-        log("Running fast host tests (--lib, adversarial, it)...")
+        log("Running fast host tests (--lib, v05_differential, session_05, primitives_05, it)...")
         run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "-p", "blubber-model", "-p", "blubber-core",
-                 "--features", "alloc,derive", "--lib", "--test", "adversarial", "--locked"])
-        run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--features", "alloc,derive", "--test", "it", "--locked"])
+                 "--features", "alloc,derive", "--lib", "--locked"])
+        run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--features", "alloc,derive",
+                 "--test", "v05_differential", "--test", "session_05", "--test", "primitives_05",
+                 "--test", "anchor_recipe_05", "--test", "it", "--locked"])
         return
     log("Running host test matrix (no-default, alloc+derive, all-features, doctests)...")
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--no-default-features", "--lib", "--locked"])
@@ -304,7 +339,8 @@ def check_host_tests(matrix: bool = False) -> None:
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber-core", "-p", "blubber-derive", "-p", "blubber-model", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--features", "alloc,derive", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--all-features", "--lib",
-             "--test", "adversarial", "--test", "perf_primitives_031", "--test", "ergonomics_03", "--locked"])
+             "--test", "v05_differential", "--test", "session_05", "--test", "primitives_05",
+             "--test", "anchor_recipe_05", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--all-features", "--doc", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "--locked", "-p", "blubber-fuzz-replay",
              "-p", "blubber-doc-examples", "-p", "blubber-ide-consumer"])
@@ -316,9 +352,39 @@ def check_msrv() -> None:
     run_cmd(["cargo", "+1.89.0", "check", "--manifest-path", "tools/blubber-codegen/Cargo.toml", "--locked"])
 
 
-def check_typescript() -> None:
+def check_typescript(require_litesvm: bool = False) -> None:
     log("Testing blubber-client (TypeScript)...")
-    run_cmd(["npm", "--prefix", "clients/typescript", "test"])
+    env = base_env()
+    demo_so = ROOT / "target/verify-sbf-v3/blubber_demo.so"
+    quickstart_so = ROOT / "target/verify-sbf-v3/blubber_quickstart.so"
+    if require_litesvm and (not demo_so.exists() or not quickstart_so.exists()):
+        raise SystemExit(
+            f"LiteSVM E2E requires compiled SBF ELFs ({demo_so} and {quickstart_so}); run check_sbf first"
+        )
+    if demo_so.exists() and quickstart_so.exists():
+        ts_tmp = ROOT / "clients/typescript/.tmp"
+        ts_tmp.mkdir(parents=True, exist_ok=True)
+        schema_json = ts_tmp / "blubber-schema.json"
+        gen_ts = ts_tmp / "generated-schema.ts"
+        export_env = dict(env)
+        export_env["BLUBBER_EXPORT_SCHEMA_OUT"] = str(schema_json)
+        run_cmd(
+            ["cargo", f"+{HOST_RUST}", "test", "-p", "blubber-mollusk", "--features", "alloc",
+             "--test", "schema_export", "--locked"],
+            env=export_env,
+        )
+        run_cmd(
+            ["cargo", f"+{HOST_RUST}", "run", "--manifest-path", "tools/blubber-codegen/Cargo.toml",
+             "--locked", "--", "--kit", "--out-ts", str(gen_ts), str(schema_json)],
+            env=env,
+        )
+        env["BLUBBER_DEMO_SO"] = str(demo_so)
+        env["BLUBBER_QUICKSTART_SO"] = str(quickstart_so)
+        env["BLUBBER_GENERATED_SCHEMA_TS"] = str(gen_ts)
+        if require_litesvm:
+            env["BLUBBER_REQUIRE_LITESVM"] = "1"
+        log("  LiteSVM E2E enabled (blubber_demo.so + blubber_quickstart.so + generated schema.ts)")
+    run_cmd(["npm", "--prefix", "clients/typescript", "test"], env=env)
 
 
 def check_codegen() -> None:
@@ -329,27 +395,52 @@ def check_codegen() -> None:
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "--manifest-path", manifest, "--locked"])
 
 
-def check_verus(use_cache: bool = True) -> None:
-    digest = hash_paths(["crates/blubber-core/src/**/*.rs", "crates/blubber-core/Cargo.toml", "Cargo.lock"], "verus-v1")
-    if cache_hit("verus", digest, use_cache):
-        log("Verus core proof: CACHE HIT")
-        return
+def check_verus(use_cache: bool = True) -> int:
     env = verus_env()
-    log("Running Verus 1-line toolchain canary (must reject assert(1 == 2))...")
+    verus_ver = tool_fingerprint(["verus", "--version"], env=env)
+    digest = hash_paths(
+        ["crates/blubber-core/src/**/*.rs", "crates/blubber-core/Cargo.toml", "Cargo.lock", "scripts/verify.py"],
+        f"verus-v2|{verus_ver}|--no-cheating|--rlimit=60",
+    )
+    if cache_hit("verus", digest, use_cache):
+        meta = json.loads((CACHE_DIR / "verus.json").read_text())
+        verified = int(meta.get("verified_count", 0))
+        if verified > 0:
+            log(f"Verus core proof: CACHE HIT ({verified} verified)")
+            return verified
+    log("Running Verus negative canaries (false assert + --no-cheating external_body)...")
     with tempfile.TemporaryDirectory() as td:
-        canary = Path(td) / "canary.rs"
-        canary.write_text("use vstd::prelude::*;\nverus! { proof fn false_canary() { assert(1 == 2); } }\nfn main() {}\n")
-        res = run_cmd(["verus", "--no-cheating", str(canary)], env=env, capture=True, check=False)
-        if res.returncode == 0:
-            raise SystemExit("Verus toolchain canary FAILED: accepted false assertion!")
+        false_canary = Path(td) / "false_canary.rs"
+        false_canary.write_text("use vstd::prelude::*;\nverus! { proof fn false_canary() { assert(1 == 2); } }\nfn main() {}\n")
+        res = run_cmd(["verus", "--no-cheating", str(false_canary)], env=env, capture=True, check=False)
+        out = res.stdout or ""
+        if res.returncode == 0 or ("assertion failed" not in out and "0 verified, 1 errors" not in out):
+            raise SystemExit(f"Verus false-assertion canary FAILED (rc={res.returncode}):\n{out[-1000:]}")
+        cheat_canary = Path(td) / "cheat_canary.rs"
+        cheat_canary.write_text(
+            "use vstd::prelude::*;\nverus! { #[verifier::external_body] proof fn cheat() ensures false {} }\nfn main() {}\n"
+        )
+        res_cheat = run_cmd(["verus", "--no-cheating", str(cheat_canary)], env=env, capture=True, check=False)
+        out_cheat = res_cheat.stdout or ""
+        if res_cheat.returncode == 0 or "external_body" not in out_cheat:
+            raise SystemExit(f"Verus --no-cheating canary FAILED (rc={res_cheat.returncode}):\n{out_cheat[-1000:]}")
     log("Running Verus proof on blubber-core (--no-cheating --rlimit 60)...")
     run_cmd(["cargo", "clean", "-p", "blubber-core"], env=env, capture=True)
-    run_cmd(
+    res = run_cmd(
         ["cargo", "verus", "verify", "-p", "blubber-core", "--locked", "--fwd-verus-args-to", "roots",
          "--", "--no-cheating", "--rlimit", "60"],
         env=env,
+        capture=True,
     )
-    cache_store("verus", digest)
+    out = res.stdout or ""
+    m = re.search(r"verification results::\s+(\d+)\s+verified,\s+0\s+errors", out)
+    if not m or int(m.group(1)) < 762:
+        print(out[-4000:], file=sys.stderr, flush=True)
+        raise SystemExit("Verus output missing >= 762 verified items with 0 errors")
+    verified = int(m.group(1))
+    log(f"  Verus verified {verified} items, 0 errors (--no-cheating).")
+    cache_store("verus", digest, {"verified_count": verified})
+    return verified
 
 
 def build_sbf_elf(
@@ -394,17 +485,20 @@ def build_sbf_elf(
     return Path(env["CARGO_TARGET_DIR"]) / target / "release"
 
 
-def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
+def check_sbf(smoke: bool = False, use_cache: bool = True, report_only_budgets: bool = False) -> None:
+    report_only = report_only_budgets or os.environ.get("BLUBBER_BUDGETS_REPORT_ONLY", "").lower() in ("1", "true", "yes")
+    sbf_bin, rustc, objdump = sbf_tools()
+    sbf_ver = tool_fingerprint([str(rustc), "--version", "--verbose"])
     digest = hash_paths([
         "Cargo.toml", "crates/*/Cargo.toml", "tests/mollusk/Cargo.toml",
         "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs", "crates/blubber/src/**/*.rs",
-        "programs/**/*.rs", "programs/**/Cargo.toml", "tests/mollusk/**/*.rs", "benchmarks/budgets.toml", "Cargo.lock",
-    ], f"sbf-v2-smoke={smoke}")
+        "programs/**/*.rs", "programs/**/Cargo.toml", "tests/mollusk/**/*.rs", "benchmarks/budgets.toml",
+        "Cargo.lock", "scripts/verify.py",
+    ], f"sbf-v3-smoke={smoke}|report_only={report_only}|{sbf_ver}")
     if cache_hit(f"sbf-{'smoke' if smoke else 'full'}", digest, use_cache):
         log("SBF stack + Mollusk + CU check: CACHE HIT")
         return
 
-    sbf_bin, rustc, objdump = sbf_tools()
     budgets = tomllib.loads((ROOT / "benchmarks/budgets.toml").read_text())
     max_frame = int(budgets["stack"]["max_frame_bytes"])
     out_v3 = ROOT / "target/verify-sbf-v3"
@@ -433,7 +527,10 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
             if worst_sz > max_frame:
                 raise SystemExit(f"STACK CEILING EXCEEDED: {name} ({arch}) {worst_sz} > {max_frame} ({worst_sym})")
             if text_bytes > cfg["max_text_bytes"]:
-                raise SystemExit(f".text CEILING EXCEEDED: {name} ({arch}) {text_bytes} > {cfg['max_text_bytes']}")
+                if report_only:
+                    log(f"  [report-only] .text exceeds baseline: {name} ({arch}) {text_bytes} > {cfg['max_text_bytes']}")
+                else:
+                    raise SystemExit(f".text CEILING EXCEEDED: {name} ({arch}) {text_bytes} > {cfg['max_text_bytes']}")
 
     # 2. Overflow canary (must emit stack overflow diagnostic on v0)
     log("  SBF v0 overflow canary (stack-matrix --features overflow)...")
@@ -471,17 +568,15 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
         if worst_sz > max_frame:
             raise SystemExit(f"STACK CEILING EXCEEDED: {name} (v3) {worst_sz} > {max_frame}")
         shutil.copy2(tmp_out / cfg["elf"], out_v3 / cfg["out_name"])
-    shutil.copy2(out_v3 / "blubber_cu_matrix.so", out_v3 / "blubber_cu_runtime.so")
-    shutil.copy2(out_v3 / "blubber_cu_matrix_alloc.so", out_v3 / "blubber_cu_runtime_alloc.so")
 
     env = base_env()
     env["SBF_OUT_DIR"] = str(out_v3)
     env["RUST_LOG"] = "error"
-    log("Running Mollusk SBF v3 test suite...")
+    log("Running all 8 Mollusk SBF v3 test suites...")
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber-mollusk", "--features", "sbf-tests",
-             "--test", "quickstart", "--test", "tour", "--test", "borrow_resize", "--test", "enums",
-             "--test", "ergonomics_03", "--test", "initialize", "--test", "rent", "--test", "scoped",
-             "--test", "bulk_copy", "--test", "runtime_edits", "--test", "invocation_boundaries", "--locked"], env=env)
+             "--test", "quickstart", "--test", "tour", "--test", "pinocchio_lifecycle",
+             "--test", "enums", "--test", "identity", "--test", "policy",
+             "--test", "schema_digest", "--test", "stack_matrix", "--locked"], env=env)
 
     log("Running SBF v3 compute_units bench and enforcing benchmarks/budgets.toml...")
     cu_res = run_cmd(["cargo", f"+{HOST_RUST}", "bench", "-p", "blubber-mollusk", "--bench", "compute_units", "--locked"],
@@ -496,8 +591,11 @@ def check_sbf(smoke: bool = False, use_cache: bool = True) -> None:
             raise SystemExit(f"CU bench missing expected headline case: {case}")
         actual = observed[case]
         if actual > ceiling:
-            raise SystemExit(f"CU BUDGET EXCEEDED: {case} = {actual} > {ceiling}")
-    log(f"  All {len(budgets['cu']['v3'])} headline SBF v3 CU budgets passed.")
+            if report_only:
+                log(f"  [report-only] CU exceeds baseline: {case} = {actual} > {ceiling}")
+            else:
+                raise SystemExit(f"CU BUDGET EXCEEDED: {case} = {actual} > {ceiling}")
+    log(f"  All {len(budgets['cu']['v3'])} headline SBF v3 CU budgets {'reported' if report_only else 'passed'}.")
     cache_store("sbf-full", digest)
 
 
@@ -649,7 +747,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
     diff_patch = ""
     if mode == "boundary":
         target_files = files or [
-            "crates/blubber/src/fixed_mut.rs",
+            "crates/blubber/src/codecs.rs",
         ]
     elif mode == "files":
         target_files = files or []
@@ -662,17 +760,25 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
             log("PR-diff mutants: empty diff in host-tested crates/blubber/src/*.rs, skipping.")
             return
 
-    digest_extra = f"mutants-v4-{mode}"
+    mutants_ver = tool_fingerprint([mutants_bin, "mutants", "--version"])
+    digest_extra = f"mutants-v5-{mode}|{mutants_ver}"
     if mode == "diff":
         digest_extra += f"-{hashlib.sha256(diff_patch.encode()).hexdigest()}"
     digest = hash_paths(
         target_files + [
-            "crates/blubber/tests/adversarial.rs",
-            "crates/blubber/tests/perf_primitives_031.rs",
-            "crates/blubber/tests/ergonomics_03.rs",
+            "Cargo.toml",
+            "crates/*/Cargo.toml",
+            "crates/blubber-core/src/**/*.rs",
+            "crates/blubber-derive/src/**/*.rs",
+            "crates/blubber/src/**/*.rs",
+            "crates/blubber/tests/v05_differential.rs",
+            "crates/blubber/tests/session_05.rs",
+            "crates/blubber/tests/primitives_05.rs",
+            "crates/blubber/tests/anchor_recipe_05.rs",
             "crates/blubber/tests/it/**/*.rs",
             "mutants-exemptions.toml",
             "Cargo.lock",
+            "scripts/verify.py",
         ],
         digest_extra,
     )
@@ -699,7 +805,7 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 [
                     mutants_bin, "mutants", "--no-config", "--package", "blubber",
                     "--features", "alloc,derive,pinocchio",
-                    "--error", "crate::ErrorKind::InvalidPlan.into()",
+                    "--error", "crate::ErrorKind::InvalidBoundary.into()",
                     *scope_args, "--list", "--json", "--colors", "never",
                 ],
                 cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -712,18 +818,19 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 log(f"PR-diff mutants: 0 mutants in touched hunks of {target_files}, skipping.")
                 cache_store(f"mutants-{mode}", digest)
                 return
-            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031 + ergonomics_03) on {len(listed)} diff mutant(s) across {target_files}...")
+            log(f"Mutants Stage 1 (--lib + v05_differential + session_05 + primitives_05) on {len(listed)} diff mutant(s) across {target_files}...")
         else:
             scope_args = [a for f in target_files for a in ("--file", f)]
-            log(f"Mutants Stage 1 (--lib + adversarial + perf_primitives_031 + ergonomics_03) on {target_files}...")
+            log(f"Mutants Stage 1 (--lib + v05_differential + session_05 + primitives_05) on {target_files}...")
         common = [
             mutants_bin, "mutants", "--no-config", "--package", "blubber", "--features", "alloc,derive,pinocchio",
-            "--error", "crate::ErrorKind::InvalidPlan.into()", *scope_args, "--baseline", "run",
+            "--error", "crate::ErrorKind::InvalidBoundary.into()", *scope_args, "--baseline", "run",
             "--gitignore", "true", "--jobs", jobs, "--build-timeout", "180",
             "--cargo-arg=--locked", "--no-times", "--colors", "never",
         ]
-        res1 = run_cmd(common + ["--timeout", "90", "--cargo-arg=--lib", "--cargo-arg=--test=adversarial",
-                                 "--cargo-arg=--test=perf_primitives_031", "--cargo-arg=--test=ergonomics_03",
+        res1 = run_cmd(common + ["--timeout", "90", "--cargo-arg=--lib", "--cargo-arg=--test=v05_differential",
+                                 "--cargo-arg=--test=session_05", "--cargo-arg=--test=primitives_05",
+                                 "--cargo-arg=--test=anchor_recipe_05",
                                  "--output", str(out1)],
                        env=env, capture=True, check=False)
         outcomes1 = load_mutant_outcomes("Stage 1", res1, out1)
@@ -812,54 +919,81 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
     cache_store(f"mutants-{mode}", digest)
 
 
-def check_kani(use_cache: bool = True) -> None:
+def check_kani(use_cache: bool = True) -> int:
+    env = kani_env()
+    kani_ver = tool_fingerprint(["cargo", "kani", "--version"], env=env)
     digest = hash_paths([
         "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs",
         "crates/blubber/src/**/*.rs", "verification/kani/**/*.rs",
-        "verification/kani/Cargo.toml", "verification/kani/Cargo.lock", "Cargo.lock",
-    ], "kani-v2")
+        "verification/kani/Cargo.toml", "verification/kani/Cargo.lock", "Cargo.lock", "scripts/verify.py",
+    ], f"kani-v3|{kani_ver}")
     if cache_hit("kani", digest, use_cache):
-        log("Pruned Kani: CACHE HIT")
-        return
-    env = kani_env()
+        meta = json.loads((CACHE_DIR / "kani.json").read_text())
+        harnesses = int(meta.get("harnesses", 0))
+        if harnesses > 0:
+            log(f"Pruned Kani: CACHE HIT ({harnesses} harnesses)")
+            return harnesses
     log("Running pruned high-ROI Kani harnesses...")
-    run_cmd(["cargo", "kani", "--manifest-path", "verification/kani/Cargo.toml",
-             "--jobs", str(min(os.cpu_count() or 4, 8)), "-Z", "unstable-options",
-             "--harness-timeout", "600s", "--output-format", "terse"], env=env)
-    cache_store("kani", digest)
+    res = run_cmd(
+        ["cargo", "kani", "--manifest-path", "verification/kani/Cargo.toml",
+         "--jobs", str(min(os.cpu_count() or 4, 8)), "-Z", "unstable-options",
+         "--harness-timeout", "600s", "--output-format", "terse"],
+        env=env,
+        capture=True,
+    )
+    out = res.stdout or ""
+    m = re.search(r"Complete\s*-\s*(\d+)\s+successfully verified harnesses,\s+0\s+failures", out)
+    if not m or int(m.group(1)) < 100:
+        print(out[-4000:], file=sys.stderr, flush=True)
+        raise SystemExit("Kani output missing 'Complete - N (>= 100) successfully verified harnesses, 0 failures'")
+    harnesses = int(m.group(1))
+    log(f"  Kani verified {harnesses} harnesses, 0 failures.")
+    cache_store("kani", digest, {"harnesses": harnesses})
+    return harnesses
 
 
 def check_miri(full: bool = False, use_cache: bool = True) -> None:
     digest = hash_paths([
-        "crates/blubber-core/src/**/*.rs", "crates/blubber-derive/src/**/*.rs", "crates/blubber/src/**/*.rs",
-        "crates/blubber/tests/adversarial.rs", "crates/blubber/tests/perf_primitives_031.rs",
-        "crates/blubber/tests/ergonomics_03.rs", "Cargo.lock",
-    ], f"miri-v2-full={full}")
+        "crates/blubber-core/src/**/*.rs", "crates/blubber-core/tests/**/*.rs",
+        "crates/blubber-derive/src/**/*.rs", "crates/blubber/src/**/*.rs",
+        "crates/blubber/tests/v05_differential.rs", "crates/blubber/tests/session_05.rs",
+        "crates/blubber/tests/primitives_05.rs", "crates/blubber/tests/anchor_recipe_05.rs",
+        "crates/blubber/tests/it/**/*.rs", "Cargo.lock",
+    ], f"miri-v4-full={full}")
     name = "miri-full" if full else "miri-focused"
     if cache_hit(name, digest, use_cache):
         log(f"Miri ({'full' if full else 'focused'}): CACHE HIT")
         return
     if not full:
-        log("Running focused Miri (blubber::storage + indexed_walk + adversarial)...")
+        log("Running focused Miri (blubber::lib[pinocchio] + session_05 + primitives_05 + anchor_recipe_05)...")
         env = miri_env(tree_borrows=False)
+        run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive,pinocchio", "--locked",
+                 "--lib", "--", "--test-threads=4"], env=env)
         run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive", "--locked",
-                 "--lib", "--", "storage::tests", "edit::indexed_walk::tests", "--test-threads=4"], env=env)
-        run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive", "--locked",
-                 "--test", "adversarial"], env=env)
+                 "--test", "session_05", "--test", "primitives_05", "--test", "anchor_recipe_05"], env=env)
         cache_store(name, digest)
         return
 
-    log("Running 4-shard full Miri (stacked + tree borrows)...")
+    log("Running 6-shard full Miri (stacked + tree borrows across blubber, pinocchio lib, it readers/view, and blubber-core)...")
     shards = [
-        ("lib-stacked", False, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--lib"]),
-        ("adv-tree", True, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "adversarial"]),
-        ("perf-stacked", False, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "perf_primitives_031"]),
-        ("ergo-tree", True, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "ergonomics_03"]),
+        ("lib-pinocchio-stacked", False, ["-p", "blubber", "--features", "alloc,derive,pinocchio", "--locked", "--lib"]),
+        ("session-tree", True, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "session_05"]),
+        ("prims-stacked", False, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "primitives_05"]),
+        ("anchor-tree", True, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "anchor_recipe_05"]),
+        ("it-readers-stacked", False, ["-p", "blubber", "--features", "alloc,derive", "--locked", "--test", "it",
+                                       "--", "map_ref_range_keys_first_last_exhaustive"]),
+        ("core-tree", True, ["-p", "blubber-core", "--locked", "--lib",
+                             "--test", "splice", "--test", "words"]),
     ]
     # Pre-build once before parallel execution so cargo locks don't serialize compile.
+    run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive,pinocchio", "--locked", "--no-run",
+             "--lib"], env=miri_env(False))
     run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive", "--locked", "--no-run",
-             "--lib", "--test", "adversarial", "--test", "perf_primitives_031", "--test", "ergonomics_03"],
+             "--test", "session_05", "--test", "primitives_05", "--test", "anchor_recipe_05", "--test", "it"],
             env=miri_env(False))
+    run_cmd(["cargo", "miri", "test", "-p", "blubber-core", "--locked", "--no-run",
+             "--lib", "--test", "splice", "--test", "words"],
+            env=miri_env(True))
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = {
             pool.submit(run_cmd, ["cargo", "miri", "test", *args], env=miri_env(tb), capture=True): label
@@ -873,6 +1007,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
 
 
 def export_public(dest: Path, verify_build: bool = True) -> None:
+    dest = dest.resolve()
     cfg = tomllib.loads((ROOT / "export.toml").read_text())
     allow = cfg["allow"]
     exclude = cfg.get("exclude", [])
@@ -890,7 +1025,7 @@ def export_public(dest: Path, verify_build: bool = True) -> None:
         return False
 
     tracked = subprocess.check_output(
-        ["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"], text=True
+        ["git", "-C", str(ROOT), "ls-files", "--cached"], text=True
     ).splitlines()
     if dest.exists():
         shutil.rmtree(dest)
@@ -944,7 +1079,7 @@ def export_public(dest: Path, verify_build: bool = True) -> None:
     log(f"Exported {exported} clean public files to {dest} (0 leaks, links OK{', build OK' if verify_build else ''}).")
 
 
-def write_crates_receipt(lanes_passed: int) -> None:
+def write_crates_receipt(lanes: list[str], *, verus_verified: int, kani_harnesses: int) -> None:
     checker = runpy.run_path(str(Path(__file__).with_name("check-crates-receipt.py")))
     versions, digests = checker["package_state"](ROOT)
     unique = set(versions.values())
@@ -953,17 +1088,25 @@ def write_crates_receipt(lanes_passed: int) -> None:
     version = next(iter(unique))
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     short = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()[:12]
+    git_commit = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+    lock_sha = hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest()
     receipt_path = ROOT / "verification/results/release/crates.json"
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt = {
-        "lanes_passed": lanes_passed,
+        "cargo_lock_sha256": lock_sha,
+        "cold": True,
+        "git_commit": git_commit,
+        "kani_harnesses": kani_harnesses,
+        "lanes": lanes,
+        "lanes_passed": len(lanes),
         "run_id": f"{ts}-{short}",
         "sha256": digests,
         "version": version,
+        "verus_verified": verus_verified,
     }
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     run_cmd(["python3", "scripts/check-crates-receipt.py", "verify", f"v{version}"])
-    log(f"Wrote verified {receipt_path.relative_to(ROOT)} for v{version} ({receipt['run_id']}).")
+    log(f"Wrote verified {receipt_path.relative_to(ROOT)} for v{version} ({receipt['run_id']}, {len(lanes)} cold lanes).")
 
 
 # ---------------------------------------------------------------------------
@@ -983,10 +1126,11 @@ def main() -> None:
     p_sbf = sub.add_parser("sbf", help="SBF stack + Mollusk + CU checks")
     p_sbf.add_argument("scope", nargs="?", default="full", choices=["smoke", "full"])
     p_sbf.add_argument("--no-cache", action="store_true")
+    p_sbf.add_argument("--report-only-budgets", action="store_true")
     sub.add_parser("verus", help="Verus blubber-core proof + toolchain canary")
     p_kani = sub.add_parser("kani", help="Pruned high-ROI Kani harnesses")
     p_kani.add_argument("--no-cache", action="store_true")
-    p_miri = sub.add_parser("miri", help="Focused or 4-shard full Miri")
+    p_miri = sub.add_parser("miri", help="Focused or 6-shard full Miri")
     p_miri.add_argument("--full", action="store_true")
     p_miri.add_argument("--no-cache", action="store_true")
     p_mut = sub.add_parser("mutants", help="2-stage cargo-mutants with exemptions enforcement")
@@ -994,8 +1138,9 @@ def main() -> None:
     p_mut.add_argument("--file", action="append", default=[])
     p_mut.add_argument("--base", default="HEAD~1")
     p_mut.add_argument("--no-cache", action="store_true")
-    p_rel = sub.add_parser("release-check", help="Tier 3 release gate (~16-20m cold / ~2-3m retry)")
-    p_rel.add_argument("--no-cache", action="store_true")
+    p_rel = sub.add_parser("release-check", help="Tier 3 release gate (cold by default)")
+    p_rel.add_argument("--no-cache", action="store_true", help="Cold run (default)")
+    p_rel.add_argument("--allow-cache", action="store_true", help="Developer retry with cache (skips receipt write)")
     p_exp = sub.add_parser("export", help="Export clean public tree via export.toml")
     p_exp.add_argument("dest", type=Path)
     p_exp.add_argument("--no-verify-build", action="store_true", help="Skip cargo test build verification on exported tree")
@@ -1018,7 +1163,7 @@ def main() -> None:
     elif args.cmd == "miri":
         check_miri(full=args.full, use_cache=not args.no_cache)
     elif args.cmd == "sbf":
-        check_sbf(smoke=(args.scope == "smoke"), use_cache=not args.no_cache)
+        check_sbf(smoke=(args.scope == "smoke"), use_cache=not args.no_cache, report_only_budgets=args.report_only_budgets)
     elif args.cmd == "mutants":
         mode = "boundary" if args.boundary else ("files" if args.file else "diff")
         check_mutants(mode, args.file or None, args.base, use_cache=not args.no_cache)
@@ -1030,27 +1175,29 @@ def main() -> None:
         check_fmt_clippy_doc(run_doc=True)
         check_host_tests(matrix=True)
         check_msrv()
-        check_typescript()
         check_codegen()
         check_verus(use_cache=use_cache)
         if not args.skip_sbf:
             check_sbf(smoke=False, use_cache=use_cache)
+        check_typescript(require_litesvm=not args.skip_sbf)
         check_mutants("diff", None, args.base, use_cache=use_cache)
         check_miri(full=False, use_cache=use_cache)
     elif args.cmd == "release-check":
-        use_cache = not args.no_cache
-        lanes = 0
-        check_forbid_unsafe(); lanes += 1
-        check_fmt_clippy_doc(run_doc=True); lanes += 1
-        check_host_tests(matrix=True); lanes += 1
-        check_msrv(); lanes += 1
-        check_typescript(); lanes += 1
-        check_codegen(); lanes += 1
-        check_verus(use_cache=use_cache); lanes += 1
-        check_sbf(smoke=False, use_cache=use_cache); lanes += 1
-        check_kani(use_cache=use_cache); lanes += 1
-        check_miri(full=True, use_cache=use_cache); lanes += 1
-        check_mutants("boundary", None, "HEAD~1", use_cache=use_cache); lanes += 1
+        if os.environ.get("BLUBBER_BUDGETS_REPORT_ONLY", "").lower() in ("1", "true", "yes"):
+            raise SystemExit("release-check forbids BLUBBER_BUDGETS_REPORT_ONLY")
+        use_cache = bool(args.allow_cache and not args.no_cache)
+        lanes: list[str] = []
+        check_forbid_unsafe(); lanes.append("forbid-unsafe")
+        check_fmt_clippy_doc(run_doc=True); lanes.append("fmt-clippy-doc")
+        check_host_tests(matrix=True); lanes.append("host-matrix")
+        check_msrv(); lanes.append("msrv-1.89.0")
+        check_codegen(); lanes.append("codegen")
+        verus_verified = check_verus(use_cache=use_cache); lanes.append("verus")
+        check_sbf(smoke=False, use_cache=use_cache); lanes.append("sbf-full")
+        check_typescript(require_litesvm=True); lanes.append("typescript")
+        kani_harnesses = check_kani(use_cache=use_cache); lanes.append("kani")
+        check_miri(full=True, use_cache=use_cache); lanes.append("miri-full")
+        check_mutants("boundary", None, "HEAD~1", use_cache=use_cache); lanes.append("mutants-boundary")
         if shutil.which("cargo-semver-checks"):
             offline = os.environ.get("CARGO_NET_OFFLINE", "").lower() in ("1", "true", "yes")
             semver_cmd = [
@@ -1063,19 +1210,29 @@ def main() -> None:
                 log(f"Running cargo-semver-checks (offline baseline {baseline_tag})...")
             else:
                 log("Running cargo-semver-checks...")
-            semver_res = run_cmd(semver_cmd, capture=True, check=False)
+            with tempfile.TemporaryDirectory(prefix="blubber-semver-") as semver_td:
+                semver_res = run_cmd(
+                    semver_cmd,
+                    env={**base_env(), "CARGO_TARGET_DIR": semver_td},
+                    capture=True,
+                    check=False,
+                )
             if semver_res.returncode == 0:
-                lanes += 1
+                lanes.append("semver-checks")
             elif offline and is_semver_offline_network_error(semver_res.stdout or ""):
                 log("  cargo-semver-checks skipped (offline mode; crates.io index/network unreachable).")
             else:
                 if semver_res.stdout:
                     print(semver_res.stdout[-4000:], file=sys.stderr, flush=True)
                 raise SystemExit(f"cargo-semver-checks FAILED (exit {semver_res.returncode})")
-        write_crates_receipt(lanes)
         with tempfile.TemporaryDirectory(prefix="blubber-export-dryrun-") as td:
             export_public(Path(td) / "public")
-        log(f"RELEASE-CHECK 100% GREEN ({lanes} lanes, {time.monotonic() - t0:.1f}s)!")
+        lanes.append("export-dryrun")
+        if use_cache:
+            log("Skipping crates.json receipt write because --allow-cache was set.")
+        else:
+            write_crates_receipt(lanes, verus_verified=verus_verified, kani_harnesses=kani_harnesses)
+        log(f"RELEASE-CHECK 100% GREEN ({len(lanes)} lanes, {time.monotonic() - t0:.1f}s)!")
         return
 
     log(f"{args.cmd}: PASS ({time.monotonic() - t0:.1f}s)")

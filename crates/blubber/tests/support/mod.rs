@@ -28,6 +28,23 @@ pub fn read<S: Schema>(bytes: &[u8]) -> Result<S::Read<'_>> {
     View::new(bytes, S::LAYOUT, 0)?.read::<S>()
 }
 
+pub fn validate_account<A: blubber::AccountSchema>(bytes: &[u8]) -> Result<&[u8]> {
+    let header = bytes
+        .get(..12)
+        .ok_or_else(|| blubber::Error::new(ErrorKind::Truncated, 0))?;
+    if header[..8] != A::DISCRIMINATOR {
+        return Err(blubber::Error::new(ErrorKind::Discriminator, 0));
+    }
+    let used = u32::from_le_bytes(header[8..12].try_into().unwrap());
+    if used < A::MIN_ACCOUNT_LEN || (used as usize) > bytes.len() {
+        return Err(blubber::Error::new(ErrorKind::UsedLength, 8));
+    }
+    let payload = &bytes[12..used as usize];
+    blubber_core::validate(payload, A::LAYOUT, blubber_core::MAX_DEPTH)
+        .map_err(|err| err.rebase(12))?;
+    Ok(payload)
+}
+
 // Declaration order differs from packed wire order. This descriptor exercises
 // a fixed prefix, two variable fields and a stored/implicit end pair.
 #[derive(Debug)]
@@ -82,11 +99,6 @@ impl Schema for Record {
         >,
     >;
     type Read<'a> = RecordRef<'a>;
-    type Mut<'a> = blubber::raw::Edit<'a>;
-
-    fn project<'a>(edit: blubber::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        blubber::raw::into_edit(edit)
-    }
     type Init<'a> = (&'a str, bool, &'a [u16]);
     type Removed = ();
 
@@ -162,11 +174,6 @@ impl Schema for Pair {
     type __Children =
         blubber::__private::Cons<u16, blubber::__private::Cons<bool, blubber::__private::Nil>>;
     type Read<'a> = View<'a>;
-    type Mut<'a> = blubber::raw::Edit<'a>;
-
-    fn project<'a>(edit: blubber::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        blubber::raw::into_edit(edit)
-    }
     type Init<'a> = (u16, bool);
     type Removed = ();
 
@@ -204,7 +211,7 @@ impl blubber::OwnedSchema for Pair {
 }
 
 impl blubber::RootSchema for Record {
-    fn __layout() -> blubber_core::CheckedLayout<'static> {
-        blubber::__layout_of!(Record)
+    fn __table() -> blubber_core::FlatTable {
+        blubber::__table_of!(Record)
     }
 }

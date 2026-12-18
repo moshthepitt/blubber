@@ -1,7 +1,7 @@
 [package]
 license = "Apache-2.0"
 name = "blubber-stack-matrix"
-description = "SBF depth, value width and edit-family stack acceptance fixture"
+description = "SBF depth-16, wide fixed value and edit-family stack acceptance fixture"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,6 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-depth16 = ["blubber/max-depth-16"]
 medium = []
 wide = []
 alloc = ["blubber/alloc", "pinocchio/alloc"]

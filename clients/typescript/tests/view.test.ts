@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { b, BlubberErrorCode, decodeValue, encodeValue, encodeWireDescriptor, isBlubberError } from 'blubber-client';
 import { tryViewAccount, viewAccount, viewValue } from 'blubber-client/view';
-import { fetchAllBlubberFixedPrefixes, viewBlubberAccount } from 'blubber-client/kit';
+import {
+  fetchAllBlubberFixedPrefixes,
+  fetchBlubberAccountView,
+  fetchMaybeBlubberAccountView,
+  viewBlubberAccount,
+} from 'blubber-client/kit';
 
 const ADDR_A = '11111111111111111111111111111111';
 const ADDR_B = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -280,7 +285,7 @@ describe('blubber-client/view zero-copy views and kit helpers', () => {
     const overflowByteList = new Uint8Array([0xff, 0xff, 0xff, 0xff]);
     assert.throws(
       () => viewValue(b.byteList(), overflowByteList),
-      (err: unknown) => isBlubberError(err) && err.code === BlubberErrorCode.ArithmeticOverflow && err.offset === 0,
+      (err: unknown) => isBlubberError(err) && err.code === BlubberErrorCode.ArithmeticOverflow && err.offset === null,
     );
     const trailingByteList = new Uint8Array([2, 0, 0, 0, 1, 2, 99]);
     assert.throws(
@@ -393,6 +398,18 @@ describe('blubber-client/view zero-copy views and kit helpers', () => {
     );
     assert.throws(
       () => FixedAcct.decodeFixedPrefix(inflated.subarray(0, FixedAcct.fixedPrefixLen), { storageLen: 64 }),
+      (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
+    );
+    assert.throws(
+      () => FixedAcct.decode(inflated),
+      (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
+    );
+    assert.throws(
+      () => FixedAcct.decodeEnvelope(inflated),
+      (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
+    );
+    assert.throws(
+      () => viewAccount(FixedAcct, inflated),
       (err: unknown) => isBlubberError(err, 'UsedLength') && err.offset === 8,
     );
 
@@ -545,6 +562,66 @@ describe('blubber-client/view zero-copy views and kit helpers', () => {
     assert.throws(
       () => encodeWireDescriptor({ kind: 'constructor' as never }),
       (err: unknown) => isBlubberError(err, 'InvalidSchema'),
+    );
+  });
+
+  it('fetches lazy zero-copy views via fetchBlubberAccountView and fetchMaybeBlubberAccountView', async () => {
+    const Ledger = b.account('view:fetch-ledger', {
+      seq: b.u64(),
+      entries: b.map(b.u64(), b.str()),
+    });
+    const raw = Ledger.encode({ seq: 99n, entries: [[1n, 'a'], [2n, 'b']] });
+    const b64 = Buffer.from(raw).toString('base64');
+    const makeRpc = (value: unknown) => ({
+      getAccountInfo: () => ({
+        send: async () => ({ context: { slot: 1n }, value }),
+      }),
+    });
+
+    const foundRpc = makeRpc({
+      data: [b64, 'base64'],
+      executable: false,
+      lamports: 1_000_000n,
+      owner: ADDR_B,
+      space: BigInt(raw.length),
+    });
+    const prog = ADDR_B as never;
+    const acct = await fetchBlubberAccountView(foundRpc as never, ADDR_A as never, Ledger, {
+      programAddress: prog,
+    });
+    assert.equal(acct.data.get('seq'), 99n);
+    assert.equal(acct.data.get('entries').get(2n), 'b');
+    assert.equal(acct.blubber.usedLen, raw.length);
+
+    const maybeFound = await fetchMaybeBlubberAccountView(foundRpc as never, ADDR_A as never, Ledger, {
+      programAddress: prog,
+    });
+    assert.equal(maybeFound.exists, true);
+    if (maybeFound.exists) {
+      assert.equal(maybeFound.data.get('entries').get(1n), 'a');
+    }
+
+    const missingRpc = makeRpc(null);
+    const missing = await fetchMaybeBlubberAccountView(missingRpc as never, ADDR_A as never, Ledger, {
+      programAddress: prog,
+    });
+    assert.equal(missing.exists, false);
+    await assert.rejects(() =>
+      fetchBlubberAccountView(missingRpc as never, ADDR_A as never, Ledger, {
+        programAddress: prog,
+      }),
+    );
+
+    const wrongOwnerRpc = makeRpc({
+      data: [b64, 'base64'],
+      executable: false,
+      lamports: 1_000_000n,
+      owner: ADDR_C,
+      space: BigInt(raw.length),
+    });
+    await assert.rejects(
+      () => fetchBlubberAccountView(wrongOwnerRpc as never, ADDR_A as never, Ledger, { programAddress: prog }),
+      (err: unknown) => isBlubberError(err, 'WrongOwner'),
     );
   });
 });

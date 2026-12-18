@@ -136,22 +136,19 @@ pub struct ApiOutcome {
     pub callbacks: Callbacks,
     /// Caller destination, including unchanged spare bytes and error frames.
     pub destination: Option<Vec<u8>>,
-    /// Sticky session state after completion.
-    pub poisoned: bool,
 }
 
 impl Model {
-    /// Runs an API contract with an exact root capacity and prior poison state.
+    /// Runs an API contract with an exact root capacity.
     ///
     /// Each patch uses the model's full re-encoding. Callback errors retain
-    /// completed patches, including the patch in the failing callback. Caller
-    /// and capacity errors never introduce poison. No production types are used.
+    /// completed patches, including the patch in the failing callback. No
+    /// production types are used.
     pub fn apply_api(
         &mut self,
         path: &[PathSegment],
         edit: &ApiEdit,
         root_limit: usize,
-        poisoned: bool,
     ) -> ApiOutcome {
         let mut outcome = ApiOutcome {
             result: Ok(ApiReturn::Unit),
@@ -160,13 +157,8 @@ impl Model {
                 ApiEdit::RemoveInto { capacity, .. } => Some(vec![0xa5; *capacity]),
                 _ => None,
             },
-            poisoned,
         };
-        outcome.result = if poisoned {
-            Err(Error::Poisoned)
-        } else {
-            self.api(path, edit, root_limit, &mut outcome)
-        };
+        outcome.result = self.api(path, edit, root_limit, &mut outcome);
         outcome
     }
 

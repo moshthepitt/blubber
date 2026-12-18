@@ -12,14 +12,14 @@ Include the crate, `blubber-codegen` or `blubber-client` version and a small cas
 - An edit that succeeds but turns a valid encoding into an invalid one.
 - A Pinocchio adapter rent, lamport, authorisation, close or account layout failure.
 - A TypeScript (`blubber-client`) decoder, encoder or discriminator mismatch against `SPEC.md`.
-- A `blubber-codegen` schema, discriminator or `assertContract` mismatch against `rustc` or `SPEC.md`.
+- A `blubber-codegen` schema, discriminator or `assertContract` mismatch against Rust's compiled layout or `SPEC.md`.
 - A broken claim in [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim).
 
-Your handler still checks who may act, and a lazy load skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).
+Your handler still checks who may act, and an unchecked load skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).
 
 ## Supported versions
 
-Only the active minor release line (`0.4.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`, `0.3.x`) are out of support and receive no backports; upgrade to the current line.
+Only the active minor release line (`0.5.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`, `0.3.x`, `0.4.x`) are out of support and receive no backports; upgrade to the current line.
 
 ## Response, advisories and yanking
 
@@ -27,9 +27,9 @@ I maintain Blubber on a best-effort basis with the following targets:
 
 - **Acknowledgement** - Within 72 hours; initial reproduction and severity triage within 7 days.
 - **Coordinated disclosure** - Within 90 days, or earlier once a patched release is published.
-- **Advisories** - High and Critical findings (soundness failures, checked-load bypasses, silent corruption, rent or lamport accounting errors, or authorisation bypasses) receive a GitHub Security Advisory (GHSA) with a CVE request. Rust crate findings also receive a RustSec advisory (`rustsec/advisory-db`), and TypeScript findings receive an npm advisory naming the full affected semver range.
+- **Advisories** - High and Critical findings (Rust memory-safety or soundness failures, checked-load bypasses, silent corruption, rent or lamport accounting errors, or authorisation bypasses) receive a GitHub Security Advisory (GHSA) with a CVE request. Rust crate findings also receive a RustSec advisory (`rustsec/advisory-db`), and TypeScript findings receive an npm advisory naming the full affected semver range.
 - **Yanking and deprecation** - Affected crate versions on crates.io are yanked, and affected `blubber-client` versions on npm are deprecated, when a bug can cause silent corruption, soundness failure or fund loss. Git tags are never silently deleted or rewritten; update `Cargo.lock` or `package-lock.json` and run `cargo deny` or `npm audit` to catch affected versions.
 
 ## External review
 
-Blubber has not had an external audit yet. I plan to arrange one for the `0.4.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).
+Blubber has not had an external audit yet. I plan to arrange one for the `0.5.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).

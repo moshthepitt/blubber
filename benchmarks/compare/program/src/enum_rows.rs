@@ -1,7 +1,7 @@
 //! Single enum reads and replacements using each library's native codec.
 
 use super::{owned, text_sum, AccountView, Address, ProgramError, String};
-use blubber::pinocchio::{Funding, Headroom, ReadStore, Store};
+use blubber::pinocchio::{self as blubber_pinocchio, Grow, Payer};
 use blubber::Str;
 use borsh::{BorshDeserialize, BorshSerialize};
 
@@ -29,14 +29,14 @@ pub enum Fixed {
     Ask(u64),
 }
 
-#[blubber::schema]
+#[blubber::record]
 #[repr(u8)]
 pub enum BlubberVariable {
     Empty = 0,
     Label(Str) = 1,
 }
 
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct BlubberVariableRoot {
     pub value: BlubberVariable,
 }
@@ -48,7 +48,7 @@ pub enum BlubberFixed {
     Ask(u64) = 1,
 }
 
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct BlubberFixedRoot {
     pub value: BlubberFixed,
 }
@@ -116,44 +116,49 @@ fn blubber(
     switch: bool,
 ) -> Result<u64, ProgramError> {
     if op == READ {
-        let store = ReadStore::new(state, id)?;
         return Ok(if shape == VARIABLE {
-            match store.load::<BlubberVariableRoot>()?.try_value()? {
-                BlubberVariableRef::Empty => 0,
-                BlubberVariableRef::Label(text) => text_sum(text),
-            }
+            blubber_pinocchio::read_unchecked_with::<BlubberVariableRoot, _>(state, id, |root| {
+                Ok(match root.value()? {
+                    BlubberVariableRef::Empty => 0,
+                    BlubberVariableRef::Label(text) => text_sum(text),
+                })
+            })?
         } else {
-            match store.load::<BlubberFixedRoot>()?.try_value()? {
-                BlubberFixed::Bid(n) => n,
-                BlubberFixed::Ask(n) => n ^ 1,
-            }
+            blubber_pinocchio::read_unchecked_with::<BlubberFixedRoot, _>(state, id, |root| {
+                Ok(match root.value()? {
+                    BlubberFixed::Bid(n) => n,
+                    BlubberFixed::Ask(n) => n ^ 1,
+                })
+            })?
         });
     }
-    let extra = if shape == VARIABLE && !switch {
-        GROWN_LABEL.len() - LABEL.len()
-    } else {
-        0
-    };
-    let mut store = Store::new_with_headroom(state, id, Funding::Prepaid, Headroom::UpTo(extra))?;
     if shape == VARIABLE {
-        let mut root = store.load::<BlubberVariableRoot>()?;
-        root.value_mut().set(if switch {
-            BlubberVariableInit::Empty
+        let grow = if switch {
+            Grow::None
         } else {
-            BlubberVariableInit::Label(GROWN_LABEL)
+            Grow::Spare {
+                bytes: (GROWN_LABEL.len() - LABEL.len()) as u32,
+                payer: Payer::Prepaid,
+            }
+        };
+        blubber_pinocchio::edit_unchecked::<BlubberVariableRoot>(state, id, grow, |root| {
+            root.set_value(if switch {
+                BlubberVariableInit::Empty
+            } else {
+                BlubberVariableInit::Label(GROWN_LABEL)
+            })
         })?;
         if switch {
-            root.shrink_to_fit()?;
+            blubber_pinocchio::trim::<BlubberVariableRoot>(state, id, None)?;
         }
-        root.commit()?;
     } else {
-        let mut root = store.load::<BlubberFixedRoot>()?;
-        root.value_mut().set(if switch {
-            BlubberFixed::Ask(NEXT_AMOUNT)
-        } else {
-            BlubberFixed::Bid(NEXT_AMOUNT)
+        blubber_pinocchio::edit_unchecked::<BlubberFixedRoot>(state, id, Grow::None, |root| {
+            root.set_value(if switch {
+                BlubberFixed::Ask(NEXT_AMOUNT)
+            } else {
+                BlubberFixed::Bid(NEXT_AMOUNT)
+            })
         })?;
-        root.commit()?;
     }
     Ok(0)
 }

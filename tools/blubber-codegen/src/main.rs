@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use blubber_codegen::{
-    emit_codama_adapter, emit_typescript, parse_paths, CodegenError, Result, TsEmitOptions,
+    emit_codama_adapter, emit_typescript, load_schema_path, CodegenError, Result, TsEmitOptions,
 };
 
 struct CliArgs {
-    inputs: Vec<PathBuf>,
+    input: PathBuf,
     out_ts: Option<PathBuf>,
     out_json: Option<PathBuf>,
     out_codama: Option<PathBuf>,
@@ -20,14 +20,14 @@ struct CliArgs {
 }
 
 fn usage() -> &'static str {
-    "blubber-codegen — generate blubber-client TypeScript schemas, blubber-schema.json, and Codama adapters
+    "blubber-codegen - generate blubber-client TypeScript schemas and Codama adapters from blubber-schema.json
 
 USAGE:
-  blubber-codegen [OPTIONS] <INPUT.rs|DIR>...
+  blubber-codegen [OPTIONS] <SCHEMA.json>
 
 OPTIONS:
   --out-ts <FILE>                  Write TypeScript schema module (default: stdout if no --out-* is given)
-  --out-json <FILE>                Write canonical blubber-schema.json IR
+  --out-json <FILE>                Write normalised canonical blubber-schema.json IR
   --out-codama <FILE>              Write Codama custom-account-data adapter module
   --codama-schema-import <SPEC>    Import specifier used by Codama adapter (default: ../schema.js)
   --kit                            Emit typed @solana/kit wrapper helpers in --out-ts
@@ -38,15 +38,14 @@ OPTIONS:
 
 fn parse_cli() -> Result<Option<CliArgs>> {
     let mut args = env::args().skip(1);
-    let mut cli = CliArgs {
-        inputs: Vec::new(),
-        out_ts: None,
-        out_json: None,
-        out_codama: None,
-        codama_schema_import: "../schema.js".to_string(),
-        emit_kit: false,
-        check: false,
-    };
+    let mut input: Option<PathBuf> = None;
+    let mut out_ts = None;
+    let mut out_json = None;
+    let mut out_codama = None;
+    let mut codama_schema_import = "../schema.js".to_string();
+    let mut emit_kit = false;
+    let mut check = false;
+
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => {
@@ -58,36 +57,52 @@ fn parse_cli() -> Result<Option<CliArgs>> {
                 return Ok(None);
             }
             "--out-ts" => {
-                cli.out_ts = Some(PathBuf::from(next_value(&mut args, "--out-ts")?));
+                out_ts = Some(PathBuf::from(next_value(&mut args, "--out-ts")?));
             }
             "--out-json" => {
-                cli.out_json = Some(PathBuf::from(next_value(&mut args, "--out-json")?));
+                out_json = Some(PathBuf::from(next_value(&mut args, "--out-json")?));
             }
             "--out-codama" => {
-                cli.out_codama = Some(PathBuf::from(next_value(&mut args, "--out-codama")?));
+                out_codama = Some(PathBuf::from(next_value(&mut args, "--out-codama")?));
             }
             "--codama-schema-import" => {
-                cli.codama_schema_import = next_value(&mut args, "--codama-schema-import")?;
+                codama_schema_import = next_value(&mut args, "--codama-schema-import")?;
             }
-            "--kit" => cli.emit_kit = true,
-            "--check" => cli.check = true,
+            "--kit" => emit_kit = true,
+            "--check" => check = true,
             flag if flag.starts_with('-') => {
                 return Err(CodegenError::new(format!("unknown option `{flag}`")));
             }
-            input => cli.inputs.push(PathBuf::from(input)),
+            pos => {
+                if input.is_some() {
+                    return Err(CodegenError::new(
+                        "expected a single blubber-schema.json input file (run with --help for usage)",
+                    ));
+                }
+                input = Some(PathBuf::from(pos));
+            }
         }
     }
-    if cli.inputs.is_empty() {
+
+    let Some(input) = input else {
         return Err(CodegenError::new(
-            "expected at least one Rust file or directory input (run with --help for usage)",
+            "expected a blubber-schema.json input file (run with --help for usage)",
         ));
-    }
-    if cli.check && cli.out_ts.is_none() && cli.out_json.is_none() && cli.out_codama.is_none() {
+    };
+    if check && out_ts.is_none() && out_json.is_none() && out_codama.is_none() {
         return Err(CodegenError::new(
             "--check requires at least one of --out-ts, --out-json, or --out-codama",
         ));
     }
-    Ok(Some(cli))
+    Ok(Some(CliArgs {
+        input,
+        out_ts,
+        out_json,
+        out_codama,
+        codama_schema_import,
+        emit_kit,
+        check,
+    }))
 }
 
 fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String> {
@@ -129,7 +144,7 @@ fn run() -> Result<()> {
     let Some(cli) = parse_cli()? else {
         return Ok(());
     };
-    let doc = parse_paths(&cli.inputs)?;
+    let doc = load_schema_path(&cli.input)?;
     let ts = emit_typescript(
         &doc,
         &TsEmitOptions {

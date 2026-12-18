@@ -26,7 +26,6 @@ default-members = [
 ]
 exclude = [
     "benchmarks/compare",
-    "benchmarks/d21-speed",
     "verification/kani",
     "fuzz",
 ]
@@ -34,14 +33,14 @@ exclude = [
 [workspace.package]
 repository = "https://github.com/moshthepitt/blubber"
 license = "Apache-2.0"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.89.0"
 
 [workspace.dependencies]
-blubber-core = { path = "crates/blubber-core", version = "=0.4.1", default-features = false }
-blubber = { path = "crates/blubber", version = "=0.4.1", default-features = false }
-blubber-derive = { path = "crates/blubber-derive", version = "=0.4.1" }
+blubber-core = { path = "crates/blubber-core", version = "=0.5.0", default-features = false }
+blubber = { path = "crates/blubber", version = "=0.5.0", default-features = false }
+blubber-derive = { path = "crates/blubber-derive", version = "=0.5.0" }
 blubber-model = { path = "crates/blubber-model" }
 vstd = { version = "=0.0.0-2026-10-18-0147", default-features = false }
 pinocchio = { version = "0.12.0", default-features = false, features = ["account-resize", "copy", "cpi"] }
@@ -54,19 +53,16 @@ quote = "1.0.47"
 syn = { version = "2.0.119", features = ["full", "visit", "visit-mut"] }
 sha2 = "0.10.9"
 mollusk-svm = "0.17.1"
-mollusk-svm-bencher = "0.17.1"
 solana-address = { version = "2.8.0", default-features = false }
 solana-account = "5.4.0"
 solana-instruction = "4.0.0"
 solana-instruction-error = "3.1.0"
-agave-feature-set = "4.4.1"
-solana-svm-feature-set = "4.4.1"
 solana-pubkey = "4.4.0"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)", "cfg(kani)", "cfg(docsrs)", "cfg(target_os, values(\"solana\"))", "cfg(target_feature, values(\"static-syscalls\"))"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)", "cfg(kani)", "cfg(docsrs)", "cfg(blubber_progress_guards)", "cfg(target_os, values(\"solana\"))", "cfg(target_feature, values(\"static-syscalls\"))"] }
 
 [profile.release]
 overflow-checks = true

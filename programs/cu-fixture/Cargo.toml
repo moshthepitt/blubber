@@ -1,7 +1,7 @@
 [package]
 license = "Apache-2.0"
 name = "blubber-cu-fixture"
-description = "Uninstrumented typed edit compute-unit fixtures"
+description = "Whole-instruction SBF compute-unit and identity acceptance fixture for Blubber v0.5"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,27 +10,11 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[features]
-identity = []
-policy-pinocchio = []
-verify-on-load = ["blubber/verify-on-load"]
-metrics = ["dep:solana-program-log"]
-depth16 = ["blubber/max-depth-16"]
-matrix = []
-entry-combinators = []
-walk-contract = ["traversal"]
-rewrite-kernel = ["traversal"]
-rewrite-api = ["traversal"]
-mixed-operations = ["alloc", "matrix"]
-mixed-alternate = ["mixed-operations"]
-traversal = ["matrix", "alloc"]
-alloc = ["blubber/alloc", "pinocchio/alloc"]
-
 [dependencies]
-solana-program-log = { version = "1.1.0", default-features = false, optional = true }
-blubber-core.workspace = true
 blubber = { workspace = true, features = ["derive", "pinocchio"] }
+blubber-core.workspace = true
 pinocchio.workspace = true
+pinocchio-system.workspace = true
 
 [lints]
 workspace = true

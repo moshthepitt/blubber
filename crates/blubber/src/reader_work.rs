@@ -42,30 +42,12 @@ pub(super) fn list_remaining(state: &ListState<'_>) -> Option<usize> {
     }
 }
 
-pub(super) fn infallible_list_remaining<T: Schema>(
-    state: &InfallibleListState<'_, T>,
-) -> Option<usize> {
-    match state {
-        InfallibleListState::Fixed(_) => None,
-        InfallibleListState::Other(iter) => list_remaining(&iter.state),
-    }
-}
-
 pub(super) fn map_remaining(state: &MapState<'_>) -> Option<usize> {
     match state {
         MapState::Fixed(_) => None,
         MapState::Stream(state) => Some((state.back - state.next) as usize),
         MapState::Indexed { header, next, .. } => Some((header.count - next) as usize),
         MapState::Error(error) => Some(usize::from(error.is_some())),
-    }
-}
-
-pub(super) fn infallible_map_remaining<K: MapKey, V: Schema>(
-    state: &InfallibleMapState<'_, K, V>,
-) -> Option<usize> {
-    match state {
-        InfallibleMapState::Fixed(_) => None,
-        InfallibleMapState::Other(iter) => map_remaining(&iter.state),
     }
 }
 
@@ -76,7 +58,7 @@ fn fixed_map_iterator_decodes_and_exhausts_within_its_count() {
         .unwrap()
         .read::<crate::Map<u8, u16>>()
         .unwrap();
-    let mut iter = map.try_iter();
+    let mut iter = map.iter();
     assert_eq!(iter.size_hint(), (1, Some(2)));
     assert_eq!(iter.next(), Some(Ok((1, 7))));
     assert_eq!(iter.size_hint(), (1, Some(1)));
@@ -93,7 +75,7 @@ fn stream_list_size_hint_tracks_remaining_slots() {
         .unwrap()
         .read::<crate::List<Str>>()
         .unwrap();
-    let mut iter = list.try_iter();
+    let mut iter = list.iter();
     assert_eq!(iter.size_hint(), (1, Some(3)));
     assert_eq!(iter.next(), Some(Ok("a")));
     assert_eq!(iter.size_hint(), (1, Some(2)));
@@ -112,7 +94,7 @@ fn foreign_list_size_hint_tracks_remaining_slots() {
         .unwrap()
         .read::<crate::List<Str>>()
         .unwrap();
-    let mut iter = list.try_iter();
+    let mut iter = list.iter();
     assert_eq!(iter.size_hint(), (1, Some(3)));
     assert_eq!(iter.next(), Some(Ok("ab")));
     assert_eq!(iter.size_hint(), (1, Some(2)));

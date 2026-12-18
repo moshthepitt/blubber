@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { addU32, bytesOf, concatBytes, encodeU32s, encodeUtf8, inRange, req } from './codec-primitives.js';
+import { addU32, checkU32, encodeUtf8, inRange, req } from './codec-primitives.js';
 
 /** Canonical ordering domain for a Blubber `MapKey`. */
 export type KeyDomainName = 'unsigned' | 'signed' | 'bool' | 'raw';
@@ -40,56 +40,45 @@ export type WireDescriptorNode =
   | { readonly kind: 'enum'; readonly rule: 1 | 2 | 3; readonly variants: readonly WireVariantDescriptor[] }
   | { readonly kind: 'custom'; readonly codec: CodecIdentity; readonly wire: WireDescriptorNode };
 
-const NODE_TAGS: Readonly<Record<string, number>> = {
-  unsigned: 1,
-  signed: 2,
-  bool: 3,
-  raw: 4,
-  address: 4,
-  str: 5,
-  option: 6,
-  fixedOption: 6,
-  list: 7,
-  byteList: 7,
-  map: 8,
-  struct: 9,
-  custom: 10,
-  enum: 11,
-  f32: 13,
-  f64: 14,
-};
-const tagOf = (key: string): number => (Object.hasOwn(NODE_TAGS, key) ? NODE_TAGS[key]! : 0);
-const cat = (...parts: Uint8Array[]): Uint8Array => concatBytes(parts);
-const lengthPrefixed = (bytes: Uint8Array): Uint8Array => cat(encodeU32s(bytes.length), bytes);
+const TAG_LIST = ' unsigned signed bool raw str option list map struct custom enum  f32 f64'.split(' ');
+const tagOf = (key: string): number =>
+  key === 'address' ? 4 : key === 'fixedOption' ? 6 : key === 'byteList' ? 7 : TAG_LIST.indexOf(key);
 const badIntWidth = (w: number): boolean => w < 1 || w > 16 || (w & (w - 1)) !== 0;
 
-function encodeCodecIdentity(codec: CodecIdentity): Uint8Array {
-  const ns = encodeUtf8(codec.namespace);
-  req(ns.length);
-  return cat(lengthPrefixed(ns), encodeU32s(codec.epoch));
-}
+const pushU32 = (out: number[], ...vals: number[]): void => {
+  for (const v of vals) (checkU32(v), out.push(v, v >>> 8, v >>> 16, v >>> 24));
+};
 
-function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null] {
+const pushLP = (out: number[], b: Iterable<number> & { readonly length: number }): void => (pushU32(out, b.length), out.push(...b), undefined);
+
+const pushStr = (out: number[], s: string, nonempty = false): void => {
+  const b = encodeUtf8(s);
+  if (nonempty) req(b.length);
+  pushLP(out, b);
+};
+
+const pushCodec = (out: number[], codec: CodecIdentity): void => (pushStr(out, codec.namespace, true), pushU32(out, codec.epoch));
+
+function encodeDescriptorNode(raw: unknown): readonly [number[], number | null] {
   const node = raw as Record<string, unknown>;
   const kind = node.kind as string;
   const tag = tagOf(kind);
-  req(tag);
+  req(tag > 0);
+  const out: number[] = [tag];
 
   if (tag === 3 || tag === 5 || tag > 12) {
-    return [bytesOf(tag), tag === 5 ? null : tag === 3 ? 1 : tag * 4 - 48];
+    return [out, tag === 5 ? null : tag === 3 ? 1 : tag * 4 - 48];
   }
   if (tag <= 4) {
     const width = kind === 'address' ? 32 : (node.width as number);
     req(tag === 4 ? width > 0 : !badIntWidth(width));
-    return [cat(bytesOf(tag), encodeU32s(width)), width];
+    return pushU32(out, width), [out, width];
   }
   if (tag <= 7) {
-    const [childBytes, childWidth] = encodeDescriptorNode(
-      kind === 'byteList' ? { kind: 'unsigned', width: 1 } : node.child,
-    );
+    const [childBytes, childWidth] = encodeDescriptorNode(kind === 'byteList' ? { kind: 'unsigned', width: 1 } : node.child);
     const isFixed = kind === 'fixedOption';
     req(!isFixed || childWidth !== null);
-    return [cat(bytesOf(tag, isFixed ? 2 : 1), lengthPrefixed(childBytes)), isFixed ? addU32(1, childWidth!) : null];
+    return out.push(isFixed ? 2 : 1), pushLP(out, childBytes), [out, isFixed ? addU32(1, childWidth!) : null];
   }
   if (tag === 8) {
     const key = node.key as WireKeyDescriptor;
@@ -97,8 +86,14 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
     const width = key.width;
     const codec = key.codec ?? (node.keyCodec as CodecIdentity | undefined);
     req(inRange(domain, 1, 4) && width > 0 && (domain === 3 ? width === 1 : domain > 2 || !badIntWidth(width)));
-    const keyBytes = cat(bytesOf(domain), encodeU32s(width), bytesOf(codec ? 1 : 0), ...(codec ? [encodeCodecIdentity(codec)] : []));
-    return [cat(bytesOf(tag, 1), lengthPrefixed(keyBytes), lengthPrefixed(encodeDescriptorNode(node.value)[0])), null];
+    const kb: number[] = [domain];
+    pushU32(kb, width);
+    kb.push(codec ? 1 : 0);
+    if (codec) pushCodec(kb, codec);
+    out.push(1);
+    pushLP(out, kb);
+    pushLP(out, encodeDescriptorNode(node.value)[0]);
+    return [out, null];
   }
   if (tag === 9) {
     const fields = Object.values(node.fields as Record<string, unknown>);
@@ -106,55 +101,62 @@ function encodeDescriptorNode(raw: unknown): readonly [Uint8Array, number | null
     let fixedCount = 0;
     let varCount = 0;
     let fixedBytes = 0;
-    const rows = fields.flatMap((field, index) => {
-      const [fieldBytes, width] = encodeDescriptorNode(field);
-      const isVar = width === null;
-      const offset = isVar ? 0 : fixedBytes;
-      if (!isVar) fixedBytes = addU32(fixedBytes, width);
-      return [encodeU32s(index), bytesOf(isVar ? 1 : 0), encodeU32s(isVar ? varCount++ : fixedCount++, offset), lengthPrefixed(fieldBytes)];
-    });
-    return [cat(bytesOf(tag), encodeU32s(fixedBytes, fixedCount, varCount, fields.length), ...rows), varCount > 0 ? null : fixedBytes];
+    const rows: number[] = [];
+    for (let i = 0; i < fields.length; i++) {
+      const [fb, w] = encodeDescriptorNode(fields[i]);
+      const isVar = w === null;
+      const off = isVar ? 0 : fixedBytes;
+      if (!isVar) fixedBytes = addU32(fixedBytes, w);
+      pushU32(rows, i);
+      rows.push(isVar ? 1 : 0);
+      pushU32(rows, isVar ? varCount++ : fixedCount++, off);
+      pushLP(rows, fb);
+    }
+    pushU32(out, fixedBytes, fixedCount, varCount, fields.length);
+    out.push(...rows);
+    return [out, varCount > 0 ? null : fixedBytes];
   }
   if (tag === 10) {
-    const [wireBytes, wireWidth] = encodeDescriptorNode(node.wire);
-    return [cat(bytesOf(tag), encodeCodecIdentity(node.codec as CodecIdentity), lengthPrefixed(wireBytes)), wireWidth];
+    const [wb, ww] = encodeDescriptorNode(node.wire);
+    return pushCodec(out, node.codec as CodecIdentity), pushLP(out, wb), [out, ww];
   }
 
   const rule = node.rule as 1 | 2 | 3;
+  req(inRange(rule, 1, 3));
   const variants = node.variants as readonly { tag: number; payload?: unknown }[];
   req(inRange(variants.length, 1, 256));
+  out.push(rule);
+  pushU32(out, variants.length);
   let minWidth = Infinity;
   let maxWidth = -1;
-  const body = variants.flatMap((variant, index) => {
-    req(index === 0 || variants[index - 1]!.tag < variant.tag);
-    const encoded = variant.payload ? encodeDescriptorNode(variant.payload) : null;
-    req(!encoded || rule === 1 || encoded[1] !== null);
+  for (let i = 0; i < variants.length; i++) {
+    const v = variants[i]!;
+    req(inRange(v.tag, 0, 255));
+    req(i === 0 || variants[i - 1]!.tag < v.tag);
+    const enc = v.payload ? encodeDescriptorNode(v.payload) : null;
+    req(!enc || rule === 1 || enc[1] !== null);
     if (rule > 1) {
-      const w = encoded ? encoded[1]! : 0;
-      minWidth = Math.min(minWidth, w);
-      maxWidth = Math.max(maxWidth, w);
+      const w = enc ? enc[1]! : 0;
+      if (w < minWidth) minWidth = w;
+      if (w > maxWidth) maxWidth = w;
     }
-    return encoded ? [bytesOf(variant.tag, 1), lengthPrefixed(encoded[0])] : [bytesOf(variant.tag, 0)];
-  });
-  req(rule === 1 || (minWidth < maxWidth) === (rule === 3));
-  return [cat(bytesOf(tag, rule), encodeU32s(variants.length), ...body), rule > 1 ? addU32(1, maxWidth) : null];
+    out.push(v.tag, enc ? 1 : 0);
+    if (enc) pushLP(out, enc[0]);
+  }
+  req(rule === 1 || ((minWidth < maxWidth) === (rule === 3) && addU32(1, maxWidth) <= 128));
+  return [out, rule > 1 ? addU32(1, maxWidth) : null];
 }
 
 /** Encode a schema or `WireDescriptorNode` into Blubber's canonical wire descriptor bytes. */
 export const encodeWireDescriptor = (node: WireDescriptorNode | { readonly kind: string }): Uint8Array =>
-  cat(encodeU32s(1), encodeDescriptorNode(node)[0]);
+  new Uint8Array([1, 0, 0, 0, ...encodeDescriptorNode(node)[0]]);
 
 /** Compute Blubber's 8-byte layout-bound SHA-256 account discriminator from namespace, epoch and descriptor bytes. */
 export function computeAccountIdentity(namespace: string, epoch: number, descriptorBytes: Uint8Array): Uint8Array {
-  const discriminator = sha256(
-    cat(
-      encodeUtf8('blubber\0schema\0'),
-      encodeU32s(1),
-      lengthPrefixed(encodeUtf8(namespace)),
-      encodeU32s(epoch),
-      lengthPrefixed(descriptorBytes),
-    ),
-  ).slice(0, 8);
-  req(discriminator.some(Boolean));
-  return discriminator;
+  const pre = [...encodeUtf8('blubber\0schema\0'), 1, 0, 0, 0];
+  pushStr(pre, namespace);
+  pushU32(pre, epoch);
+  pushLP(pre, descriptorBytes);
+  const discriminator = sha256(new Uint8Array(pre)).slice(0, 8);
+  return req(discriminator.some(Boolean)), discriminator;
 }

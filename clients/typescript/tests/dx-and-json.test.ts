@@ -19,6 +19,13 @@ import {
   unwrapOption,
 } from 'blubber-client';
 import { fromJsonValue, toJsonValue } from 'blubber-client/json';
+import {
+  decodeBlubberFixedPrefix,
+  fetchAllBlubberFixedPrefixes,
+  fetchAllMaybeBlubberAccounts,
+  fetchAllMaybeBlubberRegistryAccounts,
+} from 'blubber-client/kit';
+import { viewValue } from 'blubber-client/view';
 
 const ADDR_A = '11111111111111111111111111111111';
 const ADDR_B = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -471,6 +478,285 @@ describe('Phase A DX: paths, maps, enums, options, custom, fixedPrefix, memcmpFi
     assert.throws(
       () => fromJsonValue(Complex, { ...wireJson, jsMap: [[ADDR_A, '1'], [ADDR_A, '2']] }),
       (e: unknown) => isBlubberError(e, 'DuplicateKey') && e.path.join('.') === 'jsMap.1.0',
+    );
+  });
+
+  it('canonicalizes arithmetic/negative NaN on f32/f64 encode and enforces Object.hasOwn in JSON helpers', () => {
+    // Arithmetic NaN (`Infinity - Infinity` / `-NaN`) must encode to canonical Format 1 bits
+    // and roundtrip cleanly through decodeValue.
+    const negNan = Infinity - Infinity;
+    for (const nan of [negNan, -NaN, 0 / 0]) {
+      const enc64 = encodeValue(b.f64(), nan);
+      assert.deepEqual(enc64, new Uint8Array([0, 0, 0, 0, 0, 0, 0xf8, 0x7f]));
+      assert.ok(Number.isNaN(decodeValue(b.f64(), enc64)));
+
+      const enc32 = encodeValue(b.f32(), nan);
+      assert.deepEqual(enc32, new Uint8Array([0, 0, 0xc0, 0x7f]));
+      assert.ok(Number.isNaN(decodeValue(b.f32(), enc32)));
+    }
+
+    // Prototype-inherited __kind / __option / value / variant.key must be rejected by toJsonValue & fromJsonValue.
+    const taggedOpt = b.option(b.u32(), { tagged: true });
+    const choice = b.enum([b.unit('Idle'), b.tuple('Val', b.u32())]);
+    const protoEnum = Object.create({ __kind: 'Idle' });
+    const protoTuple = Object.assign(Object.create({ value: 5 }), { __kind: 'Val' });
+    const protoOpt = Object.create({ __option: 'None' });
+    const protoSome = Object.assign(Object.create({ value: 5 }), { __option: 'Some' });
+
+    assert.throws(() => toJsonValue(choice, protoEnum), (e: unknown) => isBlubberError(e, 'InvalidTag'));
+    assert.throws(() => fromJsonValue(choice, protoEnum), (e: unknown) => isBlubberError(e, 'InvalidTag'));
+    assert.throws(() => toJsonValue(choice, protoTuple), (e: unknown) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => fromJsonValue(choice, protoTuple), (e: unknown) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => toJsonValue(taggedOpt, protoOpt), (e: unknown) => isBlubberError(e, 'InvalidTag'));
+    assert.throws(() => fromJsonValue(taggedOpt, protoOpt), (e: unknown) => isBlubberError(e, 'InvalidTag'));
+    assert.throws(() => toJsonValue(taggedOpt, protoSome), (e: unknown) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => fromJsonValue(taggedOpt, protoSome), (e: unknown) => isBlubberError(e, 'InvalidSchema'));
+  });
+
+  it('chunks fetchAll* to 100 addresses, handles undefined space, validates view typedArray floats, and hardens json/memcmp', async () => {
+    // 1. kit.ts: fetchAll* full-account helpers chunk into <= 100 addresses per RPC call.
+    const Acct = b.account('r1:chunk', { v: b.u32() });
+    const Reg = b.registry([Acct]);
+    const batches: number[] = [];
+    const mockRpc = {
+      getMultipleAccounts(addrs: readonly string[]) {
+        batches.push(addrs.length);
+        return {
+          async send() {
+            return { context: { slot: 1n }, value: addrs.map(() => null) };
+          },
+        };
+      },
+    };
+    const addrs = Array.from({ length: 205 }, () => ADDR_A as never);
+    const res1 = await fetchAllMaybeBlubberAccounts(mockRpc as never, addrs, Acct, { programAddress: ADDR_B as never });
+    assert.equal(res1.length, 205);
+    assert.deepEqual(batches, [100, 100, 5]);
+
+    batches.length = 0;
+    const res2 = await fetchAllMaybeBlubberRegistryAccounts(mockRpc as never, addrs, Reg, {
+      programAddress: ADDR_B as never,
+    });
+    assert.equal(res2.length, 205);
+    assert.deepEqual(batches, [100, 100, 5]);
+
+    // 2. kit.ts: fetchAllBlubberFixedPrefixes honors already-aborted AbortSignal even on empty list.
+    const ac = new AbortController();
+    ac.abort(new Error('already aborted'));
+    await assert.rejects(
+      () => fetchAllBlubberFixedPrefixes(mockRpc as never, [], Acct, { programAddress: ADDR_B as never, abortSignal: ac.signal }),
+      /already aborted/,
+    );
+
+    // 3. kit.ts: decodeBlubberFixedPrefix tolerates space === undefined.
+    const raw = Acct.encode({ v: 123 });
+    const decodedPfx = decodeBlubberFixedPrefix(
+      {
+        address: ADDR_A as never,
+        data: raw,
+        executable: false,
+        lamports: 1n as never,
+        programAddress: ADDR_B as never,
+        space: undefined as never,
+      },
+      Acct,
+      { programAddress: ADDR_B as never },
+    );
+    assert.equal(decodedPfx.data.v, 123);
+
+    // 4. view.ts: ListView.typedArray() rejects non-canonical NaN floats & checkedExtent uses null offset.
+    const badF32List = new Uint8Array([1, 0, 0, 0, 0x01, 0x00, 0x80, 0x7f]); // signaling NaN 0x7f800001
+    const lv = viewValue(b.list(b.f32()), badF32List);
+    assert.throws(
+      () => lv.typedArray(),
+      (e: unknown) => isBlubberError(e, 'InvalidFloat') && e.offset === 4,
+    );
+    assert.throws(
+      () => viewValue(b.byteList(), new Uint8Array([0xff, 0xff, 0xff, 0xff, 1, 2, 3])),
+      (e: unknown) => isBlubberError(e, 'ArithmeticOverflow') && e.offset === null,
+    );
+
+    // 5. json.ts: preserves -0 across JSON.stringify, enforces maxDepth, rejects duplicate keys in entries mode.
+    const negZeroJson = JSON.parse(JSON.stringify(toJsonValue(b.f32(), -0)));
+    assert.equal(negZeroJson, '-0');
+    assert.ok(Object.is(fromJsonValue(b.f32(), negZeroJson), -0));
+    assert.ok(Object.is(fromJsonValue(b.f64(), '-0'), -0));
+
+    const deep = b.struct({ a: b.struct({ b: b.u32() }) });
+    assert.throws(
+      () => toJsonValue(deep, { a: { b: 1 } }, { maxDepth: 2 }),
+      (e: unknown) => isBlubberError(e, 'DepthExceeded'),
+    );
+    assert.throws(
+      () => fromJsonValue(deep, { a: { b: 1 } }, { maxDepth: 2 }),
+      (e: unknown) => isBlubberError(e, 'DepthExceeded'),
+    );
+
+    const entryMap = b.map(b.u8(), b.u8());
+    assert.throws(
+      () => fromJsonValue(entryMap, [[1, 10], [1, 20]]),
+      (e: unknown) => isBlubberError(e, 'DuplicateKey'),
+    );
+
+    // 6. account.ts: memcmp rejects single field > 128 bytes.
+    const Wide = b.account('r1:wide', { big: b.bytes(160) });
+    assert.throws(
+      () => Wide.memcmp('big', new Uint8Array(160)),
+      (e: unknown) => isBlubberError(e, 'InvalidBoundary'),
+    );
+  });
+
+  it('Round 5 regressions: json default maxDepth from AccountSchema, BlubberError 1-based/0xB1xx codes, descriptor enum validation', () => {
+    // 1. json.ts: toJsonValue / fromJsonValue default maxDepth to AccountSchema.maxDepth (10 > 8).
+    const DeepAcct = b.account(
+      'r5:deep',
+      {
+        nested: b.list(b.list(b.list(b.list(b.list(b.list(b.list(b.list(b.u32())))))))),
+      },
+      { maxDepth: 10 },
+    );
+    const deepVal = { nested: [[[[[[[[42]]]]]]]] };
+    const jsonVal = toJsonValue(DeepAcct, deepVal);
+    assert.deepEqual(fromJsonValue(DeepAcct, jsonVal), deepVal);
+
+    // 2. errors.ts: 1-based ErrorKind (1..=34) and 0xB101..=0xB122 wire codes, rejecting 0 / retired 28..=29 / unknown.
+    const e1 = new BlubberError(1);
+    assert.equal(e1.kind, 'Truncated');
+    assert.equal(e1.code, BlubberErrorCode.Truncated);
+    const e34 = new BlubberError(34);
+    assert.equal(e34.kind, 'DuplicateIndex');
+    assert.equal(e34.code, BlubberErrorCode.DuplicateIndex);
+    const eHex1 = new BlubberError(0xb101);
+    assert.equal(eHex1.kind, 'Truncated');
+    assert.equal(eHex1.code, 0xb101);
+    const eHex34 = new BlubberError(0xb122);
+    assert.equal(eHex34.kind, 'DuplicateIndex');
+    assert.equal(eHex34.code, 0xb122);
+
+    for (const bad of [0, -1, 28, 29, 35, 0xb100, 0xb11c, 0xb11d, 0xb123, 999, Number.NaN, 1.5]) {
+      assert.throws(() => new BlubberError(bad), RangeError);
+    }
+    assert.throws(() => new BlubberError('toString' as never), RangeError);
+    assert.throws(() => new BlubberError('NotAKind' as never), RangeError);
+
+    // 3. descriptor.ts: encodeWireDescriptor rejects invalid rule, tag > 255, and fixed/padded enums > 128 bytes.
+    assert.throws(
+      () =>
+        encodeWireDescriptor({
+          kind: 'enum',
+          rule: 4 as never,
+          variants: [{ tag: 0 }],
+        }),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () =>
+        encodeWireDescriptor({
+          kind: 'enum',
+          rule: 1,
+          variants: [{ tag: 256 }],
+        }),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () =>
+        encodeWireDescriptor({
+          kind: 'enum',
+          rule: 2,
+          variants: [{ tag: 0, payload: { kind: 'raw', width: 128 } }],
+        }),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () =>
+        encodeWireDescriptor({
+          kind: 'enum',
+          rule: 3,
+          variants: [{ tag: 0, payload: { kind: 'raw', width: 128 } }],
+        }),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    // Boundary: 1 + 127 = 128 bytes is accepted for fixed/padded enums.
+    assert.ok(
+      encodeWireDescriptor({
+        kind: 'enum',
+        rule: 2,
+        variants: [{ tag: 0, payload: { kind: 'raw', width: 127 } }],
+      }).length > 0,
+    );
+  });
+
+  it('supports multi-field tuple variants across fixed, padded, variable, view, and JSON APIs', () => {
+    const fixedTuple = b.fixedEnum(
+      [
+        b.unit('Empty', 0),
+        b.tuple('Pair', 1, b.u16(), b.bool()),
+        b.tuple('Wide', 3, b.u32(), b.u16()),
+      ],
+      { padded: true },
+    );
+    assert.equal(fixedTuple.fixedWidth, 7);
+    const pairBytes = encodeValue(fixedTuple, { __kind: 'Pair', 0: 0x0506, 1: true });
+    assert.deepEqual(pairBytes, new Uint8Array([1, 6, 5, 1, 0, 0, 0]));
+    assert.deepEqual(decodeValue(fixedTuple, pairBytes), { __kind: 'Pair', 0: 0x0506, 1: true });
+    assert.deepEqual(viewValue(fixedTuple, pairBytes), { __kind: 'Pair', 0: 0x0506, 1: true });
+    assert.deepEqual(
+      fromJsonValue(fixedTuple, toJsonValue(fixedTuple, { __kind: 'Pair', 0: 0x0506, 1: true })),
+      { __kind: 'Pair', 0: 0x0506, 1: true },
+    );
+
+    // Implicit sequential tags + mixed fixed & variable fields (fixed packed first)
+    const varTuple = b.enum([
+      b.unit('Idle'),
+      b.tuple('Single', b.u16()),
+      b.tuple('Mixed', b.u16(), b.str(), b.bool()),
+    ]);
+    const mixedVal = { __kind: 'Mixed' as const, 0: 0x0201, 1: 'hi', 2: true };
+    const mixedBytes = encodeValue(varTuple, mixedVal);
+    assert.deepEqual(mixedBytes, new Uint8Array([2, 1, 2, 1, 0x68, 0x69]));
+    assert.deepEqual(decodeValue(varTuple, mixedBytes), mixedVal);
+    assert.deepEqual(viewValue(varTuple, mixedBytes), mixedVal);
+    assert.deepEqual(fromJsonValue(varTuple, toJsonValue(varTuple, mixedVal)), mixedVal);
+
+    // Reject empty multi-tuple call with explicit tag
+    assert.throws(() => (b.tuple as (...args: unknown[]) => unknown)('Bad', 1), /InvalidSchema/);
+
+    // Reject JS arrays passed as struct or multi-field tuple values consistently across wire & JSON
+    const numStruct = b.struct({ 0: b.u16(), 1: b.bool() });
+    assert.throws(
+      () => encodeValue(numStruct, [42, true] as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => toJsonValue(numStruct, [42, true] as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => fromJsonValue(numStruct, [42, true] as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    const arrayTaggedTuple = Object.assign([42, true], { __kind: 'Pair' });
+    assert.throws(
+      () => encodeValue(fixedTuple, arrayTaggedTuple as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+    assert.throws(
+      () => toJsonValue(fixedTuple, arrayTaggedTuple as never),
+      (e: unknown) => isBlubberError(e, 'InvalidSchema'),
+    );
+
+    // decodeNode preserves 'value' path segment on tagged option / fixedOption errors
+    const taggedAcct = b.account('r3:tagged-opt', { opt: b.taggedOption(b.bool()) });
+    const goodBytes = taggedAcct.encode({ opt: some(true) });
+    const badBoolBytes = new Uint8Array(goodBytes);
+    badBoolBytes[badBoolBytes.length - 1] = 2; // invalid bool
+    assert.throws(
+      () => taggedAcct.decode(badBoolBytes),
+      (e: unknown) => isBlubberError(e, 'InvalidBool') && e.path.join('.') === 'opt.value',
+    );
+    assert.throws(
+      () => decodeValue(b.taggedOption(b.bool()), new Uint8Array([1, 2])),
+      (e: unknown) => isBlubberError(e, 'InvalidBool') && e.path.join('.') === 'value',
     );
   });
 });

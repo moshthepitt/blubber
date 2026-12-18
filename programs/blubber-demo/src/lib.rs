@@ -1,15 +1,15 @@
-//! Acceptance program for the Blubber account API.
+//! Acceptance program for the Blubber v0.5 account API.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-/// The D13 account API acceptance exercise.
+/// The v0.5 account API acceptance exercise.
 pub mod exercise;
 /// Shared tour schema and borrowed initialization input.
 pub mod state;
 
-use blubber::pinocchio::{EditOptions, Funding, Headroom};
 use blubber::pinocchio_sdk::{error::ProgramError, AccountView, Address, ProgramResult};
+use blubber::prelude::*;
 use state::{seed, MyAccount};
 
 #[cfg(target_os = "solana")]
@@ -36,9 +36,9 @@ pub fn process_instruction(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     if *opcode == 1 {
-        return MyAccount::with_read_checked(state, program_id, |acct| {
-            let _: &str = acct.note();
-            let _: Option<u64> = acct.balances().get(&acct.authority());
+        return blubber::pinocchio::read::<MyAccount>(state, program_id, |acct| {
+            let _: &str = acct.note()?;
+            let _: Option<u64> = acct.balances()?.get(&acct.authority())?;
             Ok(())
         })
         .map_err(Into::into);
@@ -49,21 +49,39 @@ pub fn process_instruction(
     let actor = *payer.address();
     match *opcode {
         0 => {
-            let _receipt =
-                MyAccount::create(state, payer, system_program, program_id, seed(actor))?;
-        }
-        2 => {
-            let (_, _receipt) = MyAccount::with_edit_options(
+            blubber::pinocchio::create::<MyAccount>(
                 state,
                 program_id,
-                // The tour grows nested lists, maps and strings in one session.
-                EditOptions::new(Funding::TopUp {
+                Payer::Signer {
                     payer,
                     system_program,
-                })
-                .with_headroom(Headroom::Max),
+                },
+                0,
+                None,
+                seed(actor),
+            )?;
+        }
+        2 => {
+            // Authorize BEFORE any resize or rent CPI side effects.
+            blubber::pinocchio::read_unchecked::<MyAccount>(state, program_id, |acct| {
+                if acct.authority() != actor {
+                    return Err(blubber::ErrorKind::Unauthorized.into());
+                }
+                Ok(())
+            })?;
+            blubber::pinocchio::edit::<MyAccount>(
+                state,
+                program_id,
+                Grow::Spare {
+                    bytes: 512,
+                    payer: Payer::Signer {
+                        payer,
+                        system_program,
+                    },
+                },
                 |acct| exercise::exercise(acct, actor),
             )?;
+            blubber::pinocchio::trim::<MyAccount>(state, program_id, Some(payer))?;
         }
         _ => return Err(ProgramError::InvalidInstructionData),
     }

@@ -1,23 +1,34 @@
 # Blubber
 
-Blubber is a Rust library for Solana programs that stores growable lists, strings and maps inside one account and edits them in place.
+Blubber is a Rust library for Solana programs that stores growable lists, strings and maps inside one account (`&mut [u8]`) and edits them in place through a formally verified core that leaves your bytes untouched if an edit fails.
 
-I have been writing Solana programs since the first version of [Anchor](https://github.com/solana-foundation/anchor). Back then, if you wanted a map, the advice was a PDA per entry. That works, but every instruction and client call has to pass around all those extra accounts. The other options have their own costs. [`bytemuck`](https://github.com/Lokathor/bytemuck) and Anchor zero-copy make you pick a maximum length up front and pay rent for empty slots. A fixed-capacity list sized for 1,000 `u64` entries allocates 8,008 bytes even when holding only 100 items, whereas Blubber uses 816 bytes. [Borsh](https://github.com/near/borsh-rs) copies the whole account onto the heap and writes it back on every instruction. When I worked on the Star Atlas programs, the team needed variable-size types badly enough to leave Anchor and build a new framework, [Star Frame](https://github.com/staratlasmeta/star_frame).
+I've been writing Solana programs since the first version of [Anchor](https://github.com/solana-foundation/anchor). Back then, if you wanted a map, the advice was one Program Derived Address (PDA) per entry - which works, until every instruction and client call has to pass around all those extra accounts.
 
-So I built Blubber to solve that problem as a library, not a framework. You declare an account struct with `List`, `Str`, `Map`, `Option`, `FixedOption` or enum fields, and Blubber generates typed readers and editors that work directly on the account bytes. When data grows, the account grows and your handler pays the rent difference. It plugs into [Pinocchio](https://github.com/anza-xyz/pinocchio) today. Anchor is not supported yet.
+The other options have their own costs. [`bytemuck`](https://github.com/Lokathor/bytemuck) and Anchor zero-copy make you pick a maximum length up front and pay rent (Solana's per-byte storage deposit) for empty slots: a fixed-capacity list sized for 1,000 `u64` entries reserves 8,008 bytes even when holding 100 items, whereas Blubber uses 816 bytes. [Borsh](https://github.com/near/borsh-rs) copies the whole account onto the heap and writes it back on every instruction. When I worked on the Star Atlas programs, we needed variable-size types badly enough to leave Anchor and build a new framework, [Star Frame](https://github.com/staratlasmeta/star_frame).
+
+So I built Blubber as a library instead. You declare an account struct with `#[blubber::account]` using scalars, fixed arrays (`[T; N]` where every bit pattern is valid), `List`, `Str`, `Map`, `Option`, `FixedOption`, nested `#[blubber::record]` structs or nested enums. Blubber generates typed readers and editors directly over `&mut [u8]`. It includes an optional `pinocchio` module for [Pinocchio](https://github.com/anza-xyz/pinocchio), and works inside Anchor through `account_info.try_borrow_mut_data()?` with no wrapper types required.
 
 ## Install
 
-Run `cargo add blubber@0.4.1 --features pinocchio` on Rust 1.89.0 or newer. For TypeScript clients, run `npm install blubber-client`. To generate TypeScript schemas and Codama adapters from your Rust accounts, run `cargo install blubber-codegen`. See the [guide](docs/guide.md#create-an-account) for optional crate features.
+Run `cargo add blubber --features pinocchio` on Rust 1.89.0 or newer (or `cargo add blubber` for Anchor and plain `&mut [u8]` handlers; add `alloc` on the host if you export schema JSON). For TypeScript clients, run `npm install blubber-client`. To generate TypeScript schemas and Codama adapters from exported Rust metadata, run `cargo install blubber-codegen`.
+
+Jump straight to what you're doing:
+
+- **Building a Solana handler or picking crate features** - Read the [guide](docs/guide.md#create-an-account) or [recipes](docs/recipes.md) (including [Anchor handlers](docs/recipes.md#use-blubber-in-an-anchor-handler) and [Borsh migrations](docs/recipes.md#migrate-a-borsh-account)).
+- **Choosing checked vs unchecked loads** - Read the [trust model](docs/trust-model.md#choose-a-load).
+- **Wiring a TypeScript client or Codama adapter** - Read [`blubber-codegen`](tools/blubber-codegen/README.md) and [`blubber-client`](clients/typescript/README.md).
+- **Inspecting compute-unit benchmarks or proof scope** - Read [`docs/performance.md`](docs/performance.md#find-the-numbers) and [`ASSURANCE.md`](ASSURANCE.md#find-a-claim).
+- **Working as a coding agent** - Start at [`docs/agents.md`](docs/agents.md#find-the-task) or [`llms.txt`](llms.txt).
+
+## Quickstart
 
 Here is a queue account with an authority and a list of `u64`:
 
-<!-- code:schema -->
 ```rust
-use blubber::{Address, List};
+use blubber::prelude::*;
 
 /// An append-only queue of numbers.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct Queue {
     /// Signer allowed to append.
     pub authority: Address,
@@ -26,11 +37,20 @@ pub struct Queue {
 }
 ```
 
-And here is a Pinocchio handler that appends a value, checks that the authority signed, and tops up rent from `payer` when the account grows:
+And here is a Pinocchio handler that checks the signer first, adds 8 spare bytes at the end when needed, and appends a number in place:
 
-<!-- code:push -->
-```rust
-fn push(
+```rust,no_run
+use blubber::pinocchio::{self, Grow, Payer};
+use blubber::pinocchio_sdk::{error::ProgramError, AccountView, ProgramResult};
+use blubber::prelude::*;
+
+#[blubber::account]
+pub struct Queue {
+    pub authority: Address,
+    pub values: List<u64>,
+}
+
+pub fn push(
     program_id: &Address,
     state: &mut AccountView,
     authority: &AccountView,
@@ -41,102 +61,72 @@ fn push(
     if !authority.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let signer = *authority.address();
-    // This program initialises the queue and is its only writer.
-    Queue::with_edit_options(
+    // 1. Authorise before any resize or rent transfer (Cross-Program Invocation).
+    pinocchio::read_unchecked::<Queue>(state, program_id, |q| {
+        if q.authority() != *authority.address() {
+            return Err(ErrorKind::Unauthorized.into());
+        }
+        Ok(())
+    })?;
+    // 2. Make sure 8 spare bytes (one u64) are free, then push the value in place.
+    pinocchio::edit::<Queue>(
         state,
         program_id,
-        EditOptions::new(Funding::TopUp {
-            payer,
-            system_program,
-        })
-        .with_headroom(Headroom::UpTo(8)), // One u64, with no spare bytes at opening.
-        |queue| {
-            if queue.try_authority()? != signer {
-                return Err(ErrorKind::Unauthorized.into());
-            }
-            queue.values_mut().push(value)
+        Grow::Spare {
+            bytes: 8,
+            payer: Payer::Signer {
+                payer,
+                system_program,
+            },
         },
+        |q| q.values().push(value),
     )?;
     Ok(())
 }
 ```
 
-The account has no spare bytes when the edit opens, so `Headroom::UpTo(8)` asks for up to eight more, enough for one `u64`. `Funding::TopUp` moves the extra rent from `payer` if the account grows. The closure edits the account bytes directly, so nothing is decoded into a `Vec`.
+If the account already has enough spare room after its used bytes (`data_len - used_len`), `Grow::Spare` skips both the Solana resize and the `Rent::get()` check. Dropping an edit handle never resizes or writes bytes automatically.
 
 ## Performance
 
 Other in-place libraries exist too, including Star Frame and [Zeropod](https://github.com/blueshift-gg/zeropod).
 
-Blubber has two load policies. A **lazy load** checks the account header up front and validates fields as you read them. A **checked load** scans the whole used account before your code runs, so its cost grows with account size.
+Blubber makes load checking explicit on both host slices and Pinocchio:
 
-Below is the measured cost of four operations on Solana's SBF v3 runtime with 1,000 items. SBF v0 measurements sit beside them in [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md).
+- **Checked (`read`, `edit`)** - Scans all used bytes against the schema before your closure runs.
+- **Unchecked (`read_unchecked`, `edit_unchecked`)** - Checks the 12-byte account header (`discriminator` and `used_len`) up front and checks each variable field as you touch it. Use unchecked loads only when you know only Blubber has written to the account under this schema.
 
-| Operation (1,000 items, SBF v3) | Blubber (lazy load) | Blubber (checked load) | Borsh | Fastest other library |
-| --- | --- | --- | --- | --- |
-| Sum a `List<u64>` | 10,529 CU | 10,830 CU | 27,480 CU | 10,277 CU (Anchor slab) |
-| Look up one key in a `Map` | 666 CU | 22,094 CU | 188,940 CU | 425 CU (Zeropod) |
-| Push one `u64` to a `List<u64>` | 1,339 CU | 1,671 CU | 50,641 CU | 356 CU (Anchor slab) |
-| Set every string in a `List<Str>` to a longer string | 48,756 CU | 52,154 CU | 397,093 CU | 202,917 CU (Star Frame) |
-
-At 1,000 items on SBF v3, lazy Blubber uses fewer CU than Borsh on every operation Borsh can finish, and Borsh runs out of heap when rewriting every string in a map. Rewriting many strings is where Blubber is fastest: setting every string to a longer one costs about 4.2 times fewer CU than Star Frame, about 8 times fewer than Borsh, and uses no heap. A single push or lookup costs about 250 to 1,000 CU more than the fastest library measured. See [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md) and [`benchmarks/compare/GAPS.md`](benchmarks/compare/GAPS.md).
+See [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md), [`benchmarks/compare/GAPS.md`](benchmarks/compare/GAPS.md) and [`docs/performance.md`](docs/performance.md) for measurements and trade-offs across Solana's on-chain bytecode targets (SBF v3 and v0).
 
 ## Safety
 
-Blubber's source has no `unsafe` code. [Verus](https://github.com/verus-lang/verus) checks `blubber-core`, the low-level byte-moving and validation crate, with all 1,937 verified items passing. There is no external audit yet. See [`ASSURANCE.md`](ASSURANCE.md).
+Every published Blubber crate uses `#![forbid(unsafe_code)]`, and all byte shifting lives in `crates/blubber-core`. [Verus](https://github.com/verus-lang/verus) proves `blubber-core` with no skipped proofs (`--no-cheating`), backed by Kani bounded model checks, Miri memory-aliasing checks and fuzzing. There isn't an external audit yet - see [`ASSURANCE.md`](ASSURANCE.md) for exact proof counts, test commands and trust boundaries.
 
 ## TypeScript client and codegen
 
-[`blubber-codegen`](tools/blubber-codegen/README.md) reads your Rust `#[blubber::schema]` and `#[derive(blubber::Fixed)]` types and emits a `blubber-client` schema module, optional `@solana/kit` helpers and Codama adapters:
+Export your account metadata (`&[Queue::META]`) to JSON from a host test or binary using `blubber::meta::export_schema_json` (requires the `alloc` feature), then run [`blubber-codegen`](tools/blubber-codegen/README.md) to generate `schema.ts`, `@solana/kit` helpers and Codama adapters:
 
 ```bash
-blubber-codegen --kit --out-ts ts/schema.ts src/
+blubber-codegen --kit --out-ts ts/schema.ts schema.json
 ```
 
-Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen })`, and `blubber-codegen` ships a Rust test helper to check the generated file against `DISCRIMINATOR` and `MIN_ACCOUNT_LEN` in `cargo test`.
+Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen })`, and `blubber-codegen --check` catches drift in CI whenever your Rust schema changes.
 
-[`blubber-client`](clients/typescript/README.md) decodes and encodes Blubber accounts in TypeScript and rejects every byte pattern the Rust crate rejects:
-
-```ts
-import { b } from 'blubber-client';
-import { fetchBlubberAccount } from 'blubber-client/kit';
-
-const Queue = b.account('account:Queue', {
-  authority: b.address(),
-  values: b.list(b.u64()),
-}).assertContract({
-  discriminatorHex: 'cbb2afe96ff51a18', // Queue::DISCRIMINATOR in hex
-  minAccountLen: 48, // Queue::MIN_ACCOUNT_LEN
-});
-
-const account = await fetchBlubberAccount(rpc, queueAddress, Queue, { programAddress });
-```
-
-See [`clients/typescript/README.md`](clients/typescript/README.md) for the Rust-to-TypeScript type table, memcmp filters, fixed-prefix fetches, lazy zero-copy views (`blubber-client/view`), lossless JSON, map lookups and Codama support. See [`tools/blubber-codegen/README.md`](tools/blubber-codegen/README.md) for CLI flags and CI drift checks.
+[`blubber-client`](clients/typescript/README.md) decodes and encodes Blubber accounts in TypeScript (core bundle under 8 KiB gzipped) and rejects every byte pattern that `blubber-core` rejects with the same error code and byte offset. See [`clients/typescript/README.md`](clients/typescript/README.md#quickstart) for the runnable TypeScript quickstart, Rust-to-TypeScript type table, `memcmp` (byte-range equality) filters, fixed-prefix fetches, lazy zero-copy views (`blubber-client/view`), lossless JSON (`blubber-client/json`), map lookups and Codama support.
 
 ## Release status
 
-`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at 0.4.1. See [`CHANGELOG.md`](CHANGELOG.md#041).
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at 0.5.0. See [`CHANGELOG.md`](CHANGELOG.md#050) and [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) for full Pinocchio + Blubber programs.
 
-## What is missing and next
+## Limits and what is next
 
 Not supported yet:
 
-- Top-level enum account roots and generic enums. `#[blubber::schema(account)]` requires a concrete struct.
-- String map keys. Map keys must be fixed-size types such as integers, `bool`, fixed byte arrays or `Address`.
+- Top-level enum account roots and generic enums (`#[blubber::account]` requires a concrete struct).
+- String or float map keys. Map keys must be fixed-size types such as integers, `bool`, `[u8; N]` or `Address`.
+- Fixed arrays `[T; N]` inside `#[blubber::account]` or `#[blubber::record]` when `T` validates bit patterns (such as `[bool; N]`, `[f32; N]` or `[FixedOption<T>; N]`; those implement `Fixed` only, not `Schema`).
 
 Next, I plan to build string map keys, set collections, cheaper single lookups and edits, and arrange an external audit.
-
-## Where to go next
-
-- [Write an account and handler](docs/guide.md#create-an-account)
-- [Size headroom and replace collections](docs/recipes.md#replace-a-collection)
-- [Choose lazy or checked loads](docs/trust-model.md#choose-a-load)
-- [Generate TypeScript schemas and Codama adapters](tools/blubber-codegen/README.md)
-- [Browse full Pinocchio + Blubber example programs](https://github.com/moshthepitt/blubber-examples)
-- [Inspect benchmark numbers](docs/performance.md#find-the-numbers)
-- [Fix a version mismatch](docs/guide.md#fix-a-version-mismatch)
-- [Coding agents task index](docs/agents.md#find-the-task)
 
 ## Licence
 

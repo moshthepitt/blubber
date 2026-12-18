@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 import {
   AccountRole,
@@ -32,8 +33,12 @@ import {
 } from 'blubber-client/kit';
 
 const DEMO_SO = process.env.BLUBBER_DEMO_SO;
+const QUICKSTART_SO = process.env.BLUBBER_QUICKSTART_SO;
+const GENERATED_SCHEMA_TS = process.env.BLUBBER_GENERATED_SCHEMA_TS;
+const REQUIRE_LITESVM = process.env.BLUBBER_REQUIRE_LITESVM === '1';
 const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
 const DEMO_PROGRAM_ID = address('B1ubberDemo11111111111111111111111111111111');
+const QUICKSTART_PROGRAM_ID = address('B1ubberQueue1111111111111111111111111111111');
 const OTHER_PROGRAM_ID = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 
 const Limits = b.fixedStruct({ enabled: b.bool(), limit: b.u16() });
@@ -60,13 +65,16 @@ const SecondaryAccount = b.account('account:Secondary', {
 const DemoRegistry = b.registry([MyAccount, SecondaryAccount]);
 
 describe('Tier 3: Live LiteSVM E2E against compiled blubber_demo.so', () => {
-  const skipReason = !DEMO_SO
-    ? 'BLUBBER_DEMO_SO not set; set BLUBBER_DEMO_SO=/path/to/blubber_demo.so to run live LiteSVM E2E'
-    : !existsSync(DEMO_SO)
-      ? `BLUBBER_DEMO_SO file not found at ${DEMO_SO}`
-      : false;
+  const skipReason = REQUIRE_LITESVM
+    ? false
+    : !DEMO_SO
+      ? 'BLUBBER_DEMO_SO not set; set BLUBBER_DEMO_SO=/path/to/blubber_demo.so to run live LiteSVM E2E'
+      : !existsSync(DEMO_SO)
+        ? `BLUBBER_DEMO_SO file not found at ${DEMO_SO}`
+        : false;
 
   it('executes init (opcode 0) and edit tour (opcode 2), decodes via core + kit + prefix + registry, and enforces guards', { skip: skipReason }, async () => {
+    assert.ok(DEMO_SO && existsSync(DEMO_SO), `BLUBBER_DEMO_SO missing: ${DEMO_SO}`);
     const client = createClient().use(litesvmConnection());
     client.svm.addProgramFromFile(DEMO_PROGRAM_ID, DEMO_SO!);
 
@@ -309,4 +317,112 @@ describe('Tier 3: Live LiteSVM E2E against compiled blubber_demo.so', () => {
       (e) => isBlubberError(e, 'Unauthorized'),
     );
   });
+
+  const codegenSkipReason = REQUIRE_LITESVM
+    ? false
+    : !QUICKSTART_SO || !GENERATED_SCHEMA_TS || !existsSync(QUICKSTART_SO) || !existsSync(GENERATED_SCHEMA_TS)
+      ? 'BLUBBER_QUICKSTART_SO / BLUBBER_GENERATED_SCHEMA_TS not set'
+      : false;
+
+  it(
+    'executes Rust -> export_schema_json -> blubber-codegen --kit -> generated fetchQueue & fetchMyAccount against live LiteSVM SBF programs',
+    { skip: codegenSkipReason },
+    async () => {
+      assert.ok(QUICKSTART_SO && existsSync(QUICKSTART_SO), `BLUBBER_QUICKSTART_SO missing: ${QUICKSTART_SO}`);
+      assert.ok(DEMO_SO && existsSync(DEMO_SO), `BLUBBER_DEMO_SO missing: ${DEMO_SO}`);
+      assert.ok(
+        GENERATED_SCHEMA_TS && existsSync(GENERATED_SCHEMA_TS),
+        `BLUBBER_GENERATED_SCHEMA_TS missing: ${GENERATED_SCHEMA_TS}`,
+      );
+
+      // Dynamically import the freshly generated TypeScript client emitted by blubber-codegen --kit.
+      const gen = await import(pathToFileURL(GENERATED_SCHEMA_TS).href);
+
+      const client = createClient().use(litesvmConnection());
+      client.svm.addProgramFromFile(QUICKSTART_PROGRAM_ID, QUICKSTART_SO);
+      client.svm.addProgramFromFile(DEMO_PROGRAM_ID, DEMO_SO);
+
+      const payer = await generateKeyPairSigner();
+      const authority = await generateKeyPairSigner();
+      const queue = await generateKeyPairSigner();
+      const demo = await generateKeyPairSigner();
+      client.svm.airdrop(payer.address, lamports(10_000_000_000n));
+
+      const sendTx = async (ix: Instruction): Promise<void> => {
+        const tx = await pipe(
+          createTransactionMessage({ version: 0 }),
+          (m) => setTransactionMessageFeePayerSigner(payer, m),
+          (m) => client.svm.setTransactionMessageLifetimeUsingLatestBlockhash(m),
+          (m) => appendTransactionMessageInstruction(ix, m),
+          (m) => signTransactionMessageWithSigners(m),
+        );
+        const res = client.svm.sendTransaction(tx);
+        if ('err' in res && typeof res.err === 'function') {
+          throw new Error(`LiteSVM tx failed: ${res.toString()}`);
+        }
+      };
+
+      const queueAccounts = (signQueue: boolean) => [
+        {
+          address: queue.address,
+          role: signQueue ? AccountRole.WRITABLE_SIGNER : AccountRole.WRITABLE,
+          ...(signQueue ? { signer: queue } : {}),
+        },
+        { address: authority.address, role: AccountRole.READONLY_SIGNER, signer: authority },
+        { address: payer.address, role: AccountRole.WRITABLE_SIGNER, signer: payer },
+        { address: SYSTEM_PROGRAM, role: AccountRole.READONLY },
+      ];
+
+      // 1. Create Queue (opcode 0) and push 42n, 1337n (opcode 1) on compiled blubber_quickstart.so.
+      await sendTx({
+        programAddress: QUICKSTART_PROGRAM_ID,
+        accounts: queueAccounts(true),
+        data: new Uint8Array([0]),
+      });
+      for (const val of [42n, 1337n]) {
+        const data = new Uint8Array(9);
+        data[0] = 1;
+        new DataView(data.buffer).setBigUint64(1, val, true);
+        await sendTx({
+          programAddress: QUICKSTART_PROGRAM_ID,
+          accounts: queueAccounts(false),
+          data,
+        });
+      }
+
+      // Fetch & decode live on-chain Queue bytes using generated fetchQueue helper!
+      const fetchedQueue = await gen.fetchQueue(client, queue, { programAddress: QUICKSTART_PROGRAM_ID });
+      assert.equal(fetchedQueue.data.authority, authority.address);
+      assert.deepEqual(fetchedQueue.data.values, [42n, 1337n]);
+      const rawQueue = client.svm.getAccount(queue.address);
+      assert.equal(rawQueue.exists, true);
+      assert.deepEqual(
+        gen.Queue.encode(fetchedQueue.data),
+        rawQueue.data.subarray(0, fetchedQueue.blubber.usedLen),
+      );
+
+      // 2. Create MyAccount (opcode 0) on compiled blubber_demo.so and decode via generated fetchMyAccount + AccountsRegistry!
+      const demoAccounts = [
+        { address: demo.address, role: AccountRole.WRITABLE_SIGNER, signer: demo },
+        { address: payer.address, role: AccountRole.WRITABLE_SIGNER, signer: payer },
+        { address: SYSTEM_PROGRAM, role: AccountRole.READONLY },
+      ];
+      await sendTx({
+        programAddress: DEMO_PROGRAM_ID,
+        accounts: demoAccounts,
+        data: new Uint8Array([0]),
+      });
+      const fetchedDemo = await gen.fetchMyAccount(client, demo, { programAddress: DEMO_PROGRAM_ID });
+      assert.equal(fetchedDemo.data.authority, payer.address);
+      assert.equal(fetchedDemo.data.note, 'ready');
+      assert.deepEqual(fetchedDemo.data.limits, { enabled: true, limit: 100 });
+
+      const regQueue = gen.AccountsRegistry.decode(rawQueue.data);
+      assert.equal(regQueue.namespace, 'account:Queue');
+      const rawDemo = client.svm.getAccount(demo.address);
+      assert.equal(rawDemo.exists, true);
+      const regDemo = gen.AccountsRegistry.decode(rawDemo.data);
+      assert.equal(regDemo.namespace, 'account:MyAccount');
+    },
+  );
 });

@@ -10,11 +10,16 @@ verus! {
 /// Number of words in every node or field record.
 pub const RECORD_WORDS: usize = 8;
 
-/// Private metadata certificate for a table, root word index and depth budget.
-/// Certification establishes metadata only, independently of account contents.
+/// Internal metadata certificate for a flat integer schema table, root word index,
+/// and depth budget. Exposed only as the payload of [`crate::Layout::Flat`].
+///
+/// `#[repr(C)]` keeps `words` at `+0..+16` so its `loc + 12..loc + 16` sits in the
+/// zero upper half of the slice length on Solana `sBPF v0`.
+#[doc(hidden)]
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct CheckedLayout<'a> {
-    words: &'a [u32],
+pub struct FlatTable {
+    words: &'static [u32],
     root: u32,
     budget: usize,
 }
@@ -328,13 +333,13 @@ pub open spec fn layout_valid(words: Seq<u32>, root: int, budget: int) -> bool {
             || variant_valid(words, 8*i))
 }
 
-impl<'a> CheckedLayout<'a> {
+impl FlatTable {
     #[verifier::type_invariant]
     spec fn invariant(self) -> bool { self.valid() }
 
     /// Returns the certified metadata fact without rechecking table words.
     #[inline(always)]
-    pub fn witness(self)
+    pub const fn witness(self)
         ensures self.valid(), node_valid(self.view(), self.root_index(), self.depth_budget()),
     { proof {
         use_type_invariant(&self);
@@ -358,14 +363,29 @@ impl<'a> CheckedLayout<'a> {
         Some(Self { words: self.words, root: root as u32, budget: self.budget })
     }
 
-    /// Reads one word from the root's eight-word node header.
+    /// Reads one word from the root's eight-word node header (crate-internal unchecked fast path).
     #[inline(always)]
-    pub const fn header(self, slot: usize) -> (result: u32)
+    pub(crate) const fn header(self, slot: usize) -> (result: u32)
         requires slot < 8,
         ensures result == self.view()[self.root_index() + slot], self.valid(),
     {
         proof { use_type_invariant(&self); }
         self.words[(self.root as usize).wrapping_add(slot)]
+    }
+
+    /// Reads one word from the root's eight-word node header, returning `None` if `slot >= 8`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const fn try_header(self, slot: usize) -> (result: Option<u32>)
+        ensures result == if slot < 8 { Some(self.view()[self.root_index() + slot]) } else { None },
+            self.valid(),
+    {
+        proof { use_type_invariant(&self); }
+        if slot < 8 {
+            Some(self.words[(self.root as usize).wrapping_add(slot)])
+        } else {
+            None
+        }
     }
 
 
@@ -523,10 +543,9 @@ impl<'a> CheckedLayout<'a> {
         if w[r]==9 { struct_field_member(w,r,start,nf,nv,0,0,0,w[r+2] as int,ordinal); }
     }
 
-    /// Reads one integer field word after checking its field ordinal.
-    /// Invalid ordinals panic before any child witness can be constructed.
+    /// Reads one integer field word after checking its field ordinal (crate-internal).
     #[inline(always)]
-    pub fn field_word(self, index: usize, variable: bool, slot: usize) -> (result: u32)
+    pub(crate) fn field_word(self, index: usize, variable: bool, slot: usize) -> (result: u32)
         requires slot < 8, self.view()[self.root_index()] != 11,
             index < self.view()[self.root_index() + if variable {4int} else {3int}],
         ensures result == self.view()[self.view()[self.root_index()+5]
@@ -550,12 +569,17 @@ impl<'a> CheckedLayout<'a> {
         self.words[at]
     }
 
-    #[doc(hidden)]
+    /// Returns whether this certified flat node has fixed width.
     #[inline(always)]
-    pub fn is_fixed(self) -> (result: bool)
+    pub const fn is_fixed(self) -> (result: bool)
         ensures result == is_fixed(self.view(), self.root_index()),
     {
-        self.witness();
+        proof {
+            use_type_invariant(&self);
+            assert(node_valid(self.words@, 8*(self.root/8), self.budget as int)
+                || field_valid(self.words@, 8*(self.root/8))
+                || variant_valid(self.words@, 8*(self.root/8)));
+        }
         fixed(self.words, self.root as usize)
     }
 
@@ -572,9 +596,9 @@ impl<'a> CheckedLayout<'a> {
         Self{words:self.words,root:root as u32,budget:self.budget}
     }
 
-    /// Inherits one checked child after checking its field ordinal.
+    /// Inherits one checked child after checking its field ordinal (crate-internal).
     #[inline(always)]
-    pub fn child(self, index: usize, variable: bool) -> (result: Self)
+    pub(crate) fn child(self, index: usize, variable: bool) -> (result: Self)
         requires self.view()[self.root_index()] != 11,
             index < self.view()[self.root_index() + if variable {4int} else {3int}],
         ensures result == self.retarget(self.view()[self.view()[self.root_index()+5]
@@ -593,9 +617,9 @@ impl<'a> CheckedLayout<'a> {
         Self {words:self.words,root:root as u32,budget:self.budget}
     }
 
-    /// Selects a field and inherits its checked child root without certification.
+    /// Selects a field and inherits its checked child root without certification (crate-internal).
     #[inline(always)]
-    pub fn field(self, index: usize, variable: bool) -> (result: (u16, u32, Self))
+    pub(crate) fn field(self, index: usize, variable: bool) -> (result: (u16, u32, Self))
         requires self.view()[self.root_index()] != 11,
             index < self.view()[self.root_index() + if variable { 4int } else { 3int }],
         ensures
@@ -627,34 +651,53 @@ impl<'a> CheckedLayout<'a> {
         (field[1] as u16,field[2],result)
     }
 
-    /// Selects a packed struct field after the declaration map proves its ordinal.
+    /// Non-panicking checked child inheritance for downstream view helpers.
+    #[doc(hidden)]
     #[inline(always)]
-    pub(crate) fn packed_field(self, index: usize) -> (result: (u32, Self))
-        requires self.view()[self.root_index()] == 9,
-            index < self.view()[self.root_index()+3] + self.view()[self.root_index()+4],
-        ensures result.0 == self.view()[self.view()[self.root_index()+5] + 8*index + 2],
-            result.1 == self.retarget(self.view()[self.view()[self.root_index()+5] + 8*index + 3] as int),
-            result.1.valid(),
+    pub fn try_child(self, index: usize, variable: bool) -> (result: Option<Self>)
+        ensures match result {
+            Some(child) => self.view()[self.root_index()] != 11
+                && index < self.view()[self.root_index() + if variable { 4int } else { 3int }]
+                && child == self.retarget(self.view()[self.view()[self.root_index() + 5]
+                    + 8 * (index + if variable { self.view()[self.root_index() + 3] as int } else { 0int }) + 3] as int)
+                && child.valid(),
+            None => self.view()[self.root_index()] == 11
+                || index >= self.view()[self.root_index() + if variable { 4int } else { 3int }],
+        },
     {
-        proof {
-            use_type_invariant(&self);
-            let nf = self.view()[self.root_index()+3] as int;
-            if index < nf { self.field_metadata(index as int, false); }
-            else { self.field_metadata(index as int - nf, true); }
-            vstd::arithmetic::div_mod::lemma_small_mod(index as nat * 8, usize::MAX as nat + 1);
+        if self.header(0) == 11 || index >= self.header(if variable { 4 } else { 3 }) as usize {
+            return None;
         }
-        let start = self.header(5) as usize;
-        let offset = index.wrapping_mul(8);
-        proof { assert(offset as int == 8*index); }
-        let at = start.wrapping_add(offset);
-        proof { assert(at as int == start + 8*index); }
-        let child = Self { words: self.words, root: self.words[at.wrapping_add(3)], budget: self.budget };
-        (self.words[at.wrapping_add(2)], child)
+        Some(self.child(index, variable))
+    }
+
+    /// Non-panicking checked field selection for downstream view helpers.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn try_field(self, index: usize, variable: bool) -> (result: Option<(u16, u32, Self)>)
+        ensures match result {
+            Some((decl, offset, child)) => self.view()[self.root_index()] != 11
+                && index < self.view()[self.root_index() + if variable { 4int } else { 3int }]
+                && decl == self.view()[self.view()[self.root_index() + 5]
+                    + 8 * (index + if variable { self.view()[self.root_index() + 3] as int } else { 0int }) + 1] as u16
+                && offset == self.view()[self.view()[self.root_index() + 5]
+                    + 8 * (index + if variable { self.view()[self.root_index() + 3] as int } else { 0int }) + 2]
+                && child == self.retarget(self.view()[self.view()[self.root_index() + 5]
+                    + 8 * (index + if variable { self.view()[self.root_index() + 3] as int } else { 0int }) + 3] as int)
+                && child.valid(),
+            None => self.view()[self.root_index()] == 11
+                || index >= self.view()[self.root_index() + if variable { 4int } else { 3int }],
+        },
+    {
+        if self.header(0) == 11 || index >= self.header(if variable { 4 } else { 3 }) as usize {
+            return None;
+        }
+        Some(self.field(index, variable))
     }
 
     /// Exact integer table identified by this witness.
     #[inline(always)]
-    pub const fn words(self) -> (result: &'a [u32])
+    pub const fn words(self) -> (result: &'static [u32])
         ensures result@ == self.view(),
     { self.words }
 
@@ -970,20 +1013,17 @@ const fn check_node(words: &[u32], at: usize, budget: usize) -> (result: bool)
     offset == width && maximum as u64 + 1 == depth as u64
 }
 
-/// Certifies all table records and the exact root, or rejects malformed metadata.
-/// This same body runs during const evaluation and at arbitrary-table gateways.
-/// No witness can be constructed by bypassing this check in ordinary safe Rust.
-pub const fn certify(words: &[u32], root: usize, budget: usize)
-    -> (result: Option<CheckedLayout<'_>>)
-    ensures result.is_some() == layout_valid(words@, root as int, budget as int),
-        result.is_some() ==> result.unwrap().view() == words@
-            && result.unwrap().root_index() == root && result.unwrap().depth_budget() == budget
-            && result.unwrap().valid(),
+/// Checks all table records and the exact root without requiring `'static` storage.
+///
+/// Returns `true` if and only if `(words, root, budget)` satisfies every flat
+/// layout invariant.
+pub const fn check_flat_table(words: &[u32], root: usize, budget: usize) -> (result: bool)
+    ensures result == layout_valid(words@, root as int, budget as int),
 {
     if budget == 0 || budget > crate::MAX_DEPTH || words.is_empty()
         || !words.len().is_multiple_of(8) || words.len() > u32::MAX as usize
-        || root >= words.len() || !root.is_multiple_of(8) { return None; }
-    if !node_tag(words[root]) { return None; }
+        || root >= words.len() || !root.is_multiple_of(8) { return false; }
+    if !node_tag(words[root]) { return false; }
     let mut i = 0usize;
     while i < words.len()/8
         invariant
@@ -997,15 +1037,48 @@ pub const fn certify(words: &[u32], root: usize, budget: usize)
     {
         let at = 8*i;
         if !check_node(words, at, budget) && !check_field(words, at) && !check_variant(words, at) {
-            return None;
+            return false;
         }
         i += 1;
     }
-    Some(CheckedLayout { words, root: root as u32, budget })
+    true
+}
+
+/// Internal const certification returning the raw `FlatTable` struct directly.
+#[doc(hidden)]
+pub const fn certify_table(words: &'static [u32], root: usize, budget: usize)
+    -> (result: Option<FlatTable>)
+    ensures result.is_some() == layout_valid(words@, root as int, budget as int),
+        result.is_some() ==> result.unwrap().view() == words@
+            && result.unwrap().root_index() == root && result.unwrap().depth_budget() == budget
+            && result.unwrap().valid(),
+{
+    if !check_flat_table(words, root, budget) { return None; }
+    Some(FlatTable { words, root: root as u32, budget })
+}
+
+/// Certifies all table records and the exact root, or rejects malformed metadata.
+/// This same body runs during const evaluation and at arbitrary-table gateways.
+/// No witness can be constructed by bypassing this check in ordinary safe Rust.
+pub const fn certify(words: &'static [u32], root: usize, budget: usize)
+    -> (result: Option<crate::Layout>)
+    ensures result.is_some() == layout_valid(words@, root as int, budget as int),
+        match result {
+            Some(crate::Layout::Flat(checked)) => checked.view() == words@
+                && checked.root_index() == root && checked.depth_budget() == budget
+                && checked.valid(),
+            Some(_) => false,
+            None => true,
+        },
+{
+    match certify_table(words, root, budget) {
+        Some(table) => Some(crate::Layout::Flat(table)),
+        None => None,
+    }
 }
 
 /// Flat descriptor certification for tags 13 (`f32`) and 14 (`f64`) rejects unrestricted optimization.
-pub proof fn float_descriptor_certified(checked: CheckedLayout<'static>)
+pub proof fn float_descriptor_certified(checked: FlatTable)
     requires
         checked.valid(),
         checked.view()[checked.root_index()] == 13 || checked.view()[checked.root_index()] == 14,
@@ -1018,7 +1091,7 @@ pub proof fn float_descriptor_certified(checked: CheckedLayout<'static>)
         is_fixed(checked.view(), checked.root_index()),
         checked.view()[checked.root_index()] == 13 ==> checked.view()[checked.root_index() + 1] == 4,
         checked.view()[checked.root_index()] == 14 ==> checked.view()[checked.root_index() + 1] == 8,
-        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+        crate::layout::descriptor_valid(crate::Layout::Flat(checked), checked.depth_budget() as nat),
 {
     let words = checked.view();
     let root = checked.root_index();
@@ -1036,8 +1109,8 @@ const F64_WITNESS_WORDS: [u32; 8] = [14u32, 8, 1, 0, 0, 0, 0, 0];
 proof fn float_descriptor_witness()
 {
     broadcast use vstd::array::group_array_axioms;
-    let checked32 = CheckedLayout { words: &F32_WITNESS_WORDS, root: 0, budget: 1 };
-    let checked64 = CheckedLayout { words: &F64_WITNESS_WORDS, root: 0, budget: 1 };
+    let checked32 = FlatTable { words: &F32_WITNESS_WORDS, root: 0, budget: 1 };
+    let checked64 = FlatTable { words: &F64_WITNESS_WORDS, root: 0, budget: 1 };
     assert(checked32.view() =~= seq![13u32, 4, 1, 0, 0, 0, 0, 0]);
     assert(checked64.view() =~= seq![14u32, 8, 1, 0, 0, 0, 0, 0]);
     assert(node_valid(checked32.view(), 0, 1));
@@ -1049,13 +1122,13 @@ proof fn float_descriptor_witness()
 }
 
 /// Certified enum slots have exact block geometry and validated child nodes.
-pub proof fn enum_descriptor_certified(checked: CheckedLayout<'static>, index: int)
+pub proof fn enum_descriptor_certified(checked: FlatTable, index: int)
     requires checked.valid(), checked.view()[checked.root_index()] == 11,
         0 <= index < checked.view()[checked.root_index()+3],
     ensures enum_node_valid(checked.view(), checked.root_index()),
         enum_variant_valid(checked.view(), checked.root_index(), index),
         !unrestricted(checked.view(), checked.root_index()),
-        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+        crate::layout::descriptor_valid(crate::Layout::Flat(checked), checked.depth_budget() as nat),
 {
     checked.metadata();
     checked.variant_metadata(index);
@@ -1070,12 +1143,12 @@ const ENUM_WITNESS_WORDS: [u32; 24] = [
 ];
 
 #[verifier::spinoff_prover]
-pub(crate) proof fn enum_checked_fixture() -> (checked: CheckedLayout<'static>)
+pub(crate) proof fn enum_checked_fixture() -> (checked: FlatTable)
     ensures checked.valid(), checked.root_index() == 16, checked.depth_budget() == 2,
         checked.view() == seq![3u32,1,1,0,0,0,0,0,12,7,1,0,0,0,0,0,11,2,2,1,0,8,0,0],
 {
     broadcast use vstd::array::group_array_axioms;
-    let checked = CheckedLayout { words: &ENUM_WITNESS_WORDS, root: 16, budget: 2 };
+    let checked = FlatTable { words: &ENUM_WITNESS_WORDS, root: 16, budget: 2 };
     let w = checked.view();
     assert(w =~= seq![3u32,1,1,0,0,0,0,0,12,7,1,0,0,0,0,0,11,2,2,1,0,8,0,0]);
     reveal(enum_node_valid);
@@ -1099,7 +1172,7 @@ proof fn enum_descriptor_witness()
 }
 
 /// Certified tag-15 fixed options are fixed-width, non-unrestricted, and have a certified fixed child.
-pub proof fn fixed_option_descriptor_certified(checked: CheckedLayout<'static>)
+pub proof fn fixed_option_descriptor_certified(checked: FlatTable)
     requires checked.valid(), checked.view()[checked.root_index()] == 15,
     ensures
         is_fixed(checked.view(), checked.root_index()),
@@ -1113,7 +1186,7 @@ pub proof fn fixed_option_descriptor_certified(checked: CheckedLayout<'static>)
             &&& w[r + 1] == w[child + 1] + 1
             &&& w[r + 2] == w[child + 2] + 1
         }),
-        crate::layout::descriptor_valid(crate::Layout::Flat { checked }, checked.depth_budget() as nat),
+        crate::layout::descriptor_valid(crate::Layout::Flat(checked), checked.depth_budget() as nat),
 {
     checked.metadata();
     crate::layout::certified_descriptor(checked, checked.depth_budget() as nat);
@@ -1127,12 +1200,12 @@ const FIXED_OPTION_WITNESS_WORDS: [u32; 24] = [
 ];
 
 #[verifier::spinoff_prover]
-pub(crate) proof fn fixed_option_checked_fixture() -> (checked: CheckedLayout<'static>)
+pub(crate) proof fn fixed_option_checked_fixture() -> (checked: FlatTable)
     ensures checked.valid(), checked.root_index() == 16, checked.depth_budget() == 2,
         checked.view() == seq![3u32,1,1,0,0,0,0,0,10,0,0,0,0,0,0,0,15,2,2,0,1,8,0,0],
 {
     broadcast use vstd::array::group_array_axioms;
-    let checked = CheckedLayout { words: &FIXED_OPTION_WITNESS_WORDS, root: 16, budget: 2 };
+    let checked = FlatTable { words: &FIXED_OPTION_WITNESS_WORDS, root: 16, budget: 2 };
     let w = checked.view();
     assert(w =~= seq![3u32,1,1,0,0,0,0,0,10,0,0,0,0,0,0,0,15,2,2,0,1,8,0,0]);
     assert(node_valid(w, 0, 2));

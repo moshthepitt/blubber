@@ -330,11 +330,12 @@ describe('Tier 2: codec-vectors.json Rust <-> TS parity', () => {
       (e) => isBlubberError(e, 'InvalidSchema'),
     );
 
-    // Error code lookup 0xB101..0xB121
+    // Error code lookup 0xB101..0xB122
     assert.equal(errorKindFromCustomCode(BlubberErrorCode.Truncated), 'Truncated');
     assert.equal(errorKindFromCustomCode(BlubberErrorCode.InvalidPadding), 'InvalidPadding');
+    assert.equal(errorKindFromCustomCode(BlubberErrorCode.DuplicateIndex), 'DuplicateIndex');
     assert.equal(errorKindFromCustomCode(0xb100), null);
-    assert.equal(errorKindFromCustomCode(0xb122), null);
+    assert.equal(errorKindFromCustomCode(0xb123), null);
     assert.ok(new BlubberError('InvalidPadding', 5) instanceof Error);
 
     // JSON replacer

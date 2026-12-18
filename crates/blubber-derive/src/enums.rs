@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    ext::IdentExt, punctuated::Punctuated, Attribute, Data, DeriveInput, Expr, Field, Fields,
-    Ident, Lit, Meta, Token,
+    ext::IdentExt, punctuated::Punctuated, Attribute, Data, DeriveInput, Expr, Fields, Ident, Lit,
+    Meta, Token,
 };
 
 pub(crate) struct Variant<'a> {
@@ -93,7 +93,7 @@ pub(crate) fn variants(input: &DeriveInput, fixed: bool) -> syn::Result<Vec<Vari
     let mut declared = BTreeSet::new();
     let mut variants = Vec::new();
     for variant in &data.variants {
-        validate_attributes(&variant.attrs, !fixed)?;
+        validate_attributes(&variant.attrs, false)?;
         let Some((_, expr)) = &variant.discriminant else {
             return Err(syn::Error::new_spanned(
                 &variant.ident,
@@ -131,12 +131,6 @@ pub(crate) fn variants(input: &DeriveInput, fixed: bool) -> syn::Result<Vec<Vari
                     "use a unit variant without parentheses",
                 ));
             }
-            Fields::Unnamed(fields) if fields.unnamed.len() != 1 => {
-                return Err(syn::Error::new_spanned(
-                    fields,
-                    "tuple variants require one field; use named fields for multiple fields",
-                ));
-            }
             _ => {}
         }
         for field in &variant.fields {
@@ -159,7 +153,10 @@ fn validate_attributes(attrs: &[Attribute], accessor: bool) -> syn::Result<()> {
             return Err(syn::Error::new_spanned(attr, "conditional enum variants and payload fields are unsupported; condition the whole enum instead"));
         }
         if attr.path().is_ident("blubber") && !accessor {
-            return Err(syn::Error::new_spanned(attr, "accessor override requires a schema variant or a field of a multi-field schema variant"));
+            return Err(syn::Error::new_spanned(
+                attr,
+                "accessor override requires a field of a multi-field schema variant",
+            ));
         }
     }
     Ok(())
@@ -229,8 +226,22 @@ impl Variant<'_> {
         })
     }
 
-    pub(crate) fn named_fields(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter().filter(|field| field.ident.is_some())
+    pub(crate) fn is_tuple(&self) -> bool {
+        matches!(self.fields, Fields::Unnamed(_))
+    }
+
+    pub(crate) fn backing_field_idents(&self) -> Vec<Ident> {
+        match self.fields {
+            Fields::Named(fields) => fields
+                .named
+                .iter()
+                .map(|field| field.ident.as_ref().expect("named field").clone())
+                .collect(),
+            Fields::Unnamed(fields) => (0..fields.unnamed.len())
+                .map(|index| format_ident!("f{index}"))
+                .collect(),
+            Fields::Unit => Vec::new(),
+        }
     }
 }
 
@@ -288,13 +299,84 @@ pub(crate) fn metadata(
     } else {
         quote!(&#library::identity::WireDescriptor::Enum { kind: Self::KIND, variants: &[#(#descriptors),*] })
     };
+    let enum_name_str = name.unraw().to_string();
+    let enum_docs = crate::extract_docs(&input.attrs);
+    let meta_variants: Vec<TokenStream> = variants
+        .iter()
+        .map(|variant| {
+            let v_name = variant.ident.unraw().to_string();
+            let v_tag = variant.tag;
+            let v_docs = crate::extract_docs(variant.attrs);
+            let payload_meta = match variant.fields {
+                Fields::Unit => quote!(#library::meta::VariantPayloadMeta::Unit),
+                Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                    let ty = &fields.unnamed[0].ty;
+                    quote!(#library::meta::VariantPayloadMeta::Tuple(<#ty as #library::Schema>::META))
+                }
+                Fields::Unnamed(_) | Fields::Named(_) => {
+                    let field_list: Vec<_> = variant.fields.iter().collect();
+                    let ftypes: Vec<_> = field_list.iter().map(|f| &f.ty).collect();
+                    let f_metas: Vec<TokenStream> = field_list
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| {
+                            let fname = match &f.ident {
+                                Some(ident) => ident.unraw().to_string(),
+                                None => i.to_string(),
+                            };
+                            let fty = &f.ty;
+                            let fdocs = crate::extract_docs(&f.attrs);
+                            let prefix_tys = &ftypes[..i];
+                            quote! {
+                                #library::meta::FieldMeta {
+                                    name: #fname,
+                                    fixed_offset: const {
+                                        if <#fty as #library::Schema>::FIXED_SIZE.is_some() {
+                                            let mut acc: ::core::primitive::u32 = 0;
+                                            #(
+                                                if let ::core::option::Option::Some(sz) = <#prefix_tys as #library::Schema>::FIXED_SIZE {
+                                                    acc += sz;
+                                                }
+                                            )*
+                                            ::core::option::Option::Some(acc)
+                                        } else {
+                                            ::core::option::Option::None
+                                        }
+                                    },
+                                    docs: &[#(#fdocs),*],
+                                    schema: <#fty as #library::Schema>::META,
+                                }
+                            }
+                        })
+                        .collect();
+                    quote!(#library::meta::VariantPayloadMeta::Struct(&[#(#f_metas),*]))
+                }
+            };
+            quote! {
+                #library::meta::VariantMeta {
+                    name: #v_name,
+                    tag: #v_tag,
+                    docs: &[#(#v_docs),*],
+                    payload: #payload_meta,
+                }
+            }
+        })
+        .collect();
     quote! {
         const KIND: #library::Kind = #library::Kind::#kind;
         const FIXED_SIZE: ::core::option::Option<::core::primitive::u32> = #fixed_size;
         const MIN_SIZE: ::core::primitive::u32 = #minimum;
         const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor = #wire_descriptor;
-        const LAYOUT: &'static #library::__private::Layout =
-            &#library::__private::Layout::Flat { checked: #library::__layout_of!(#name) };
+        #library::__private::with_meta! {
+            const META: &'static #library::meta::SchemaMeta = &#library::meta::SchemaMeta::Enum {
+                name: #enum_name_str,
+                fixed: #fixed,
+                padded: #padded,
+                docs: &[#(#enum_docs),*],
+                variants: &[#(#meta_variants),*],
+            };
+        }
+        const LAYOUT: &'static #library::__private::Layout = &#library::__layout_of!(#name);
         type __Children = #children;
         const __LEN: ::core::primitive::usize =
             <Self::__Children as #library::__private::SchemaList>::LEN + 8 * (1 + #count);

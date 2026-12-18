@@ -1,77 +1,61 @@
-//! `blubber-core` is the allocator-free byte kernel for layout tables, [`validate`], encoding and byte moves. Most programs should use [`blubber`](https://docs.rs/blubber/latest/blubber/) instead, because raw kernel functions require you to uphold their layout premises.
+//! `blubber-core` is the allocation-free byte engine for layout tables, [`validate`], encoding
+//! and panic-free [`splice`] byte moves. Most programs should use
+//! [`blubber`](https://docs.rs/blubber/0.5.0/blubber/) instead, because raw engine functions
+//! require you to uphold their layout preconditions.
 //!
 //! ## Validate bytes
 //!
-//! Errors include an [`ErrorKind`] and a byte offset when the fault has a byte location. [`validate_utf8`] checks a slice in constant space:
+//! Errors include an [`ErrorKind`] and a byte offset when the fault has a byte location.
+//! [`validate_utf8`] checks a slice in constant space:
 //!
 //! ```
-//! // docs:start core-utf8
 //! use blubber_core::validate_utf8;
 //!
 //! validate_utf8("hello λ".as_bytes())?;
 //! assert!(validate_utf8(&[b'a', 0xff]).is_err());
-//! // docs:end core-utf8
 //! # Ok::<(), blubber_core::Error>(())
 //! ```
 //!
-//! Verus checks the byte operations under their stated premises. See the [crate README](https://github.com/moshthepitt/blubber/blob/main/crates/blubber-core/README.md#work-with-encoded-bytes), [`SPEC.md`](https://github.com/moshthepitt/blubber/blob/main/SPEC.md#strict-raw-gateways) and [`ASSURANCE.md`](https://github.com/moshthepitt/blubber/blob/main/ASSURANCE.md#production-proofs-and-bounds).
+//! Verus checks the byte operations under their stated preconditions. See the
+//! [crate README](https://github.com/moshthepitt/blubber/blob/v0.5.0/crates/blubber-core/README.md#work-with-encoded-bytes),
+//! [`SPEC.md`](https://github.com/moshthepitt/blubber/blob/v0.5.0/SPEC.md#strict-raw-gateways) and
+//! [`ASSURANCE.md`](https://github.com/moshthepitt/blubber/blob/v0.5.0/ASSURANCE.md#production-proofs-and-bounds).
 
 #![no_std]
 #![forbid(unsafe_code)]
 
-mod ancestor_pass;
 mod arithmetic;
 #[cfg(verus_only)]
+#[path = "proofs/batched_read.rs"]
 pub mod batched_read;
 pub mod concat_read;
-mod edit_layout;
-pub mod encoding;
-mod encoding_array_source;
+pub mod encode;
 #[cfg(verus_only)]
+#[path = "proofs/encoding_graph.rs"]
 pub mod encoding_graph;
-pub mod encoding_leaf;
-pub mod encoding_list;
 #[cfg(verus_only)]
-mod encoding_list_fixed_inputs;
-#[cfg(verus_only)]
-mod encoding_list_repeated_inputs;
-#[cfg(verus_only)]
-mod encoding_list_text_inputs;
-#[cfg(verus_only)]
+#[path = "proofs/encoding_list_valid.rs"]
 pub mod encoding_list_valid;
-pub mod encoding_map;
 #[cfg(verus_only)]
-mod encoding_map_fixed_inputs;
-#[cfg(verus_only)]
-mod encoding_map_text_inputs;
-#[cfg(verus_only)]
+#[path = "proofs/encoding_map_valid.rs"]
 pub mod encoding_map_valid;
+#[cfg(verus_only)]
+#[path = "proofs/encoding_metadata.rs"]
 pub mod encoding_metadata;
-pub mod encoding_option;
-mod encoding_pair;
-pub mod encoding_product;
-pub mod encoding_publication;
-pub mod encoding_replay;
 #[cfg(verus_only)]
-mod encoding_replay_inputs;
+#[path = "proofs/encoding_primitives.rs"]
+pub mod encoding_primitives;
 #[cfg(verus_only)]
+#[path = "proofs/encoding_struct.rs"]
 pub mod encoding_struct;
-#[doc(hidden)]
-pub mod encoding_tagged;
-pub mod encoding_text;
-mod encoding_text_source;
-#[cfg(verus_only)]
-mod encoding_utf8;
 mod error;
-pub mod fill;
-mod fixed_edit;
 #[cfg(verus_only)]
+#[path = "proofs/fixed_map_fold.rs"]
 pub mod fixed_map_fold;
 mod flat_layout;
 mod layout;
-mod layout_head;
 #[cfg(verus_only)]
-pub mod lease_budget;
+mod layout_head;
 mod leaves;
 mod list_layout;
 pub mod list_read;
@@ -79,29 +63,28 @@ mod map_layout;
 pub mod map_read;
 pub mod map_values;
 mod moves;
-#[doc(hidden)]
-pub mod patch_pass;
 pub mod point_read;
 #[cfg(verus_only)]
+#[path = "proofs/preservation.rs"]
 mod preservation;
 #[cfg(feature = "program-error")]
 mod program_error;
 pub mod raw;
-mod replace_plan;
 mod search;
+pub mod splice;
 mod struct_layout;
 mod utf8;
 mod validation;
 mod words;
-pub(crate) use raw::{move_bytes, write_u32};
 
 pub use arithmetic::{checked_add, checked_delta, checked_mul, checked_u32};
 pub use error::{Error, ErrorKind, Result};
+pub use flat_layout::{certify, check_flat_table, RECORD_WORDS};
 #[doc(hidden)]
-pub use flat_layout::fixed_leaf_tag;
-pub use flat_layout::{certify, CheckedLayout, RECORD_WORDS};
+pub use flat_layout::{certify_table, fixed_leaf_tag, FlatTable};
 pub use layout::{check_layout, FixedField, KeyDomain, KeyLayout, Layout, Leaf, VariableField};
-pub use layout_head::{Field, Fields, LayoutHead};
+#[cfg(verus_only)]
+pub(crate) use layout_head::{Field, Fields, LayoutHead};
 #[doc(hidden)]
 pub use leaves::{
     check_zero_padding, is_valid_f32_bytes, is_valid_f64_bytes, project_enum_payload,
@@ -109,6 +92,7 @@ pub use leaves::{
 pub use leaves::{partition_enum, partition_option, validate_fixed, EnumPartition};
 pub use list_layout::{list_element, partition_list, ListPartition};
 pub use map_layout::{map_value, partition_map, MapPartition};
+pub use moves::move_bytes;
 #[doc(hidden)]
 pub use search::search_map_local;
 #[cfg(kani)]
@@ -121,8 +105,6 @@ pub use validation::validate;
 pub use words::{checked_span, read_u32, Span};
 
 vstd::prelude::verus! {
-/// Default maximum number of descriptor nodes on a root-to-leaf path.
-pub const DEFAULT_MAX_DEPTH: usize = 8;
-/// Maximum descriptor depth selected by this build.
-pub const MAX_DEPTH: usize = if cfg!(feature = "max-depth-16") { 16 } else { 8 };
+/// Maximum number of descriptor nodes on a root-to-leaf path.
+pub const MAX_DEPTH: usize = 16;
 }

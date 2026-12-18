@@ -17,8 +17,8 @@ import {
 } from './index.js';
 import type { EnumSchema, ResolvedVariantDef, SignedSchema, TYPE_BRAND, UnsignedSchema } from './schema.js';
 
-/** Special string encodings emitted for non-finite IEEE-754 floats in lossless JSON. */
-export type NonFiniteFloatJson = 'NaN' | 'Infinity' | '-Infinity';
+/** Special string encodings emitted for non-finite floats and `-0` in lossless JSON. */
+export type NonFiniteFloatJson = 'NaN' | 'Infinity' | '-Infinity' | '-0';
 
 type VariantJson<V> = V extends {
   readonly name: infer N extends string;
@@ -171,9 +171,13 @@ function checkIntRange(width: 1 | 2 | 4 | 8 | 16, signed: boolean, value: unknow
   }
 }
 
-function toJsonNode(schema: AnySchema, value: unknown): unknown {
+const checkDepth = (d: number): number => (req(Number.isSafeInteger(d) && d >= 1 && d <= 16), d);
+
+function toJsonNode(schema: AnySchema, value: unknown, depth: number): unknown {
+  req(depth > 0, 'DepthExceeded');
   const kind = schema.kind;
-  if (kind === 'custom') return toJsonNode(schema.wire, value);
+  if (kind === 'custom') return toJsonNode(schema.wire, value, depth);
+  const sub = depth - 1;
   if (kind === 'unsigned' || kind === 'signed') {
     checkIntRange(schema.width, kind === 'signed', value);
     return schema.width >= 8 ? (value as bigint).toString() : value;
@@ -181,7 +185,15 @@ function toJsonNode(schema: AnySchema, value: unknown): unknown {
   if (kind === 'bool') return req(typeof value === 'boolean', 'InvalidBool'), value;
   if (kind === 'f32' || kind === 'f64') {
     req(typeof value === 'number', 'InvalidFloat');
-    return value !== value ? 'NaN' : value === Infinity ? 'Infinity' : value === -Infinity ? '-Infinity' : value;
+    return value !== value
+      ? 'NaN'
+      : value === Infinity
+        ? 'Infinity'
+        : value === -Infinity
+          ? '-Infinity'
+          : Object.is(value, -0)
+            ? '-0'
+            : value;
   }
   if (kind === 'address') return checkAddress(value);
   if (kind === 'raw') {
@@ -189,14 +201,18 @@ function toJsonNode(schema: AnySchema, value: unknown): unknown {
     req(raw.length === schema.width, 'InvalidBoundary');
     return toHex(raw);
   }
-  if (kind === 'byteList') return toHex(asBytes(value));
+  if (kind === 'byteList') {
+    const raw = asBytes(value);
+    req(!raw.length || sub > 0, 'DepthExceeded');
+    return toHex(raw);
+  }
   if (kind === 'str') return req(typeof value === 'string' && value.isWellFormed(), 'InvalidUtf8'), value;
   if (kind === 'list') {
     req(Array.isArray(value));
     const out = new Array<unknown>(value.length);
     let i = 0;
     try {
-      for (; i < value.length; i++) out[i] = toJsonNode(schema.child, value[i]);
+      for (; i < value.length; i++) out[i] = toJsonNode(schema.child, value[i], sub);
     } catch (e) {
       prependPath(e, i);
     }
@@ -212,9 +228,9 @@ function toJsonNode(schema: AnySchema, value: unknown): unknown {
         col = undefined;
         req(Array.isArray(pair) && pair.length >= 2);
         col = 0;
-        const k = toJsonNode(schema.key, pair[0]);
+        const k = toJsonNode(schema.key, pair[0], 1);
         col = 1;
-        const v = toJsonNode(schema.value, pair[1]);
+        const v = toJsonNode(schema.value, pair[1], sub);
         out.push([k, v]);
         i++;
       }
@@ -226,46 +242,57 @@ function toJsonNode(schema: AnySchema, value: unknown): unknown {
   if (kind === 'option' || kind === 'fixedOption') {
     if (schema.tagged) {
       const tagged = value as TaggedOption<unknown>;
-      req(isObj(tagged) && (tagged.__option === 'None' || tagged.__option === 'Some'), 'InvalidTag');
+      req(
+        isObj(tagged) && Object.hasOwn(tagged, '__option') && (tagged.__option === 'None' || tagged.__option === 'Some'),
+        'InvalidTag',
+      );
       if (tagged.__option === 'None') return { __option: 'None' };
       try {
-        return { __option: 'Some', value: toJsonNode(schema.child, tagged.value) };
+        req(Object.hasOwn(tagged, 'value'));
+        return { __option: 'Some', value: toJsonNode(schema.child, tagged.value, sub) };
       } catch (e) {
         prependPath(e, 'value');
       }
     }
     req(value !== undefined, 'InvalidSchema', 'got undefined for nullable option, use null');
-    return value === null ? null : toJsonNode(schema.child, value);
+    return value === null ? null : toJsonNode(schema.child, value, sub);
   }
   if (kind === 'struct') {
-    req(isObj(value));
+    req(isObj(value) && !Array.isArray(value));
     const out: Record<string, unknown> = {};
     let cur = '';
     try {
-      for (const [name, fieldSchema] of getFields(schema)) out[(cur = name)] = toJsonNode(fieldSchema, value[name]);
+      for (const [name, fieldSchema] of getFields(schema)) {
+        cur = name;
+        req(Object.hasOwn(value, name));
+        out[name] = toJsonNode(fieldSchema, value[name], sub);
+      }
     } catch (e) {
       prependPath(e, cur);
     }
     return out;
   }
-  const kindName = isObj(value) ? value.__kind : undefined;
+  const kindName = isObj(value) && Object.hasOwn(value, '__kind') ? value.__kind : undefined;
   const variant = typeof kindName === 'string' ? getVariants(schema).get(kindName) : undefined;
   if (!variant) fail('InvalidTag', `variant ${JSON.stringify(kindName)}; valid: ${schema.variants.map((e) => e.name).join(', ')}`);
   if (!variant.payload) return { __kind: variant.name };
   try {
     if (variant.key !== undefined) {
-      return { __kind: variant.name, [variant.key]: toJsonNode(variant.payload, (value as Record<string, unknown>)[variant.key]) };
+      req(Object.hasOwn(value as Record<string, unknown>, variant.key));
+      return { __kind: variant.name, [variant.key]: toJsonNode(variant.payload, (value as Record<string, unknown>)[variant.key], sub) };
     }
-    return { __kind: variant.name, ...(toJsonNode(variant.payload, value) as Record<string, unknown>) };
+    return { __kind: variant.name, ...(toJsonNode(variant.payload, value, sub) as Record<string, unknown>) };
   } catch (e) {
     if (variant.key !== undefined) prependPath(e, variant.key);
     throw e;
   }
 }
 
-function fromJsonNode(schema: AnySchema, json: unknown): unknown {
+function fromJsonNode(schema: AnySchema, json: unknown, depth: number): unknown {
+  req(depth > 0, 'DepthExceeded');
   const kind = schema.kind;
-  if (kind === 'custom') return fromJsonNode(schema.wire, json);
+  if (kind === 'custom') return fromJsonNode(schema.wire, json, depth);
+  const sub = depth - 1;
   if (kind === 'unsigned' || kind === 'signed') {
     const signed = kind === 'signed';
     if (schema.width >= 8) {
@@ -284,6 +311,7 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
     if (json === 'NaN') return Number.NaN;
     if (json === 'Infinity') return Number.POSITIVE_INFINITY;
     if (json === '-Infinity') return Number.NEGATIVE_INFINITY;
+    if (json === '-0') return -0;
     return req(typeof json === 'number', 'InvalidFloat'), json;
   }
   if (kind === 'address') return checkAddress(json);
@@ -292,14 +320,18 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
     req(bytes.length === schema.width, 'InvalidBoundary');
     return bytes;
   }
-  if (kind === 'byteList') return fromHex(json);
+  if (kind === 'byteList') {
+    const bytes = fromHex(json);
+    req(!bytes.length || sub > 0, 'DepthExceeded');
+    return bytes;
+  }
   if (kind === 'str') return req(typeof json === 'string' && json.isWellFormed(), 'InvalidUtf8'), json;
   if (kind === 'list') {
     req(Array.isArray(json));
     const out = new Array<unknown>(json.length);
     let i = 0;
     try {
-      for (; i < json.length; i++) out[i] = fromJsonNode(schema.child, json[i]);
+      for (; i < json.length; i++) out[i] = fromJsonNode(schema.child, json[i], sub);
     } catch (e) {
       prependPath(e, i);
     }
@@ -308,6 +340,7 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
   if (kind === 'map') {
     req(Array.isArray(json));
     const asMap = schema.as === 'map';
+    const seen = new Set<unknown>();
     const mapOut = asMap ? new Map<unknown, unknown>() : null;
     const entries = asMap ? null : new Array<[unknown, unknown]>(json.length);
     let i = 0;
@@ -318,10 +351,12 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
         col = undefined;
         req(Array.isArray(pair) && pair.length === 2);
         col = 0;
-        const k = fromJsonNode(schema.key, pair[0]);
-        if (mapOut) req(!mapOut.has(k), 'DuplicateKey');
+        const k = fromJsonNode(schema.key, pair[0], 1);
+        const dedupKey = k instanceof Uint8Array ? toHex(k) : k;
+        req(!seen.has(dedupKey), 'DuplicateKey');
+        seen.add(dedupKey);
         col = 1;
-        const v = fromJsonNode(schema.value, pair[1]);
+        const v = fromJsonNode(schema.value, pair[1], sub);
         if (mapOut) mapOut.set(k, v);
         else entries![i] = [k, v];
       }
@@ -333,37 +368,46 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
   if (kind === 'option' || kind === 'fixedOption') {
     if (schema.tagged) {
       const tagged = json as TaggedOption<unknown>;
-      req(isObj(tagged) && (tagged.__option === 'None' || tagged.__option === 'Some'), 'InvalidTag');
+      req(
+        isObj(tagged) && Object.hasOwn(tagged, '__option') && (tagged.__option === 'None' || tagged.__option === 'Some'),
+        'InvalidTag',
+      );
       if (tagged.__option === 'None') return { __option: 'None' };
       try {
-        return { __option: 'Some', value: fromJsonNode(schema.child, tagged.value) };
+        req(Object.hasOwn(tagged, 'value'));
+        return { __option: 'Some', value: fromJsonNode(schema.child, tagged.value, sub) };
       } catch (e) {
         prependPath(e, 'value');
       }
     }
     req(json !== undefined, 'InvalidSchema', 'got undefined for nullable option, use null');
-    return json === null ? null : fromJsonNode(schema.child, json);
+    return json === null ? null : fromJsonNode(schema.child, json, sub);
   }
   if (kind === 'struct') {
     req(isObj(json) && !Array.isArray(json));
     const out: Record<string, unknown> = {};
     let cur = '';
     try {
-      for (const [name, fieldSchema] of getFields(schema)) out[(cur = name)] = fromJsonNode(fieldSchema, json[name]);
+      for (const [name, fieldSchema] of getFields(schema)) {
+        cur = name;
+        req(Object.hasOwn(json, name));
+        out[name] = fromJsonNode(fieldSchema, json[name], sub);
+      }
     } catch (e) {
       prependPath(e, cur);
     }
     return out;
   }
-  const kindName = isObj(json) ? json.__kind : undefined;
+  const kindName = isObj(json) && Object.hasOwn(json, '__kind') ? json.__kind : undefined;
   const variant = typeof kindName === 'string' ? getVariants(schema).get(kindName) : undefined;
   if (!variant) fail('InvalidTag', `variant ${JSON.stringify(kindName)}; valid: ${schema.variants.map((e) => e.name).join(', ')}`);
   if (!variant.payload) return { __kind: variant.name };
   try {
     if (variant.key !== undefined) {
-      return { __kind: variant.name, [variant.key]: fromJsonNode(variant.payload, (json as Record<string, unknown>)[variant.key]) };
+      req(Object.hasOwn(json as Record<string, unknown>, variant.key));
+      return { __kind: variant.name, [variant.key]: fromJsonNode(variant.payload, (json as Record<string, unknown>)[variant.key], sub) };
     }
-    return { __kind: variant.name, ...(fromJsonNode(variant.payload, json) as Record<string, unknown>) };
+    return { __kind: variant.name, ...(fromJsonNode(variant.payload, json, sub) as Record<string, unknown>) };
   } catch (e) {
     if (variant.key !== undefined) prependPath(e, variant.key);
     throw e;
@@ -372,17 +416,27 @@ function fromJsonNode(schema: AnySchema, json: unknown): unknown {
 
 /**
  * Convert a Blubber value or decoded account payload into a lossless JSON-safe object
- * (`bigint` -> decimal string, `Uint8Array` -> lowercase hex, `Map` -> `[k, v][]`, non-finite floats -> string).
+ * (`bigint` -> decimal string, `Uint8Array` -> lowercase hex, `Map` -> `[k, v][]`, non-finite floats and `-0` -> string).
  * String fields (`b.str()`) are preserved untouched.
  */
-export function toJsonValue<S extends JsonTarget>(schema: S, value: InferInput<S> | Infer<S>): InferJson<S> {
-  return toJsonNode(unwrapSchema(schema), value) as InferJson<S>;
+export function toJsonValue<S extends JsonTarget>(
+  schema: S,
+  value: InferInput<S> | Infer<S>,
+  opts?: { readonly maxDepth?: number },
+): InferJson<S> {
+  const depth = opts?.maxDepth ?? ('maxDepth' in schema ? schema.maxDepth : 8);
+  return toJsonNode(unwrapSchema(schema), value, checkDepth(depth)) as InferJson<S>;
 }
 
 /**
  * Reconstruct a typed Blubber value from a JSON object produced by `toJsonValue` (or `JSON.parse`),
  * validating every field according to `schema` without corrupting numeric or hex `b.str()` fields.
  */
-export function fromJsonValue<S extends JsonTarget>(schema: S, json: unknown): Infer<S> {
-  return fromJsonNode(unwrapSchema(schema), json) as Infer<S>;
+export function fromJsonValue<S extends JsonTarget>(
+  schema: S,
+  json: unknown,
+  opts?: { readonly maxDepth?: number },
+): Infer<S> {
+  const depth = opts?.maxDepth ?? ('maxDepth' in schema ? schema.maxDepth : 8);
+  return fromJsonNode(unwrapSchema(schema), json, checkDepth(depth)) as Infer<S>;
 }

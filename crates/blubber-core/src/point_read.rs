@@ -150,7 +150,6 @@ fn point_witness()
 fn header_witness()
     ensures true,
 {
-    reveal(crate::Layout::head_spec);
     reveal(crate::layout_head::head_spec);
     let ghost fixed = seq![2u8,0,0,0,1,7,3,9];
     let ghost indexed = seq![1u8,0,0,0,1,255,255,255,255];

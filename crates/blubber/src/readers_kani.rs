@@ -17,11 +17,11 @@ pub fn kani_batched_text<'a>(
 
 /// Builds the admitted two-item list state for bounded Kani state queries.
 #[doc(hidden)]
-pub fn kani_batched_list_state(bytes: &[u8; 10], base: u32) -> TryBatchedListIter<'_> {
+pub fn kani_batched_list_state(bytes: &[u8; 10], base: u32) -> BatchedListIter<'_> {
     assert!(bytes[0] == 2 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
     assert!(base <= u32::MAX - 10);
-    TryBatchedListIter {
-        inner: TryListIter {
+    BatchedListIter {
+        inner: ListIter {
             state: ListState::Stream(StreamListState {
                 bytes,
                 base,
@@ -39,11 +39,11 @@ pub fn kani_batched_list_state(bytes: &[u8; 10], base: u32) -> TryBatchedListIte
 
 /// Builds the admitted two-entry map state for bounded Kani state queries.
 #[doc(hidden)]
-pub fn kani_batched_map_state(bytes: &[u8; 16], base: u32) -> TryBatchedMapIter<'_, bool> {
+pub fn kani_batched_map_state(bytes: &[u8; 16], base: u32) -> BatchedMapIter<'_, bool> {
     assert!(bytes[0] == 2 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0);
     assert!(base <= u32::MAX - 16);
-    TryBatchedMapIter {
-        inner: TryMapIter {
+    BatchedMapIter {
+        inner: MapIter {
             state: MapState::Stream(StreamMapState {
                 bytes,
                 base,

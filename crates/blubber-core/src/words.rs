@@ -119,16 +119,42 @@ pub fn read_u32(bytes: &[u8], at: u32) -> (result: Result<u32>)
         + bytes[index + 2] as u32 * 65536 + bytes[index + 3] as u32 * 16777216)
 }
 
-/// Reads an exact, prechecked directory word through a bounded four-byte slice.
+/// Reads an exact, prechecked directory word through a bounded four-byte loan.
 #[inline(always)]
-pub(crate) fn directory_word(bytes:&[u8],at:usize)->(value:u32)
-    requires at+4<=bytes.len(),
-    ensures value==le_word(bytes@,at as int),
+pub(crate) fn directory_word(bytes: &[u8], at: usize) -> (value: u32)
+    requires at + 4 <= bytes.len(),
+    ensures value == le_word(bytes@, at as int),
+    no_unwind
 {
-    let remaining=&bytes[at..];
-    let word=&remaining[..4];
-    word[0] as u32 + word[1] as u32*256
-        +word[2] as u32*65536+word[3] as u32*16777216
+    read_contained_word(bytes, at)
+}
+
+/// Writes an exact, prechecked little-endian four-byte word through a bounded four-byte loan.
+#[inline(always)]
+pub(crate) fn write_directory_word(bytes: &mut [u8], at: usize, value: u32)
+    requires at + 4 <= old(bytes).len(),
+    ensures
+        final(bytes).len() == old(bytes).len(),
+        le_word(final(bytes)@, at as int) == value,
+        forall|p: int| 0 <= p < old(bytes).len() && !(at <= p < at + 4)
+            ==> #[trigger] final(bytes)@[p] == old(bytes)@[p],
+    no_unwind
+{
+    let (_, suffix) = bytes.split_at_mut(at);
+    let (word, _) = suffix.split_at_mut(4);
+    word[0] = (value & 0xff) as u8;
+    word[1] = ((value >> 8) & 0xff) as u8;
+    word[2] = ((value >> 16) & 0xff) as u8;
+    word[3] = (value >> 24) as u8;
+    proof {
+        assert(
+            ((value & 0xff) as u8) as int
+                + (((value >> 8) & 0xff) as u8) as int * 256
+                + (((value >> 16) & 0xff) as u8) as int * 65536
+                + ((value >> 24) as u8) as int * 16777216
+                == value as int
+        ) by(bit_vector);
+    }
 }
 
 /// Monotone stored ends contained in the payload, independent of child bytes.
@@ -363,31 +389,6 @@ pub(crate) fn read_contained_word(bytes: &[u8], at: usize) -> (result: u32)
         ) by(bit_vector);
     }
     value
-}
-
-/// Encodes one admitted word and preserves every other physical byte.
-#[inline(always)]
-pub(crate) fn write_contained_word(bytes: &mut [u8], at: usize, value: u32)
-    requires at as int + 4 <= old(bytes).len(),
-    ensures encode_exact(final(bytes)@, at as int, value),
-        le_word(final(bytes)@, at as int) == value,
-        encode_frame(old(bytes)@, final(bytes)@, at as int),
-    no_unwind
-{
-    let (_, suffix) = bytes.split_at_mut(at);
-    let (word, _) = suffix.split_at_mut(4);
-    word[0] = (value & 0xff) as u8;
-    word[1] = ((value >> 8) & 0xff) as u8;
-    word[2] = ((value >> 16) & 0xff) as u8;
-    word[3] = (value >> 24) as u8;
-    proof {
-        assert(
-            (value & 0xff) as u8 == (value % 256) as u8
-                && ((value >> 8) & 0xff) as u8 == (value / 256 % 256) as u8
-                && ((value >> 16) & 0xff) as u8 == (value / 65536 % 256) as u8
-                && (value >> 24) as u8 == (value / 16777216) as u8
-        ) by(bit_vector);
-    }
 }
 
 }

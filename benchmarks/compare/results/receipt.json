@@ -2,18 +2,18 @@
   "artifacts": {
     "calibration-v0/blubber_cu_fixture.so": "91a93517c8f6aef2e7643e6ab0d0a38ca1e97858e0528714c1d3dee1a837998d",
     "calibration-v3/blubber_cu_fixture.so": "1db4b04cc2b47a4e90c7666eb22c248072c42ae1d9aa40d56972d911771654ec",
-    "heap-v0/compare_program.so": "0849630bee0965a8d325082471dd22e5f00203eb435fa2fb2bd60c805061829a",
-    "heap-v0/compare_slab.so": "3a5fd98bcfb3bc2940c71936886070d802650fcc9c452c70f88b4811c3566974",
-    "heap-v0/compare_star.so": "74cb57cec97e78454fe87784c9651fd7e4e1886aa1c1ba1326a94a1e305130bc",
-    "heap-v3/compare_program.so": "a3e6ec01449956d384b634d88ed960e4adb0e95d575d1d303678b9b8bfbf13a8",
-    "heap-v3/compare_slab.so": "26494d41113c75c9a9a63c53c4466f402ee9f6ff8adf1af081d5ff5646e13013",
-    "heap-v3/compare_star.so": "3074d9811999a1ee8d6b506b8763c07c8aa633b2eb97375559d9ece2665ae86f",
-    "v0/compare_program.so": "8774ba632d0b36b47490b97f3b37db1a88da2f1c182e82e241635a1ae7c29cfb",
-    "v0/compare_slab.so": "58804a7b6a458666df9bcda7ba86384e58a0f2cc727713407d90c70d42a1ac70",
-    "v0/compare_star.so": "994d24759d30f0e957af3636d1c230e6dd0d35b210bd6741d9f6b42d615bc93f",
-    "v3/compare_program.so": "f948e08bb46e5ff4c69467698f2b73d16ded0020d582cf35c1d772ee87ccc487",
-    "v3/compare_slab.so": "ca75f11f4965de3a452af7b1aab980ae4fdd8348d022b1abb9ac4e07495a6d98",
-    "v3/compare_star.so": "01c63fbbd5574245b5e7d89676155b8a23f11b7f65bead30f7dce0124050e89b"
+    "heap-v0/compare_program.so": "9c602c54e0f7d7d41ce4a73bcf0ed859001415d87458ac997bae79be3fa84419",
+    "heap-v0/compare_slab.so": "563753f3c82214c4a8c9f01a69b25a96e63ca0e66a0d8edcf70e82ec93d8dda9",
+    "heap-v0/compare_star.so": "49e32eb9090f7d8efd3a9beb8385940730369ea42a303c72bb64138bcda50986",
+    "heap-v3/compare_program.so": "23fec4e0d8c444011e6230ece655077e2bde46672a2e77599f312aee234e698a",
+    "heap-v3/compare_slab.so": "03fa381243c0da0e129f948d5927c8a195b7243cc7eda7ec14297474caa2c215",
+    "heap-v3/compare_star.so": "310c40c75bffd85457af6b2c13a72844bfd3db7ac47f0fb7f2ac0b85e3d758d4",
+    "v0/compare_program.so": "ce8f4fe78f0432a0aa1cf948e7e47f27cf713354224f325a3bd4b8363d7341b1",
+    "v0/compare_slab.so": "8b49666a030bc82084e22db43b1185131d0695d7d0011d89a4ab6676c9656c8f",
+    "v0/compare_star.so": "2e86964b376552d14aefc6e497335c52dde512e472fe3293a0df9c7a062f4bfe",
+    "v3/compare_program.so": "48e1c78099ba0e82a468eb57750f70113d0dd0a5794624e3517352c8eb3130fd",
+    "v3/compare_slab.so": "4cda5a432b1609b0be219ec9729940f7c4a3ff490103b6851b1dce71c92353a5",
+    "v3/compare_star.so": "253318f78ec4d71df04f5c18ca5e2a96e40f7fabafd80b4449b4596aa0010e10"
   },
   "competitors": {
     "anchor_slab": {
@@ -56,63 +56,63 @@
     },
     "blubber": {
       "capabilities": {
-        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
+        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
+        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
         "storage": "unsized borrowed",
-        "validation": "raw reads: whole root including key order; authenticated mutable Store loads: lazy touched checks"
+        "validation": "lazy O(1) header and discriminator checks (read_unchecked / edit_unchecked); touched paths checked on access"
       },
-      "commit": "1747bc258293cb62f9e4bf2e442ec502661b06ee",
-      "commit_date": "2026-12-14",
+      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
+      "commit_date": "2026-12-17",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c6d16a2216bf330ac4c8c4223e8f66c1df0e40d7394ab3d8e519b686d11c59dc",
+      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     "blubber_checked": {
       "capabilities": {
-        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
+        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
+        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
         "storage": "unsized borrowed",
         "validation": "explicit checked reads and mutable loads: complete root, strict keys and UTF-8"
       },
-      "commit": "1747bc258293cb62f9e4bf2e442ec502661b06ee",
-      "commit_date": "2026-12-14",
+      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
+      "commit_date": "2026-12-17",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c6d16a2216bf330ac4c8c4223e8f66c1df0e40d7394ab3d8e519b686d11c59dc",
+      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     "blubber_trusted": {
       "capabilities": {
-        "account_integration": "native Pinocchio lazy and checked managed lifecycle",
+        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
         "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "default UpTo(0) lease; comparison mutable families use explicit Max with matching idles, commit trims",
+        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
         "storage": "unsized borrowed",
-        "validation": "O(1) envelope/discriminator; caller guarantees valid program-written bytes; touched paths checked lazily"
+        "validation": "lazy O(1) header and discriminator checks (read_unchecked / edit_unchecked); touched paths checked on access"
       },
-      "commit": "1747bc258293cb62f9e4bf2e442ec502661b06ee",
-      "commit_date": "2026-12-14",
+      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
+      "commit_date": "2026-12-17",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "c6d16a2216bf330ac4c8c4223e8f66c1df0e40d7394ab3d8e519b686d11c59dc",
+      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     "borsh": {
       "capabilities": {
@@ -452,25 +452,27 @@
   },
   "compute_unit_limit": 40000000,
   "handwritten_unsafe_syntax": 0,
-  "harness_sha256": "fe84c0e9dec2e4411eea513148bebf58e76e4db29a57b9af3b9899f69abeb3dd",
+  "harness_sha256": "ab4fbae5a1f39b64130f4a2fa0dc6319373b15adb5ea93c99ca0ea0004e784ac",
   "heap_limit": 262144,
-  "lock_sha256": "1a20a9140733056623bbe27b9521f688ddd77aa74a9f02de97155acc7c68b897",
+  "lock_sha256": "ae7c65bee56e5611120e37d57a8ea221861314f326952d58d98459cdf2a15544",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,
     "lto": "fat",
     "overflow-checks": true
   },
-  "recorded_utc": "2026-12-14T19:45:41.939766+00:00",
+  "recorded_utc": "2026-12-17T15:53:03.710870+00:00",
   "result_files": {
-    "benchmarks/compare/results/all.csv": "370d2d225499e7c475f2d1dbe603d1be3d9de34d1af27d1dad6f62306c48f8f0",
-    "benchmarks/compare/results/all.json": "69ae5f9077c3eff792962eae20cffa15bc7e9e6478c2102329eca4f922c8c39d",
+    "benchmarks/compare/results/all.csv": "6b75951753af808ce9c8f4aceb112bb2b4831ddd50e73a0caf2172737cbd0ee5",
+    "benchmarks/compare/results/all.json": "ce524f213ac57d0ae7d739a5c41b7e8244baafad1517b9c11ed3f1bc046fbdba",
     "benchmarks/compare/results/calibration-v0.json": "d94a586f0ee01b94ecd67b8e6839c6942ffa44901aafb68d6ab6c13dd60c1900",
     "benchmarks/compare/results/calibration-v3.json": "44c0bf60aab43c249f0eb05a403c27eed8302405ac7fbed64aaa420195a51916",
-    "benchmarks/compare/results/heap-v0.json": "08468a191b8b11ec8c25233cd928ee20c79be39ae14c4d2c17e83a7e517a2182",
-    "benchmarks/compare/results/heap-v3.json": "da34c7934690f9df913c7f19d758e12b2cd9a045184fb3535e284e999fc15fde",
-    "benchmarks/compare/results/v0.json": "497462fc27abfdd1673f8816aef229fe244828aeb98ba5a369596bdf027bc8bc",
-    "benchmarks/compare/results/v3.json": "7998a5313be8289df1aa22396f431e637e83dae32e2659554998fe19b10e3fdf"
+    "benchmarks/compare/results/heap-v0.json": "98098f58e5352aa4f865b9c3376dbd6b46206f12342a89fde859380e84b2be8a",
+    "benchmarks/compare/results/heap-v3.json": "60113641b34b862c8e150a57cee3140e72c0f6ae67490989779c20fed5cfe6ae",
+    "benchmarks/compare/results/mainnet-32k-v0.json": "0cd020b8af7c0d2648c73c1cdb15baae72ce6b510c520ea47c50084b5d2dae65",
+    "benchmarks/compare/results/mainnet-32k-v3.json": "004d519416467bca45be3f4d722b244397c1afc81eb4bedbb1c552f76424e019",
+    "benchmarks/compare/results/v0.json": "4f1e17d8a8ce5d7dd72edb1d0da4b0bb6229dd817384f514f30eaf9f421be6d6",
+    "benchmarks/compare/results/v3.json": "18db3803756194df54ec418c68109a00315806278fd03c3947207f57255fff84"
   },
   "rows": 1740,
   "sbf_features": {
@@ -480,7 +482,7 @@
     "compare-star": "native entrypoint; shared helpers no-entrypoint",
     "diagnostic": "heap"
   },
-  "source_sha256": "b742e5c8ada3e2cbbf55509d571f1ec040bc5f152f2df3a2d3282f65d40faa11",
+  "source_sha256": "558690dd313aef7fba9a643649a437a833d2db21d8a411f49948cc3a070ff40f",
   "tools": {
     "cargo-build-sbf": {
       "path": "sbf-builder/cargo-build-sbf",

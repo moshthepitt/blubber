@@ -85,13 +85,7 @@ pub enum ErrorKind {
     AlreadyInitialized = 26,
     /// The root or account is closed.
     Closed = 27,
-    /// An interrupted edit left the backend poisoned.
-    /// Recover through a checked mutable reopen (`load_checked_mut` or
-    /// `Store::load_checked`) after repairing invalid bytes. Only a successful
-    /// complete scan clears poison; ordinary reopen and `verify` do not.
-    Poisoned = 28,
-    /// A plan is stale or does not match its buffer.
-    InvalidPlan = 29,
+    // Discriminants 28 and 29 are intentionally retired (formerly Poisoned / InvalidPlan in 0.4.x).
     /// A descriptor violates the schema construction rules.
     InvalidSchema = 30,
     /// A mutable projection requested a different admitted enum variant.
@@ -100,6 +94,8 @@ pub enum ErrorKind {
     InvalidFloat = 32,
     /// Inactive zero-padding bytes in a fixed-width tagged value contain a nonzero byte.
     InvalidPadding = 33,
+    /// Two or more requested indices or keys in a disjoint mutable borrow refer to the same element.
+    DuplicateIndex = 34,
 }
 
 /// The result of a checked Blubber operation.

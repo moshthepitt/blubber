@@ -1,4 +1,4 @@
-//! Prepares standalone doctests from the user guides.
+//! Prepares standalone doctests from the user guides and crate README.
 
 #![forbid(unsafe_code)]
 
@@ -12,21 +12,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("recipes.md", "../../docs/recipes.md"),
         ("trust-model.md", "../../docs/trust-model.md"),
         ("performance.md", "../../docs/performance.md"),
+        ("crates-blubber-readme.md", "../../crates/blubber/README.md"),
     ] {
         println!("cargo:rerun-if-changed={source}");
         let source = fs::read_to_string(source)?;
-        let mut text = String::with_capacity(source.len());
-        let mut excerpt = false;
-        for line in source.split_inclusive('\n') {
-            if excerpt && line == "```rust\n" {
-                // The excerpt registry names the test that runs each region.
-                text.push_str("```rust,ignore\n");
-            } else {
-                text.push_str(line);
-            }
-            excerpt = line.starts_with("<!-- code:") && line.ends_with(" -->\n");
-        }
-        fs::write(out.join(name), text)?;
+        fs::write(out.join(name), source)?;
     }
     Ok(())
 }

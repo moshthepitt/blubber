@@ -88,7 +88,6 @@ impl Schema for Never {
     const __HEADER: &'static [u32] = &[];
     type __Children = Nil;
     type Read<'a> = Self;
-    type Mut<'a> = ();
     type Init<'a> = Self;
     type Removed = Self;
     fn read<'a>(_: View<'a>) -> Result<Self> {
@@ -97,7 +96,6 @@ impl Schema for Never {
     fn read_removed(_: View<'_>) -> Result<Self> {
         Err(ErrorKind::InvalidSchema.into())
     }
-    fn project(_: crate::__private::Projection<'_, Self>) {}
     fn measure(init: &Self) -> Result<u32> {
         match *init {}
     }
@@ -252,13 +250,35 @@ const fn emit_fields<S: Schema, L: SchemaList>(
     }
 }
 
-/// Certifies a promoted table without introducing bindings in the consumer.
+/// Certifies a promoted table into a raw `FlatTable` struct (preserving CBMC constant propagation).
 #[doc(hidden)]
-pub const fn schema_layout(words: &'static [u32]) -> blubber_core::CheckedLayout<'static> {
-    match blubber_core::certify(words, words.len() - 8, blubber_core::MAX_DEPTH) {
-        Some(checked) => checked,
+pub const fn schema_table(words: &'static [u32]) -> blubber_core::FlatTable {
+    if words.len() >= 8 && words[words.len() - 6] as usize > blubber_core::MAX_DEPTH {
+        panic!("schema depth exceeds MAX_DEPTH");
+    }
+    match blubber_core::certify_table(words, words.len() - 8, blubber_core::MAX_DEPTH) {
+        Some(table) => table,
         None => panic!("invalid schema table"),
     }
+}
+
+/// Certifies a promoted table without introducing bindings in the consumer.
+#[doc(hidden)]
+pub const fn schema_layout(words: &'static [u32]) -> blubber_core::Layout {
+    blubber_core::Layout::Flat(schema_table(words))
+}
+
+/// Materializes a schema table in a concrete context and certifies it at CTFE.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __table_of {
+    ($ty:ty) => {{
+        const {
+            $crate::__private::schema_table(
+                &const { $crate::__private::flatten::<$ty, { <$ty as $crate::Schema>::__LEN }>() },
+            )
+        }
+    }};
 }
 
 /// Materializes a schema table in a concrete test context and certifies it at CTFE.
@@ -266,11 +286,7 @@ pub const fn schema_layout(words: &'static [u32]) -> blubber_core::CheckedLayout
 #[macro_export]
 macro_rules! __layout_of {
     ($ty:ty) => {{
-        const {
-            $crate::__private::schema_layout(
-                &const { $crate::__private::flatten::<$ty, { <$ty as $crate::Schema>::__LEN }>() },
-            )
-        }
+        $crate::__private::Layout::Flat($crate::__table_of!($ty))
     }};
 }
 
@@ -293,7 +309,6 @@ macro_rules! __root_schema {
             const __HEADER: &'static [::core::primitive::u32] = <$ty as $crate::Schema>::__HEADER;
             type __Children = <$ty as $crate::Schema>::__Children;
             type Read<'a> = <$ty as $crate::Schema>::Read<'a>;
-            type Mut<'a> = <$ty as $crate::Schema>::Mut<'a>;
             type Init<'a> = <$ty as $crate::Schema>::Init<'a>;
             type Removed = <$ty as $crate::Schema>::Removed;
             fn read<'a>(view: $crate::View<'a>) -> $crate::Result<Self::Read<'a>> {
@@ -301,9 +316,6 @@ macro_rules! __root_schema {
             }
             fn read_removed(view: $crate::View<'_>) -> $crate::Result<Self::Removed> {
                 <$ty as $crate::Schema>::read_removed(view)
-            }
-            fn project<'a>(edit: $crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-                $crate::raw::project::<$ty>($crate::raw::into_edit(edit))
             }
             fn measure(init: &Self::Init<'_>) -> $crate::Result<::core::primitive::u32> {
                 <$ty as $crate::Schema>::measure(init)
@@ -327,8 +339,9 @@ macro_rules! __root_schema {
             }
         }
         impl $crate::RootSchema for $name {
-            fn __layout() -> $crate::__private::CheckedLayout<'static> {
-                $crate::__layout_of!($ty)
+            #[inline(always)]
+            fn __table() -> $crate::__private::FlatTable {
+                $crate::__table_of!($ty)
             }
         }
     };

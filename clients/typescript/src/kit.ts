@@ -200,7 +200,7 @@ function decodeMaybe<TAddress extends string, TOut extends object>(
 
 /**
  * Synchronously authenticate (`programAddress`, `!executable`) and decode an `EncodedAccount` or `MaybeEncodedAccount`.
- * Preserves `BlubberError` (`0xB101`..`0xB121`, `offset`, `path`) and `.blubber` metadata; composes directly with
+ * Preserves `BlubberError` (`0xB101`..`0xB122`, `offset`, `path`) and `.blubber` metadata; composes directly with
  * Kit subscriptions, reactive stores, LiteSVM, and Yellowstone gRPC.
  */
 export function decodeBlubberAccount<
@@ -307,10 +307,10 @@ export function decodeBlubberFixedPrefix<
 ): BlubberAccount<FixedFieldsOut<F>, TAddress> | MaybeBlubberAccount<FixedFieldsOut<F>, TAddress> {
   return decodeMaybe(encoded, config, (acct) => {
     const env = schema.decodeFixedPrefix(acct.data, {
-      storageLen: Number(acct.space),
+      ...(acct.space !== undefined ? { storageLen: Number(acct.space) } : {}),
       ...(config.maxDepth !== undefined ? { maxDepth: config.maxDepth } : {}),
     });
-    return buildAccount(acct, env.data, env.usedLen, env.storageLen!, env.spareLen!);
+    return buildAccount(acct, env.data, env.usedLen, env.storageLen ?? acct.data.length, env.spareLen ?? 0);
   });
 }
 
@@ -384,8 +384,62 @@ export async function fetchBlubberAccount<
 }
 
 /**
- * Fetches a batch of accounts via `getMultipleAccounts`, returning `MaybeBlubberAccount[]`
- * with `{ address, exists: false }` for missing entries.
+ * Fetches an account via `@solana/kit` and opens a lazy zero-copy `AccountView`, enforcing owner
+ * and non-executable guards without decoding unaccessed fields or map entries.
+ * Returns `{ address, exists: false }` when the account does not exist on-chain.
+ */
+export async function fetchMaybeBlubberAccountView<
+  Namespace extends string,
+  F extends FieldMap,
+  TAddress extends string = string,
+>(
+  rpcOrClient: RpcOrClient<GetAccountInfoApi>,
+  address: AddressLike<TAddress>,
+  schema: AccountSchema<Namespace, F>,
+  config: FetchBlubberAccountConfig,
+): Promise<MaybeBlubberAccount<AccountView<F>, TAddress>> {
+  const maybe = await fetchEncodedAccount(unwrapRpc(rpcOrClient), unwrapAddress(address), toFetchConfig(config));
+  return viewBlubberAccount(maybe, schema, config);
+}
+
+/**
+ * Fetches an existing account via `@solana/kit` and opens a lazy zero-copy `AccountView`,
+ * throwing if missing, wrong owner, executable, or invalid Format 1 header.
+ */
+export async function fetchBlubberAccountView<
+  Namespace extends string,
+  F extends FieldMap,
+  TAddress extends string = string,
+>(
+  rpcOrClient: RpcOrClient<GetAccountInfoApi>,
+  address: AddressLike<TAddress>,
+  schema: AccountSchema<Namespace, F>,
+  config: FetchBlubberAccountConfig,
+): Promise<BlubberAccount<AccountView<F>, TAddress>> {
+  const maybe = await fetchEncodedAccount(unwrapRpc(rpcOrClient), unwrapAddress(address), toFetchConfig(config));
+  assertAccountExists(maybe);
+  return viewBlubberAccount(maybe, schema, config);
+}
+
+async function fetchEncodedAccountsChunked(
+  rpcOrClient: RpcOrClient<GetMultipleAccountsApi>,
+  addresses: readonly AddressLike[],
+  config: FetchAllBlubberAccountsConfig,
+): Promise<MaybeEncodedAccount[]> {
+  config.abortSignal?.throwIfAborted();
+  const rpc = unwrapRpc(rpcOrClient);
+  const addrs = addresses.map(unwrapAddress);
+  const fetchCfg = toFetchConfig(config);
+  const out: MaybeEncodedAccount[] = [];
+  for (let i = 0; i < addrs.length; i += 100) {
+    out.push(...(await fetchEncodedAccounts(rpc, addrs.slice(i, i + 100), fetchCfg)));
+  }
+  return out;
+}
+
+/**
+ * Fetches a batch of accounts via chunked `getMultipleAccounts` (100 addresses per RPC call),
+ * returning `MaybeBlubberAccount[]` with `{ address, exists: false }` for missing entries.
  */
 export async function fetchAllMaybeBlubberAccounts<
   Namespace extends string,
@@ -396,17 +450,13 @@ export async function fetchAllMaybeBlubberAccounts<
   schema: AccountSchema<Namespace, F>,
   config: FetchAllBlubberAccountsConfig,
 ): Promise<MaybeBlubberAccount<StructOut<F>>[]> {
-  const fetched = await fetchEncodedAccounts(
-    unwrapRpc(rpcOrClient),
-    addresses.map(unwrapAddress),
-    toFetchConfig(config),
-  );
+  const fetched = await fetchEncodedAccountsChunked(rpcOrClient, addresses, config);
   return fetched.map((maybe) => decodeBlubberAccount(maybe, schema, config));
 }
 
 /**
- * Fetches a batch of accounts via `getMultipleAccounts`, asserting every requested account exists
- * and enforcing owner and non-executable guards before decoding.
+ * Fetches a batch of accounts via chunked `getMultipleAccounts` (100 addresses per RPC call),
+ * asserting every requested account exists and enforcing owner and non-executable guards before decoding.
  */
 export async function fetchAllBlubberAccounts<
   Namespace extends string,
@@ -417,14 +467,28 @@ export async function fetchAllBlubberAccounts<
   schema: AccountSchema<Namespace, F>,
   config: FetchAllBlubberAccountsConfig,
 ): Promise<BlubberAccount<StructOut<F>>[]> {
-  const fetched = await fetchEncodedAccounts(
-    unwrapRpc(rpcOrClient),
-    addresses.map(unwrapAddress),
-    toFetchConfig(config),
-  );
+  const fetched = await fetchEncodedAccountsChunked(rpcOrClient, addresses, config);
   assertAccountsExist(fetched);
   return fetched.map((encoded) => decodeBlubberAccount(encoded, schema, config));
 }
+
+const toEncodedAccount = (
+  address: KitAddress,
+  info: {
+    readonly data: readonly [string, ...unknown[]];
+    readonly executable: boolean;
+    readonly lamports: EncodedAccount['lamports'];
+    readonly owner: KitAddress;
+    readonly space: EncodedAccount['space'];
+  },
+): EncodedAccount => ({
+  address,
+  data: BASE64_ENCODER.encode(info.data[0]),
+  executable: info.executable,
+  lamports: info.lamports,
+  programAddress: info.owner,
+  space: info.space,
+});
 
 /**
  * Fetches only the contiguous fixed-width prefix (`dataSlice: schema.fixedPrefixDataSlice`) for an arbitrary
@@ -442,6 +506,7 @@ export async function fetchAllBlubberFixedPrefixes<
   schema: AccountSchema<Namespace, F>,
   config: FetchAllBlubberAccountsConfig,
 ): Promise<MaybeBlubberAccount<FixedFieldsOut<F>>[]> {
+  config.abortSignal?.throwIfAborted();
   const rpc = unwrapRpc(rpcOrClient);
   const addrs = addresses.map(unwrapAddress);
   const rpcCfg: {
@@ -464,18 +529,7 @@ export async function fetchAllBlubberFixedPrefixes<
         !info
           ? { address: addr, exists: false }
           : {
-              ...decodeBlubberFixedPrefix(
-                {
-                  address: addr,
-                  data: BASE64_ENCODER.encode(info.data[0]),
-                  executable: info.executable,
-                  lamports: info.lamports,
-                  programAddress: info.owner,
-                  space: info.space,
-                },
-                schema,
-                config,
-              ),
+              ...decodeBlubberFixedPrefix(toEncodedAccount(addr, info), schema, config),
               exists: true,
             },
       );
@@ -484,23 +538,19 @@ export async function fetchAllBlubberFixedPrefixes<
   return out;
 }
 
-/** Fetches a batch of mixed-type accounts via `getMultipleAccounts` and decodes them with a `b.registry(...)`. */
+/** Fetches a batch of mixed-type accounts via chunked `getMultipleAccounts` and decodes them with a `b.registry(...)`. */
 export async function fetchAllMaybeBlubberRegistryAccounts<const A extends readonly AnyAccountSchema[]>(
   rpcOrClient: RpcOrClient<GetMultipleAccountsApi>,
   addresses: readonly AddressLike[],
   reg: AccountRegistry<A>,
   config: FetchAllBlubberAccountsConfig,
 ): Promise<MaybeBlubberRegistryAccount<A>[]> {
-  const fetched = await fetchEncodedAccounts(
-    unwrapRpc(rpcOrClient),
-    addresses.map(unwrapAddress),
-    toFetchConfig(config),
-  );
+  const fetched = await fetchEncodedAccountsChunked(rpcOrClient, addresses, config);
   return fetched.map((maybe) => decodeBlubberRegistryAccount(maybe, reg, config));
 }
 
 /**
- * Fetches a batch of mixed-type accounts via `getMultipleAccounts`, asserting every requested account exists
+ * Fetches a batch of mixed-type accounts via chunked `getMultipleAccounts`, asserting every requested account exists
  * before decoding through `b.registry(...)`.
  */
 export async function fetchAllBlubberRegistryAccounts<const A extends readonly AnyAccountSchema[]>(
@@ -509,11 +559,7 @@ export async function fetchAllBlubberRegistryAccounts<const A extends readonly A
   reg: AccountRegistry<A>,
   config: FetchAllBlubberAccountsConfig,
 ): Promise<BlubberRegistryAccount<A>[]> {
-  const fetched = await fetchEncodedAccounts(
-    unwrapRpc(rpcOrClient),
-    addresses.map(unwrapAddress),
-    toFetchConfig(config),
-  );
+  const fetched = await fetchEncodedAccountsChunked(rpcOrClient, addresses, config);
   assertAccountsExist(fetched);
   return fetched.map((encoded) => decodeBlubberRegistryAccount(encoded, reg, config));
 }
@@ -544,17 +590,7 @@ async function fetchProgramEncodedRows(
   const sendOpts = config?.abortSignal !== undefined ? { abortSignal: config.abortSignal } : undefined;
   const rows = await unwrapRpc(rpcOrClient).getProgramAccounts(programAddress, rpcConfig).send(sendOpts);
 
-  return rows.map((row) => {
-    const info = row.account;
-    return {
-      address: row.pubkey,
-      data: BASE64_ENCODER.encode(info.data[0]),
-      executable: info.executable,
-      lamports: info.lamports,
-      programAddress: info.owner,
-      space: info.space,
-    };
-  });
+  return rows.map((row) => toEncodedAccount(row.pubkey, row.account));
 }
 
 /**

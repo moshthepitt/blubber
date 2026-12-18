@@ -10,10 +10,26 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
     let name = &item.ident;
     let init_name = format_ident!("{}Init", name.unraw());
     let ref_name = format_ident!("{}Ref", name.unraw());
-    let mut_name = format_ident!("{}Mut", name.unraw());
     let owned_name = format_ident!("{}Owned", name.unraw());
     let vis = &item.vis;
     let attrs = &item.attrs;
+    let conditional: Vec<_> = item
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+        .collect();
+    let lints: Vec<_> = item
+        .attrs
+        .iter()
+        .filter(|a| {
+            a.path().is_ident("allow")
+                || a.path().is_ident("warn")
+                || a.path().is_ident("deny")
+                || a.path().is_ident("forbid")
+        })
+        .collect();
+    let struct_name_str = name.unraw().to_string();
+    let struct_docs = crate::extract_docs(&item.attrs);
     let mut generics = item.generics.clone();
     let mut args = Vec::new();
     let mut markers = Vec::new();
@@ -77,8 +93,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
     let mut owned_fields = Vec::new();
     let mut decode_owned = Vec::new();
     let mut reads = Vec::new();
-    let mut mut_reads = Vec::new();
-    let mut projections = Vec::new();
     let mut field_contracts = Vec::new();
     let children =
         item.fields
@@ -101,8 +115,6 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                 Ok(())
             })?;
         }
-        let try_name = format_ident!("try_{}", accessor.unraw());
-        let mut_accessor = format_ident!("{}_mut", accessor.unraw());
         let fa = field
             .attrs
             .iter()
@@ -122,51 +134,86 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
             quote!(#(#fa)* #[doc = "Owned field value."] #fv #id: <#ty as #library::OwnedSchema>::Owned),
         );
         decode_owned
-            .push(quote!(#id:<#ty as #library::OwnedSchema>::decode_owned(view.field(#ord)?)?));
+            .push(quote!(#id:<#ty as #library::OwnedSchema>::__decode_owned_validated(view.field(#ord)?)?));
         reads.push(quote! {
-            /// Reads this field, panicking on detected corruption.
-            #fv fn #accessor(self)-><#ty as #library::Schema>::Read<#lifetime> { self.#try_name().expect("invalid Blubber field") }
             /// Reads this field with an account-relative error.
-            #fv fn #try_name(self)->#library::Result<<#ty as #library::Schema>::Read<#lifetime>> { self.view.field(#ord)?.read::<#ty>() }
-        });
-        mut_reads.push(quote! {
-            /// Reads this field, panicking on detected corruption.
-            #fv fn #accessor(&self)-><#ty as #library::Schema>::Read<'_> { self.#try_name().expect("invalid Blubber field") }
-            /// Reads this field with an account-relative error.
-            #fv fn #try_name(&self)->#library::Result<<#ty as #library::Schema>::Read<'_>> { self.edit.view()?.field(#ord)?.read::<#ty>() }
+            #fv fn #accessor(self)->#library::Result<<#ty as #library::Schema>::Read<#lifetime>> { self.view.field(#ord)?.read::<#ty>() }
         });
         field_contracts.push(quote! {
             impl #ig #library::__private::ProjectField<#ord> for #name #tg #wc {
                 type Field = #ty;
                 const FIXED: ::core::option::Option<(::core::primitive::u16, ::core::primitive::u32)> = ::core::option::Option::None;
-                const VARIABLE: ::core::primitive::u16 = 0;
-                const GENERIC: ::core::primitive::bool = true;
-            }
-        });
-        projections.push(quote! {
-            /// Reborrows the selected field for editing.
-            #fv fn #mut_accessor(&mut self)-><#ty as #library::Schema>::Mut<'_> {
-                <#ty as #library::Schema>::project(self.edit.field::<#ord>())
             }
         });
     }
     let field_refs = item.fields.iter().collect::<Vec<_>>();
     let field_types = field_refs.iter().map(|field| &field.ty).collect::<Vec<_>>();
+    let meta_fields: Vec<TokenStream> = field_refs
+        .iter()
+        .enumerate()
+        .map(|(idx, field)| {
+            let f_name = field
+                .ident
+                .as_ref()
+                .expect("named field")
+                .unraw()
+                .to_string();
+            let f_docs = crate::extract_docs(&field.attrs);
+            let f_ty = &field.ty;
+            quote! {
+                #library::meta::FieldMeta {
+                    name: #f_name,
+                    fixed_offset: {
+                        let __blubber_sizes: [::core::option::Option<::core::primitive::u32>; #count] = [
+                            #(<#field_types as #library::Schema>::FIXED_SIZE),*
+                        ];
+                        if __blubber_sizes[#idx].is_some() {
+                            let mut __blubber_acc = 0u32;
+                            let mut __blubber_k = 0usize;
+                            while __blubber_k < #idx {
+                                if let ::core::option::Option::Some(__blubber_w) = __blubber_sizes[__blubber_k] {
+                                    __blubber_acc += __blubber_w;
+                                }
+                                __blubber_k += 1;
+                            }
+                            ::core::option::Option::Some(__blubber_acc)
+                        } else {
+                            ::core::option::Option::None
+                        }
+                    },
+                    docs: &[#(#f_docs),*],
+                    schema: <#f_ty as #library::Schema>::META,
+                }
+            }
+        })
+        .collect();
     let representation = crate::product::types(&field_types, library);
     let borrowed =
         crate::product::project(&field_refs, quote!(init), quote!(borrowed), library, false);
     let owned = crate::product::project(&field_refs, quote!(value), quote!(owned), library, false);
     Ok(quote! {
-        #(#field_contracts)*
+        #(#conditional)*
+        #(#lints)*
+        const _: () = {
+            #(#field_contracts)*
+        };
         #(#attrs)*
         #[doc = "Nested generic schema marker. Use a concrete containing schema as a root."]
         #[forbid(unsafe_code)]
         #vis struct #name #marker_generics { marker: ::core::marker::PhantomData<fn()->(#(#markers,)*)> }
         /// Borrowed generic schema input.
+        #(#conditional)*
+        #(#lints)*
         #[forbid(unsafe_code)]
         #vis struct #init_name #viewed #vwc { #(#init_fields),* }
+        #(#conditional)*
+        #(#lints)*
         impl #cig ::core::marker::Copy for #init_name #ctg #cwc {}
+        #(#conditional)*
+        #(#lints)*
         impl #cig ::core::clone::Clone for #init_name #ctg #cwc { fn clone(&self)->Self { *self } }
+        #(#conditional)*
+        #(#lints)*
         impl #ig #name #tg #wc {
             const __BLUBBER_NATIVE_FIXED: [#library::__private::FixedField; #count] =
                 #library::__private::product::fixed::<#representation, #count>();
@@ -174,51 +221,57 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                 #library::__private::product::variable::<#representation, #count>();
         }
         /// Checked generic subtree reader.
+        #(#conditional)*
+        #(#lints)*
         #[forbid(unsafe_code)]
         #vis struct #ref_name #viewed #vwc { view:#library::View<#lifetime>, marker: ::core::marker::PhantomData<fn()->#name #tg> }
+        #(#conditional)*
+        #(#lints)*
         impl #vig ::core::fmt::Debug for #ref_name #vtg #vwc {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.debug_struct(::core::stringify!(#ref_name)).finish_non_exhaustive()
             }
         }
 
+        #(#conditional)*
+        #(#lints)*
         impl #vig ::core::marker::Copy for #ref_name #vtg #vwc {}
+        #(#conditional)*
+        #(#lints)*
         impl #vig ::core::clone::Clone for #ref_name #vtg #vwc { fn clone(&self)->Self { *self } }
+        #(#conditional)*
+        #(#lints)*
         impl #vig #ref_name #vtg #vwc {
             #(#reads)*
             /// Validates this complete subtree.
             pub fn validate(self)->#library::Result<()> { self.view.validate() }
         }
-        /// Exclusive generic subtree selection.
-        #[forbid(unsafe_code)]
-        #vis struct #mut_name #viewed #vwc { edit:#library::__private::Projection<#lifetime, #name #tg>, marker: ::core::marker::PhantomData<fn()->#name #tg> }
-        impl #vig ::core::fmt::Debug for #mut_name #vtg #vwc {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.debug_struct(::core::stringify!(#mut_name)).finish_non_exhaustive()
-            }
-        }
-
-        impl #vig #mut_name #vtg #vwc {
-            #(#mut_reads)* #(#projections)*
-            /// Temporarily reborrows this subtree.
-            pub fn reborrow(&mut self)->#mut_name<'_,#(#args),*> { #mut_name { edit:self.edit.reborrow(),marker: ::core::marker::PhantomData } }
-            /// Validates this complete subtree.
-            pub fn validate(&self)->#library::Result<()> { self.edit.validate() }
-        }
         #library::__private::with_alloc! {
             /// Independent generic owned mirror.
+            #(#conditional)*
+            #(#lints)*
             #[forbid(unsafe_code)]
             #vis struct #owned_name #owned_generics #owned_wc { #(#owned_fields),* }
         }
+        #(#conditional)*
+        #(#lints)*
         impl #ig #library::Schema for #name #tg #wc {
             const __PROJECT_FIELDS: ::core::primitive::bool = true;
             const __ENCODER_AUDITED: ::core::primitive::bool =
                 <#representation as #library::__private::product::Types>::META.markers.encoder;
             const __MEASURE_REUSABLE: ::core::primitive::bool =
                 <#representation as #library::__private::product::Types>::META.markers.replay;
-                const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
-                    &#library::identity::WireDescriptor::Struct(
-                        &#library::__private::product::wire::<#representation, #count>());
+            const WIRE_DESCRIPTOR: &'static #library::identity::WireDescriptor =
+                &#library::identity::WireDescriptor::Struct(
+                    &#library::__private::product::wire::<#representation, #count>());
+            #library::__private::with_meta! {
+                const META: &'static #library::meta::SchemaMeta = &#library::meta::SchemaMeta::Struct {
+                    name: #struct_name_str,
+                    fixed: Self::__HEADER[4] == 0,
+                    docs: &[#(#struct_docs),*],
+                    fields: &[#(#meta_fields),*],
+                };
+            }
             const __LEN: ::core::primitive::usize = <Self::__Children as #library::__private::SchemaList>::LEN+8*(1+#count);
             const __HEADER: &'static [::core::primitive::u32] =
                 &#library::__private::product::header::<#representation, {8+2*#count}>();
@@ -233,10 +286,8 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                 variable: (&Self::__BLUBBER_NATIVE_VARIABLE).split_at(Self::__HEADER[4] as ::core::primitive::usize).0,
             };
             type Read<#lifetime>=#ref_name<#lifetime,#(#args),*>;
-            type Mut<#lifetime>=#mut_name<#lifetime,#(#args),*>;
             type Init<#lifetime>=#init_name<#lifetime,#(#args),*>;
             type Removed=();
-            fn project<#lifetime>(edit:#library::__private::Projection<#lifetime, Self>)->Self::Mut<#lifetime> { #mut_name {edit,marker: ::core::marker::PhantomData} }
             fn read<#lifetime>(view:#library::View<#lifetime>)->#library::Result<Self::Read<#lifetime>> { ::core::result::Result::Ok(#ref_name { view,marker: ::core::marker::PhantomData }) }
             fn read_removed(view:#library::View<'_>)->#library::Result<()> { view.validate() }
             fn measure(init:&Self::Init<'_>)->#library::Result<::core::primitive::u32> {
@@ -247,15 +298,26 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                 #library::__private::product::encode::<#representation>(&#borrowed, destination);
             }
         }
+        #(#conditional)*
+        #(#lints)*
+        impl #ig #library::session::VarMutSchema for #name #tg #wc {
+            type VarMut<'__blubber_mut> = #library::session::VarValueMut<'__blubber_mut, Self>;
+
+            #[inline(always)]
+            fn from_var_path<'__blubber_mut>(
+                var: #library::session::VarSlice<'__blubber_mut>,
+                path: #library::session::VarPath,
+            ) -> Self::VarMut<'__blubber_mut> {
+                #library::session::VarValueMut::from_parts(var, path)
+            }
+        }
+        #(#conditional)*
+        #(#lints)*
         const _: () = {
             #library::__private::with_alloc! {
                 impl #owned_vig #ref_name #vtg #owned_vwc {
                     /// Validates and copies this complete subtree.
                     pub fn to_owned(self)->#library::Result<#owned_name #tg> { <#name #tg as #library::OwnedSchema>::decode_owned(self.view) }
-                }
-                impl #owned_vig #mut_name #vtg #owned_vwc {
-                    /// Validates and copies this complete subtree.
-                    pub fn to_owned(&self)->#library::Result<#owned_name #tg> { <#name #tg as #library::OwnedSchema>::decode_owned(self.edit.view()?) }
                 }
                 impl #owned_ig #library::OwnedSchema for #name #tg #owned_wc {
                     type Owned=#owned_name #tg;
@@ -270,7 +332,11 @@ pub(crate) fn expand(item: &ItemStruct, library: &TokenStream) -> syn::Result<To
                         #library::__private::product::encode_owned::<#representation>(&#owned, destination);
                     }
                     fn decode_owned(view:#library::View<'_>)->#library::Result<Self::Owned> {
-                        view.validate()?; ::core::result::Result::Ok(#owned_name { #(#decode_owned),* })
+                        view.validate()?;
+                        <Self as #library::OwnedSchema>::__decode_owned_validated(view)
+                    }
+                    fn __decode_owned_validated(view:#library::View<'_>)->#library::Result<Self::Owned> {
+                        ::core::result::Result::Ok(#owned_name { #(#decode_owned),* })
                     }
                 }
             }

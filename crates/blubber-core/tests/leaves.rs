@@ -370,7 +370,8 @@ fn maximum_depth_fixed_composition_is_bounded_and_rebases_all_levels() {
 
 #[test]
 fn check_zero_padding_and_encode_padded_exact_behavior() {
-    use blubber_core::{check_zero_padding, encoding_leaf, encoding_tagged};
+    use blubber_core::check_zero_padding;
+    use blubber_core::encode::primitives as enc;
 
     assert_eq!(check_zero_padding(&[]), Ok(()));
     assert_eq!(check_zero_padding(&[0, 0, 0, 0]), Ok(()));
@@ -386,13 +387,13 @@ fn check_zero_padding_and_encode_padded_exact_behavior() {
 
     // encode_padded writes tag, active payload, and zeroes trailing padding without touching frame.
     let mut buf = [0xa5u8; 8];
-    encoding_tagged::encode_padded::<encoding_leaf::Array<'_, 1>>(7, None, 0, &mut buf[1..6]);
+    enc::encode_padded::<enc::Array<'_, 1>>(7, None, 0, &mut buf[1..6]);
     assert_eq!(buf, [0xa5, 7, 0, 0, 0, 0, 0xa5, 0xa5]);
 
     let payload = [0x11, 0x22];
-    let source = encoding_leaf::raw(&payload);
+    let source = enc::raw(&payload);
     let mut buf = [0xa5u8; 8];
-    encoding_tagged::encode_padded(9, Some(&source), 2, &mut buf[1..6]);
+    enc::encode_padded(9, Some(&source), 2, &mut buf[1..6]);
     assert_eq!(buf, [0xa5, 9, 0x11, 0x22, 0, 0, 0xa5, 0xa5]);
 }
 
@@ -416,17 +417,16 @@ fn padded_fixed_enum_certification_and_precedence_table() {
         // 40: Enum root (width=5, depth=2, count=3, start=16)
         11, 5, 2, 3, 0, 16, 0, 0,
     ];
-    let checked = certify(&TIER_WORDS, 40, MAX_DEPTH).expect("valid padded fixed enum");
-    assert!(!checked.is_unrestricted());
-    let layout = Layout::Flat { checked };
+    let layout = certify(&TIER_WORDS, 40, MAX_DEPTH).expect("valid padded fixed enum");
+    assert!(!layout.is_unrestricted());
 
     // Over-padded (width=6 when max_w=4) and under-padded (width=4) tables must be rejected.
     let mut over_padded = TIER_WORDS;
     over_padded[41] = 6;
-    assert!(certify(&over_padded, 40, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&over_padded, 40, MAX_DEPTH));
     let mut under_padded = TIER_WORDS;
     under_padded[41] = 4;
-    assert!(certify(&under_padded, 40, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&under_padded, 40, MAX_DEPTH));
 
     // Exact precedence table (Report 03 §3.4):
     // 1. Short bad tag [0x63]
@@ -585,10 +585,10 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         15, 2, 2, 0, 1, 8, 0, 0, // 16: FixedOption (width=2, depth=2)
     ];
     let checked = certify(&OPT_BOOL_WORDS, 16, MAX_DEPTH).expect("valid tag 15");
-    assert!(checked.is_fixed());
+    assert_eq!(checked.fixed_size(), Some(2));
     assert!(!checked.is_unrestricted());
-    assert_eq!(checked.header(1), 2);
-    assert_eq!(checked.header(2), 2);
+    assert_eq!(checked.flat_header(1), Some(2));
+    assert_eq!(checked.flat_header(2), Some(2));
 
     // Valid Tag 15 wrapping u32: width = 5, depth = 2, still NOT unrestricted!
     static OPT_U32_WORDS: [u32; 24] = [
@@ -597,7 +597,7 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         15, 5, 2, 0, 1, 8, 0, 0, // 16: FixedOption (width=5, depth=2)
     ];
     let checked_u32 = certify(&OPT_U32_WORDS, 16, MAX_DEPTH).expect("valid tag 15 u32");
-    assert!(checked_u32.is_fixed());
+    assert_eq!(checked_u32.fixed_size(), Some(5));
     assert!(!checked_u32.is_unrestricted());
 
     // Fixed struct containing Tag 15 with unrestricted=1 MUST be rejected!
@@ -608,13 +608,22 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         10, 0, 0, 16, 0, 0, 0, 0, // 24: Struct field 0 -> 16
         9, 5, 3, 1, 0, 24, 1, 0, // 32: Struct with unrestricted=1 (INVALID!)
     ];
-    assert!(certify(&bad_unrestricted_struct, 32, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(
+        &bad_unrestricted_struct,
+        32,
+        MAX_DEPTH
+    ));
 
     // Same struct with unrestricted=0 certifies cleanly.
-    let mut ok_struct = bad_unrestricted_struct;
-    ok_struct[32 + 6] = 0;
-    let checked_struct = certify(&ok_struct, 32, MAX_DEPTH).expect("valid struct of tag 15");
-    assert!(checked_struct.is_fixed());
+    static OK_STRUCT: [u32; 40] = [
+        1, 4, 1, 0, 0, 0, 0, 0, // 0: Unsigned(4)
+        10, 0, 0, 0, 0, 0, 0, 0, // 8: Field -> 0
+        15, 5, 2, 0, 1, 8, 0, 0, // 16: FixedOption<u32>
+        10, 0, 0, 16, 0, 0, 0, 0, // 24: Struct field 0 -> 16
+        9, 5, 3, 1, 0, 24, 0, 0, // 32: Struct with unrestricted=0
+    ];
+    let checked_struct = certify(&OK_STRUCT, 32, MAX_DEPTH).expect("valid struct of tag 15");
+    assert_eq!(checked_struct.fixed_size(), Some(5));
     assert!(!checked_struct.is_unrestricted());
 
     // Reject variable child (Str).
@@ -623,7 +632,7 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         10, 0, 0, 0, 0, 0, 0, 0, // 8: Field -> 0
         15, 1, 2, 0, 1, 8, 0, 0, // 16: FixedOption<Str> (INVALID)
     ];
-    assert!(certify(&var_child, 16, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&var_child, 16, MAX_DEPTH));
 
     // Reject wrong width (width != child_width + 1).
     let bad_width: [u32; 24] = [
@@ -631,7 +640,7 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         10, 0, 0, 0, 0, 0, 0, 0, // 8: Field -> 0
         15, 6, 2, 0, 1, 8, 0, 0, // 16: width=6 != 5
     ];
-    assert!(certify(&bad_width, 16, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&bad_width, 16, MAX_DEPTH));
 
     // Reject wrong depth (depth != child_depth + 1).
     let bad_depth: [u32; 24] = [
@@ -639,7 +648,7 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         10, 0, 0, 0, 0, 0, 0, 0, // 8: Field -> 0
         15, 5, 3, 0, 1, 8, 0, 0, // 16: depth=3 != 2
     ];
-    assert!(certify(&bad_depth, 16, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&bad_depth, 16, MAX_DEPTH));
 
     // Reject u32::MAX child width overflow.
     let overflow_child: [u32; 24] = [
@@ -668,7 +677,7 @@ fn tag_15_fixed_option_certification_and_unrestricted_exclusion() {
         0,
         0, // 16: overflow
     ];
-    assert!(certify(&overflow_child, 16, MAX_DEPTH).is_none());
+    assert!(!Layout::check_words(&overflow_child, 16, MAX_DEPTH));
 
     // Reject depth budget exceeded.
     assert!(certify(&OPT_BOOL_WORDS, 16, 1).is_none());
@@ -712,9 +721,7 @@ fn fixed_option_validation_precedence_and_depth_budget() {
         width: 2,
         value: &BOOL,
     };
-    let flat = Layout::Flat {
-        checked: certify(&FLAT_WORDS, 16, MAX_DEPTH).unwrap(),
-    };
+    let flat = certify(&FLAT_WORDS, 16, MAX_DEPTH).unwrap();
 
     for layout in [flat, UNFLAT] {
         // Length checks.
@@ -800,12 +807,6 @@ fn fixed_option_validation_precedence_and_depth_budget() {
                 Ok(Span { start: 0, end: 2 })
             );
         }
-
-        // FixedOption is not a variable variant parent.
-        assert_eq!(
-            blubber_core::raw::resolve_variant(&[1, 1], &layout, 1).err(),
-            Some(fault(ErrorKind::InvalidSchema, Error::NO_OFFSET))
-        );
     }
 
     // Multi-byte padding reports the FIRST nonzero byte.
@@ -814,9 +815,7 @@ fn fixed_option_validation_precedence_and_depth_budget() {
         10, 0, 0, 0, 0, 0, 0, 0, // 8: Field -> 0
         15, 5, 2, 0, 1, 8, 0, 0, // 16: FixedOption<u32>
     ];
-    let flat_u32 = Layout::Flat {
-        checked: certify(&OPT_U32_WORDS, 16, MAX_DEPTH).unwrap(),
-    };
+    let flat_u32 = certify(&OPT_U32_WORDS, 16, MAX_DEPTH).unwrap();
     assert_eq!(
         validate_fixed(&[0, 0, 0, 7, 9], &flat_u32),
         Err(fault(ErrorKind::InvalidPadding, 3))
@@ -837,9 +836,7 @@ fn fixed_list_and_map_of_tag_15_validate_with_fixed_stride() {
         10, 0, 0, 16, 0, 0, 0, 0, // 24: Field -> 16
         7, 0, 3, 0, 1, 24, 0, 0, // 32: List<FixedOption<Bool>>
     ];
-    let list_layout = Layout::Flat {
-        checked: certify(&LIST_WORDS, 32, MAX_DEPTH).unwrap(),
-    };
+    let list_layout = certify(&LIST_WORDS, 32, MAX_DEPTH).unwrap();
     // 2 elements: None ([0, 0]), Some(true) ([1, 1]) -> total 4 + 4 = 8 bytes.
     let valid_list = [2, 0, 0, 0, 0, 0, 1, 1];
     assert_eq!(validate(&valid_list, &list_layout, MAX_DEPTH), Ok(()));
@@ -867,9 +864,7 @@ fn fixed_list_and_map_of_tag_15_validate_with_fixed_stride() {
         10, 0, 0, 16, 0, 0, 0, 0, // 24: Field -> 16
         8, 0, 3, 0, 1, 24, 1, 1, // 32: Map<u8, FixedOption<Bool>>
     ];
-    let map_layout = Layout::Flat {
-        checked: certify(&MAP_WORDS, 32, MAX_DEPTH).unwrap(),
-    };
+    let map_layout = certify(&MAP_WORDS, 32, MAX_DEPTH).unwrap();
     let valid_map = [2, 0, 0, 0, 10, 0, 0, 20, 1, 1];
     assert_eq!(validate(&valid_map, &map_layout, MAX_DEPTH), Ok(()));
     assert_eq!(

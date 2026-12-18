@@ -169,7 +169,7 @@ impl ToTokens for MacroBody {
 fn macro_body(mac: &syn::Macro) -> Option<MacroBody> {
     let name = mac.path.segments.last()?.ident.to_string();
     match name.as_str() {
-        "with_alloc" | "with_pinocchio" => {
+        "with_alloc" | "with_pinocchio" | "with_meta" => {
             syn::parse2(mac.tokens.clone()).ok().map(MacroBody::Items)
         }
         "assert" => Punctuated::<Expr, Token![,]>::parse_terminated
@@ -219,7 +219,7 @@ fn visit_macro(visitor: &mut Bindings, mac: &syn::Macro) {
             if mac.path.segments.last().is_some_and(|segment| {
                 matches!(
                     segment.ident.to_string().as_str(),
-                    "with_alloc" | "with_pinocchio" | "assert" | "matches"
+                    "with_alloc" | "with_pinocchio" | "with_meta" | "assert" | "matches"
                 )
             }) {
                 visitor.error = Some(syn::Error::new_spanned(

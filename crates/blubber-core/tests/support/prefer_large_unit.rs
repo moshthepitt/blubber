@@ -9,7 +9,11 @@ fn fill_pattern(buf: &mut [u8]) {
 #[test]
 fn move_bytes_prefer_large_rightward_and_leftward_match_naive() {
     let cases: &[(u32, u32, u32)] = &[
-        // Exact 3,072-byte single-chunk rightward overlap (gap=512, 3072 > 4*512)
+        // Exact 1,792-byte single-chunk rightward overlap (gap=64, 1792 > 4*64)
+        (64, 64 + 1_792, 64 + 64),
+        // Exact 1,792-byte leftward overlap (gap=64)
+        (64 + 64, 64 + 64 + 1_792, 64),
+        // Multi-chunk rightward overlap across 1,792 B chunks (gap=512, 3072 > 4*512)
         (64, 64 + 3_072, 64 + 512),
         // Multi-chunk rightward overlap with large gap (len=5,115, gap=1,023, 5115 > 4*1023)
         (100, 100 + 5_115, 100 + 1_023),
