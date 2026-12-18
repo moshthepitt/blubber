@@ -124,28 +124,6 @@ fn invoke_create_dual_pda(
     )
 }
 
-/// Legacy creation helper forwarding to [`create_with_options`].
-#[doc(hidden)]
-#[inline(never)]
-pub fn create(
-    state: &AccountView,
-    payer: &AccountView,
-    system_program: &AccountView,
-    owner: &Address,
-    space: u32,
-    _prefunded: bool,
-    seeds_with_bump: Option<&[&[u8]]>,
-) -> Result<()> {
-    let mut options = CreateOptions::new(Funding::TopUp {
-        payer,
-        system_program,
-    });
-    if let Some(seeds) = seeds_with_bump {
-        options = options.with_pda_seeds(seeds);
-    }
-    create_with_options(state, owner, space, options)
-}
-
 fn preflight_accounts(state: &AccountView, space: u32) -> Result<()> {
     if address_eq(state.address(), &pinocchio_system::ID) {
         return Err(ErrorKind::DuplicateAccount.into());

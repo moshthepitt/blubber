@@ -23,59 +23,65 @@ struct Root {
 #[test]
 fn concrete_tables_have_packed_ordinals_and_rebased_children() {
     let table = Root::__layout();
-    assert_eq!(table.words().len(), Root::__LEN);
-    assert_eq!(table.root(), Root::__LEN - 8);
-    assert!(blubber_core::certify(table.words(), table.root(), blubber_core::MAX_DEPTH).is_some());
+    let words = table.flat_words().unwrap();
+    let root = table.flat_root().unwrap();
+    assert_eq!(words.len(), Root::__LEN);
+    assert_eq!(root, Root::__LEN - 8);
+    assert!(blubber_core::certify(words, root, blubber_core::MAX_DEPTH).is_some());
     let mixed = Mixed::__layout();
-    let root = mixed.root();
-    let fields = mixed.words()[root + 5] as usize;
+    let root = mixed.flat_root().unwrap();
+    let mwords = mixed.flat_words().unwrap();
+    let fields = mwords[root + 5] as usize;
     assert_eq!(
-        &mixed.words()[root..root + 8],
+        &mwords[root..root + 8],
         &[9, 11, 3, 2, 2, fields as u32, 0, 0]
     );
-    assert_eq!(&mixed.words()[fields..fields + 3], &[10, 1, 0]);
-    assert_eq!(&mixed.words()[fields + 8..fields + 11], &[10, 3, 8]);
-    assert_eq!(&mixed.words()[fields + 16..fields + 19], &[10, 0, 0]);
-    assert_eq!(&mixed.words()[fields + 24..fields + 27], &[10, 2, 0]);
+    assert_eq!(&mwords[fields..fields + 3], &[10, 1, 0]);
+    assert_eq!(&mwords[fields + 8..fields + 11], &[10, 3, 8]);
+    assert_eq!(&mwords[fields + 16..fields + 19], &[10, 0, 0]);
+    assert_eq!(&mwords[fields + 24..fields + 27], &[10, 2, 0]);
     assert_eq!(
         (0..4)
-            .map(|i| mixed.words()[fields + 8 * i + 4])
+            .map(|i| mwords[fields + 8 * i + 4])
             .collect::<Vec<_>>(),
         [2, 0, 3, 1]
     );
     for field in 0..4 {
-        assert!((mixed.words()[fields + field * 8 + 3] as usize) < fields);
+        assert!((mwords[fields + field * 8 + 3] as usize) < fields);
     }
 }
 
 #[test]
 fn hidden_concrete_context_supports_generic_collections_without_standalone_tables() {
-    const TABLE: blubber_core::CheckedLayout<'static> =
-        blubber::__layout_of!(List<Map<Address, Option<Str>>>);
-    assert_eq!(TABLE.words()[TABLE.root()], 7);
-    assert_eq!(TABLE.words()[TABLE.root() + 2], 4);
+    const TABLE: blubber_core::Layout = blubber::__layout_of!(List<Map<Address, Option<Str>>>);
+    let words = TABLE.flat_words().unwrap();
+    let root = TABLE.flat_root().unwrap();
+    assert_eq!(words[root], 7);
+    assert_eq!(words[root + 2], 4);
 }
 
 #[test]
 fn malformed_records_indices_ordinals_offsets_and_depths_are_rejected() {
     let table = Mixed::__layout();
+    let base_words = table.flat_words().unwrap();
+    let root = table.flat_root().unwrap();
     for (index, value) in [
         (0, 0),
         (1, 1),
-        (table.root() + 2, 0),
-        (table.root() + 2, 8),
-        (table.root() + 3, 65536),
-        (table.root() + 5, 1),
-        (table.root() + 6, 1),
+        (root + 2, 0),
+        (root + 2, 8),
+        (root + 3, 65536),
+        (root + 5, 1),
+        (root + 6, 1),
     ] {
-        let mut words = table.words().to_vec();
+        let mut words = base_words.to_vec();
         words[index] = value;
         assert!(
-            blubber_core::certify(&words, table.root(), 8).is_none(),
+            !blubber_core::check_flat_table(&words, root, 8),
             "word {index}"
         );
     }
-    let fields = table.words()[table.root() + 5] as usize;
+    let fields = base_words[root + 5] as usize;
     for (delta, value) in [
         (1, 0),
         (2, 1),
@@ -84,16 +90,16 @@ fn malformed_records_indices_ordinals_offsets_and_depths_are_rejected() {
         (8 + 1, 1),
         (16 + 2, 1),
     ] {
-        let mut words = table.words().to_vec();
+        let mut words = base_words.to_vec();
         words[fields + delta] = value;
         assert!(
-            blubber_core::certify(&words, table.root(), 8).is_none(),
+            !blubber_core::check_flat_table(&words, root, 8),
             "field delta {delta}"
         );
     }
-    assert!(blubber_core::certify(table.words(), table.root() + 1, 8).is_none());
-    assert!(blubber_core::certify(table.words(), table.root(), 0).is_none());
-    assert!(blubber_core::certify(table.words(), table.root(), usize::MAX).is_none());
+    assert!(blubber_core::certify(base_words, root + 1, 8).is_none());
+    assert!(blubber_core::certify(base_words, root, 0).is_none());
+    assert!(blubber_core::certify(base_words, root, usize::MAX).is_none());
     assert!(blubber_core::certify(&[], 0, 8).is_none());
 }
 
@@ -130,22 +136,27 @@ fn generic_structs_are_nested_in_concrete_tables_and_reuse_parent_views() {
         },
     };
     let mut bytes = [0; 512];
-    let mut store = blubber::SliceStore::new(&mut bytes);
-    let mut root = GenericRoot::initialize(&mut store, init).unwrap();
-    assert_eq!(root.rows().get(0).unwrap().value(), 42);
-    assert_eq!(root.nested().value().get(1), Some("bc"));
-    root.rows_mut()
-        .get_mut(0)
+    let used = blubber::session::init_slice::<GenericRoot>(&mut bytes, init).unwrap() as usize;
+    let view = blubber::View::new(&bytes[12..used], GenericRoot::LAYOUT, 12)
         .unwrap()
-        .unwrap()
-        .value_mut()
-        .set(99)
+        .read::<GenericRoot>()
         .unwrap();
-    root.nested_mut().value_mut().push("growing child").unwrap();
-    assert_eq!(root.rows().get(0).unwrap().value(), 99);
-    assert_eq!(root.nested().value().get(2), Some("growing child"));
-    assert_eq!(root.array().bytes(), [1, 2, 3, 4, 5]);
-    root.validate().unwrap();
+    assert_eq!(
+        view.rows()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .unwrap()
+            .value()
+            .unwrap(),
+        42
+    );
+    assert_eq!(
+        view.nested().unwrap().value().unwrap().get(1),
+        Ok(Some("bc"))
+    );
+    assert_eq!(view.array().unwrap().bytes().unwrap(), [1, 2, 3, 4, 5]);
+    view.validate().unwrap();
 }
 
 #[blubber::schema]
@@ -218,14 +229,16 @@ struct Many<T> {
 }
 #[test]
 fn materialization_has_no_scratch_child_or_page_size_cap() {
-    const TABLE: blubber_core::CheckedLayout<'static> = blubber::__layout_of!(Many<u64>);
-    assert!(TABLE.words().len() * 4 > 4096);
-    assert_eq!(TABLE.words()[TABLE.root() + 3], 65);
-    assert_eq!(TABLE.words()[TABLE.root() + 1], 65 * 8);
+    const TABLE: blubber_core::Layout = blubber::__layout_of!(Many<u64>);
+    let words = TABLE.flat_words().unwrap();
+    let root = TABLE.flat_root().unwrap();
+    assert!(words.len() * 4 > 4096);
+    assert_eq!(words[root + 3], 65);
+    assert_eq!(words[root + 1], 65 * 8);
 }
 
 #[test]
-fn public_child_selection_checks_ordinals_before_creating_a_witness() {
+fn public_child_selection_checks_ordinals_without_panicking() {
     let table = Mixed::__layout();
     for (index, variable) in [
         (2, false),
@@ -233,8 +246,8 @@ fn public_child_selection_checks_ordinals_before_creating_a_witness() {
         (usize::MAX, false),
         (usize::MAX, true),
     ] {
-        assert!(std::panic::catch_unwind(|| table.field(index, variable)).is_err());
-        assert!(std::panic::catch_unwind(|| table.child(index, variable)).is_err());
+        assert!(table.flat_field(index, variable).is_none());
+        assert!(table.flat_child(index, variable).is_none());
     }
 }
 
@@ -256,21 +269,24 @@ fn unrestricted_fixed_certificates_compose_and_reject_bool_forgeries() {
     assert!(NestedBits::__layout().is_unrestricted());
     assert!(!Packed::__layout().is_unrestricted());
     assert!(!Mixed::__layout().is_unrestricted());
-    let mut forged = Packed::__layout().words().to_vec();
-    forged[Packed::__layout().root() + 6] = 1;
-    assert!(
-        blubber_core::certify(&forged, Packed::__layout().root(), blubber_core::MAX_DEPTH)
-            .is_none()
-    );
-    let mut forged = Mixed::__layout().words().to_vec();
-    forged[Mixed::__layout().root() + 6] = 1;
-    assert!(
-        blubber_core::certify(&forged, Mixed::__layout().root(), blubber_core::MAX_DEPTH).is_none()
-    );
+    let mut forged = Packed::__layout().flat_words().unwrap().to_vec();
+    let packed_root = Packed::__layout().flat_root().unwrap();
+    forged[packed_root + 6] = 1;
+    assert!(!blubber_core::check_flat_table(
+        &forged,
+        packed_root,
+        blubber_core::MAX_DEPTH
+    ));
+    let mut forged = Mixed::__layout().flat_words().unwrap().to_vec();
+    let mixed_root = Mixed::__layout().flat_root().unwrap();
+    forged[mixed_root + 6] = 1;
+    assert!(!blubber_core::check_flat_table(
+        &forged,
+        mixed_root,
+        blubber_core::MAX_DEPTH
+    ));
     for seed in [0, 1, 127, 128, 255] {
-        let layout = blubber_core::Layout::Flat {
-            checked: blubber::__layout_of!(List<NestedBits>),
-        };
+        let layout = blubber::__layout_of!(List<NestedBits>);
         let mut bytes = 3u32.to_le_bytes().to_vec();
         bytes.resize(4 + 3 * 49, seed);
         assert!(blubber_core::validate(&bytes, &layout, blubber_core::MAX_DEPTH).is_ok());
@@ -282,9 +298,7 @@ fn unrestricted_fixed_certificates_compose_and_reject_bool_forgeries() {
 
 #[test]
 fn string_payload_ascii_blocks_preserve_every_boundary_and_fault() {
-    let layout = blubber_core::Layout::Flat {
-        checked: blubber::__layout_of!(List<Str>),
-    };
+    let layout = blubber::__layout_of!(List<Str>);
     let mut bytes = Vec::from(3u32.to_le_bytes());
     bytes.extend_from_slice(&31u32.to_le_bytes());
     bytes.extend_from_slice(&64u32.to_le_bytes());
@@ -321,10 +335,7 @@ struct SoleTail {
 #[test]
 fn sole_tail_flat_selection_matches_facade_bytes_bases_and_faults() {
     use blubber::View;
-    use blubber_core::Layout;
-    let flat = Layout::Flat {
-        checked: SoleTail::__layout(),
-    };
+    let flat = SoleTail::__layout();
     let bytes = [7, 0, 9, b'a', 0xff, b'z'];
     for len in 0..=bytes.len() {
         for base in [0, 99, u32::MAX - len as u32] {
@@ -354,14 +365,8 @@ struct ForeignTail {
 #[test]
 fn sole_tail_identity_mismatch_uses_the_actual_descriptor() {
     use blubber::View;
-    use blubber_core::Layout;
     let bytes = [7, 0, 0, 0, 0, b'a', b'b', b'c', b'd'];
-    for layout in [
-        *ForeignTail::LAYOUT,
-        Layout::Flat {
-            checked: ForeignTail::__layout(),
-        },
-    ] {
+    for layout in [*ForeignTail::LAYOUT, ForeignTail::__layout()] {
         let view = View::new(&bytes, layout, 80).unwrap();
         for field in 0..=3 {
             assert_eq!(
@@ -370,21 +375,19 @@ fn sole_tail_identity_mismatch_uses_the_actual_descriptor() {
                 view.field(field).map(|v| (v.bytes(), v.base()))
             );
         }
-        assert_eq!(view.read::<SoleTail>().unwrap().text(), "abcd");
+        assert_eq!(view.read::<SoleTail>().unwrap().text().unwrap(), "abcd");
     }
 }
 
 #[test]
 fn sole_tail_budget_mismatch_retains_the_inherited_certificate() {
     use blubber::View;
-    use blubber_core::Layout;
     let parent = SoleTail::__layout();
-    let inherited = blubber_core::certify(parent.words(), parent.root(), 2).unwrap();
-    let view = View::new(&[7, 0, 0, b'a'], Layout::Flat { checked: inherited }, 90).unwrap();
+    let inherited =
+        blubber_core::certify(parent.flat_words().unwrap(), parent.flat_root().unwrap(), 2)
+            .unwrap();
+    let view = View::new(&[7, 0, 0, b'a'], inherited, 90).unwrap();
     let selected = view.field_tail::<SoleTail>(1).unwrap();
-    let Layout::Flat { checked } = selected.layout() else {
-        panic!("inherited flat descriptor")
-    };
-    assert_eq!(checked.budget(), 2);
+    assert_eq!(selected.layout().flat_budget(), Some(2));
     assert_eq!((selected.bytes(), selected.base()), (&b"a"[..], 93));
 }

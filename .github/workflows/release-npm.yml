@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       match: ${{ steps.version_check.outputs.match }}
+      tarball_sha256: ${{ steps.pack.outputs.sha256 }}
     defaults:
       run:
         working-directory: clients/typescript
@@ -65,6 +66,14 @@ jobs:
         run: npm test
       - if: steps.version_check.outputs.match == 'true'
         run: npm run lint:pkg
+      - name: Pack verified tarball and record SHA-256
+        id: pack
+        if: steps.version_check.outputs.match == 'true'
+        run: |
+          tarball="$(npm pack --ignore-scripts --silent)"
+          sha="$(sha256sum "$tarball" | awk '{print $1}')"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          rm -f "$tarball"
       - if: steps.version_check.outputs.match == 'true'
         run: npm publish --dry-run --ignore-scripts --access public
 
@@ -111,9 +120,17 @@ jobs:
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build and publish via OIDC provenance
+      - name: Build, verify tarball digest, and publish via OIDC provenance
         if: steps.check.outputs.needed == 'true'
+        env:
+          EXPECTED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}
         run: |
           npm ci --ignore-scripts
           npm run build
-          npm publish --provenance --ignore-scripts --access public
+          tarball="$(npm pack --ignore-scripts --silent)"
+          actual="$(sha256sum "$tarball" | awk '{print $1}')"
+          if [[ "$actual" != "$EXPECTED_SHA256" ]]; then
+            echo "Tarball digest mismatch: expected=$EXPECTED_SHA256 actual=$actual" >&2
+            exit 1
+          fi
+          npm publish "$tarball" --provenance --ignore-scripts --access public

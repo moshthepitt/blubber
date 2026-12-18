@@ -3,6 +3,9 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(doctest, doc = include_str!(concat!(env!("OUT_DIR"), "/readme.md")))]
 
+// Keep `blubber` referenced in the library target so doctests can import it cleanly.
+const _: u32 = blubber::Error::NO_OFFSET;
+
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/guide.md"))]
 mod guide {}
@@ -19,17 +22,20 @@ mod trust_model {}
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/performance.md"))]
 mod performance {}
 
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/crates-blubber-readme.md"))]
+mod crates_blubber_readme {}
+
 #[cfg(all(test, feature = "derive"))]
 mod tests {
-    use blubber::{ErrorKind, List, SliceStore, Str};
+    use blubber::{ErrorKind, List, Str};
 
-    #[blubber::schema(account)]
+    #[blubber::account]
     struct Notes {
         messages: List<Str>,
         following: Str,
     }
 
-    // docs:start indexed-append
     #[test]
     fn indexed_append_preserves_sibling() -> blubber::Result<()> {
         let init = NotesInit {
@@ -38,47 +44,47 @@ mod tests {
         };
         let used = Notes::encoded_len_of(&init)? as usize;
         let mut bytes = vec![0; used + 7];
-        let mut store = SliceStore::new(&mut bytes);
-        let mut notes = Notes::initialize(&mut store, init)?;
+        Notes::init(&mut bytes, init)?;
         let new = "new";
-        notes.messages_mut().push(new)?;
-        let growth = notes.commit()?.used_len as usize - used;
+        let final_used = Notes::edit(&mut bytes, |notes| {
+            notes.messages().push(new)?;
+            Ok(notes.used_len() as usize)
+        })?;
+        let growth = final_used - used;
         assert_eq!(new.len(), 3);
         assert_eq!(growth, 7);
         let runtime_spare = 4;
         assert_eq!(growth - runtime_spare, 3);
 
-        let notes = Notes::load(&bytes)?;
-        assert_eq!(notes.messages().try_get(1)?, Some("new"));
-        assert_eq!(notes.following(), "keep");
+        let notes = Notes::read(&bytes)?;
+        assert_eq!(notes.messages()?.get(1)?, Some("new"));
+        assert_eq!(notes.following()?, "keep");
         Ok(())
     }
-    // docs:end indexed-append
 
-    // docs:start callback-progress
     #[test]
     fn list_callback_absence_and_partial_progress() -> blubber::Result<()> {
         let mut bytes = [0; 96];
-        let mut store = SliceStore::new(&mut bytes);
-        let mut notes = Notes::initialize(
-            &mut store,
+        Notes::init(
+            &mut bytes,
             NotesInit {
                 messages: &["old"],
                 following: "keep",
             },
         )?;
-        let absent = notes.messages_mut().with_mut(9, |_| {
-            Err::<(), blubber::Error>(ErrorKind::InvalidBoundary.into())
-        })?;
-        assert_eq!(absent, None);
+        let absent = Notes::edit(&mut bytes, |notes| {
+            assert!(notes.messages().at_mut(9).is_err());
+            Ok(())
+        });
+        assert_eq!(absent, Ok(()));
 
-        let edit = notes.messages_mut().with_mut(0, |message| {
-            message.set("written")?;
+        let edit = Notes::edit(&mut bytes, |notes| {
+            notes.messages().at_mut(0)?.set("written")?;
             Err::<(), blubber::Error>(ErrorKind::InvalidBoundary.into())
         });
         assert_eq!(edit, Err(ErrorKind::InvalidBoundary.into()));
-        assert_eq!(notes.messages().try_get(0)?, Some("written"));
+        let notes = Notes::read(&bytes)?;
+        assert_eq!(notes.messages()?.get(0)?, Some("written"));
         Ok(())
     }
-    // docs:end callback-progress
 }

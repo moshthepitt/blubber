@@ -24,9 +24,7 @@ fn leaf_bool_and_option() {
     } else if bytes[0] > 1 {
         assert_eq!(decoded, Err(Error::new(ErrorKind::InvalidBool, 0)));
     }
-    let layout = Layout::Flat {
-        checked: blubber::__layout_of!(Option<bool>),
-    };
+    let layout = blubber::__layout_of!(Option<bool>);
     let partition = partition_option(region, &layout);
     let valid_shape = (len == 1 && bytes[0] == 0) || (len == 2 && bytes[0] == 1);
     assert_eq!(partition.is_ok(), valid_shape);
@@ -168,9 +166,9 @@ where
     )
     .unwrap();
     let list = view.read::<blubber::List<S>>().unwrap();
-    let mut iter = list.try_iter();
+    let mut iter = list.iter();
     for i in 0..n as usize {
-        let expected = list.try_get(i).map(Option::unwrap);
+        let expected = list.get(i).map(Option::unwrap);
         assert_eq!(iter.clone().next(), Some(expected));
         assert_eq!(iter.next(), Some(expected));
         if expected.is_err() {
@@ -234,7 +232,7 @@ fn leaf_chunk_bool() {
         .unwrap()
         .read::<List<bool>>()
         .unwrap();
-    let mut iter = list.try_iter();
+    let mut iter = list.iter();
     assert_eq!(
         blubber_core::raw::fixed_chunk_end(100, 4 + n as usize),
         104 + n as u32
@@ -563,7 +561,7 @@ fn leaf_enum_partition_precedence() {
         0,
     ];
     const LAYOUT: Layout = match certify(TABLE, 56, MAX_DEPTH) {
-        Some(checked) => Layout::Flat { checked },
+        Some(layout) => layout,
         None => panic!("invalid fixture layout"),
     };
     let bytes: [u8; 4] = kani::any();
@@ -591,10 +589,7 @@ fn leaf_enum_partition_precedence() {
                         end: len as u32
                     }
                 );
-                let Layout::Flat { checked } = child else {
-                    panic!("expected certified child")
-                };
-                assert_eq!(checked.root(), if p.tag == 1 { 0 } else { 8 });
+                assert_eq!(child.flat_root(), Some(if p.tag == 1 { 0 } else { 8 }));
                 span.end
             })
         }),
@@ -606,7 +601,7 @@ fn leaf_enum_partition_precedence() {
 #[kani::proof]
 #[kani::unwind(7)]
 fn leaf_enum_slot_certification() {
-    use blubber_core::{certify, MAX_DEPTH};
+    use blubber_core::MAX_DEPTH;
     let low: u8 = kani::any();
     let high: u8 = kani::any();
     let p = u32::from(kani::any::<u8>() % 3);
@@ -656,9 +651,9 @@ fn leaf_enum_slot_certification() {
         && child == 0
         && spare == 0
         && depth == if p == 0 && q == 0 { 1 } else { 2 };
-    let checked = certify(&words, 24, MAX_DEPTH);
-    assert_eq!(checked.is_some(), valid && (width == 0 || fixed));
-    assert!(certify(&words, 8, MAX_DEPTH).is_none());
+    let valid_table = Layout::check_words(&words, 24, MAX_DEPTH);
+    assert_eq!(valid_table, valid && (width == 0 || fixed));
+    assert!(!Layout::check_words(&words, 8, MAX_DEPTH));
     kani::cover!(valid && fixed && p == 0 && q == 0, "all unit fixed enum");
     kani::cover!(
         valid && fixed && p == 1 && q == 1,

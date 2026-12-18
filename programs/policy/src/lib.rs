@@ -2,36 +2,30 @@
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-use blubber::{pinocchio::ReadStore, List, Map, Str};
+use blubber::prelude::*;
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 
-/// Bounded corrupt histories, compiled only for the dedicated T7 fixture.
-#[cfg(feature = "corrupt")]
-pub mod corrupt;
-
 /// Fixed-list workload from the comparison fixture.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct Numbers {
     /// Counted integers.
     pub value: List<u64>,
 }
 /// Fixed-map workload from the comparison fixture.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct PublicKeyMap {
     /// Sorted raw keys and copied values.
     pub value: Map<Address, u64>,
 }
 /// Indexed-map workload from the comparison fixture.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct KeyWords {
     /// Sorted raw keys and indexed eight-byte strings.
     pub value: Map<Address, Str>,
 }
 
-#[cfg(all(target_os = "solana", not(feature = "corrupt")))]
+#[cfg(target_os = "solana")]
 pinocchio::program_entrypoint!(run, 1);
-#[cfg(all(target_os = "solana", feature = "corrupt"))]
-pinocchio::program_entrypoint!(run, 2);
 #[cfg(target_os = "solana")]
 pinocchio::no_allocator!();
 #[cfg(target_os = "solana")]
@@ -47,14 +41,10 @@ fn middle_key(n: usize) -> Address {
 /// Runs first and repeated typed loads under one genuine shared guard.
 ///
 /// Instruction `[policy, workload, operation, count_lo, count_hi]` uses policies
-/// 1/2/13 for lazy/checked/raw-trusted; adding 20 or 40 repeats twice or eight
+/// 1/2/13 for unchecked/checked/unchecked-slice; adding 20 or 40 repeats twice or eight
 /// times. Operation zero admits only; W1 operation two reads the middle item;
 /// W2/W4 operation one looks up that key. Totals include owner/guard/return work.
 pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
-    #[cfg(feature = "corrupt")]
-    if let [0x77, rest @ ..] = ix {
-        return corrupt::run(id, accounts, rest);
-    }
     let [policy, workload, op, lo, hi] = *ix else {
         return Err(ProgramError::InvalidInstructionData);
     };
@@ -111,16 +101,24 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
     account: &mut AccountView,
     op: u8,
     n: usize,
-) -> Result<u64, ProgramError> {
-    let store = ReadStore::new(account, id)?;
+) -> core::result::Result<u64, ProgramError> {
+    if !account.owned_by(id) {
+        return Err(blubber::Error::from(blubber::ErrorKind::WrongOwner).into());
+    }
+    if account.lamports() == 0 {
+        return Err(blubber::Error::from(blubber::ErrorKind::Closed).into());
+    }
+    let guard = account.try_borrow().map_err(|_| {
+        ProgramError::from(blubber::Error::from(blubber::ErrorKind::BorrowConflict))
+    })?;
+    let bytes = &*guard;
     let key = middle_key(n);
     let mut checksum = 0u64;
     macro_rules! load {
         ($schema:ty) => {
             match POLICY {
-                1 => store.load::<$schema>()?,
-                2 => store.load_checked::<$schema>()?,
-                _ => <$schema>::load_trusted(store.bytes())?,
+                2 => <$schema>::read(bytes)?,
+                _ => <$schema>::read_unchecked(bytes)?,
             }
         };
     }
@@ -131,7 +129,7 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
                 if op == 0 {
                     0
                 } else {
-                    root.value().get(n / 2).unwrap_or(0)
+                    root.value()?.get(n / 2)?.unwrap_or(0)
                 }
             }
             2 => {
@@ -139,7 +137,7 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
                 if op == 0 {
                     0
                 } else {
-                    root.value().get(&key).unwrap_or(0)
+                    root.value()?.get(&key)?.unwrap_or(0)
                 }
             }
             4 => {
@@ -147,8 +145,8 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
                 if op == 0 {
                     0
                 } else {
-                    root.value()
-                        .get(&key)
+                    root.value()?
+                        .get(&key)?
                         .map(|s| s.bytes().map(u64::from).sum())
                         .unwrap_or(0)
                 }

@@ -1,9 +1,7 @@
 //! Actual schema expansion: packed fixed and small borrowed variable inputs.
 
-use blubber::raw::Edit;
-use blubber::WriteStorage as _;
-use blubber::{ErrorKind, RootSchema, Schema, SliceStore, Str};
-use blubber_core::{struct_variable_field, validate_fixed, validate_utf8, Layout, LayoutHead};
+use blubber::{ErrorKind, RootSchema, Schema, Str};
+use blubber_core::{struct_variable_field, validate_fixed, validate_utf8};
 
 #[blubber::schema]
 struct FixedFields {
@@ -75,17 +73,10 @@ fn derive_encode_fixed() {
         FixedFieldsInit { flag, count },
         &[u8::from(flag), count as u8, (count >> 8) as u8],
         |bytes| {
-            let view = blubber::View::new(
-                bytes,
-                Layout::Flat {
-                    checked: FixedFields::__layout(),
-                },
-                0,
-            )
-            .unwrap();
+            let view = blubber::View::new(bytes, FixedFields::__layout(), 0).unwrap();
             let read = FixedFields::read(view).unwrap();
-            assert_eq!(read.flag(), flag);
-            assert_eq!(read.count(), count);
+            assert_eq!(read.flag(), Ok(flag));
+            assert_eq!(read.count(), Ok(count));
         },
     );
 }
@@ -96,9 +87,7 @@ fn derive_encode_fixed() {
 #[kani::unwind(3)]
 fn derive_encode_fixed_validation() {
     let bytes: [u8; 3] = kani::any();
-    let layout = Layout::Flat {
-        checked: FixedFields::__layout(),
-    };
+    let layout = FixedFields::__layout();
     assert_eq!(validate_fixed(&bytes, &layout).is_ok(), bytes[0] <= 1);
     kani::cover!(
         bytes[0] == 1 && bytes[1] == 255 && bytes[2] == 255,
@@ -117,30 +106,15 @@ fn derive_encode_variable() {
     checked::<VariableFields>(init, text.as_bytes(), |bytes| {
         // This schema has exactly one Str child. Certify the complete actual
         // descriptor, partition and semantic domain through production APIs.
-        let layout = Layout::Flat {
-            checked: VariableFields::__layout(),
-        };
-        let LayoutHead::Struct {
-            fixed_bytes,
-            fixed,
-            variable,
-        } = layout.head()
-        else {
-            panic!("derived struct descriptor");
-        };
-        assert_eq!(fixed_bytes, 0);
-        assert!(fixed.is_empty());
-        assert_eq!(variable.len(), 1);
-        assert_eq!(variable.get(0).declaration, 0);
-        assert!(matches!(variable.get(0).layout.head(), LayoutHead::Str));
-        let span = struct_variable_field(
-            bytes,
-            &Layout::Flat {
-                checked: VariableFields::__layout(),
-            },
-            0,
-        )
-        .unwrap();
+        let layout = VariableFields::__layout();
+        assert_eq!(layout.flat_header(0), Some(9));
+        assert_eq!(layout.flat_header(1), Some(0));
+        assert_eq!(layout.flat_header(3), Some(0));
+        assert_eq!(layout.flat_header(4), Some(1));
+        let (decl, _, child) = layout.flat_field(0, true).unwrap();
+        assert_eq!(decl, 0);
+        assert_eq!(child.tag(), 5);
+        let span = struct_variable_field(bytes, &layout, 0).unwrap();
         assert_eq!(span.start, 0);
         assert_eq!(span.end as usize, bytes.len());
         assert_eq!(
@@ -150,18 +124,27 @@ fn derive_encode_variable() {
     });
 }
 
+#[blubber::account]
+struct FixedAccount {
+    flag: bool,
+    count: u16,
+}
+
 #[kani::proof]
 #[kani::unwind(34)]
 fn derive_encode_capacity() {
     let flag: bool = kani::any();
     let count: u16 = kani::any();
-    let mut bytes = [0; 14]; // The derived fixed root needs 12 + 3 bytes.
+    let mut bytes = [0; 14]; // The derived fixed account needs 12 + 3 bytes.
     let before = bytes;
-    let mut store = SliceStore::new(&mut bytes);
-    let result =
-        Edit::initialize::<FixedFields>(&mut store, *b"encode33", FixedFieldsInit { flag, count });
-    assert!(matches!(result, Err(error) if error == ErrorKind::Capacity.into()));
-    assert!(!store.is_poisoned());
+    let result = FixedAccount::init(&mut bytes, FixedAccountInit { flag, count });
+    assert!(matches!(
+        result,
+        Err(blubber::Error::Fault {
+            kind: ErrorKind::Capacity,
+            ..
+        })
+    ));
     assert_eq!(bytes, before);
     kani::cover!(true, "capacity rejection precedes writes");
 }
@@ -179,9 +162,7 @@ fn derive_encode_unrestricted_validation() {
     assert!(checked.is_unrestricted());
     assert!(!FixedFields::__layout().is_unrestricted());
     let bytes = [1, 0, 0, 0, bits[0], bits[1]];
-    let layout = Layout::Flat {
-        checked: blubber::__layout_of!(blubber::List<UnrestrictedFields>),
-    };
+    let layout = blubber::__layout_of!(blubber::List<UnrestrictedFields>);
     assert!(blubber_core::validate(&bytes, &layout, blubber_core::MAX_DEPTH).is_ok());
     kani::cover!(
         true,
@@ -189,7 +170,7 @@ fn derive_encode_unrestricted_validation() {
     );
 }
 
-#[blubber::schema(account, discriminator = [1, 2, 3, 4, 5, 6, 7, 8])]
+#[blubber::account(discriminator = [1, 2, 3, 4, 5, 6, 7, 8])]
 struct PolicyFlag {
     flag: bool,
 }
@@ -204,8 +185,6 @@ fn derive_encode_policy_identity() {
     bytes[0] = identity;
     bytes[8] = 13;
     bytes[12] = flag;
-    // Verify envelope/identity admission separately from symbolic leaf scans.
-    // Their combined public-load composition exceeded D14's 300-second cap.
     let result =
         blubber_core::raw::account_used(&bytes, PolicyFlag::DISCRIMINATOR, PolicyFlag::MIN_SIZE);
     assert_eq!(result.is_ok(), identity == 1);
@@ -222,22 +201,20 @@ fn derive_encode_policy_identity() {
 
 #[kani::proof]
 #[kani::unwind(17)]
-fn derive_encode_policy_trusted() {
+fn derive_encode_policy_checked_and_unchecked() {
     let flag: u8 = kani::any();
     let mut bytes = [0; 13];
     bytes[..8].copy_from_slice(&PolicyFlag::DISCRIMINATOR);
     bytes[8] = 13;
     bytes[12] = flag;
-    let result = PolicyFlag::load_trusted(&bytes);
-    if cfg!(feature = "verify-on-load") {
-        assert_eq!(result.is_ok(), flag <= 1);
-    } else {
-        let root = result.unwrap();
-        assert_eq!(root.verify().is_ok(), flag <= 1);
-    }
+    let checked = PolicyFlag::read(&bytes);
+    assert_eq!(checked.is_ok(), flag <= 1);
+    let unchecked = PolicyFlag::read_unchecked(&bytes).unwrap();
+    assert_eq!(unchecked.flag().is_ok(), flag <= 1);
+    assert_eq!(unchecked.validate().is_ok(), flag <= 1);
     kani::cover!(
         flag == 255,
-        "corrupted bool reaches policy admission and verification"
+        "corrupted bool rejected by checked read and field access"
     );
 }
 
@@ -416,55 +393,46 @@ fn derive_encode_indexed_map() {
 
 #[kani::proof]
 #[kani::unwind(8)]
-fn derive_encode_prepared_replay() {
-    use blubber_core::encoding_replay::{write, Prepared, Projected};
-    let source: [u8; 2] = kani::any();
+fn derive_encode_option_frame() {
+    use blubber_core::encode::primitives::{encode_option, measure_option, raw};
+    let present: bool = kani::any();
+    let payload: [u8; 2] = kani::any();
     let before: [u8; 6] = kani::any();
-    let retained = Prepared::new(Projected {
-        value: blubber_core::encoding_leaf::raw(&source),
-    })
-    .unwrap();
-    let elided = Prepared::new(Projected {
-        value: blubber_core::encoding_leaf::raw(&source),
-    })
-    .unwrap();
-    let (retained, a) = retained.replay().unwrap();
-    let (elided, b) = elided.into_measured();
-    assert_eq!(a, 2);
-    assert_eq!(a, b);
-    let mut first = before;
-    let mut second = before;
-    write(&retained, &mut first, 2, a, true).unwrap();
-    write(&elided, &mut second, 2, b, false).unwrap();
-    assert_eq!(first, second);
-    assert_eq!(&first[2..4], &source);
-    assert_eq!(&first[..2], &before[..2]);
-    assert_eq!(&first[4..], &before[4..]);
-    kani::cover!(
-        source == [0, 255],
-        "full-width source survives the prepared handoff"
-    );
+    let child = raw(&payload);
+    let source = present.then_some(&child);
+    let len = measure_option(source).unwrap() as usize;
+    assert_eq!(len, if present { 3 } else { 1 });
+    let mut after = before;
+    encode_option(source, &mut after[1..1 + len]);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1], u8::from(present));
+    if present {
+        assert_eq!(&after[2..4], &payload);
+    }
+    assert_eq!(&after[1 + len..], &before[1 + len..]);
+    kani::cover!(present, "present option writes tag 1 and exact payload");
+    kani::cover!(!present, "absent option writes tag 0 without touching tail");
 }
 
 #[kani::proof]
 #[kani::unwind(2)]
-fn derive_encode_init_policy() {
-    use blubber_core::encoding_product::Markers;
-    use blubber_core::encoding_publication::init_policy;
-    let encoder: bool = kani::any();
-    let replay: bool = kani::any();
-    let checked: bool = kani::any();
-    let verify: bool = kani::any();
-    let policy = init_policy(Markers { encoder, replay }, checked, verify);
-    let covered = encoder && replay;
-    assert_eq!(policy.scan, checked || verify || !covered);
-    assert_eq!(policy.replay, !covered);
+fn derive_encode_marker_contract() {
+    use blubber_core::encode::product::{contract, join, Markers};
+    let a = Markers {
+        encoder: kani::any(),
+        replay: kani::any(),
+    };
+    let b = Markers {
+        encoder: kani::any(),
+        replay: kani::any(),
+    };
+    let joined = join(a, b);
+    assert_eq!(joined.encoder, a.encoder && b.encoder);
+    assert_eq!(joined.replay, a.replay && b.replay);
+    assert_eq!(contract(joined), contract(a) && contract(b));
+    kani::cover!(contract(joined), "both children audited and reusable");
     kani::cover!(
-        covered && !checked && !verify,
-        "covered lazy initialization"
+        !contract(joined),
+        "any opaque child disables contract route"
     );
-    kani::cover!(covered && checked && !verify, "checked scan retained");
-    kani::cover!(covered && verify, "feature scan retained");
-    kani::cover!(!encoder && replay, "opaque encoder retains both checks");
-    kani::cover!(encoder && !replay, "opaque measurement retains both checks");
 }

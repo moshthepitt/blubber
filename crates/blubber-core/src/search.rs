@@ -4,6 +4,7 @@
 use crate::map_layout::{entry_stride, key_width, map_shape, partition_iff, value_span};
 #[cfg(verus_only)]
 use crate::words::le_word;
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{
     checked_span, partition_map, Error, ErrorKind, KeyDomain, Layout, MapPartition, Result, Span,
@@ -446,7 +447,7 @@ pub proof fn local_order_witness()
     local_order_totality(left, left, Ordering::Equal, Ordering::Equal);
     let equal = Ok(Search { index: 1, found: true });
     let less = Err(Error::Fault { kind: ErrorKind::InvalidBool, offset: 37 });
-    let greater = Err(Error::Fault { kind: ErrorKind::InvalidPlan, offset: Error::NO_OFFSET });
+    let greater = Err(Error::Fault { kind: ErrorKind::InvalidBoundary, offset: Error::NO_OFFSET });
     local_exact_errors(left, right, Ordering::Less, Ordering::Less, equal, less, greater);
     local_exact_errors(right, left, Ordering::Greater, Ordering::Greater, equal, less, greater);
     local_exact_errors(left, left, Ordering::Equal, Ordering::Equal, equal, less, greater);
@@ -459,7 +460,6 @@ pub proof fn local_order_witness()
 #[verifier::spinoff_prover]
 pub proof fn local_map_witness()
 {
-    reveal(crate::Layout::head_spec);
     reveal_with_fuel(crate::layout::descriptor_valid, 4);
     let layout = Layout::Map { key: crate::KeyLayout { width: 1, domain: KeyDomain::Raw },
         value: &Layout::Leaf(crate::Leaf::Unsigned(1)) };
@@ -629,6 +629,29 @@ pub fn __strict_map_partition(bytes:&[u8],layout:&Layout,partition:&MapPartition
     validate_partition_keys(bytes,layout,partition)
 }
 
+#[inline(always)]
+fn map_key_is_bool(layout: &Layout) -> (result: Result<bool>)
+    ensures
+        result.is_ok() == matches!(layout.head(), LayoutHead::Map { .. }),
+        result.is_ok() ==> result.unwrap() == bool_keys(*layout),
+        result.is_err() ==> result == Err(Error::Fault {
+            kind: ErrorKind::InvalidSchema, offset: Error::NO_OFFSET,
+        }),
+{
+    proof { reveal(crate::layout_head::head_spec); }
+    match layout {
+        Layout::Flat(checked) => {
+            checked.witness();
+            if checked.header(0) != 8 {
+                return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+            }
+            Ok(checked.header(7) == 3)
+        }
+        Layout::Map { key, .. } => Ok(matches!(key.domain, KeyDomain::Bool)),
+        _ => Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+    }
+}
+
 // Keep the generic and 32-byte validation loops in separate compiler contexts.
 #[inline(never)]
 #[verifier::spinoff_prover]
@@ -640,16 +663,13 @@ fn validate_generic_partition_keys(bytes:&[u8],layout:&Layout,partition:&MapPart
 {
     hide(lex_less);
     hide(crate::map_layout::map_shape);
-    let is_bool = if let Layout::Flat { checked } = layout {
-        proof { reveal(crate::layout_head::head_spec); }
-        checked.header(7) == 3
-    } else { match layout.head() {
-        LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool),
-        _ => {
+    let is_bool = match map_key_is_bool(layout) {
+        Ok(flag) => flag,
+        Err(error) => {
             proof { reveal(crate::map_layout::map_shape); }
-            return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET));
+            return Err(error);
         }
-    }};
+    };
     if partition.count == 0 { return Ok(()); }
     let first = key_at(bytes, layout, partition, 0)?;
     assert(encoded_key(bytes@, *layout, 0) == bytes@.subrange(first.start as int, first.end as int));
@@ -939,7 +959,6 @@ pub proof fn strict32_coordinates(bytes:Seq<u8>,layout:Layout,partition:MapParti
 pub proof fn strict32_order_witness()
     ensures true,
 {
-    reveal(crate::Layout::head_spec);
     reveal(crate::layout_head::head_spec);
     reveal_with_fuel(crate::layout::descriptor_valid,4);
     let layout=Layout::Map{key:crate::KeyLayout{width:32,domain:KeyDomain::Raw},
@@ -988,7 +1007,6 @@ pub proof fn strict32_order_witness()
 pub proof fn strict32_bounds_witness()
     ensures true,
 {
-    reveal(crate::Layout::head_spec);
     reveal(crate::layout_head::head_spec);
     reveal_with_fuel(crate::layout::descriptor_valid,4);
     let layout=Layout::Map{key:crate::KeyLayout{width:32,domain:KeyDomain::Raw},
@@ -1237,78 +1255,6 @@ pub proof fn search_progress(old: nat, new: nat)
     budget_monotone(new, old / 2);
 }
 
-/// Rechecks a retained entry ordinal without repeating binary search.
-///
-/// The ordinal is a hint, never a freshness witness. Local header checking
-/// remains in force; a stale hint returns `InvalidPlan`. Ordered inputs yield
-/// the same presence/split guarantees as binary search.
-#[verifier::spinoff_prover]
-pub(crate) fn search_selected(bytes: &[u8], layout: &Layout, key: &[u8], hint: Search)
-    -> (result: Result<Search>)
-    ensures result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat) && crate::map_layout::header_shape(bytes@, *layout)
-        && key.len() == key_width(*layout) && (!bool_keys(*layout) || key@[0] <= 1)
-        && search_found(result.unwrap(), bytes@, *layout, key@)
-        && search_partition(result.unwrap(), bytes@, *layout, key@),
-{
-    hide(lex_less);
-    let partition = crate::map_layout::partition_map_header(bytes, layout)?;
-    if key.len() != partition.key_width as usize { return Err(ErrorKind::InvalidBoundary.into()); }
-    let is_bool = match layout.head() {
-        LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool),
-        _ => return Err(ErrorKind::InvalidSchema.into()),
-    };
-    if is_bool && key[0] > 1 { return Err(ErrorKind::InvalidBool.into()); }
-    if hint.index > partition.count || (hint.found && hint.index == partition.count) {
-        return Err(ErrorKind::InvalidPlan.into());
-    }
-    if hint.found {
-        let stored = probe_key(bytes, layout, &partition, hint.index)?;
-        let order = compare_local_keys(stored, key);
-        assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int), key@));
-        match order { Ordering::Equal => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-    } else {
-        if hint.index > 0 {
-            let stored = probe_key(bytes, layout, &partition, hint.index - 1)?;
-            let order = compare_local_keys(stored, key);
-            assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int - 1), key@));
-            match order { Ordering::Less => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-        }
-        if hint.index < partition.count {
-            let stored = probe_key(bytes, layout, &partition, hint.index)?;
-            let order = compare_local_keys(stored, key);
-            assert(lex_total(order, encoded_key(bytes@, *layout, hint.index as int), key@));
-            match order { Ordering::Greater => {}, _ => return Err(ErrorKind::InvalidPlan.into()) }
-        }
-    }
-    assert(!hint.found && hint.index < partition.count ==>
-        lex_less(key@, encoded_key(bytes@, *layout, hint.index as int)));
-    proof {
-        if keys_ordered(bytes@, *layout, partition.count as int) {
-            assert forall|i: int| 0 <= i < hint.index implies
-                lex_less(#[trigger] encoded_key(bytes@, *layout, i), key@) by {
-                if !hint.found && i < hint.index as int - 1 {
-                    lex_transitive(encoded_key(bytes@, *layout, i),
-                        encoded_key(bytes@, *layout, hint.index as int - 1), key@);
-                }
-            }
-            assert forall|i: int| hint.index as int + (if hint.found { 1int } else { 0int }) <= i < partition.count implies
-                lex_less(key@, #[trigger] encoded_key(bytes@, *layout, i)) by {
-                if !hint.found && hint.index < i {
-                    lex_transitive(key@, encoded_key(bytes@, *layout, hint.index as int),
-                        encoded_key(bytes@, *layout, i));
-                }
-            }
-            if !hint.found {
-                assert forall|i: int| 0 <= i < partition.count implies
-                    #[trigger] encoded_key(bytes@, *layout, i) != key@ by {
-                    lex_irreflexive(key@, key@);
-                }
-            }
-        }
-    }
-    Ok(hint)
-}
-
 /// Looks up an encoded key with at most `1 + floor(log2(count))` probes.
 ///
 /// Checks the entire partition first, then requires exactly the descriptor's key
@@ -1334,13 +1280,7 @@ pub fn search_map(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<
     if key.len() != partition.key_width as usize {
         return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
     }
-    let is_bool = if let Layout::Flat { checked } = layout {
-        proof { reveal(crate::layout_head::head_spec); }
-        checked.header(7) == 3
-    } else { match layout.head() {
-        LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+    let is_bool = map_key_is_bool(layout)?;
     if is_bool && key[0] > 1 {
         return Err(Error::new(ErrorKind::InvalidBool, Error::NO_OFFSET));
     }
@@ -1469,10 +1409,7 @@ fn probe_key<'a>(bytes: &'a [u8], layout: &Layout, partition: &MapPartition, ind
 {
     let span = key_at_local(bytes, layout, partition, index)?;
     let key = &bytes[span.start as usize..span.end as usize];
-    let is_bool = if let Layout::Flat { checked } = layout {
-        proof { reveal(crate::layout_head::head_spec); }
-        checked.header(7) == 3
-    } else { match layout.head() { LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool), _ => false } };
+    let is_bool = matches!(map_key_is_bool(layout), Ok(true));
     if is_bool && key[0] > 1 { return Err(Error::new(ErrorKind::InvalidBool, span.start)); }
     Ok(key)
 }
@@ -1532,18 +1469,16 @@ fn search_local_raw(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Resul
     hide(lex_less);
     let partition = match crate::map_layout::partition_map_header(bytes, layout) {
         Ok(partition) => partition,
-        Err(error) => return Err(crate::edit_layout::count_error(error)),
+        Err(error) => return Err(match error {
+            Error::Fault { kind: ErrorKind::ArithmeticOverflow, offset: Error::NO_OFFSET } =>
+                Error::new(ErrorKind::ArithmeticOverflow, 0),
+            other => other,
+        }),
     };
     if key.len() != partition.key_width as usize {
         return Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET));
     }
-    let is_bool = if let Layout::Flat { checked } = layout {
-        proof { reveal(crate::layout_head::head_spec); }
-        checked.header(7) == 3
-    } else { match layout.head() {
-        LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+    let is_bool = map_key_is_bool(layout)?;
     if is_bool && key[0] > 1 {
         return Err(Error::new(ErrorKind::InvalidBool, Error::NO_OFFSET));
     }
@@ -1678,34 +1613,6 @@ fn search_local_raw(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Resul
         }
     }
     Ok(Search { index: lo, found: false })
-}
-
-/// Checks only the endpoint needed for a fixed tail insertion.
-#[inline(always)]
-pub(crate) fn search_append(bytes: &[u8], layout: &Layout, key: &[u8]) -> (result: Result<bool>)
-    ensures result.is_ok() ==> descriptor_valid(*layout, MAX_DEPTH as nat)
-        && crate::map_layout::header_shape(bytes@, *layout) && key.len() == key_width(*layout)
-        && (!bool_keys(*layout) || key@[0] <= 1),
-        result == Ok(true) ==> search_found(Search { index: le_word(bytes@, 0) as u32, found: false }, bytes@, *layout, key@)
-            && search_partition(Search { index: le_word(bytes@, 0) as u32, found: false }, bytes@, *layout, key@),
-{
-    let partition = match crate::map_layout::partition_map_header(bytes, layout) {
-        Ok(partition) => partition,
-        Err(error) => return Err(crate::edit_layout::count_error(error)),
-    };
-    if key.len() != partition.key_width as usize { return Err(ErrorKind::InvalidBoundary.into()); }
-    let is_bool = if let Layout::Flat { checked } = layout {
-        proof { reveal(crate::layout_head::head_spec); }
-        checked.header(7) == 3
-    } else { match layout.head() { LayoutHead::Map { key, .. } => matches!(key.domain, KeyDomain::Bool), _ => false } };
-    if is_bool && key[0] > 1 { return Err(ErrorKind::InvalidBool.into()); }
-    if partition.count == 0 { return Ok(true); }
-    let last = probe_key(bytes, layout, &partition, partition.count - 1)?;
-    let order = compare_local_keys(last, key);
-    if matches!(order, Ordering::Less) {
-        proof { endpoint_partition(bytes@, *layout, key@, partition.count, partition.count); }
-        Ok(true)
-    } else { Ok(false) }
 }
 
 /// Bounded local lookup, validating touched keys and absent insertion neighbors.

@@ -340,11 +340,6 @@ impl Schema for Zeros {
     const __HEADER: &'static [u32] = <blubber::Str as blubber::Schema>::__HEADER;
     type __Children = blubber::__private::Nil;
     type Read<'a> = &'a [u8];
-    type Mut<'a> = blubber::raw::Edit<'a>;
-
-    fn project<'a>(edit: blubber::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        blubber::raw::into_edit(edit)
-    }
     type Init<'a> = u32;
     type Removed = ();
 

@@ -9,15 +9,7 @@ fn main() -> std::io::Result<()> {
     ] {
         std::fs::create_dir_all(root.join(target))?;
         for (name, bytes) in seeds {
-            std::fs::write(root.join(target).join(name), bytes)?;
-        }
-    }
-    // Replay requires every named SDK family here with identical bytes.
-    #[cfg(feature = "sdk-fuzz")]
-    for (target, edit) in [("policy_read", false), ("policy_edit", true)] {
-        std::fs::create_dir_all(root.join(target))?;
-        for (name, bytes) in blubber_fuzz::corrupt::corpus(edit) {
-            std::fs::write(root.join(target).join(name), bytes)?;
+            std::fs::write(root.join(target).join(format!("v05-{name}")), bytes)?;
         }
     }
     Ok(())

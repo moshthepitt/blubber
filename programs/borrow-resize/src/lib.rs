@@ -1,396 +1,507 @@
-//! Runtime-only checks for account guards, discovery and resize semantics.
+//! SBF Pinocchio lifecycle acceptance program for Blubber v0.5.
+//!
+//! Exercises `create`, `read`, `read_unchecked`, `edit`, `edit_unchecked`,
+//! `Grow::{None, Spare}`, `Payer::{Prepaid, Signer, Pda}`, `trim`, `close`,
+//! authorize-before-growth, failure-after-write rollback, and CPI reopen.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-use blubber::raw::Backend as _;
-use blubber::{
-    pinocchio::{Funding, Headroom, ReadStore, Store},
-    ErrorKind, ReadStorage, WriteStorage,
+use blubber::prelude::*;
+use pinocchio::{
+    cpi::invoke,
+    error::ProgramError,
+    instruction::{InstructionAccount, InstructionView},
+    AccountView, Address, ProgramResult,
 };
-use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult, Resize as SdkResize};
 
 #[cfg(target_os = "solana")]
-pinocchio::program_entrypoint!(process_instruction, 4);
-#[cfg(all(target_os = "solana", not(feature = "alloc")))]
+pinocchio::program_entrypoint!(process_instruction, 5);
+#[cfg(target_os = "solana")]
 pinocchio::no_allocator!();
-#[cfg(all(target_os = "solana", feature = "alloc"))]
-pinocchio::default_allocator!();
 #[cfg(target_os = "solana")]
 pinocchio::nostd_panic_handler!();
 
-pub mod funding_preflight;
-
-use blubber::pinocchio::MAX_STORAGE as MAX;
-use pinocchio::account::MAX_PERMITTED_DATA_INCREASE as INCREASE;
-
-#[blubber::schema(account, discriminator = [76, 69, 65, 83, 69, 48, 48, 49])]
-struct Lease {
-    value: u32,
+/// Lifecycle test vault account.
+#[blubber::account]
+pub struct LifecycleVault {
+    /// Authorized signer.
+    pub authority: Address,
+    /// Fixed array field (`[u16; 4]: Fixed`).
+    pub fees_bps: [u16; 4],
+    /// Monotonic counter.
+    pub counter: u64,
+    /// Balances map for `upsert` & `get_disjoint_mut<3>`.
+    pub balances: Map<Address, u64>,
+    /// Variable string notes.
+    pub notes: List<Str>,
+    /// Fixed list for atomic batch `extend`.
+    pub scores: List<u64>,
 }
 
-/// Runs assertions against accounts supplied by the real SBF entrypoint.
-pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
-    if ix.first() == Some(&43) {
-        return funding_preflight::run_initialize(id, accounts, ix);
+/// Seed helper for tests.
+pub fn seed(authority: Address) -> LifecycleVaultInit<'static> {
+    LifecycleVaultInit {
+        authority,
+        fees_bps: [10, 20, 30, 40],
+        counter: 0,
+        balances: &[],
+        notes: &[],
+        scores: &[],
     }
-    if ix.first() == Some(&42) {
-        return funding_preflight::run(id, accounts, ix);
-    }
-    #[cfg(feature = "runtime")]
-    if ix.first() == Some(&80) {
-        return boundaries::run(id, accounts, ix);
-    }
-    if ix.first() == Some(&70) {
-        return scoped::run(id, accounts, ix);
-    }
-    if matches!(ix.first(), Some(60 | 61)) {
-        return tour::run(id, accounts, ix);
-    }
-    if ix.first() == Some(&50) {
-        return initialize::run(id, accounts, ix);
-    }
-    if ix.first() == Some(&40) {
-        return rent::run(id, accounts, ix);
-    }
-    if ix.first() == Some(&35) {
-        return enum_transitions::run_headroom(id, accounts);
-    }
-    #[cfg(feature = "alloc")]
-    if ix.first() == Some(&36) {
-        return enum_transitions::run_on_demand(id, accounts);
-    }
-    #[cfg(feature = "alloc")]
-    let opcode = *ix.first().ok_or(ProgramError::InvalidInstructionData)?;
-    #[cfg(feature = "alloc")]
-    if (20..=31).contains(&opcode) || opcode == 34 {
-        return on_demand::run(id, accounts, opcode);
-    }
-    d16(id, accounts, ix)
 }
 
-#[cfg(feature = "runtime")]
-mod boundaries;
-
-mod enum_transitions;
-mod initialize;
-mod rent;
-mod scoped;
-mod tour;
-
-// Package-local copies keep rust-analyzer's module ownership unambiguous.
-// The host tour contract checks both files against the demo byte for byte.
-#[path = "tour_exercise.rs"]
-mod exercise;
-#[path = "tour_state.rs"]
-mod state;
-
-#[inline(never)]
-fn d16(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
-    let opcode = *ix.first().ok_or(ProgramError::InvalidInstructionData)?;
-    if opcode == 16 {
-        let (first, rest) = accounts.split_at_mut(1);
-        let one = &mut first[0];
-        let two = rest.first_mut().ok_or(ProgramError::NotEnoughAccountKeys)?;
-        assert_eq!(one.address(), two.address());
-        let original = one.data_len();
-        let read = ReadStore::new(one, id)?;
-        assert!(
-            matches!(Store::new(two, id, Funding::Prepaid), Err(e) if e == ErrorKind::BorrowConflict.into())
-        );
-        assert_eq!(two.data_len(), original);
-        drop(read);
-        let mut write = Store::new(one, id, Funding::Prepaid)?;
-        assert!(matches!(ReadStore::new(two, id), Err(e) if e == ErrorKind::BorrowConflict.into()));
-        assert!(
-            matches!(Store::new(two, id, Funding::Prepaid), Err(e) if e == ErrorKind::BorrowConflict.into())
-        );
-        write.commit(original as u32)?;
-        return Ok(());
-    }
-    let account = accounts
-        .first_mut()
-        .ok_or(ProgramError::NotEnoughAccountKeys)?;
-    // These raw lease controls require Max to test probe windows, spare retention,
-    // reopens and Drop after speculative growth. Default edits are tested in scoped.
-    let original = account.data_len();
-    match opcode {
-        19 => {
-            let target = if ix.get(1) == Some(&0) {
-                original + 501
-            } else {
-                original - 37
-            };
-            account.resize(target)?;
-        }
-        32 | 33 => {
-            use pinocchio::instruction::{InstructionAccount, InstructionView};
-            let direction = u8::from(opcode == 33);
-            pinocchio::cpi::invoke(
-                &InstructionView {
-                    program_id: id,
-                    accounts: &[InstructionAccount::writable(account.address())],
-                    data: &[19, direction],
-                },
-                &[&*account],
-            )?;
-            let current = if opcode == 32 {
-                original + 501
-            } else {
-                original - 37
-            };
-            assert_eq!(account.data_len(), current);
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            assert_eq!(
-                store.growth_limit(),
-                if opcode == 32 {
-                    original + INCREASE
-                } else {
-                    current + INCREASE
-                }
-            );
-            assert_eq!(
-                store.resize(store.growth_limit() + 1),
-                Err(ErrorKind::GrowthLimit.into())
-            );
-            if current > original {
-                store.shrink_to_fit(original as u32)?;
-            }
-            store.commit(original as u32)?;
-        }
+/// Dispatches v0.5 Pinocchio lifecycle opcodes.
+pub fn process_instruction(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    ix: &[u8],
+) -> ProgramResult {
+    let (&op, rest) = ix
+        .split_first()
+        .ok_or(ProgramError::InvalidInstructionData)?;
+    match op {
+        // 0: create with Payer::Signer + reserve: [0, reserve_lo, reserve_hi]
         0 => {
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            let expected = (original + INCREASE).min(MAX);
-            assert_eq!(store.storage_len(), expected);
-            assert_eq!(store.growth_limit(), expected);
-            assert!(store.bytes()[original..].iter().all(|b| *b == 0));
-            let old = store.bytes()[12];
-            store.bytes_mut()[12] = old + 1;
-            store.resize(original - 1)?;
-            assert_eq!(store.storage_len(), expected);
-            let beyond = if expected == MAX {
-                ErrorKind::Capacity
-            } else {
-                ErrorKind::GrowthLimit
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
             };
-            assert_eq!(store.check_resize(expected + 1), Err(beyond.into()));
-            let receipt = store.commit(original as u32)?;
-            assert_eq!(receipt.storage_len as usize, original);
-            assert_eq!(receipt.shrink_error, None);
-            assert!(store.is_closed());
-            assert_eq!(store.commit(original as u32), Err(ErrorKind::Closed.into()));
-            drop(store);
-            assert_eq!(account.data_len(), original);
-            assert_eq!(account.try_borrow()?[12], old + 1);
+            let reserve = match rest {
+                [lo, hi] => u32::from(u16::from_le_bytes([*lo, *hi])),
+                [] => 0,
+                _ => return Err(ProgramError::InvalidInstructionData),
+            };
+            let actor = *payer.address();
+            blubber::pinocchio::create::<LifecycleVault>(
+                state,
+                program_id,
+                Payer::Signer {
+                    payer,
+                    system_program,
+                },
+                reserve,
+                None,
+                seed(actor),
+            )?;
+            Ok(())
         }
+        // 1: create PDA state funded by Signer: [1, state_bump]
         1 => {
-            let mut first = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            first.bytes_mut()[12] = 99;
-            first.commit((original + 317) as u32)?;
-            drop(first);
-            let mut second =
-                Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            assert_eq!(second.growth_limit(), original + INCREASE);
-            assert_eq!(second.bytes()[12], 99);
-            assert_eq!(
-                second.check_resize(original + INCREASE + 1),
-                Err(ErrorKind::GrowthLimit.into())
-            );
-            second.commit((original + INCREASE) as u32)?;
-            drop(second);
-            // No remaining growth: all search probes fail and current is kept.
-            let mut third = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            assert_eq!(third.growth_limit(), original + INCREASE);
-            third.shrink_to_fit(original as u32)?;
-            third.commit(original as u32)?;
-        }
-        2 => {
-            let shrunk = original - 37;
-            let mut first = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            first.shrink_to_fit(shrunk as u32)?;
-            first.commit(shrunk as u32)?;
-            drop(first);
-            let mut second =
-                Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            assert_eq!(second.growth_limit(), shrunk + INCREASE);
-            assert_eq!(
-                second.check_resize(shrunk + INCREASE + 1),
-                Err(ErrorKind::GrowthLimit.into())
-            );
-            second.commit(shrunk as u32)?;
-            drop(second);
-            // Demonstrate the SDK itself permits the larger original window.
-            account.resize(original + INCREASE)?;
-            account.resize(shrunk)?;
-        }
-        3 => {
-            let n = u32::from_le_bytes(
-                ix.get(1..5)
-                    .ok_or(ProgramError::InvalidInstructionData)?
-                    .try_into()
-                    .unwrap(),
-            ) as usize;
-            let mut store =
-                Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::UpTo(n))?;
-            let target = (original + n.min(INCREASE)).min(MAX);
-            assert_eq!(store.storage_len(), target);
-            assert_eq!(store.growth_limit(), target);
-            assert!(store.storage_len() - original <= n);
-            let kind = if n < INCREASE || target == MAX {
-                ErrorKind::Capacity
-            } else {
-                ErrorKind::GrowthLimit
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
             };
-            assert_eq!(store.check_resize(target + 1), Err(kind.into()));
-            store.commit(original as u32)?;
+            let [bump] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let bump_slice = [bump];
+            let seeds: [&[u8]; 2] = [b"vault", &bump_slice];
+            let actor = *payer.address();
+            blubber::pinocchio::create::<LifecycleVault>(
+                state,
+                program_id,
+                Payer::Signer {
+                    payer,
+                    system_program,
+                },
+                0,
+                Some(&seeds),
+                seed(actor),
+            )?;
+            Ok(())
         }
+        // 2: create funded by Payer::Pda: [2, payer_bump]
+        2 => {
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let [bump] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let bump_slice = [bump];
+            let pda_seeds: [&[u8]; 2] = [b"treasury", &bump_slice];
+            let actor = *payer.address();
+            blubber::pinocchio::create::<LifecycleVault>(
+                state,
+                program_id,
+                Payer::Pda {
+                    payer,
+                    system_program,
+                    seeds: &pda_seeds,
+                },
+                0,
+                None,
+                seed(actor),
+            )?;
+            Ok(())
+        }
+        // 3: checked read -> returns counter (u64 LE)
+        3 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let out =
+                blubber::pinocchio::read_with::<LifecycleVault, u64>(state, program_id, |v| {
+                    Ok(v.counter().wrapping_add(v.notes()?.len() as u64))
+                })?;
+            pinocchio::cpi::set_return_data(&out.to_le_bytes());
+            Ok(())
+        }
+        // 4: unchecked read -> returns counter (u64 LE) without payload scan
         4 => {
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            store.reserve(original as u32, 73)?;
-            assert_eq!(store.storage_len(), original + INCREASE);
-            let receipt = store.commit(original as u32)?;
-            assert_eq!(receipt.storage_len as usize, original + 73);
-            drop(store);
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            store.reserve(original as u32, 81)?;
-            assert!(store.shrink_to_fit(original as u32)?);
-            assert_eq!(
-                store.commit(original as u32)?.storage_len as usize,
-                original
-            );
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let out = blubber::pinocchio::read_unchecked_with::<LifecycleVault, u64>(
+                state,
+                program_id,
+                |v| Ok(v.counter()),
+            )?;
+            pinocchio::cpi::set_return_data(&out.to_le_bytes());
+            Ok(())
         }
-        5 | 17 | 18 => {
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            if opcode != 5 {
-                let used = if opcode == 17 { 0u32 } else { 11u32 };
-                store.bytes_mut()[8..12].copy_from_slice(&used.to_le_bytes());
-                drop(store);
-                assert_eq!(account.data_len(), original);
-                assert!(!account.is_borrowed());
-                return Ok(());
+        // 5: authorize-before-growth edit with Grow::Spare + Payer::Signer: [5, spare_lo, spare_hi]
+        5 => {
+            let [state, auth, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let [lo, hi] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let spare = u32::from(u16::from_le_bytes([lo, hi]));
+            if !auth.is_signer() {
+                return Err(ProgramError::MissingRequiredSignature);
             }
-            store.bytes_mut()[12] = 42;
-            drop(store);
-            assert_eq!(account.data_len(), original);
-            assert_eq!(account.try_borrow()?[12], 42);
-            assert!(!account.is_borrowed());
+            blubber::pinocchio::read_unchecked::<LifecycleVault>(state, program_id, |v| {
+                if v.authority() != *auth.address() {
+                    return Err(ErrorKind::Unauthorized.into());
+                }
+                Ok(())
+            })?;
+            let actor = *auth.address();
+            blubber::pinocchio::edit::<LifecycleVault>(
+                state,
+                program_id,
+                Grow::Spare {
+                    bytes: spare,
+                    payer: Payer::Signer {
+                        payer,
+                        system_program,
+                    },
+                },
+                |v| {
+                    v.set_counter(v.counter() + 1);
+                    v.balances().upsert(actor, 0, |bal| {
+                        *bal += 100;
+                        Ok(())
+                    })?;
+                    v.notes().push("ok")?;
+                    Ok(())
+                },
+            )?;
+            Ok(())
         }
+        // 6: Grow::None edit (0 Rent::get, 0 CPIs)
         6 => {
-            // Failed admission leaves the opening length and releases the guard.
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            store.bytes_mut()[8..12].fill(0xff);
-            drop(store);
-            assert_eq!(account.data_len(), original);
-            assert!(!account.is_borrowed());
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::edit::<LifecycleVault>(state, program_id, Grow::None, |v| {
+                v.set_counter(v.counter() + 1);
+                v.scores().extend(&[10, 20])?;
+                Ok(())
+            })?;
+            Ok(())
         }
+        // 7: Grow::Spare with Payer::Prepaid: [7, spare_lo, spare_hi]
         7 => {
-            let mut alias = *account;
-            let store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            core::mem::forget(store);
-            assert_eq!(alias.data_len(), original + INCREASE);
-            assert!(alias.is_borrowed_mut());
-            assert!(
-                matches!(ReadStore::new(&alias, id), Err(e) if e == ErrorKind::BorrowConflict.into())
-            );
-            assert!(
-                matches!(Store::new(&mut alias, id, Funding::Prepaid), Err(e) if e == ErrorKind::BorrowConflict.into())
-            );
-            assert_eq!(
-                alias.resize(original),
-                Err(ProgramError::AccountBorrowFailed)
-            );
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let [lo, hi] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let spare = u32::from(u16::from_le_bytes([lo, hi]));
+            blubber::pinocchio::edit::<LifecycleVault>(
+                state,
+                program_id,
+                Grow::Spare {
+                    bytes: spare,
+                    payer: Payer::Prepaid,
+                },
+                |v| {
+                    v.set_counter(v.counter() + 1);
+                    v.notes().push("prepaid")
+                },
+            )?;
+            Ok(())
         }
+        // 8: Grow::Spare with Payer::Pda: [8, spare_lo, spare_hi, bump]
         8 => {
-            let mut alias = *account;
-            let one = ReadStore::new(account, id)?;
-            let two = ReadStore::new(&alias, id)?;
-            assert_eq!(one.bytes().len(), original);
-            assert_eq!(two.bytes(), one.bytes());
-            drop(two);
-            assert!(
-                matches!(Store::new(&mut alias, id, Funding::Prepaid), Err(e) if e == ErrorKind::BorrowConflict.into())
-            );
-            assert_eq!(alias.data_len(), original);
-            drop(one);
-            let mut store = Store::new(&mut alias, id, Funding::Prepaid)?;
-            assert!(
-                matches!(ReadStore::new(account, id), Err(e) if e == ErrorKind::BorrowConflict.into())
-            );
-            assert!(
-                matches!(Store::new(account, id, Funding::Prepaid), Err(e) if e == ErrorKind::BorrowConflict.into())
-            );
-            store.commit(original as u32)?;
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let [lo, hi, bump] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let spare = u32::from(u16::from_le_bytes([lo, hi]));
+            let bump_slice = [bump];
+            let pda_seeds: [&[u8]; 2] = [b"treasury", &bump_slice];
+            blubber::pinocchio::edit::<LifecycleVault>(
+                state,
+                program_id,
+                Grow::Spare {
+                    bytes: spare,
+                    payer: Payer::Pda {
+                        payer,
+                        system_program,
+                        seeds: &pda_seeds,
+                    },
+                },
+                |v| {
+                    v.set_counter(v.counter() + 1);
+                    v.notes().push("pda")
+                },
+            )?;
+            Ok(())
         }
+        // 9: Failure-after-write inside edit closure -> atomic rollback
         9 => {
-            // Pinocchio semantic canary, using only genuine runtime memory.
-            account.resize(original + INCREASE)?;
-            account.try_borrow_mut()?.fill(0xa5);
-            assert_eq!(
-                account.resize(original + INCREASE + 1),
-                Err(ProgramError::InvalidRealloc)
-            );
-            assert_eq!(account.data_len(), original + INCREASE);
-            assert!(account.try_borrow()?.iter().all(|b| *b == 0xa5));
-            account.resize(original)?;
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::edit::<LifecycleVault>(state, program_id, Grow::None, |v| {
+                v.set_counter(999);
+                v.set_fees_bps([1, 2, 3, 4]);
+                Err(ErrorKind::Unauthorized.into())
+            })?;
+            Ok(())
         }
+        // 10: explicit trim with refund to recipient
         10 => {
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            // Exercise the generated root through the sealed adapter.
-            let mut root = Lease::load_mut(&mut store)?;
-            root.value_mut().set(77)?;
-            root.shrink_to_fit()?;
-            root.commit()?;
+            let [state, recipient, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::trim::<LifecycleVault>(state, program_id, Some(recipient))?;
+            Ok(())
         }
+        // 11: explicit trim without refund
         11 => {
-            let mut alias = *account;
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            store.set_poisoned(true);
-            assert_eq!(
-                store.check_resize(original),
-                Err(ErrorKind::Poisoned.into())
-            );
-            assert_eq!(
-                store.commit(original as u32),
-                Err(ErrorKind::Poisoned.into())
-            );
-            assert!(store.is_closed());
-            assert!(!alias.is_borrowed());
-            alias.resize(original)?;
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::trim::<LifecycleVault>(state, program_id, None)?;
+            Ok(())
         }
+        // 12: explicit close draining all lamports to recipient
         12 => {
-            let mut alias = *account;
-            let mut store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
-            assert_eq!(
-                store.commit((original + INCREASE + 1) as u32),
-                Err(ErrorKind::UsedLength.into())
-            );
-            assert!(store.is_closed());
-            assert!(!alias.is_borrowed());
-            alias.resize(original)?;
+            let [state, recipient, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::close::<LifecycleVault>(state, program_id, recipient)?;
+            Ok(())
         }
+        // 13: edit -> self-CPI checked read -> second edit in ONE instruction (zero Drop magic!)
         13 => {
-            let _store = Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::Max)?;
+            let [state, payer, system_program, self_prog, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            blubber::pinocchio::edit::<LifecycleVault>(
+                state,
+                program_id,
+                Grow::Spare {
+                    bytes: 64,
+                    payer: Payer::Signer {
+                        payer,
+                        system_program,
+                    },
+                },
+                |v| {
+                    v.set_counter(v.counter() + 1);
+                    v.notes().push("before-cpi")
+                },
+            )?;
+            {
+                let state_ref: &AccountView = &*state;
+                let ix_accounts = [InstructionAccount::readonly(state_ref.address())];
+                let cpi_ix = InstructionView {
+                    program_id: self_prog.address(),
+                    accounts: &ix_accounts,
+                    data: &[3],
+                };
+                invoke(&cpi_ix, &[state_ref])?;
+            }
+            blubber::pinocchio::edit::<LifecycleVault>(state, program_id, Grow::None, |v| {
+                v.set_counter(v.counter() + 10);
+                v.notes().push("after-cpi")
+            })?;
+            Ok(())
         }
+        // 14: 3-way get_disjoint_mut transfer on Map<Address, u64>
         14 => {
-            let _store = ReadStore::new(account, id)?;
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let a = Address::new_from_array([1; 32]);
+            let b = Address::new_from_array([2; 32]);
+            let c = Address::new_from_array([3; 32]);
+            blubber::pinocchio::edit_unchecked::<LifecycleVault>(
+                state,
+                program_id,
+                Grow::None,
+                |v| {
+                    let mut bal = v.balances().fixed_mut()?;
+                    let [mut src, mut dst, mut fee] = bal.get_disjoint_mut([&a, &b, &c])?;
+                    src.update(|x| *x -= 100)?;
+                    dst.update(|x| *x += 99)?;
+                    fee.update(|x| *x += 1)?;
+                    Ok(())
+                },
+            )?;
+            Ok(())
         }
+        // 15: create dual-PDA (PDA state funded by Payer::Pda): [15, state_bump, payer_bump]
         15 => {
-            account.resize(original + 501)?;
-            let mut store =
-                Store::new_with_headroom(account, id, Funding::Prepaid, Headroom::UpTo(INCREASE))?;
-            assert_eq!(store.growth_limit(), original + INCREASE);
-            assert!(store.storage_len() - (original + 501) <= INCREASE);
-            assert_eq!(
-                store.check_resize(original + INCREASE + 1),
-                Err(ErrorKind::GrowthLimit.into())
-            );
-            store.shrink_to_fit(original as u32)?;
-            store.commit(original as u32)?;
+            let [state, payer, system_program, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let [state_bump, payer_bump] = *rest else {
+                return Err(ProgramError::InvalidInstructionData);
+            };
+            let sb = [state_bump];
+            let pb = [payer_bump];
+            let state_seeds: [&[u8]; 2] = [b"vault", &sb];
+            let payer_seeds: [&[u8]; 2] = [b"treasury", &pb];
+            let actor = *payer.address();
+            blubber::pinocchio::create::<LifecycleVault>(
+                state,
+                program_id,
+                Payer::Pda {
+                    payer,
+                    system_program,
+                    seeds: &payer_seeds,
+                },
+                0,
+                Some(&state_seeds),
+                seed(actor),
+            )?;
+            Ok(())
         }
-        _ => return Err(ProgramError::InvalidInstructionData),
+        // 16: edit_with + edit_unchecked_with returning updated counter via return data
+        16 => {
+            let [state, ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let checked = blubber::pinocchio::edit_with::<LifecycleVault, u64>(
+                state,
+                program_id,
+                Grow::None,
+                |v| {
+                    let next = v.counter().wrapping_add(3);
+                    v.set_counter(next);
+                    Ok(next)
+                },
+            )?;
+            let unchecked = blubber::pinocchio::edit_unchecked_with::<LifecycleVault, u64>(
+                state,
+                program_id,
+                Grow::None,
+                |v| {
+                    let next = v.counter().wrapping_add(4);
+                    v.set_counter(next);
+                    Ok(next)
+                },
+            )?;
+            let mut ret = [0u8; 16];
+            ret[..8].copy_from_slice(&checked.to_le_bytes());
+            ret[8..16].copy_from_slice(&unchecked.to_le_bytes());
+            pinocchio::cpi::set_return_data(&ret);
+            Ok(())
+        }
+        // 17: pinocchio::migrate from a 50-byte legacy format ("LEGACY01" || authority || counter || fee0)
+        //     ix = [17, payer_mode(0=Prepaid, 1=Signer, 2=Pda), reserve_lo, reserve_hi, bump?]
+        17 => {
+            let (&mode, tail) = rest
+                .split_first()
+                .ok_or(ProgramError::InvalidInstructionData)?;
+            if tail.len() < 2 {
+                return Err(ProgramError::InvalidInstructionData);
+            }
+            let reserve = u32::from(u16::from_le_bytes([tail[0], tail[1]]));
+            let mut bump_buf = [0u8; 1];
+            let mut pda_seeds: [&[u8]; 2] = [b"treasury", &[]];
+            let (state, payer) = match mode {
+                0 => {
+                    let [state, ..] = accounts else {
+                        return Err(ProgramError::NotEnoughAccountKeys);
+                    };
+                    (state, Payer::Prepaid)
+                }
+                1 => {
+                    let [state, payer, system_program, ..] = accounts else {
+                        return Err(ProgramError::NotEnoughAccountKeys);
+                    };
+                    (
+                        state,
+                        Payer::Signer {
+                            payer,
+                            system_program,
+                        },
+                    )
+                }
+                2 => {
+                    let [state, payer, system_program, ..] = accounts else {
+                        return Err(ProgramError::NotEnoughAccountKeys);
+                    };
+                    let Some(&bump) = tail.get(2) else {
+                        return Err(ProgramError::InvalidInstructionData);
+                    };
+                    bump_buf[0] = bump;
+                    pda_seeds[1] = &bump_buf;
+                    (
+                        state,
+                        Payer::Pda {
+                            payer,
+                            system_program,
+                            seeds: &pda_seeds,
+                        },
+                    )
+                }
+                _ => return Err(ProgramError::InvalidInstructionData),
+            };
+            let used = blubber::pinocchio::migrate::<LifecycleVault, (Address, u64, u16)>(
+                state,
+                program_id,
+                payer,
+                reserve,
+                |old| {
+                    if old.len() < 50 {
+                        return Err(ErrorKind::Truncated.into());
+                    }
+                    if &old[..8] != b"LEGACY01" {
+                        return Err(ErrorKind::Discriminator.into());
+                    }
+                    let mut auth = [0u8; 32];
+                    auth.copy_from_slice(&old[8..40]);
+                    let counter = u64::from_le_bytes([
+                        old[40], old[41], old[42], old[43], old[44], old[45], old[46], old[47],
+                    ]);
+                    let fee0 = u16::from_le_bytes([old[48], old[49]]);
+                    Ok((Address::new_from_array(auth), counter, fee0))
+                },
+                |&(authority, counter, fee0)| {
+                    Ok(LifecycleVaultInit {
+                        authority,
+                        fees_bps: [fee0, 20, 30, 40],
+                        counter,
+                        balances: &[],
+                        notes: &[],
+                        scores: &[],
+                    })
+                },
+            )?;
+            pinocchio::cpi::set_return_data(&used.to_le_bytes());
+            Ok(())
+        }
+        _ => Err(ProgramError::InvalidInstructionData),
     }
-    Ok(())
 }
-
-#[cfg(feature = "alloc")]
-mod on_demand;

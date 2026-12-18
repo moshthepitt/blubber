@@ -1,0 +1,28 @@
+# Blubber
+
+> Safe-Rust (`#![forbid(unsafe_code)]`), Verus-verified library for growable lists, strings and maps inside Solana accounts (`&mut [u8]`), with an optional `no_std` heap-free Pinocchio adapter, Rust-to-TypeScript schema export (`blubber-codegen`), and a TypeScript client (`blubber-client`, under 8 KiB gzipped).
+
+## Core documentation
+
+- Need an overview, install commands or Pinocchio quickstart -> [README.md](README.md)
+- Writing a Solana handler or checking handler rules -> [docs/agents.md](docs/agents.md)
+- Defining your first Rust account, sizing spare bytes or fixing Pinocchio version mismatches -> [docs/guide.md](docs/guide.md)
+- Looking up a recipe (PDA funding, `trim`, `close`, Anchor `&mut [u8]`, `get_disjoint_mut`, Borsh migration, CPI handoffs, Carbon/Vixen indexers) -> [docs/recipes.md](docs/recipes.md)
+- Choosing checked vs unchecked loads, authority checks, failure atomicity or schema migrations -> [docs/trust-model.md](docs/trust-model.md)
+- Budgeting compute units (CU), heap or SBF stack frames -> [docs/performance.md](docs/performance.md)
+- Checking exact wire format 1 bytes, SHA-256 identity, `splice` rules, error codes (`0xB101`..`0xB122`) or Pinocchio limits -> [SPEC.md](SPEC.md)
+- Auditing Verus proofs, Kani harnesses, Miri, mutation testing, fuzzing or trust boundaries -> [ASSURANCE.md](ASSURANCE.md)
+
+## Off-chain TypeScript and codegen
+
+- Decoding, encoding, filtering or lazily viewing accounts in TypeScript (`@solana/kit`, `view`, `json`, Codama) -> [clients/typescript/README.md](clients/typescript/README.md)
+- Exporting `blubber-schema.json` (requires host `alloc`) and generating TypeScript or Codama adapters -> [tools/blubber-codegen/README.md](tools/blubber-codegen/README.md)
+
+## Contributing, security and benchmarks
+
+- Working on Blubber itself or running local verification lanes -> [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
+- Reporting a security bug or checking supported versions -> [SECURITY.md](SECURITY.md)
+- Inspecting v0.5 SBF v3 CU ceilings (`benchmarks/budgets.toml`) and archived v0.4 CSV datasets -> [benchmarks/CU.md](benchmarks/CU.md)
+- Comparing Blubber against Borsh, fixed-layout and dynamic Solana libraries -> [benchmarks/COMPARE.md](benchmarks/COMPARE.md)
+- Reading archived v0.4 collection traversal and staging measurements -> [benchmarks/TRAVERSAL.md](benchmarks/TRAVERSAL.md)
+- Reviewing v0.5.0 changes and release history -> [CHANGELOG.md](CHANGELOG.md)

@@ -1,9 +1,9 @@
 //! One runtime cohort; independent decoded-content and checksum oracles.
 #![forbid(unsafe_code)]
-use blubber_cu_fixture::schemas::{KeyWords, Numbers, PublicKeyMap, Words};
 use blubber_model::{IntWidth, Key, KeySchema, Schema, Value};
 use borsh::BorshDeserialize;
 use compare_program as fixture;
+use compare_program::blubber_adapter::{KeyWords, Numbers, PublicKeyMap, Words};
 use mollusk_svm::{result::Check, Mollusk};
 use serde_json::json;
 use solana_account::Account;
@@ -405,17 +405,21 @@ fn check_slab_history(vm: &mut Mollusk, owner: Pubkey, state: Pubkey, lib: u8) {
     eprintln!("slab history {lib}: remove, reuse, bulk set and sum passed");
 }
 
-mod calibrate;
 #[cfg(feature = "enums")]
 mod enum_rows;
+fn is_heap_oom(logs: &[String]) -> bool {
+    logs.iter().any(|s| {
+        s.contains("memory allocation")
+            || s.contains("out of memory")
+            || s.contains("AllocationError")
+            || s.contains("at address 0x3000")
+    })
+}
+
 fn main() {
     #[cfg(feature = "enums")]
     if std::env::var_os("COMPARE_ENUMS").is_some() {
         enum_rows::run();
-        return;
-    }
-    if std::env::var_os("COMPARE_CALIBRATE").is_some() {
-        calibrate::run();
         return;
     }
     let owner = Pubkey::new_from_array([7; 32]);
@@ -423,6 +427,17 @@ fn main() {
     let arch = std::env::var("COMPARE_ARCH").unwrap_or("v0".into());
     let filter = std::env::var("COMPARE_LIBS").unwrap_or("0,1".into());
     let heap = std::env::var_os("COMPARE_HEAP").is_some();
+    let heap_limit: u32 = std::env::var("COMPARE_HEAP_LIMIT")
+        .ok()
+        .map(|s| s.parse().expect("valid COMPARE_HEAP_LIMIT"))
+        .unwrap_or(256 * 1024);
+    let sizes: Vec<usize> = match std::env::var("COMPARE_SIZES") {
+        Ok(s) => s
+            .split(',')
+            .map(|x| x.trim().parse().expect("valid COMPARE_SIZES entry"))
+            .collect(),
+        Err(_) => vec![0, 1, 10, 100, 1000],
+    };
     let mut rows = Vec::new();
     for lib in filter.split(',').map(|s| s.parse::<u8>().unwrap()) {
         eprintln!(
@@ -444,7 +459,7 @@ fn main() {
         };
         let mut vm = Mollusk::new(&owner, program);
         vm.compute_budget.compute_unit_limit = 40_000_000;
-        vm.compute_budget.heap_size = 256 * 1024;
+        vm.compute_budget.heap_size = heap_limit;
         let name = match lib {
             0 => "borsh",
             1 => "blubber",
@@ -470,7 +485,7 @@ fn main() {
             {
                 continue;
             }
-            for n in [0, 1, 10, 100, 1000] {
+            for &n in &sizes {
                 let data = initial(w, n);
                 let before = encode(lib, &data);
                 let account = Account {
@@ -498,18 +513,48 @@ fn main() {
                         10
                     };
                     vm.logger = Some(Default::default());
-                    let idle = vm.process_and_validate_instruction(
-                        &ix(idle_op),
-                        &[(state, account.clone())],
-                        &[Check::success(), Check::inner_instruction_count(0)],
-                    );
-                    assert_eq!(
-                        &idle.get_account(&state).unwrap().data,
-                        &before,
-                        "idle must preserve all bytes"
-                    );
-                    verify(lib, &idle.get_account(&state).unwrap().data, &data);
-                    assert_eq!(&idle.return_data[..8], &0u64.to_le_bytes());
+                    let idle = vm.process_instruction(&ix(idle_op), &[(state, account.clone())]);
+                    let (idle_cu, idle_heap_bytes) = if idle.program_result.is_err() {
+                        let idle_logs = vm
+                            .logger
+                            .as_ref()
+                            .unwrap()
+                            .borrow()
+                            .get_recorded_content()
+                            .to_vec();
+                        let idle_oom = is_heap_oom(&idle_logs);
+                        assert!(
+                            idle_oom,
+                            "unexpected idle failure {name} W{w} n{n} idle{idle_op}: {:?} {:?}",
+                            idle.program_result, idle_logs
+                        );
+                        assert_eq!(
+                            &idle.get_account(&state).unwrap().data,
+                            &before,
+                            "failed idle rollback"
+                        );
+                        (None, None)
+                    } else {
+                        idle.run_checks(
+                            &[Check::success(), Check::inner_instruction_count(0)],
+                            &Default::default(),
+                        );
+                        assert_eq!(
+                            &idle.get_account(&state).unwrap().data,
+                            &before,
+                            "idle must preserve all bytes"
+                        );
+                        verify(lib, &idle.get_account(&state).unwrap().data, &data);
+                        assert_eq!(&idle.return_data[..8], &0u64.to_le_bytes());
+                        let ih = if heap {
+                            Some(u64::from_le_bytes(
+                                idle.return_data[8..16].try_into().unwrap(),
+                            ))
+                        } else {
+                            None
+                        };
+                        (Some(idle.compute_units_consumed), ih)
+                    };
                     let (wanted, checksum) = expected(data.clone(), op, n);
                     vm.logger = Some(Default::default());
                     let result = vm.process_instruction(&ix(op), &[(state, account.clone())]);
@@ -530,9 +575,7 @@ fn main() {
                                 "Failure(AccountDataTooSmall)"
                             );
                         }
-                        let oom = logs.iter().any(|s| {
-                            s.contains("memory allocation") || s.contains("out of memory")
-                        });
+                        let oom = is_heap_oom(&logs);
                         assert!(
                             capacity || oom,
                             "unexpected failure {name} W{w} n{n} op{op}: {:?} {:?}",
@@ -544,7 +587,7 @@ fn main() {
                             &before,
                             "failed instruction rollback"
                         );
-                        let row = json!({"arch":arch,"lib":name,"workload":w,"n":n,"op":fixture::op_name(w,op),"idle_cu":idle.compute_units_consumed,"whole_cu":result.compute_units_consumed,"delta_cu":null,"before_bytes":before.len(),"after_bytes":before.len(),"heap_bytes":null,"checksum":null,"status":if capacity{"capacity_exhausted"}else{"heap_exhausted"},"error":format!("{:?}",result.program_result),"logs":logs});
+                        let row = json!({"arch":arch,"lib":name,"workload":w,"n":n,"op":fixture::op_name(w,op),"idle_cu":idle_cu,"whole_cu":result.compute_units_consumed,"delta_cu":null,"before_bytes":before.len(),"after_bytes":before.len(),"heap_bytes":null,"checksum":null,"status":if capacity{"capacity_exhausted"}else{"heap_exhausted"},"error":format!("{:?}",result.program_result),"logs":logs});
                         println!("{row}");
                         rows.push(row);
                         continue;
@@ -567,7 +610,9 @@ fn main() {
                     } else {
                         None
                     };
-                    let row = json!({"arch":arch,"lib":name,"workload":w,"n":n,"op":fixture::op_name(w,op),"idle_cu":idle.compute_units_consumed,"whole_cu":result.compute_units_consumed,"delta_cu":result.compute_units_consumed as i64-idle.compute_units_consumed as i64,"before_bytes":before.len(),"after_bytes":after.len(),"heap_bytes":heap_bytes,"idle_heap_bytes":if heap{Some(u64::from_le_bytes(idle.return_data[8..16].try_into().unwrap()))}else{None},"checksum":checksum,"status":"ok"});
+                    let delta_cu =
+                        idle_cu.map(|ic| result.compute_units_consumed as i64 - ic as i64);
+                    let row = json!({"arch":arch,"lib":name,"workload":w,"n":n,"op":fixture::op_name(w,op),"idle_cu":idle_cu,"whole_cu":result.compute_units_consumed,"delta_cu":delta_cu,"before_bytes":before.len(),"after_bytes":after.len(),"heap_bytes":heap_bytes,"idle_heap_bytes":idle_heap_bytes,"checksum":checksum,"status":"ok"});
                     println!("{row}");
                     rows.push(row);
                 }

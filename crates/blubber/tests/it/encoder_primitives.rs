@@ -1,8 +1,7 @@
 //! Primitive byte views, public codec bindings and exact surrounding frames.
 
 use blubber::{Address, Fixed, Schema, Str};
-use blubber_core::encoding::{encode_frame, Encoder};
-use blubber_core::{encoding_leaf as leaf, encoding_text as text};
+use blubber_core::encode::primitives::{self as leaf, self as text, encode_frame, Encoder};
 
 fn array<const N: usize>() {
     let source: [u8; N] = core::array::from_fn(|i| (i % 251) as u8);
@@ -195,8 +194,8 @@ fn map_regions_match_independent_fixed_and_indexed_oracles() {
 
 #[test]
 fn map_preflight_and_encoding_retain_callback_order() {
-    use blubber_core::encoding_map::{self as map, Entries};
-    use blubber_core::encoding_product::Source;
+    use blubber_core::encode::map::{self as map, Entries};
+    use blubber_core::encode::product::Source;
     use blubber_core::{ErrorKind, Result};
     use core::cell::RefCell;
     struct Values<'a> {

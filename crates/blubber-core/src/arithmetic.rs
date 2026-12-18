@@ -79,14 +79,4 @@ pub fn checked_delta(value: u32, delta: i64) -> (result: Result<u32>)
     }
 }
 
-/// Applies a delta already proved to stay within the wire domain.
-#[inline(always)]
-pub(crate) fn apply_checked_delta(value: u32, delta: i64) -> (result: u32)
-    requires 0 <= value as int + delta <= u32::MAX,
-    ensures result == value as int + delta,
-    no_unwind
-{
-    (value as i64).wrapping_add(delta) as u32
-}
-
 }

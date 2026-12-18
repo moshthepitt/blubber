@@ -19,6 +19,17 @@ pub enum Kind {
     Variable,
 }
 
+/// Compile-time field projection metadata for zero-overhead `Ref` field reads.
+#[doc(hidden)]
+pub trait ProjectField<const INDEX: u16>: Schema {
+    /// Field schema type.
+    type Field: Schema;
+    /// `(wire_fixed_index, fixed_byte_offset)` if fixed.
+    const FIXED: Option<(u16, u32)> = None;
+    /// Whether this field is the sole variable field of the struct.
+    const SOLE_VARIABLE: bool = false;
+}
+
 /// Wire metadata, checked reads and borrowed encoding for a format-1 type.
 ///
 /// Generic derived structs and collections can be nested in a concrete root.
@@ -34,12 +45,11 @@ pub trait Schema: Sized + 'static {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
+    /// errors or wrong data in that program's own accounts, never
     /// undefined behavior: all library paths remain safe Rust.
     /// Built-ins are true; derives AND every child/key contract. Default false
     /// propagates the checked route to every parent before any new hook runs.
-    /// Covered lazy native initialization omits the post-write full scan.
-    /// Checked policy and `verify-on-load` retain it.
+    /// Checked loads (`read`, `edit`) always run full validation up front.
     #[doc(hidden)]
     const __ENCODER_AUDITED: bool = false;
     /// Permits deterministic measurement replay under the complete graph contract.
@@ -48,7 +58,7 @@ pub trait Schema: Sized + 'static {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
+    /// errors or wrong data in that program's own accounts, never
     /// undefined behavior: all library paths remain safe Rust.
     /// Measurements include every child and key comparison; fixed successful
     /// measurements return `FIXED_SIZE`. Default false propagates through
@@ -62,7 +72,7 @@ pub trait Schema: Sized + 'static {
     /// class as derive projection glue: pure deterministic measurement, exact
     /// encoding into the measured destination, schema-valid output and replay.
     /// It is not a proof about that implementation. A violation may cause
-    /// errors, poison or wrong data in that program's own accounts, never
+    /// errors or wrong data in that program's own accounts, never
     /// undefined behavior: all library paths remain safe Rust.
     /// Mappings additionally preserve declaration order and field identity.
     /// This projection marker alone does not select the encoder contract route;
@@ -77,6 +87,10 @@ pub trait Schema: Sized + 'static {
     /// before they can be nested in an automatically identified account.
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
         &crate::identity::WireDescriptor::Unspecified;
+    /// Compile-time structural & naming metadata for off-chain schema export (stripped on SBF).
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta =
+        &crate::meta::SchemaMeta::Wire(Self::WIRE_DESCRIPTOR);
     /// Selects fixed-stride or indexed collection storage.
     const KIND: Kind;
     /// Exact positive width for fixed kinds; `None` for variable kinds.
@@ -101,8 +115,6 @@ pub trait Schema: Sized + 'static {
     type __Children: crate::__private::SchemaList;
     /// Copied value or immutable view returned by checked reads.
     type Read<'a>;
-    /// Exclusive editor produced by consuming an account or exact-region selection.
-    type Mut<'a>;
     /// Borrowed input accepted by the encoder.
     type Init<'a>;
     /// Copied old value, or `()` when removal discards its bytes.
@@ -133,9 +145,6 @@ pub trait Schema: Sized + 'static {
     #[doc(hidden)]
     const __READ_REGION_NEEDS_LAYOUT: bool = true;
 
-    /// Wraps the supplied exclusive selection without reading its bytes.
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a>;
-
     /// Copies a native fixed value, or validates a discarded encoded value.
     fn read_removed(view: View<'_>) -> Result<Self::Removed>;
 
@@ -153,8 +162,9 @@ pub trait Schema: Sized + 'static {
     /// Encodes one exact bulk element loan and reports the number of bytes written.
     ///
     /// The destination has the previously measured length. Return an error if
-    /// encoding fails; report every byte written on success. Bulk edits poison
-    /// the store on an error or a count differing from the loan's exact length.
+    /// encoding fails; report every byte written on success. Callers treat an
+    /// error or a count differing from the loan's exact length as an encoder
+    /// contract violation.
     /// The default adapts the complete, infallible [`Self::encode`] contract.
     #[inline(always)]
     fn encode_slot(init: &Self::Init<'_>, destination: &mut [u8]) -> Result<usize> {
@@ -203,9 +213,16 @@ pub trait OwnedSchema: Schema {
 /// Generic derived schemas are available as nested fields. Materialize their
 /// concrete parent as a root; generic schemas have no standalone root table.
 pub trait RootSchema: Schema {
-    /// Returns a witness for the exact immutable concrete table.
+    /// Returns the certified flat table for this concrete schema.
     #[doc(hidden)]
-    fn __layout() -> blubber_core::CheckedLayout<'static>;
+    fn __table() -> blubber_core::FlatTable;
+
+    /// Returns the certified flat layout for this concrete schema.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn __layout() -> blubber_core::Layout {
+        blubber_core::Layout::Flat(Self::__table())
+    }
 }
 
 /// Raw UTF-8 occupying its entire region, without a count or terminator.
@@ -245,13 +262,15 @@ impl<K: MapKey, V: Schema> Map<K, V> {
 macro_rules! fixed_schema {
     ($ty:ty, $leaf:expr) => {
         impl RootSchema for $ty {
-            fn __layout() -> blubber_core::CheckedLayout<'static> {
-                crate::__layout_of!($ty)
+            #[inline(always)]
+            fn __table() -> blubber_core::FlatTable {
+                crate::__table_of!($ty)
             }
         }
         impl RootSchema for FixedOption<$ty> {
-            fn __layout() -> blubber_core::CheckedLayout<'static> {
-                crate::__layout_of!(FixedOption<$ty>)
+            #[inline(always)]
+            fn __table() -> blubber_core::FlatTable {
+                crate::__table_of!(FixedOption<$ty>)
             }
         }
         impl Schema for $ty {
@@ -268,6 +287,17 @@ macro_rules! fixed_schema {
                 Leaf::F32 => crate::identity::WireDescriptor::F32,
                 Leaf::F64 => crate::identity::WireDescriptor::F64,
                 _ => crate::identity::WireDescriptor::Unspecified,
+            };
+            #[cfg(not(target_os = "solana"))]
+            const META: &'static crate::meta::SchemaMeta = &match $leaf {
+                Leaf::Unsigned(n) => crate::meta::SchemaMeta::Unsigned(n),
+                Leaf::Signed(n) => crate::meta::SchemaMeta::Signed(n),
+                Leaf::Bool => crate::meta::SchemaMeta::Bool,
+                Leaf::Raw(32) => crate::meta::SchemaMeta::Address,
+                Leaf::Raw(n) => crate::meta::SchemaMeta::Raw(n),
+                Leaf::F32 => crate::meta::SchemaMeta::F32,
+                Leaf::F64 => crate::meta::SchemaMeta::F64,
+                _ => crate::meta::SchemaMeta::Wire(Self::WIRE_DESCRIPTOR),
             };
             const LAYOUT: &'static Layout = &Layout::Leaf($leaf);
             const __LEN: usize = 8;
@@ -291,12 +321,6 @@ macro_rules! fixed_schema {
             ];
             type __Children = crate::__private::Nil;
             type Read<'a> = Self;
-            type Mut<'a> = crate::ScalarMut<'a, Self>;
-
-            #[inline(always)]
-            fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-                crate::ScalarMut::from_edit(edit)
-            }
             type Init<'a> = Self;
             type Removed = Self;
 
@@ -362,25 +386,42 @@ fixed_schema!(f32, Leaf::F32);
 fixed_schema!(f64, Leaf::F64);
 fixed_schema!(Address, Leaf::Raw(32));
 
-impl<const N: usize> Schema for [u8; N] {
-    const __ENCODER_AUDITED: bool = true;
+impl<T: Fixed + Schema, const N: usize> Schema for [T; N] {
+    const __ENCODER_AUDITED: bool = <T as Fixed>::__ENCODER_AUDITED;
     const __MEASURE_REUSABLE: bool = true;
-    const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
-        &crate::identity::WireDescriptor::Raw(Self::SIZE);
+    const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor = {
+        assert!(
+            T::UNCONSTRAINED,
+            "Schema for [T; N] requires unconstrained Fixed elements (integers, Address, [U; M], or unconstrained Fixed structs)"
+        );
+        &crate::identity::WireDescriptor::Raw(Self::SIZE)
+    };
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::FixedArray {
+        element: T::META,
+        len: N as u32,
+        width: Self::SIZE,
+    };
     const KIND: Kind = Kind::Fixed;
     const FIXED_SIZE: Option<u32> = Some(Self::SIZE);
     const MIN_SIZE: u32 = Self::SIZE;
-    const LAYOUT: &'static Layout = &Layout::Leaf(Leaf::Raw(Self::SIZE));
+    const LAYOUT: &'static Layout = {
+        assert!(
+            T::UNCONSTRAINED,
+            "Schema for [T; N] requires unconstrained Fixed elements (integers, Address, [U; M], or unconstrained Fixed structs)"
+        );
+        &Layout::Leaf(Leaf::Raw(Self::SIZE))
+    };
     const __LEN: usize = 8;
-    const __HEADER: &'static [u32] = &[4, Self::SIZE, 1, 0, 0, 0, 0, 0];
+    const __HEADER: &'static [u32] = {
+        assert!(
+            T::UNCONSTRAINED,
+            "Schema for [T; N] requires unconstrained Fixed elements (integers, Address, [U; M], or unconstrained Fixed structs)"
+        );
+        &[4, Self::SIZE, 1, 0, 0, 0, 0, 0]
+    };
     type __Children = crate::__private::Nil;
     type Read<'a> = Self;
-    type Mut<'a> = crate::ScalarMut<'a, Self>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::ScalarMut::from_edit(edit)
-    }
     type Init<'a> = Self;
     type Removed = Self;
 
@@ -405,13 +446,12 @@ impl<const N: usize> Schema for [u8; N] {
 
     #[inline(always)]
     fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
-        let _ = Self::SIZE;
-        destination.copy_from_slice(init);
+        Fixed::encode_into(*init, destination);
     }
 }
 
 #[cfg(feature = "alloc")]
-impl<const N: usize> OwnedSchema for [u8; N] {
+impl<T: Fixed + Schema, const N: usize> OwnedSchema for [T; N] {
     type Owned = Self;
     fn __read_to_owned(read: &Self::Read<'_>) -> Result<Self::Owned> {
         Ok(*read)
@@ -432,6 +472,8 @@ impl Schema for Str {
     const __MEASURE_REUSABLE: bool = true;
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
         &crate::identity::WireDescriptor::Str;
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::Str;
     const KIND: Kind = Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
     const MIN_SIZE: u32 = 0;
@@ -440,12 +482,6 @@ impl Schema for Str {
     const __HEADER: &'static [u32] = &[5, 0, 1, 0, 0, 0, 0, 0];
     type __Children = crate::__private::Nil;
     type Read<'a> = &'a str;
-    type Mut<'a> = crate::StrMut<'a>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::StrMut::new(edit.edit)
-    }
     type Init<'a> = &'a str;
     type Removed = ();
 
@@ -473,7 +509,7 @@ impl Schema for Str {
 
     #[inline(always)]
     fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
-        blubber_core::encoding_text::encode_text(init, destination);
+        blubber_core::encode::primitives::encode_text(init, destination);
     }
 }
 
@@ -487,7 +523,7 @@ impl OwnedSchema for Str {
         Self::measure(&value.as_str())
     }
     fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
-        blubber_core::encoding_text::encode_text(value, destination);
+        blubber_core::encode::primitives::encode_text(value, destination);
     }
     fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
         crate::owned::string(Self::read(view)?)
@@ -499,6 +535,8 @@ impl<T: Schema> Schema for Option<T> {
     const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
         &crate::identity::WireDescriptor::Option(T::WIRE_DESCRIPTOR);
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::Option(T::META);
     const KIND: Kind = Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
     const MIN_SIZE: u32 = 1;
@@ -507,12 +545,6 @@ impl<T: Schema> Schema for Option<T> {
     const __HEADER: &'static [u32] = &[6, 0, 0, 0, 1, 0, 0, 0, 0, 0];
     type __Children = crate::__private::Cons<T, crate::__private::Nil>;
     type Read<'a> = Option<T::Read<'a>>;
-    type Mut<'a> = crate::OptionMut<'a, T>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::OptionMut::new(edit.edit)
-    }
     type Init<'a> = Option<T::Init<'a>>;
     type Removed = ();
 
@@ -529,14 +561,14 @@ impl<T: Schema> Schema for Option<T> {
         let source = init
             .as_ref()
             .map(|value| crate::product::borrowed::<T>(value).source);
-        blubber_core::encoding_option::measure(source.as_ref())
+        blubber_core::encode::primitives::measure_option(source.as_ref())
     }
 
     fn encode(init: &Self::Init<'_>, destination: &mut [u8]) {
         let source = init
             .as_ref()
             .map(|value| crate::product::borrowed::<T>(value).source);
-        blubber_core::encoding_option::encode(source.as_ref(), destination);
+        blubber_core::encode::primitives::encode_option(source.as_ref(), destination);
     }
 }
 
@@ -551,13 +583,13 @@ impl<T: OwnedSchema> OwnedSchema for Option<T> {
         let source = value
             .as_ref()
             .map(|value| crate::product::owned::<T>(value).source);
-        blubber_core::encoding_option::measure(source.as_ref())
+        blubber_core::encode::primitives::measure_option(source.as_ref())
     }
     fn encode_owned(value: &Self::Owned, destination: &mut [u8]) {
         let source = value
             .as_ref()
             .map(|value| crate::product::owned::<T>(value).source);
-        blubber_core::encoding_option::encode(source.as_ref(), destination);
+        blubber_core::encode::primitives::encode_option(source.as_ref(), destination);
     }
     fn decode_owned(view: View<'_>) -> Result<Self::Owned> {
         view.option()?.map(T::decode_owned).transpose()
@@ -580,6 +612,8 @@ impl<T: Fixed + Schema> Schema for FixedOption<T> {
     const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
         &crate::identity::WireDescriptor::FixedOption(T::WIRE_DESCRIPTOR);
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::FixedOption(T::META);
     const KIND: Kind = Kind::Fixed;
     const FIXED_SIZE: Option<u32> = Some(Self::SIZE);
     const MIN_SIZE: u32 = Self::SIZE;
@@ -591,12 +625,6 @@ impl<T: Fixed + Schema> Schema for FixedOption<T> {
     const __HEADER: &'static [u32] = &[15, Self::SIZE, 0, 0, 1, 0, 0, 0, 0, 0];
     type __Children = crate::__private::Cons<T, crate::__private::Nil>;
     type Read<'a> = Self;
-    type Mut<'a> = crate::ScalarMut<'a, Self>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::ScalarMut::from_edit(edit)
-    }
     type Init<'a> = Self;
     type Removed = Self;
 
@@ -648,6 +676,8 @@ impl<T: Schema> Schema for List<T> {
     const __MEASURE_REUSABLE: bool = T::__MEASURE_REUSABLE;
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor =
         &crate::identity::WireDescriptor::List(T::WIRE_DESCRIPTOR);
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::List(T::META);
     const KIND: Kind = Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
     const MIN_SIZE: u32 = 4;
@@ -656,12 +686,6 @@ impl<T: Schema> Schema for List<T> {
     const __HEADER: &'static [u32] = &[7, 0, 0, 0, 1, 0, 0, 0, 0, 0];
     type __Children = crate::__private::Cons<T, crate::__private::Nil>;
     type Read<'a> = crate::ListRef<'a, T>;
-    type Mut<'a> = crate::ListMut<'a, T>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::ListMut::new(edit.edit)
-    }
     type Init<'a> = &'a [T::Init<'a>];
     type Removed = ();
 
@@ -681,7 +705,7 @@ impl<T: Schema> Schema for List<T> {
         } else {
             None
         };
-        blubber_core::encoding_list::measure(
+        blubber_core::encode::list::measure(
             &crate::product::borrowed_list::<T>(init),
             T::KIND == Kind::Variable,
             stride,
@@ -695,16 +719,16 @@ impl<T: Schema> Schema for List<T> {
             None
         };
         if let Some(width) = width
-            .filter(|_| blubber_core::encoding_product::contract(crate::product::markers::<Self>()))
+            .filter(|_| blubber_core::encode::product::contract(crate::product::markers::<Self>()))
         {
-            blubber_core::encoding_list::encode_fixed(
+            blubber_core::encode::list::encode_fixed(
                 &crate::product::borrowed_list::<T>(init),
                 destination,
                 width,
             );
             return;
         }
-        blubber_core::encoding_list::encode(
+        blubber_core::encode::list::encode(
             &crate::product::borrowed_list::<T>(init),
             destination,
             width,
@@ -741,6 +765,15 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
             key: K::KEY_DESCRIPTOR,
             value: V::WIRE_DESCRIPTOR,
         };
+    #[cfg(not(target_os = "solana"))]
+    const META: &'static crate::meta::SchemaMeta = &crate::meta::SchemaMeta::Map {
+        key: crate::meta::KeyMeta {
+            width: K::SIZE,
+            domain: K::KEY_LAYOUT.domain,
+            is_address: K::KEY_IS_ADDRESS,
+        },
+        value: V::META,
+    };
     const KIND: Kind = Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
     const MIN_SIZE: u32 = 4;
@@ -769,12 +802,6 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
     ];
     type __Children = crate::__private::Cons<V, crate::__private::Nil>;
     type Read<'a> = crate::MapRef<'a, K, V>;
-    type Mut<'a> = crate::MapMut<'a, K, V>;
-
-    #[inline(always)]
-    fn project<'a>(edit: crate::__private::Projection<'a, Self>) -> Self::Mut<'a> {
-        crate::MapMut::new(edit.edit)
-    }
     type Init<'a> = &'a [(K, V::Init<'a>)];
     type Removed = ();
 
@@ -797,7 +824,7 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
         };
         #[cfg(any(test, blubber_progress_guards))]
         work::record_map_width(fixed_width);
-        blubber_core::encoding_map::measure(
+        blubber_core::encode::map::measure(
             &crate::product::borrowed_map::<K, V>(init),
             K::SIZE,
             V::KIND == Kind::Variable,
@@ -817,9 +844,9 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
             None
         };
         if let Some(width) = width
-            .filter(|_| blubber_core::encoding_product::contract(crate::product::markers::<Self>()))
+            .filter(|_| blubber_core::encode::product::contract(crate::product::markers::<Self>()))
         {
-            blubber_core::encoding_map::encode_fixed(
+            blubber_core::encode::map::encode_fixed(
                 &crate::product::borrowed_map::<K, V>(init),
                 destination,
                 K::SIZE,
@@ -827,7 +854,7 @@ impl<K: MapKey, V: Schema> Schema for Map<K, V> {
             );
             return;
         }
-        blubber_core::encoding_map::encode(
+        blubber_core::encode::map::encode(
             &crate::product::borrowed_map::<K, V>(init),
             destination,
             K::SIZE,
@@ -864,11 +891,6 @@ pub fn checked_add(left: u32, right: u32) -> Result<u32> {
         .ok_or(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET))
 }
 
-pub(crate) fn mul(left: u32, right: u32) -> Result<u32> {
-    left.checked_mul(right)
-        .ok_or(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET))
-}
-
 #[doc(hidden)]
 #[inline(always)]
 pub fn check_depth<S: Schema>() -> Result<()> {
@@ -882,7 +904,8 @@ pub fn check_depth<S: Schema>() -> Result<()> {
 // Concrete roots exercised by blubber's internal acceptance and replay fixtures.
 macro_rules! concrete_root {
     ($($ty:ty),* $(,)?) => { $(impl RootSchema for $ty {
-        fn __layout() -> blubber_core::CheckedLayout<'static> { crate::__layout_of!($ty) }
+        #[inline(always)]
+        fn __table() -> blubber_core::FlatTable { crate::__table_of!($ty) }
     })* };
 }
 concrete_root!(

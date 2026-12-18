@@ -7,8 +7,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
-# The checkout build script generates differential test fixtures.
-include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs", "!/src/**/tests.rs", "!/src/readers_kani.rs"]
+include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs", "!/src/readers_kani.rs"]
 keywords = ["solana", "serialization", "zero-copy"]
 categories = ["no-std", "data-structures", "encoding"]
 
@@ -20,9 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["derive"]
 derive = ["dep:blubber-derive"]
 alloc = []
-verify-on-load = []
 pinocchio = ["dep:pinocchio", "dep:pinocchio-system", "dep:solana-program-log", "solana-address/curve25519", "blubber-core/program-error"]
-max-depth-16 = ["blubber-core/max-depth-16"]
 
 [dependencies]
 blubber-core.workspace = true

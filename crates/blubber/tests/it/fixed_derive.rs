@@ -1,10 +1,26 @@
 //! Production derives, packed wire fixtures and checked native-value readers.
 
-#[path = "../support/fixed.rs"]
-mod shapes;
+mod shapes {
+    use blubber::Fixed;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    pub struct Limits {
+        pub enabled: bool,
+        pub limit: u16,
+    }
+
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    pub struct Padded {
+        pub flag: bool,
+        pub total: u64,
+        pub limits: Limits,
+        pub raw: [u8; 3],
+    }
+}
 
 use blubber::{Error, ErrorKind, Fixed, Kind, List, Map, Schema, View};
-use blubber_core::{check_layout, validate, Layout, Leaf, MAX_DEPTH};
+use blubber_core::{check_layout, validate, MAX_DEPTH};
 use shapes::{Limits, Padded};
 
 #[derive(Clone, Copy, blubber::Fixed)]
@@ -75,42 +91,35 @@ fn padded_nested_values_preserve_repr_and_omit_every_padding_byte() {
 #[test]
 fn metadata_has_exact_declaration_ordinals_offsets_and_nested_layouts() {
     check_layout(Padded::LAYOUT, MAX_DEPTH).unwrap();
-    let Layout::Struct {
-        fixed_bytes,
-        fixed,
-        variable,
-    } = Padded::LAYOUT
-    else {
-        panic!("fixed struct descriptor");
-    };
-    assert_eq!(*fixed_bytes, 15);
-    assert!(variable.is_empty());
+    assert_eq!(Padded::LAYOUT.flat_header(0), Some(9));
+    assert_eq!(Padded::LAYOUT.flat_header(1), Some(15));
+    assert_eq!(Padded::LAYOUT.flat_header(3), Some(4));
+    assert_eq!(Padded::LAYOUT.flat_header(4), Some(0));
+    let fixed: Vec<_> = (0..4)
+        .map(|i| Padded::LAYOUT.flat_field(i, false).unwrap())
+        .collect();
     assert_eq!(
-        fixed
-            .iter()
-            .map(|field| field.declaration)
-            .collect::<Vec<_>>(),
+        fixed.iter().map(|(decl, _, _)| *decl).collect::<Vec<_>>(),
         [0, 1, 2, 3]
     );
     assert_eq!(
-        fixed.iter().map(|field| field.offset).collect::<Vec<_>>(),
+        fixed.iter().map(|(_, off, _)| *off).collect::<Vec<_>>(),
         [0, 1, 9, 12]
     );
-    let Layout::Struct {
-        fixed_bytes,
-        fixed,
-        variable,
-    } = fixed[2].layout
-    else {
-        panic!("nested fixed struct descriptor");
-    };
-    assert_eq!(*fixed_bytes, Limits::SIZE);
-    assert!(variable.is_empty());
-    assert_eq!(fixed.len(), 2);
-    assert_eq!((fixed[0].declaration, fixed[0].offset), (0, 0));
-    assert!(matches!(fixed[0].layout, Layout::Leaf(Leaf::Bool)));
-    assert_eq!((fixed[1].declaration, fixed[1].offset), (1, 1));
-    assert!(matches!(fixed[1].layout, Layout::Leaf(Leaf::Unsigned(2))));
+    let nested = fixed[2].2;
+    assert_eq!(nested.flat_header(0), Some(9));
+    assert_eq!(nested.flat_header(1), Some(Limits::SIZE));
+    assert_eq!(nested.flat_header(3), Some(2));
+    assert_eq!(nested.flat_header(4), Some(0));
+    let f0 = nested.flat_field(0, false).unwrap();
+    assert_eq!((f0.0, f0.1), (0, 0));
+    assert_eq!(f0.2.flat_header(0), Some(3));
+    let f1 = nested.flat_field(1, false).unwrap();
+    assert_eq!((f1.0, f1.1), (1, 1));
+    assert_eq!(
+        (f1.2.flat_header(0), f1.2.flat_header(1)),
+        (Some(1), Some(2))
+    );
 }
 
 #[test]
@@ -201,7 +210,7 @@ fn derived_values_use_fixed_list_and_map_strides() {
         .read::<List<Limits>>()
         .unwrap();
     assert_eq!(
-        list.try_iter().collect::<Result<Vec<_>, _>>(),
+        list.iter().collect::<Result<Vec<_>, _>>(),
         Ok(values.to_vec())
     );
     let entries = [(1u16, values[0]), (256, values[1])];
@@ -212,8 +221,8 @@ fn derived_values_use_fixed_list_and_map_strides() {
         .unwrap()
         .read::<Map<u16, Limits>>()
         .unwrap();
-    assert_eq!(map.try_get(&256), Ok(Some(values[1])));
-    assert_eq!(map.try_get(&2), Ok(None));
+    assert_eq!(map.get(&256), Ok(Some(values[1])));
+    assert_eq!(map.get(&2), Ok(None));
 }
 
 #[test]
@@ -280,9 +289,9 @@ fn fixed_derived_chunks_match_checked_selection_and_rebase_nested_faults() {
                 .unwrap()
                 .read::<List<Alias>>()
                 .unwrap();
-            let mut iter = list.try_iter();
+            let mut iter = list.iter();
             for i in 0..count {
-                let expected = list.try_get(i).map(Option::unwrap);
+                let expected = list.get(i).map(Option::unwrap);
                 assert_eq!(iter.next(), Some(expected));
                 if expected.is_err() {
                     assert_eq!(
@@ -298,5 +307,91 @@ fn fixed_derived_chunks_match_checked_selection_and_rebase_nested_faults() {
             assert_eq!(iter.next(), None);
             assert_eq!(iter.clone().next(), None);
         }
+    }
+}
+
+#[test]
+fn fixed_and_padded_multi_field_tuple_enums_roundtrip_and_validate() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    #[repr(u8)]
+    enum EqualTuple {
+        Pair(u16, u16) = 0,
+        Triple(u8, bool, u16) = 2,
+        Word(u32) = 5,
+    }
+    assert_eq!(EqualTuple::SIZE, 5);
+    assert_eq!(
+        fixed_bytes(EqualTuple::Pair(0x0102, 0x0304)),
+        [0, 2, 1, 4, 3]
+    );
+    assert_eq!(
+        EqualTuple::decode(&[0, 2, 1, 4, 3]),
+        Ok(EqualTuple::Pair(0x0102, 0x0304))
+    );
+    assert_eq!(
+        fixed_bytes(EqualTuple::Triple(9, true, 0x1234)),
+        [2, 9, 1, 0x34, 0x12]
+    );
+    assert_eq!(
+        EqualTuple::decode(&[2, 9, 1, 0x34, 0x12]),
+        Ok(EqualTuple::Triple(9, true, 0x1234))
+    );
+    assert_eq!(
+        EqualTuple::decode(&[2, 9, 2, 0, 0]),
+        Err(Error::new(ErrorKind::InvalidBool, 2))
+    );
+    assert_eq!(
+        EqualTuple::decode(&[1, 0, 0, 0, 0]),
+        Err(Error::new(ErrorKind::InvalidTag, 0))
+    );
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Fixed)]
+    #[blubber(padded)]
+    #[repr(u8)]
+    enum PaddedTuple {
+        Empty = 0,
+        Pair(u16, bool) = 1,
+        Wide(u32, u16) = 3,
+    }
+    assert_eq!(PaddedTuple::SIZE, 7);
+    assert_eq!(fixed_bytes(PaddedTuple::Empty), [0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        fixed_bytes(PaddedTuple::Pair(0x0506, true)),
+        [1, 6, 5, 1, 0, 0, 0]
+    );
+    assert_eq!(
+        fixed_bytes(PaddedTuple::Wide(0x01020304, 0x0708)),
+        [3, 4, 3, 2, 1, 8, 7]
+    );
+    assert_eq!(
+        PaddedTuple::decode(&[1, 6, 5, 1, 0, 0, 0]),
+        Ok(PaddedTuple::Pair(0x0506, true))
+    );
+    assert_eq!(
+        PaddedTuple::decode(&[1, 6, 5, 1, 0, 9, 0]),
+        Err(Error::new(ErrorKind::InvalidPadding, 5))
+    );
+    assert_eq!(
+        PaddedTuple::decode(&[3, 4, 3, 2, 1, 8, 7]),
+        Ok(PaddedTuple::Wide(0x01020304, 0x0708))
+    );
+
+    #[cfg(not(target_os = "solana"))]
+    {
+        let blubber::meta::SchemaMeta::Enum {
+            variants, padded, ..
+        } = PaddedTuple::META
+        else {
+            panic!("expected Enum meta");
+        };
+        assert!(*padded);
+        let blubber::meta::VariantPayloadMeta::Struct(fields) = variants[1].payload else {
+            panic!("expected Struct payload meta for multi-field tuple variant");
+        };
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].name, "0");
+        assert_eq!(fields[0].fixed_offset, Some(0));
+        assert_eq!(fields[1].name, "1");
+        assert_eq!(fields[1].fixed_offset, Some(2));
     }
 }

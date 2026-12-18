@@ -7,6 +7,7 @@ use crate::layout::{descriptor_valid, width_spec};
 use crate::struct_layout::directory_size;
 #[cfg(verus_only)]
 use crate::words::le_word;
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{check_layout, read_u32, Error, ErrorKind, Layout, Result, Span, MAX_DEPTH};
 use vstd::prelude::*;
@@ -136,15 +137,6 @@ pub fn partition_list(bytes: &[u8], layout: &Layout) -> (result: Result<ListPart
     partition_list_mode(bytes, layout, true)
 }
 
-/// Checks header extents while leaving unrelated stored ends lazy.
-#[inline(always)]
-pub(crate) fn partition_list_header(bytes: &[u8], layout: &Layout) -> (result: Result<ListPartition>)
-    ensures header_iff(result, bytes@, *layout),
-        result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
-{
-    partition_list_mode(bytes, layout, false)
-}
-
 /// Relates the shared stored-end checker to the list's independent shape.
 #[verifier::spinoff_prover]
 proof fn list_directory_relation(bytes: Seq<u8>, layout: Layout, count: u32, words: u32, payload: u32)
@@ -184,8 +176,7 @@ proof fn list_directory_relation(bytes: Seq<u8>, layout: Layout, count: u32, wor
     }
 }
 
-#[cfg_attr(all(target_os = "solana", feature = "max-depth-16"), inline(never))]
-#[cfg_attr(all(target_os = "solana", not(feature = "max-depth-16")), inline(always))]
+#[cfg_attr(target_os = "solana", inline(never))]
 fn partition_list_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: Result<ListPartition>)
     ensures strict ==> partition_iff(result, bytes@, *layout),
         !strict ==> header_iff(result, bytes@, *layout),
@@ -193,15 +184,18 @@ fn partition_list_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: 
 {
     hide(le_word);
     check_layout(layout, MAX_DEPTH)?;
-    let width=if let Layout::Flat{checked}=layout {
+    let width = if let Layout::Flat(checked) = layout {
         proof{reveal(crate::layout_head::head_spec);}
         if checked.header(0)!=7{return Err(ErrorKind::InvalidSchema.into());}
         proof{reveal(crate::layout_head::head_spec);}
         crate::layout::flat_fixed_width(checked.only_child())
-    }else{match layout.head() {
-        LayoutHead::List { element } => fixed_width(&element),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+    } else {
+        proof { reveal(crate::layout_head::head_spec); }
+        match layout {
+            Layout::List { element } => fixed_width(element),
+            _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+        }
+    };
 
     if bytes.len() > u32::MAX as usize {
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));

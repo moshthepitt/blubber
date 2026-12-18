@@ -1,21 +1,19 @@
-//! Procedural macros for [`blubber`](https://docs.rs/blubber/latest/blubber/). [`#[schema]`][macro@schema] generates initializers, borrowed views and editors for fixed- and variable-size records. [`#[derive(Fixed)]`][Fixed] generates packed fixed-width codecs without native Rust padding.
+//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.5.0/blubber/). [`#[account]`][macro@account], [`#[record]`][macro@record] and [`#[schema]`][macro@schema] generate initialisers, borrowed views and editors for fixed- and variable-size records. [`#[derive(Fixed)]`][Fixed] generates packed fixed-width codecs without native Rust padding.
 //!
 //! ## Invoke the macros directly
 //!
-//! Most programs use the default `derive` feature on `blubber` and write `#[blubber::schema]`. If you depend on `blubber-derive` directly, also depend on `blubber`, because the expanded code resolves `Schema` and `Schema::measure` through that dependency.
+//! Most programs use the default `derive` feature on `blubber` and write `#[blubber::account]` or `#[blubber::record]`. If you depend on `blubber-derive` directly, also depend on `blubber`, because the expanded code resolves `Schema` and `Schema::measure` through that dependency.
 //!
 //! ```
-//! // docs:start direct-schema
 //! #[blubber_derive::schema]
 //! struct Position { x: u64, y: u64 }
 //!
 //! let input = PositionInit { x: 3, y: 4 };
 //! assert_eq!(<Position as blubber::Schema>::measure(&input)?, 16);
-//! // docs:end direct-schema
 //! # Ok::<(), blubber::Error>(())
 //! ```
 //!
-//! See the [crate README](https://github.com/moshthepitt/blubber/blob/main/crates/blubber-derive/README.md#choose-a-macro).
+//! See the [crate README](https://github.com/moshthepitt/blubber/blob/v0.5.0/crates/blubber-derive/README.md#choose-a-macro).
 
 #![forbid(unsafe_code)]
 
@@ -29,6 +27,35 @@ mod hygiene;
 mod product;
 mod schema;
 mod schema_read;
+mod v05;
+
+pub(crate) fn extract_docs(attrs: &[syn::Attribute]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for attr in attrs {
+        if !attr.path().is_ident("doc") {
+            continue;
+        }
+        if let syn::Meta::NameValue(nv) = &attr.meta {
+            if let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) = &nv.value
+            {
+                for raw in s.value().lines() {
+                    let trimmed = raw.strip_prefix(' ').unwrap_or(raw);
+                    lines.push(trimmed.trim_end().to_string());
+                }
+            }
+        }
+    }
+    while lines.first().is_some_and(|l| l.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
 
 // Const items have call-site name resolution even inside an anonymous const.
 // Avoid capturing identifiers embedded in consumer field types or const exprs.
@@ -70,7 +97,7 @@ fn library_path() -> syn::Result<proc_macro2::TokenStream> {
 
 /// Derives packed fixed-width codecs and schema metadata for a native struct or enum.
 ///
-/// Accepts nonempty, named, nongeneric structs that implement `Copy`. Every
+/// Accepts non-empty, named, non-generic structs that implement `Copy`. Every
 /// field must implement Blubber's `Fixed` and fixed-kind `Schema` contracts.
 /// Fields encode in declaration order; native padding is not encoded.
 /// Enums require `#[repr(u8)]`, explicit byte tags and either equal fixed payload widths
@@ -91,135 +118,84 @@ pub fn derive_fixed(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     .into()
 }
 
-/// Generates the schema implementation, initializer, borrowed reader and exclusive editor for a struct or enum.
+/// Low-level schema macro generating `Schema`, `Init`, borrowed `Ref`, and `Owned` (under `alloc`).
 ///
-/// A schema describes the fields and how to encode them. Use `#[blubber::schema]` on a nested schema, which implements `Schema` and may take type and const generics. Concrete schemas also implement `RootSchema`. Use `#[blubber::schema(account)]` on a concrete account root to also implement `AccountSchema`, compute its canonical identity by default and generate `space`, `encoded_len_of`, `initialize` and `load`.
+/// Prefer [`macro@account`] for account roots (which adds `<Name>View`, `<Name>Edit`,
+/// `<Name>FixedMut`, `<Name>VarEdit`, `Account`, and `&mut [u8]` slice entry points) and
+/// [`macro@record`] for nested structs (which adds `<Name>Edit`, `<Name>FixedMut`, and
+/// `VarMutSchema`). Use `#[blubber::schema]` directly only when you want the raw
+/// `Schema`/`RootSchema`/`Init`/`Ref`/`Owned` layer without v0.5 session handles.
 ///
-/// For an account root `Queue`, the macro generates `QueueInit`, `QueueRef` and `QueueMut`, plus `QueueOwned` when `alloc` is enabled on `blubber`. Enabling `pinocchio` on `blubber` adds the on-chain `create`, `create_pda`, `create_with_options`, `close`, `with_close`, `with_read` and `with_edit` methods in the tables below. On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/latest/blubber/example_generated/index.html) shows the full expansion for `Queue`; that module is built only for documentation. See the [guide](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
+/// Accepts non-empty named structs (including type and const generics for nested schemas)
+/// and non-generic `#[repr(u8)]` enums with explicit byte tags (unit, single- or multi-field
+/// tuple, and struct variants). Generic structs do not implement `RootSchema` and cannot use
+/// `account`. Inside field macros, spell the owner type explicitly instead of `Self`.
+/// Field accessor names can be overridden with `#[blubber(accessor = "other_name")]`.
 ///
-/// Concrete `#[repr(u8)]` enums with explicit byte tags are nested schemas.
-/// They also generate a borrowed variant editor enum.
-/// Accepts nonempty, named structs. Type and const generics are supported for
-/// nested fields. A generic named after a generated marker or companion is
-/// rejected with a rename diagnostic; consumer generic tokens stay unchanged.
-/// Generic structs do not implement `RootSchema` and cannot use
-/// `account`. Inside field macros, spell the owner type explicitly instead of
-/// `Self`. Fields must implement `Schema`; their metadata selects the packed
-/// fixed prefix and variable payloads. Concrete `account` schemas also emit
-/// account constructors and a mutable root
-/// session with checked reads and explicit commit. Accessor names can be
-/// overridden with `#[blubber(accessor = "other_name")]`.
-/// Account identity hashes the resolved canonical wire descriptor, namespace,
-/// format and semantic epoch in constant evaluation. Set `namespace = "..."`
-/// and `semantic_epoch = N` for a stable application contract; omission uses
-/// the literal `account:<Name>` and epoch zero. Explicit `discriminator = [..]`
-/// overrides retain exact bytes and require deliberate version changes.
-/// Account schemas implement SDK-independent `AccountSchema` metadata.
-/// `space(reserve)` checks minimum-envelope sizing without an initializer.
+/// With `#[blubber::schema(account)]` on a concrete struct, Blubber also implements
+/// `AccountSchema`, computes the canonical SHA-256 layout-bound discriminator at compile time
+/// (configured via `namespace = "..."`, `semantic_epoch = N`, or explicit `discriminator = [..]`),
+/// and emits `space`, `encoded_len_of`, `load_fixed_prefix`, and `const META` (stripped on SBF).
+///
+/// On docs.rs, [`blubber::example_generated`](https://docs.rs/blubber/0.5.0/blubber/example_generated/index.html)
+/// shows the full `#[blubber::account]` expansion for `Queue`. See the
+/// [guide](https://github.com/moshthepitt/blubber/blob/v0.5.0/docs/guide.md#define-a-schema).
 ///
 /// # Generated account API
 ///
-/// The [example expansion](https://docs.rs/blubber/latest/blubber/example_generated/index.html) uses
-/// a concrete account with two public fields, `authority: Address` and
-/// `values: List<u64>`. Each field gets a reader, a fallible reader and a
-/// mutable selector. The marker implements `Schema`, `RootSchema` and
-/// `AccountSchema`, which describe its wire layout and account metadata.
+/// The [example expansion](https://docs.rs/blubber/0.5.0/blubber/example_generated/index.html) uses
+/// a concrete `#[blubber::account]` with two public fields, `authority: Address` and
+/// `values: List<u64>`.
 ///
-/// ## Types and fields
+/// ## Types and traits
 ///
 /// | Generated item | Purpose |
 /// | --- | --- |
-/// | [`Schema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-Schema-for-Queue) | Defines the wire layout, projections and codecs. |
-/// | [`RootSchema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-RootSchema-for-Queue) | Provides the layout for a concrete root. |
-/// | [`AccountSchema`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#impl-AccountSchema-for-Queue) | Provides account identity and checked sizing. |
-/// | [`Queue`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html) | Schema marker and account entry points. |
-/// | [`QueueInit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html) | Borrowed initializer with one field per schema field. |
-/// | [`QueueRef`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html) | Copyable reader over borrowed bytes. |
-/// | [`QueueMut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html) | Exclusive editor over account storage. |
-/// | [`QueueOwned`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueOwned.html) | Independent owned fields with `alloc`. |
-/// | [`QueueInit.authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html#structfield.authority) | Public key copied into the new queue. |
-/// | [`QueueInit.values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueInit.html#structfield.values) | Borrowed slice of initial values. |
-/// | [`QueueOwned.authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueOwned.html#structfield.authority) | Independent copy of the public key. |
-/// | [`QueueOwned.values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueOwned.html#structfield.values) | Owned vector of the queue values. |
+/// | [`Schema`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#impl-Schema-for-Queue) | Defines the wire layout (`Layout::Flat`) and codecs. |
+/// | [`RootSchema`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#impl-RootSchema-for-Queue) | Supplies the certified flat layout table for a concrete root. |
+/// | [`AccountSchema`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#impl-AccountSchema-for-Queue) | Supplies account identity, `FIXED_PREFIX_LEN` and `MIN_ACCOUNT_LEN`. |
+/// | [`Queue`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html) | Schema marker and account entry points (`#[blubber::account]`). |
+/// | [`QueueInit`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.QueueInit.html) | Borrowed initialiser with one field per schema field. |
+/// | [`QueueRef`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.QueueRef.html) | Copyable `View`-backed reader over borrowed bytes. |
+/// | [`QueueOwned`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.QueueOwned.html) | Independent owned mirror under `alloc`. |
+/// | `QueueView` / `QueueEdit` / `QueueFixedMut` / `QueueVarEdit` | Split-borrow view and mutable editor types (generated by `#[blubber::account]`). |
 ///
 /// ## Identity and sizing
 ///
 /// | Generated item | Purpose |
 /// | --- | --- |
-/// | [`Queue::DISCRIMINATOR`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.DISCRIMINATOR) | Eight-byte account identity. |
-/// | [`Queue::NAMESPACE`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.NAMESPACE) | Namespace used for account identity. |
-/// | [`Queue::SEMANTIC_EPOCH`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.SEMANTIC_EPOCH) | Application version used for account identity. |
-/// | [`Queue::WIRE_DESCRIPTOR_BYTES`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.WIRE_DESCRIPTOR_BYTES) | Canonical wire descriptor. |
-/// | [`Queue::MIN_ACCOUNT_LEN`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.MIN_ACCOUNT_LEN) | Minimum encoded size including the envelope. |
-/// | [`Queue::FIXED_PREFIX_LEN`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#associatedconstant.FIXED_PREFIX_LEN) | Byte length of the envelope plus all fixed-width fields. |
-/// | [`Queue::space`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.space) | Add spare capacity to the minimum size. |
-/// | [`Queue::encoded_len_of`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.encoded_len_of) | Measure and validate a specific initializer. |
+/// | [`Queue::DISCRIMINATOR`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.DISCRIMINATOR) | Eight-byte account identity. |
+/// | [`Queue::NAMESPACE`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.NAMESPACE) | Namespace used for account identity. |
+/// | [`Queue::SEMANTIC_EPOCH`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.SEMANTIC_EPOCH) | Application version used for account identity. |
+/// | [`Queue::WIRE_DESCRIPTOR_BYTES`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.WIRE_DESCRIPTOR_BYTES) | Canonical wire descriptor. |
+/// | [`Queue::MIN_ACCOUNT_LEN`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.MIN_ACCOUNT_LEN) | Minimum encoded size including the header. |
+/// | [`Queue::FIXED_PREFIX_LEN`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#associatedconstant.FIXED_PREFIX_LEN) | Byte length of the header plus all fixed-width fields. |
+/// | [`Queue::space`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#method.space) | Add spare capacity to the minimum size. |
+/// | [`Queue::encoded_len_of`](https://docs.rs/blubber/0.5.0/blubber/example_generated/struct.Queue.html#method.encoded_len_of) | Measure and validate a specific initialiser. |
 ///
-/// ## Storage entry points
-///
-/// | Generated item | Purpose |
-/// | --- | --- |
-/// | [`Queue::initialize`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.initialize) | Write an initializer to zero-identity storage. |
-/// | [`Queue::load`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load) | Read bytes after validating the complete encoding. |
-/// | [`Queue::load_fixed_prefix`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_fixed_prefix) | Validate the envelope and fixed-width prefix only, skipping variable payloads. |
-/// | [`Queue::load_trusted`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_trusted) | Read bytes lazily under the caller's current-schema writer obligation. |
-/// | [`Queue::load_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_mut) | Edit storage with the backend's default load policy. |
-/// | [`Queue::load_checked_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_checked_mut) | Validate and open an editor, recovering valid poisoned storage. |
-/// | [`Queue::load_trusted_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.load_trusted_mut) | Open a lazy editor under the caller's current-schema writer obligation. |
-///
-/// ## On-chain account helpers (with `pinocchio`)
+/// ## Direct `&mut [u8]` slice entry points (`#[blubber::account]`)
 ///
 /// | Generated item | Purpose |
 /// | --- | --- |
-/// | [`Queue::create`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create) | Create and initialize a signer-provided account with exact measured space. |
-/// | [`Queue::create_pda`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create_pda) | Create and initialize a program-derived account using seeds and bump. |
-/// | [`Queue::create_with_options`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.create_with_options) | Create and initialize an account with explicit funding, spare reserve, and optional PDA seeds. |
-/// | [`Queue::allocate_account`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_account) | Deprecated wrapper around `create_with_options` for a signer-provided account. |
-/// | [`Queue::allocate_pda`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.allocate_pda) | Deprecated wrapper around `create_with_options` for a program-derived account. |
-/// | [`Queue::close`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.close) | Close an authenticated account, scrub its envelope, and reclaim lamports. |
-/// | [`Queue::with_close`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_close) | Authorize via a read closure, then close the account in one exclusive borrow. |
-/// | [`Queue::with_read`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_read) | Authenticate and read lazily within a shared account borrow. |
-/// | [`Queue::with_read_checked`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_read_checked) | Validate the complete account before the read callback. |
-/// | [`Queue::with_edit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_edit) | Edit lazily with default headroom and commit on callback success. |
-/// | [`Queue::with_edit_options`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_edit_options) | Edit lazily with explicit growth, funding and refund options. |
-/// | [`Queue::with_edit_checked`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_edit_checked) | Validate the complete account before editing with default headroom. |
-/// | [`Queue::with_edit_checked_options`](https://docs.rs/blubber/latest/blubber/example_generated/struct.Queue.html#method.with_edit_checked_options) | Validate the complete account before editing with explicit options. |
+/// | `Queue::init(&mut [u8], QueueInit)` | Write an initialiser into zero-identity account bytes. |
+/// | `Queue::read(&[u8])` | Validate the complete format 1 account and open `QueueView`. |
+/// | `Queue::read_unchecked(&[u8])` | Check the 12-byte header and minimum length (`used_len == MIN_ACCOUNT_LEN` on all-fixed accounts) and open `QueueView`. |
+/// | `Queue::edit(&mut [u8], \|q\| ...)` | Validate the complete format 1 account and run a closure on `QueueEdit`. |
+/// | `Queue::edit_unchecked(&mut [u8], \|q\| ...)` | Check the 12-byte header and minimum length (`used_len == MIN_ACCOUNT_LEN` on all-fixed accounts) and run a closure on `QueueEdit`. |
 ///
-/// ## Reader methods
+/// ## Pinocchio runtime helpers (with `pinocchio`)
 ///
-/// | Generated item | Purpose |
-/// | --- | --- |
-/// | [`QueueRef::authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.authority) | Read the public key, panicking on invalid bytes. |
-/// | [`QueueRef::try_authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.try_authority) | Read the public key with error propagation. |
-/// | [`QueueRef::values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.values) | Read the borrowed values list, panicking on invalid bytes. |
-/// | [`QueueRef::try_values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.try_values) | Read the borrowed values list with error propagation. |
-/// | [`QueueRef::validate`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.validate) | Check the selected subtree. |
-/// | [`QueueRef::verify`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.verify) | Check the complete active account encoding. |
-/// | [`QueueRef::used_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.used_len) | Report the logical size including the envelope. |
-/// | [`QueueRef::storage_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.storage_len) | Report the loaded storage length. |
-/// | [`QueueRef::to_owned`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueRef.html#method.to_owned) | Validate and copy the selected subtree with `alloc`. |
+/// Use the closure adapter in `blubber::pinocchio` (`create`, `read`, `edit`,
+/// `read_unchecked`, `edit_unchecked`, `migrate_prefix`, `migrate`, `trim`, `close`)
+/// with `Grow::{None, Spare}` and `Payer::{Prepaid, Signer, Pda}`.
 ///
-/// ## Editor methods
+/// ## View and editor methods (`QueueView` / `QueueEdit`)
 ///
-/// | Generated item | Purpose |
-/// | --- | --- |
-/// | [`QueueMut::authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.authority) | Read the current public key, panicking on invalid state. |
-/// | [`QueueMut::try_authority`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.try_authority) | Read the current public key with error propagation. |
-/// | [`QueueMut::authority_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.authority_mut) | Borrow the public key editor. |
-/// | [`QueueMut::values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.values) | Read the current values list, panicking on invalid state. |
-/// | [`QueueMut::try_values`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.try_values) | Read the current values list with error propagation. |
-/// | [`QueueMut::values_mut`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.values_mut) | Borrow the list editor. |
-/// | [`QueueMut::reborrow`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.reborrow) | Open a shorter exclusive borrow. |
-/// | [`QueueMut::validate`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.validate) | Check the selected subtree. |
-/// | [`QueueMut::verify`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.verify) | Check the active account encoding without changing state. |
-/// | [`QueueMut::used_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.used_len) | Report logical size, panicking on invalid state. |
-/// | [`QueueMut::try_used_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.try_used_len) | Report logical size after checking the session and envelope. |
-/// | [`QueueMut::storage_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.storage_len) | Report physical size, panicking on invalid state. |
-/// | [`QueueMut::try_storage_len`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.try_storage_len) | Report physical size after checking the session. |
-/// | [`QueueMut::reserve`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.reserve) | Ensure physical room beyond the logical size. |
-/// | [`QueueMut::shrink_to_fit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.shrink_to_fit) | Attempt or schedule compaction to the logical size. |
-/// | [`QueueMut::commit`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.commit) | Finish the exclusive storage session and return its receipt. |
-/// | [`QueueMut::to_owned`](https://docs.rs/blubber/latest/blubber/example_generated/struct.QueueMut.html#method.to_owned) | Validate and copy the selected subtree with `alloc`. |
+/// - Fixed-prefix fields where every byte pattern is valid (integers, `Address`, `[u16; 4]`) get direct getters with no `Result` (`q.authority()`).
+/// - Constrained fixed fields (`bool`, `f32`, `f64`, `FixedOption`, fixed enums) and all variable fields (`q.values()`) return `Result`.
+/// - `split_fixed_mut()` and `split_mut()` return disjoint mutable fixed cells and a variable-region editor.
+/// - Mutable variable accessors (`q.values()`) route every resize or shift through `blubber_core::splice`, never lock a handle after a failed edit, and never mutate in `Drop`.
+/// - Outside `target_os = "solana"`, `#[blubber::account]` emits `const META` unconditionally; under `alloc`, it also generates `QueueOwned` (`OwnedSchema`) and enables `blubber::meta::export_schema_json`.
 #[proc_macro_attribute]
 pub fn schema(
     attributes: proc_macro::TokenStream,
@@ -229,6 +205,38 @@ pub fn schema(
         .and_then(|library| {
             let input: proc_macro2::TokenStream = input.into();
             schema::expand(attributes.into(), input, &library)
+        })
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Defines a top-level format 1 Blubber account with split-borrow `&[u8]` / `&mut [u8]`
+/// `init`, `read`, `read_unchecked`, `edit`, `edit_unchecked` entry points and off-chain
+/// `const META` (stripped on SBF).
+#[proc_macro_attribute]
+pub fn account(
+    attributes: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    library_path()
+        .and_then(|library| {
+            let input: proc_macro2::TokenStream = input.into();
+            v05::expand_account(attributes.into(), input, &library)
+        })
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Defines a nested format 1 Blubber record (struct or `#[repr(u8)]` enum).
+#[proc_macro_attribute]
+pub fn record(
+    attributes: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    library_path()
+        .and_then(|library| {
+            let input: proc_macro2::TokenStream = input.into();
+            v05::expand_record(attributes.into(), input, &library)
         })
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()

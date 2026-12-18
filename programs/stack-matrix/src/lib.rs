@@ -1,4 +1,4 @@
-//! SBF stack acceptance across schema depth, fixed width and edit families.
+//! SBF stack acceptance across depth-16 nesting, wide fixed values, and edit families.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
@@ -18,7 +18,7 @@ pinocchio::default_allocator!();
 #[cfg(target_os = "solana")]
 pinocchio::nostd_panic_handler!();
 
-/// Runs one family against a nested schema, or the intentional overflow control.
+/// Runs one family against a depth-16 nested schema, or the intentional overflow control.
 pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
     #[cfg(feature = "overflow")]
     {
@@ -33,26 +33,9 @@ pub fn process_instruction(id: &Address, accounts: &mut [AccountView], ix: &[u8]
     }
     #[cfg(not(feature = "overflow"))]
     {
-        #[cfg(all(
-            not(feature = "depth16"),
-            not(feature = "medium"),
-            not(feature = "wide"),
-            not(feature = "alloc")
-        ))]
-        if let Some((&7, rest)) = ix.split_first() {
-            return op_screen::run(id, accounts, rest);
-        }
         fixture::run(id, accounts, ix)
     }
 }
 
 #[cfg(not(feature = "overflow"))]
 mod fixture;
-#[cfg(all(
-    not(feature = "overflow"),
-    not(feature = "depth16"),
-    not(feature = "medium"),
-    not(feature = "wide"),
-    not(feature = "alloc")
-))]
-mod op_screen;

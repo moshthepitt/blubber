@@ -15,12 +15,8 @@ impl Schema for Domain {
     const __HEADER: &'static [u32] = <u8 as Schema>::__HEADER;
     type __Children = blubber::__private::Nil;
     type Read<'a> = &'a [u8];
-    type Mut<'a> = blubber::raw::Edit<'a>;
     type Init<'a> = u8;
     type Removed = ();
-    fn project(edit: blubber::__private::Projection<'_, Self>) -> Self::Mut<'_> {
-        blubber::raw::into_edit(edit)
-    }
     fn read(view: View<'_>) -> Result<Self::Read<'_>> {
         if view.read_fixed::<u8>()? == 255 {
             return Err(Error::new(ErrorKind::InvalidTag, view.base()));

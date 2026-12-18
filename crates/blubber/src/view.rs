@@ -1,6 +1,6 @@
 //! Exact borrowed regions and shared, lazy read selection.
 
-use blubber_core::{check_layout, checked_u32, Layout, LayoutHead, Span, MAX_DEPTH};
+use blubber_core::{check_layout, checked_u32, Layout, Span, MAX_DEPTH};
 
 use crate::schema::checked_add;
 use crate::{Error, ErrorKind, Fixed, Result, RootSchema, Schema};
@@ -54,27 +54,23 @@ macro_rules! count_try {
         }
     };
 }
-pub(crate) use count_try;
 
 // Share header checks and keep each caller's arithmetic within its CU bounds.
 // Both extent forms enforce the u32 wire bound on 32-bit and 64-bit hosts.
 macro_rules! read_list_header {
     ($view:ident, $wide:literal) => {{
-        let element = if let Layout::Flat { checked } = $view.layout {
-            if checked.header(0) != 7 {
-                return Err(ErrorKind::InvalidSchema.into());
+        let element = match $view.layout {
+            Layout::Flat(checked) => {
+                if checked.try_header(0) != Some(7) {
+                    return Err(ErrorKind::InvalidSchema.into());
+                }
+                Layout::Flat(checked.try_child(0, true).ok_or(ErrorKind::InvalidSchema)?)
             }
-            Layout::Flat {
-                checked: checked.child(0, true),
-            }
-        } else {
-            match $view.layout.head() {
-                LayoutHead::List { element } => element,
-                _ => return Err(ErrorKind::InvalidSchema.into()),
-            }
+            Layout::List { element } => *element,
+            _ => return Err(ErrorKind::InvalidSchema.into()),
         };
         let count = $view.word(0)?;
-        let width = width(&element);
+        let width = element.fixed_size();
         let payload = match width {
             Some(width) => {
                 $view.exact(
@@ -153,63 +149,34 @@ impl<'a> View<'a> {
         })
     }
 
-    #[inline(always)]
-    // The caller has admitted the slice and its account-relative end.
-    pub(crate) fn admitted_flat(
-        bytes: &'a [u8],
-        checked: blubber_core::CheckedLayout<'static>,
-        base: u32,
-    ) -> Self {
-        Self {
-            bytes,
-            layout: Layout::Flat { checked },
-            base,
-        }
-    }
-
     /// Loads a root after checking its envelope, discriminator and minimum size.
     ///
-    /// With `verify-on-load`, scans the full root before returning. Otherwise
-    /// work is constant in account content. Spare storage is excluded from the
-    /// returned view. An all-zero expected discriminator is `InvalidSchema`.
-    /// Short envelopes return `Truncated` at zero, mismatches `Discriminator`
-    /// at zero, and invalid used lengths `UsedLength` at eight.
+    /// Work is constant in account content without scanning the full payload.
+    /// Spare storage is excluded from the returned view. An all-zero expected
+    /// discriminator is `InvalidSchema`. Short envelopes return `Truncated` at
+    /// zero, mismatches `Discriminator` at zero, and invalid used lengths
+    /// `UsedLength` at eight.
     ///
     /// Trust requires bytes written by this program through blubber, with owner
-    /// and discriminator checked. Reads and edits check only touched structure;
-    /// malformed directories can alias siblings within the account.
+    /// and discriminator checked. Reads check only touched structure;
+    /// malformed unvisited offset tables can overlap sibling spans until validated.
     #[inline(always)]
     pub fn load_trusted<S: RootSchema>(bytes: &'a [u8], discriminator: [u8; 8]) -> Result<Self> {
-        let view = Self::load_envelope::<S>(bytes, discriminator)?;
-        #[cfg(feature = "verify-on-load")]
-        view.validate()?;
-        Ok(view)
+        Self::load_envelope::<S>(bytes, discriminator)
     }
 
     #[inline(always)]
     fn load_envelope<S: RootSchema>(bytes: &'a [u8], discriminator: [u8; 8]) -> Result<Self> {
         let used = check_account_envelope(bytes, discriminator, S::MIN_SIZE)?;
+        if let Some(fixed) = S::FIXED_SIZE {
+            if used > checked_add(12, fixed)? {
+                return Err(Error::new(ErrorKind::UsedLength, 8));
+            }
+        }
         // The proved envelope check establishes every View bound here.
         Ok(Self {
             bytes: &bytes[12..used as usize],
-            layout: Layout::Flat {
-                checked: S::__layout(),
-            },
-            base: 12,
-        })
-    }
-
-    #[inline(always)]
-    pub(crate) fn load_layout(
-        bytes: &'a [u8],
-        discriminator: [u8; 8],
-        layout: Layout,
-        minimum: u32,
-    ) -> Result<Self> {
-        let used = blubber_core::raw::account_used(bytes, discriminator, minimum)?;
-        Ok(Self {
-            bytes: &bytes[12..used as usize],
-            layout,
+            layout: Layout::Flat(S::__table()),
             base: 12,
         })
     }
@@ -267,21 +234,14 @@ impl<'a> View<'a> {
         let prefix = &bytes[12..end];
         for field in fixed {
             let start = field.offset as usize;
-            let field_len = width(field.layout).ok_or(ErrorKind::InvalidSchema)? as usize;
+            let field_len = field.layout.fixed_size().ok_or(ErrorKind::InvalidSchema)? as usize;
             let field_end = start
                 .checked_add(field_len)
                 .ok_or(ErrorKind::InvalidSchema)?;
             if field_end > prefix.len() {
                 return Err(ErrorKind::InvalidSchema.into());
             }
-            if matches!(
-                field.layout,
-                Layout::Leaf(
-                    blubber_core::Leaf::Unsigned(_)
-                        | blubber_core::Leaf::Signed(_)
-                        | blubber_core::Leaf::Raw(_)
-                )
-            ) {
+            if field.layout.is_unrestricted() {
                 continue;
             }
             blubber_core::validate(&prefix[start..field_end], field.layout, MAX_DEPTH - 1)
@@ -349,11 +309,11 @@ impl<'a> View<'a> {
     /// return `IndexOutOfBounds`; a nonstruct descriptor returns `InvalidSchema`.
     #[doc(hidden)]
     pub fn field(self, declaration: u16) -> Result<Self> {
-        if let Layout::Flat { checked } = self.layout {
+        if let Layout::Flat(checked) = self.layout {
             return self.field_flat(checked, declaration);
         }
-        let (fixed_bytes, fixed, variable) = match self.layout.head() {
-            LayoutHead::Struct {
+        let (fixed_bytes, fixed, variable) = match self.layout {
+            Layout::Struct {
                 fixed_bytes,
                 fixed,
                 variable,
@@ -370,24 +330,22 @@ impl<'a> View<'a> {
         if variable.is_empty() {
             self.exact(payload, 0)?;
         }
-        if let Some(field) = (0..fixed.len())
-            .map(|i| fixed.get(i))
-            .find(|field| field.declaration == declaration)
-        {
+        if let Some(field) = fixed.iter().find(|field| field.declaration == declaration) {
             let end = checked_add(
                 field.offset,
-                width(&field.layout).ok_or(ErrorKind::InvalidSchema)?,
+                field.layout.fixed_size().ok_or(ErrorKind::InvalidSchema)?,
             )?;
             return self.child(
                 Span {
                     start: field.offset,
                     end,
                 },
-                field.layout,
+                *field.layout,
             );
         }
-        let (index, field) = (0..variable.len())
-            .map(|i| (i, variable.get(i)))
+        let (index, field) = variable
+            .iter()
+            .enumerate()
             .find(|(_, field)| field.declaration == declaration)
             .ok_or(ErrorKind::IndexOutOfBounds)?;
         let span = self.indexed_span(
@@ -398,14 +356,14 @@ impl<'a> View<'a> {
             index as u32,
             false,
         )?;
-        self.child(span, field.layout)
+        self.child(span, *field.layout)
     }
 
     /// Reads a concrete struct field using compile-time fixed offset or sole-tail fast path.
     #[doc(hidden)]
     #[inline(always)]
     pub fn read_concrete_field<
-        S: RootSchema + crate::projection::ProjectField<INDEX>,
+        S: RootSchema + crate::schema::ProjectField<INDEX>,
         const INDEX: u16,
     >(
         self,
@@ -416,31 +374,37 @@ impl<'a> View<'a> {
                 let nv = const { S::__HEADER[4] };
                 let payload = const { S::__HEADER[1] + S::__HEADER[4].saturating_sub(1) * 4 };
                 match self.layout {
-                    Layout::Flat { checked }
-                        if checked.header(0) == 9
-                            && checked.header(1) == fixed_bytes
-                            && checked.header(4) == nv
-                            && (wire_index as usize) < checked.header(3) as usize
+                    Layout::Flat(checked)
+                        if checked.try_header(0) == Some(9)
+                            && checked.try_header(1) == Some(fixed_bytes)
+                            && checked.try_header(4) == Some(nv)
+                            && checked
+                                .try_header(3)
+                                .is_some_and(|nf| (wire_index as usize) < nf as usize)
                             && (nv != 0 || self.bytes.len() == fixed_bytes as usize)
                             && self.bytes.len() >= payload as usize =>
                     {
-                        let (decl, pos, child) = checked.field(wire_index as usize, false);
-                        if decl == INDEX && pos == offset && child.header(1) == width {
-                            let start = offset as usize;
-                            let end = start + width as usize;
-                            if end <= self.bytes.len() {
-                                let base = checked_add(self.base, offset)?;
-                                let child_layout =
-                                    if <S::Field as Schema>::__READ_REGION_NEEDS_LAYOUT {
-                                        Layout::Flat { checked: child }
-                                    } else {
-                                        *<S::Field as Schema>::LAYOUT
-                                    };
-                                return <S::Field as Schema>::read_region(
-                                    &self.bytes[start..end],
-                                    child_layout,
-                                    base,
-                                );
+                        if let Some((decl, pos, child)) =
+                            checked.try_field(wire_index as usize, false)
+                        {
+                            if decl == INDEX && pos == offset && child.try_header(1) == Some(width)
+                            {
+                                let start = offset as usize;
+                                let end = start + width as usize;
+                                if end <= self.bytes.len() {
+                                    let base = checked_add(self.base, offset)?;
+                                    let child_layout =
+                                        if <S::Field as Schema>::__READ_REGION_NEEDS_LAYOUT {
+                                            Layout::Flat(child)
+                                        } else {
+                                            *<S::Field as Schema>::LAYOUT
+                                        };
+                                    return <S::Field as Schema>::read_region(
+                                        &self.bytes[start..end],
+                                        child_layout,
+                                        base,
+                                    );
+                                }
                             }
                         }
                     }
@@ -454,7 +418,7 @@ impl<'a> View<'a> {
                         && (wire_index as usize) < fixed.len()
                         && fixed[wire_index as usize].declaration == INDEX
                         && fixed[wire_index as usize].offset == offset
-                        && width_for_region(fixed[wire_index as usize].layout) == Some(width) =>
+                        && fixed[wire_index as usize].layout.fixed_size() == Some(width) =>
                     {
                         let start = offset as usize;
                         let end = start + width as usize;
@@ -489,23 +453,22 @@ impl<'a> View<'a> {
     #[inline(always)]
     pub fn field_tail<S: RootSchema>(self, declaration: u16) -> Result<Self> {
         if const { S::__HEADER.len() >= 8 && S::__HEADER[0] == 9 && S::__HEADER[4] == 1 } {
-            if let Layout::Flat { checked } = self.layout {
-                if checked.header(0) == 9
-                    && checked.header(4) == 1
-                    && checked.field(0, true).0 == declaration
-                {
-                    let prefix = checked.header(1);
-                    self.require(prefix, ErrorKind::Truncated, 0)?;
-                    let child_layout = checked.child(0, true);
-                    // Preserve the actual certificate, including its budget.
-                    // A contained suffix preserves the admitted parent end.
-                    return Ok(Self {
-                        bytes: &self.bytes[prefix as usize..],
-                        layout: Layout::Flat {
-                            checked: child_layout,
-                        },
-                        base: checked_add(self.base, prefix)?,
-                    });
+            if let Layout::Flat(checked) = self.layout {
+                if checked.try_header(0) == Some(9) && checked.try_header(4) == Some(1) {
+                    if let (Some((decl, _, child_layout)), Some(prefix)) =
+                        (checked.try_field(0, true), checked.try_header(1))
+                    {
+                        if decl == declaration {
+                            self.require(prefix, ErrorKind::Truncated, 0)?;
+                            // Preserve the actual certificate, including its budget.
+                            // A contained suffix preserves the admitted parent end.
+                            return Ok(Self {
+                                bytes: &self.bytes[prefix as usize..],
+                                layout: Layout::Flat(child_layout),
+                                base: checked_add(self.base, prefix)?,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -513,17 +476,13 @@ impl<'a> View<'a> {
     }
 
     #[inline(always)]
-    fn field_flat(
-        self,
-        checked: blubber_core::CheckedLayout<'static>,
-        declaration: u16,
-    ) -> Result<Self> {
-        if checked.header(0) != 9 {
+    fn field_flat(self, checked: blubber_core::FlatTable, declaration: u16) -> Result<Self> {
+        if checked.try_header(0) != Some(9) {
             return Err(ErrorKind::InvalidSchema.into());
         }
-        let fixed_bytes = checked.header(1);
-        let nf = checked.header(3) as usize;
-        let nv = checked.header(4) as usize;
+        let fixed_bytes = checked.try_header(1).ok_or(ErrorKind::InvalidSchema)?;
+        let nf = checked.try_header(3).ok_or(ErrorKind::InvalidSchema)? as usize;
+        let nv = checked.try_header(4).ok_or(ErrorKind::InvalidSchema)? as usize;
         let directory_bytes = checked_mul((nv as u32).saturating_sub(1), 4)?;
         let payload = checked_add(fixed_bytes, directory_bytes)?;
         self.require(fixed_bytes, ErrorKind::Truncated, 0)?;
@@ -542,25 +501,28 @@ impl<'a> View<'a> {
         if wire >= nf && nv == 1 {
             return Self::inherited(
                 &self.bytes[fixed_bytes as usize..],
-                Layout::Flat {
-                    checked: checked.child(0, true),
-                },
+                Layout::Flat(checked.try_child(0, true).ok_or(ErrorKind::InvalidSchema)?),
                 checked_add(self.base, fixed_bytes)?,
             );
         }
         if wire < nf {
-            let (_, offset, child) = checked.field(wire, false);
-            let end = checked_add(offset, child.header(1))?;
-            self.child(Span { start: offset, end }, Layout::Flat { checked: child })
+            let (_, offset, child) = checked
+                .try_field(wire, false)
+                .ok_or(ErrorKind::InvalidSchema)?;
+            let child_width = child.try_header(1).ok_or(ErrorKind::InvalidSchema)?;
+            let end = checked_add(offset, child_width)?;
+            self.child(Span { start: offset, end }, Layout::Flat(child))
         } else {
             let index = wire - nf;
             let span =
                 self.indexed_span(payload, fixed_bytes, 4, nv as u32, index as u32, false)?;
             self.child(
                 span,
-                Layout::Flat {
-                    checked: checked.child(index, true),
-                },
+                Layout::Flat(
+                    checked
+                        .try_child(index, true)
+                        .ok_or(ErrorKind::InvalidSchema)?,
+                ),
             )
         }
     }
@@ -623,41 +585,15 @@ impl<'a> View<'a> {
         )
     }
 
-    // Selection-only callers need the same geometry and error frame without
-    // transporting an unused descriptor and borrowed child view.
-    #[inline(always)]
-    fn check_selection(self, span: Span) -> Result<()> {
-        let len = span
-            .end
-            .checked_sub(span.start)
-            .ok_or_else(|| self.fault(ErrorKind::InvalidBoundary, span.start))?;
-        self.relative(blubber_core::checked_span(
-            span.start,
-            len,
-            self.bytes.len() as u32,
-        ))?;
-        let base = checked_add(self.base, span.start)?;
-        checked_add(base, len)?;
-        Ok(())
-    }
-
-    #[inline(always)]
-    pub(crate) fn option_present(self) -> Result<bool> {
-        if !matches!(self.layout.head(), LayoutHead::Option { .. }) {
-            return Err(ErrorKind::InvalidSchema.into());
-        }
-        match self.relative(blubber_core::partition_option(self.bytes, &self.layout))? {
-            Some(span) => {
-                self.check_selection(span)?;
-                Ok(true)
-            }
-            None => Ok(false),
-        }
-    }
-
     pub(crate) fn option(self) -> Result<Option<Self>> {
-        let value = match self.layout.head() {
-            LayoutHead::Option { value } => value,
+        let value = match self.layout {
+            Layout::Flat(checked) => {
+                if checked.try_header(0) != Some(6) {
+                    return Err(ErrorKind::InvalidSchema.into());
+                }
+                Layout::Flat(checked.try_child(0, true).ok_or(ErrorKind::InvalidSchema)?)
+            }
+            Layout::Option { value } => *value,
             _ => return Err(ErrorKind::InvalidSchema.into()),
         };
         self.relative(blubber_core::partition_option(self.bytes, &self.layout))?
@@ -668,10 +604,11 @@ impl<'a> View<'a> {
     /// Admits a derived enum's own tag and immediate extent, then loans its active payload.
     #[doc(hidden)]
     pub fn __enum_parts<S: RootSchema>(self) -> Result<(u8, Option<Self>)> {
+        if self.layout.tag() != 11 || self.layout.fixed_size() != S::FIXED_SIZE {
+            return Err(ErrorKind::InvalidSchema.into());
+        }
         let view = Self {
-            layout: Layout::Flat {
-                checked: S::__layout(),
-            },
+            layout: Layout::Flat(S::__table()),
             ..self
         };
         let partition = view.enum_partition()?;
@@ -684,23 +621,6 @@ impl<'a> View<'a> {
 
     pub(crate) fn enum_partition(self) -> Result<blubber_core::EnumPartition> {
         self.relative(blubber_core::partition_enum(self.bytes, &self.layout))
-    }
-
-    pub(crate) fn enum_is_fixed(self) -> bool {
-        matches!(self.layout, Layout::Flat { checked } if checked.header(0) == 11 && checked.is_fixed())
-    }
-
-    pub(crate) fn admit_tagged(self) -> Result<()> {
-        match self.layout.tag() {
-            6 => self
-                .relative(blubber_core::partition_option(self.bytes, &self.layout))
-                .map(|_| ()),
-            11 if !self.enum_is_fixed() => self.enum_partition().map(|_| ()),
-            11 => self
-                .relative(blubber_core::fixed_region(self.bytes, &self.layout))
-                .map(|_| ()),
-            _ => Err(ErrorKind::InvalidSchema.into()),
-        }
     }
 
     // Checks just the selected adjacent stored/implicit ends. Directory extent
@@ -751,26 +671,25 @@ impl<'a> View<'a> {
 
     #[inline(always)]
     pub(crate) fn list_element_layout(self) -> Result<Layout> {
-        Ok(if let Layout::Flat { checked } = self.layout {
-            if checked.header(0) != 7 {
-                return Err(ErrorKind::InvalidSchema.into());
+        match self.layout {
+            Layout::Flat(checked) => {
+                if checked.try_header(0) != Some(7) {
+                    return Err(ErrorKind::InvalidSchema.into());
+                }
+                Ok(Layout::Flat(
+                    checked.try_child(0, true).ok_or(ErrorKind::InvalidSchema)?,
+                ))
             }
-            Layout::Flat {
-                checked: checked.child(0, true),
-            }
-        } else {
-            match self.layout.head() {
-                LayoutHead::List { element } => element,
-                _ => return Err(ErrorKind::InvalidSchema.into()),
-            }
-        })
+            Layout::List { element } => Ok(*element),
+            _ => Err(ErrorKind::InvalidSchema.into()),
+        }
     }
 
     #[inline(always)]
     pub(crate) fn list_width_for<S: Schema>(self) -> Result<Option<u32>> {
         if let Some(expected) = S::FIXED_SIZE {
             let element = self.list_element_layout()?;
-            if width_for_region(&element) == Some(expected) {
+            if element.fixed_size() == Some(expected) {
                 self.relative(
                     blubber_core::raw::fixed_read_payload(self.bytes, expected)
                         .map_err(|error| Self::count_error(error, 0)),
@@ -793,22 +712,9 @@ impl<'a> View<'a> {
         }
     }
 
+    #[cfg(feature = "alloc")]
     pub(crate) fn list_header(self) -> Result<ListHeader> {
         read_list_header!(self, true)
-    }
-
-    #[inline(always)]
-    pub(crate) fn list_count_for<S: Schema>(self) -> Result<usize> {
-        if S::FIXED_SIZE.is_none() {
-            if matches!(self.layout, Layout::Flat { checked } if checked.header(0) == 7)
-                && self.bytes == [0; 4]
-            {
-                return Ok(0);
-            }
-            return Ok(read_list_header!(self, true)?.count as usize);
-        }
-        self.list_width_for::<S>()?;
-        Ok(self.word(0)? as usize)
     }
 
     #[inline(always)]
@@ -818,24 +724,21 @@ impl<'a> View<'a> {
 
     #[inline(always)]
     pub(crate) fn map_header(self) -> Result<MapHeader> {
-        let (key_width, value) = if let Layout::Flat { checked } = self.layout {
-            if checked.header(0) != 8 {
-                return Err(ErrorKind::InvalidSchema.into());
+        let (key_width, value) = match self.layout {
+            Layout::Flat(checked) => {
+                if checked.try_header(0) != Some(8) {
+                    return Err(ErrorKind::InvalidSchema.into());
+                }
+                (
+                    checked.try_header(6).ok_or(ErrorKind::InvalidSchema)?,
+                    Layout::Flat(checked.try_child(0, true).ok_or(ErrorKind::InvalidSchema)?),
+                )
             }
-            (
-                checked.header(6),
-                Layout::Flat {
-                    checked: checked.child(0, true),
-                },
-            )
-        } else {
-            match self.layout.head() {
-                LayoutHead::Map { key, value } => (key.width, value),
-                _ => return Err(ErrorKind::InvalidSchema.into()),
-            }
+            Layout::Map { key, value } => (key.width, *value),
+            _ => return Err(ErrorKind::InvalidSchema.into()),
         };
         let count = self.word(0)?;
-        let width = width(&value);
+        let width = value.fixed_size();
         if count == 0 {
             self.exact(4, 4)?;
             return Ok(MapHeader {
@@ -878,41 +781,6 @@ impl<'a> View<'a> {
     }
 }
 
-// Descriptor checks belong to View construction; this only classifies a head.
-#[inline(always)]
-fn width(layout: &Layout) -> Option<u32> {
-    width_for_region(layout)
-}
-
-#[inline(always)]
-fn leaf_width(leaf: blubber_core::Leaf) -> Option<u32> {
-    Some(match leaf {
-        blubber_core::Leaf::Unsigned(width) | blubber_core::Leaf::Signed(width) => u32::from(width),
-        blubber_core::Leaf::Bool => 1,
-        blubber_core::Leaf::Raw(width) => width,
-        blubber_core::Leaf::F32 => 4,
-        blubber_core::Leaf::F64 => 8,
-        _ => return None,
-    })
-}
-
-#[inline(always)]
-pub(crate) fn width_for_region(layout: &Layout) -> Option<u32> {
-    if let Layout::Flat { checked } = layout {
-        return checked.is_fixed().then(|| checked.header(1));
-    }
-    match layout.head() {
-        LayoutHead::Leaf(leaf) => leaf_width(leaf),
-        LayoutHead::Struct {
-            fixed_bytes,
-            variable,
-            ..
-        } if variable.is_empty() => Some(fixed_bytes),
-        LayoutHead::FixedOption { width, .. } => Some(width),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ListHeader {
     pub count: u32,
@@ -922,28 +790,6 @@ pub(crate) struct ListHeader {
 }
 
 impl ListHeader {
-    #[inline(always)]
-    pub fn checked_span(self, view: View<'_>, index: u32) -> Result<Span> {
-        let span = match self.width {
-            Some(width) => {
-                let start = checked_add(4, checked_mul(index, width)?)?;
-                Span {
-                    start,
-                    end: checked_add(start, width)?,
-                }
-            }
-            None => return view.indexed_span(self.payload, 4, 4, self.count, index, false),
-        };
-        view.check_selection(span)?;
-        Ok(span)
-    }
-
-    #[inline(always)]
-    #[allow(dead_code)]
-    pub fn check_element(self, view: View<'_>, index: u32) -> Result<()> {
-        self.checked_span(view, index).map(|_| ())
-    }
-
     pub fn element<'a>(self, view: View<'a>, index: u32) -> Result<View<'a>> {
         let span = match self.width {
             Some(width) => {
@@ -1037,38 +883,6 @@ impl MapHeader {
             chunk,
             blubber_core::raw::fixed_chunk_end(view.base, start as usize),
         ))
-    }
-
-    #[inline(always)]
-    pub fn checked_span(self, view: View<'_>, index: u32) -> Result<Span> {
-        let span = match self.width {
-            Some(width) => {
-                let start = checked_add(
-                    checked_add(4, checked_mul(index, self.stride)?)?,
-                    self.key_width,
-                )?;
-                Span {
-                    start,
-                    end: checked_add(start, width)?,
-                }
-            }
-            None => view.indexed_span(
-                self.payload,
-                checked_add(4, self.key_width)?,
-                self.stride,
-                self.count,
-                index,
-                true,
-            )?,
-        };
-        view.check_selection(span)?;
-        Ok(span)
-    }
-
-    #[inline(always)]
-    #[allow(dead_code)]
-    pub fn check_value(self, view: View<'_>, index: u32) -> Result<()> {
-        self.checked_span(view, index).map(|_| ())
     }
 
     #[inline]

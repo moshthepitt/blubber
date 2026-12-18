@@ -10,13 +10,13 @@ For a gap in a proof or test claim, use the [Proof or assurance gap form](https:
 
 ## Check a patch
 
-Run `bash scripts/reproduce.sh test` for the fast local loop (`scripts/verify.py dev`, which needs Node for `clients/typescript`) or `bash scripts/reproduce.sh ci` for the full CI matrix. Paste the commands and results into the pull request description:
+Run `bash scripts/reproduce.sh test` for the fast local check (`scripts/verify.py dev`, which needs Rust and Node, plus Verus if `crates/blubber-core/` changed) or `bash scripts/reproduce.sh ci` for the full CI suite (which needs the pinned Verus, SBF v1.53, Rust 1.89.0, Miri, `cargo-mutants` and Node tools in [`ASSURANCE.md#pinned-toolchain`](ASSURANCE.md#pinned-toolchain)). Paste the commands and results into the pull request description:
 
 ```bash
 bash scripts/reproduce.sh test
 ```
 
-If Node is not installed, run the Rust checks directly instead:
+If Node isn't installed, run the Rust checks directly instead:
 
 ```bash
 cargo fmt --all -- --check
@@ -39,11 +39,19 @@ cargo clippy --manifest-path tools/blubber-codegen/Cargo.toml --all-targets --lo
 cargo test --manifest-path tools/blubber-codegen/Cargo.toml --locked
 ```
 
-Keep `#![forbid(unsafe_code)]` in crate roots, because shipped crates stay in safe Rust.
+If you change documentation or rustdoc comments, also run:
+
+```bash
+bash scripts/reproduce.sh docs
+cargo test -p blubber-doc-examples --doc --locked
+python3 .github/check-links.py
+```
+
+Keep `#![forbid(unsafe_code)]` in crate roots because published crates stay in safe Rust.
 
 If you change `blubber-core`, run `bash scripts/reproduce.sh verus` (`cargo verus verify -p blubber-core --locked --fwd-verus-args-to roots -- --no-cheating --rlimit 60`). Keep `--no-cheating` enabled so Verus rejects unproven assumptions. See [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce).
 
-To reproduce a byte or edit mismatch, replay a fuzz input via [`fuzz/README.md#run-a-target`](fuzz/README.md#run-a-target) or run the differential suite using [its README](crates/blubber/tests/support/differential/README.md). A differential test feeds the same edits to an independent reference model and to production storage, then compares the bytes.
+To reproduce a byte or edit mismatch, replay a fuzz input via [`fuzz/README.md#run-a-target`](fuzz/README.md#run-a-target) or run the differential suite in [`crates/blubber/tests/v05_differential.rs`](crates/blubber/tests/v05_differential.rs) (`cargo test -p blubber --features alloc,derive --test v05_differential --locked`). A differential test feeds the same edits to an independent reference model and to production `&mut [u8]` sessions, then compares the bytes.
 
 ## How patches land
 

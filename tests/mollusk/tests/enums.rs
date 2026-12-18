@@ -1,11 +1,11 @@
-//! SBF enum compute rows with exact state and checksum assertions.
+//! SBF enum compute rows with exact state and checksum assertions on Blubber v0.5.
 
 #![forbid(unsafe_code)]
 
-use blubber::{raw, Fixed, SliceStore, View};
+use blubber::prelude::*;
 use blubber_cu_fixture_enums::{
-    wide_init, wide_items, OrderBook, OrderBookInit, OrderStateInit, Route, Routes, RoutesInit,
-    WideAccount, ROUTE_ROOT,
+    wide_init, wide_items, OrderBook, OrderBookInit, OrderStateInit, Route, RouteRoot,
+    RouteRootInit, Routes, RoutesInit, WideAccount,
 };
 use mollusk_svm::{result::Check, Mollusk};
 use solana_account::Account;
@@ -23,24 +23,20 @@ enum Order<'a> {
 
 fn book(primary: Order<'_>, map_bids: &[u64]) -> Vec<u8> {
     let mut bytes = vec![0; 256];
-    let mut store = SliceStore::new(&mut bytes);
     let orders = [(4, queued(map_bids)), (8, OrderStateInit::Open)];
     let primary = match primary {
         Order::Open => OrderStateInit::Open,
         Order::Filled(quantity) => OrderStateInit::Filled(quantity),
         Order::Queued(bids) => queued(bids),
     };
-    let used = OrderBook::initialize(
-        &mut store,
+    let used = OrderBook::init(
+        &mut bytes,
         OrderBookInit {
             primary,
             orders: &orders,
         },
     )
-    .unwrap()
-    .commit()
-    .unwrap()
-    .used_len;
+    .unwrap();
     bytes.truncate(used as usize);
     bytes
 }
@@ -62,30 +58,28 @@ fn paired_route() -> Route {
 
 fn routes(list: Route, map: Route) -> Vec<u8> {
     let mut bytes = vec![0; 512];
-    let mut store = SliceStore::new(&mut bytes);
-    let used = Routes::initialize(
-        &mut store,
+    let used = Routes::init(
+        &mut bytes,
         RoutesInit {
             list: &[list, paired_route()],
             map: &[(4, map), (8, paired_route())],
         },
     )
-    .unwrap()
-    .commit()
-    .unwrap()
-    .used_len;
+    .unwrap();
     bytes.truncate(used as usize);
     bytes
 }
 
 fn scalar(value: Route) -> Vec<u8> {
     let mut bytes = vec![0; 12 + Route::SIZE as usize];
-    let mut store = SliceStore::new(&mut bytes);
-    raw::Edit::initialize::<Route>(&mut store, ROUTE_ROOT, value)
-        .unwrap()
-        .commit()
-        .unwrap();
+    let used = RouteRoot::init(&mut bytes, RouteRootInit { route: value }).unwrap();
+    bytes.truncate(used as usize);
     bytes
+}
+
+fn active_bytes(bytes: &[u8]) -> &[u8] {
+    let used = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    &bytes[..used]
 }
 
 fn execute(vm: &Mollusk, label: &str, op: u8, before: &[u8], checksum: u64) -> Vec<u8> {
@@ -145,11 +139,8 @@ fn variable_enum_rows() {
         ("map_project_push", 8, &resting, &pushed_map),
     ] {
         let actual = execute(&vm, label, op, before, 0);
-        // A set can shrink used_len while the prepaid store retains its opening length.
-        let mut expected = after.clone();
-        expected.resize(before.len().max(after.len()), 0);
-        assert_eq!(actual, expected, "{label}");
-        OrderBook::load(&actual).unwrap().validate().unwrap();
+        assert_eq!(active_bytes(&actual), after.as_slice(), "{label}");
+        OrderBook::read(&actual).unwrap().validate().unwrap();
     }
 }
 
@@ -173,7 +164,6 @@ fn fixed_enum_rows() {
         execute(&vm, "fixed_list_switch", 12, &both, 0),
         routes(opaque, opaque)
     );
-    // Seed the other arm at the target key so the write must switch its tag.
     let mapped = routes(opaque, pair);
     assert_eq!(
         execute(&vm, "fixed_map_switch", 13, &mapped, 0),
@@ -181,13 +171,7 @@ fn fixed_enum_rows() {
     );
     let root = execute(&vm, "fixed_root_switch", 14, &standalone, 0);
     assert_eq!(root, scalar(opaque));
-    assert_eq!(
-        View::load::<Route>(&root, ROUTE_ROOT)
-            .unwrap()
-            .read_fixed::<Route>()
-            .unwrap(),
-        opaque
-    );
+    assert_eq!(RouteRoot::read(&root).unwrap().route().unwrap(), opaque);
 }
 
 #[test]
@@ -198,17 +182,15 @@ fn wide_enum_dispatch() {
         (true, "wide_arm_31", "last"),
     ] {
         let mut bytes = vec![0; 128];
-        let mut store = SliceStore::new(&mut bytes);
-        let used = WideAccount::initialize(&mut store, wide_init(last))
-            .unwrap()
-            .commit()
-            .unwrap()
-            .used_len;
+        let used = WideAccount::init(&mut bytes, wide_init(last)).unwrap();
         bytes.truncate(used as usize);
         let actual = execute(&vm, label, 15, &bytes, 0);
-        let loaded = WideAccount::load(&actual).unwrap();
+        let loaded = WideAccount::read(&actual).unwrap();
         loaded.validate().unwrap();
         let items = wide_items(loaded).unwrap();
-        assert_eq!(items.iter().collect::<Vec<_>>(), [first, "after"]);
+        assert_eq!(
+            items.iter().collect::<blubber::Result<Vec<_>>>().unwrap(),
+            [first, "after"]
+        );
     }
 }

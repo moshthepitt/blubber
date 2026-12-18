@@ -1,4 +1,4 @@
-//! Bounded checks of production typed codecs. Run through scripts/kani.sh.
+//! Bounded checks of production v0.5 codecs, splice kernel, and account sessions.
 
 #![forbid(unsafe_code)]
 
@@ -21,10 +21,7 @@ mod map_key;
 mod fixed_struct;
 
 #[cfg(kani)]
-mod record;
-
-#[cfg(kani)]
-mod typed_plan;
-
-#[cfg(kani)]
 mod tagged;
+
+#[cfg(kani)]
+mod v05_splice;

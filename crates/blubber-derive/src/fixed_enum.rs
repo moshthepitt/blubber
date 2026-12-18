@@ -69,10 +69,7 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
             )
         } else {
             let backing = variant.backing_name(input);
-            let fields = variant
-                .named_fields()
-                .map(|field| &field.ident)
-                .collect::<Vec<_>>();
+            let fields = variant.backing_field_idents();
             let native: syn::DeriveInput = syn::parse2(quote! {
                 #visibility struct #backing { #(#fields: #field_types),* }
             })?;
@@ -85,10 +82,15 @@ pub(crate) fn expand(input: &syn::DeriveInput, library: &TokenStream) -> syn::Re
                 #(#conditions)*
                 #implementation
             });
+            let decoded_arm = variant.arm(
+                quote!(Self::),
+                fields.iter().map(|field| quote!(#field)),
+                false,
+            );
             (
                 quote!({
                     let #backing { #(#fields),* } = value;
-                    Self::#ident { #(#fields),* }
+                    #decoded_arm
                 }),
                 quote!(#backing { #(#fields: #bindings),* }),
             )

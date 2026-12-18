@@ -22,6 +22,7 @@ import {
   type TaggedOption,
 } from 'blubber-client';
 import type { InferJson, NonFiniteFloatJson } from 'blubber-client/json';
+import type { ValueView } from 'blubber-client/view';
 import {
   decodeBlubberAccount,
   decodeBlubberFixedPrefix,
@@ -97,6 +98,44 @@ assertType<
     | { readonly __kind: 'Empty' }
     | { readonly __kind: 'Score'; readonly value: number | NonFiniteFloatJson }
     | { readonly __kind: 'Range'; readonly lo: number | NonFiniteFloatJson; readonly hi: string }
+  >
+>();
+
+const MultiTupleEnum = b.enum([
+  b.unit('None'),
+  b.tuple('Pair', b.u16(), b.u64()),
+  b.tuple('Mixed', 5, b.u8(), b.str(), b.bool()),
+]);
+assertType<
+  Equal<
+    Infer<typeof MultiTupleEnum>,
+    | { readonly __kind: 'None' }
+    | { readonly __kind: 'Pair'; readonly '0': number; readonly '1': bigint }
+    | { readonly __kind: 'Mixed'; readonly '0': number; readonly '1': string; readonly '2': boolean }
+  >
+>();
+assertType<
+  Equal<
+    InferInput<typeof MultiTupleEnum>,
+    | { readonly __kind: 'None' }
+    | { readonly __kind: 'Pair'; readonly '0': number; readonly '1': bigint }
+    | { readonly __kind: 'Mixed'; readonly '0': number; readonly '1': string; readonly '2': boolean }
+  >
+>();
+assertType<
+  Equal<
+    InferJson<typeof MultiTupleEnum>,
+    | { readonly __kind: 'None' }
+    | { readonly __kind: 'Pair'; readonly '0': number; readonly '1': string }
+    | { readonly __kind: 'Mixed'; readonly '0': number; readonly '1': string; readonly '2': boolean }
+  >
+>();
+assertType<
+  Equal<
+    ValueView<typeof MultiTupleEnum>,
+    | { readonly __kind: 'None' }
+    | { readonly __kind: 'Pair'; readonly '0': number; readonly '1': bigint }
+    | { readonly __kind: 'Mixed'; readonly '0': number; readonly '1': string; readonly '2': boolean }
   >
 >();
 

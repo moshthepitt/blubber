@@ -5,6 +5,7 @@ use crate::layout::fixed_width;
 use crate::layout::{descriptor_valid, width_spec};
 #[cfg(verus_only)]
 use crate::words::le_word;
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{check_layout, read_u32, Error, ErrorKind, Layout, Result, Span, MAX_DEPTH};
 use vstd::prelude::*;
@@ -156,15 +157,6 @@ pub fn partition_struct(bytes: &[u8], layout: &Layout) -> (result: Result<Struct
     partition_struct_mode(bytes, layout, true)
 }
 
-/// Checks header extents while leaving unrelated stored ends lazy.
-#[inline(always)]
-pub(crate) fn partition_struct_header(bytes: &[u8], layout: &Layout) -> (result: Result<StructPartition>)
-    ensures header_iff(result, bytes@, *layout),
-        result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
-{
-    partition_struct_mode(bytes, layout, false)
-}
-
 #[inline(always)]
 fn partition_struct_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result: Result<StructPartition>)
     ensures strict ==> partition_iff(result, bytes@, *layout),
@@ -173,15 +165,18 @@ fn partition_struct_mode(bytes: &[u8], layout: &Layout, strict: bool) -> (result
 {
     hide(le_word);
     check_layout(layout, MAX_DEPTH)?;
-    let (fixed_bytes, count) = if let Layout::Flat{checked}=layout {
+    let (fixed_bytes, count) = if let Layout::Flat(checked) = layout {
         proof{reveal(crate::layout_head::head_spec);}
         if checked.header(0)!=9{return Err(ErrorKind::InvalidSchema.into());}
         proof{reveal(crate::layout_head::head_spec);}
         (checked.header(1),checked.header(4) as usize)
-    }else{match layout.head() {
-        LayoutHead::Struct { fixed_bytes, fixed: _, variable } => (fixed_bytes, variable.len()),
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+    } else {
+        proof { reveal(crate::layout_head::head_spec); }
+        match layout {
+            Layout::Struct { fixed_bytes, fixed: _, variable } => (*fixed_bytes, variable.len()),
+            _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+        }
+    };
 
     if bytes.len() > u32::MAX as usize {
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));

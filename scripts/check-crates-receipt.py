@@ -81,6 +81,18 @@ def verify(root, receipt, tag):
     run_id, lanes = evidence.get("run_id"), evidence.get("lanes_passed")
     if not isinstance(run_id, str) or not re.fullmatch(RUN_ID, run_id) or type(lanes) is not int or lanes < 1:
         raise ValueError("Invalid release run id or passing lane count")
+    lane_names = evidence.get("lanes")
+    if (
+        not isinstance(lane_names, list)
+        or len(lane_names) != lanes
+        or not all(isinstance(name, str) and name for name in lane_names)
+    ):
+        raise ValueError("Invalid or missing named lane inventory in release receipt")
+    if evidence.get("cold") is not True:
+        raise ValueError("Release receipt must come from a cold (--no-cache) run")
+    lock_sha = hashlib.sha256((root / "Cargo.lock").read_bytes()).hexdigest()
+    if evidence.get("cargo_lock_sha256") != lock_sha:
+        raise ValueError("Release receipt Cargo.lock digest missing or differs from workspace Cargo.lock")
     expected = evidence.get("sha256")
     if not isinstance(expected, dict) or set(expected) != set(CRATES):
         raise ValueError("Release receipt has an invalid crate inventory")

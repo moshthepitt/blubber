@@ -3,40 +3,39 @@
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
 
-const KINDS: [ErrorKind; 33] = [
-    ErrorKind::Truncated,
-    ErrorKind::Discriminator,
-    ErrorKind::UsedLength,
-    ErrorKind::ArithmeticOverflow,
-    ErrorKind::InvalidBoundary,
-    ErrorKind::InvalidBool,
-    ErrorKind::InvalidUtf8,
-    ErrorKind::InvalidTag,
-    ErrorKind::UnsortedKeys,
-    ErrorKind::DuplicateKey,
-    ErrorKind::IndexOutOfBounds,
-    ErrorKind::MissingKey,
-    ErrorKind::MissingValue,
-    ErrorKind::Utf8Boundary,
-    ErrorKind::Capacity,
-    ErrorKind::Allocation,
-    ErrorKind::DepthExceeded,
-    ErrorKind::WrongOwner,
-    ErrorKind::NotWritable,
-    ErrorKind::BorrowConflict,
-    ErrorKind::GrowthLimit,
-    ErrorKind::RentShortfall,
-    ErrorKind::Unauthorized,
-    ErrorKind::InvalidPayer,
-    ErrorKind::DuplicateAccount,
-    ErrorKind::AlreadyInitialized,
-    ErrorKind::Closed,
-    ErrorKind::Poisoned,
-    ErrorKind::InvalidPlan,
-    ErrorKind::InvalidSchema,
-    ErrorKind::WrongVariant,
-    ErrorKind::InvalidFloat,
-    ErrorKind::InvalidPadding,
+const KINDS: [(ErrorKind, u16); 32] = [
+    (ErrorKind::Truncated, 1),
+    (ErrorKind::Discriminator, 2),
+    (ErrorKind::UsedLength, 3),
+    (ErrorKind::ArithmeticOverflow, 4),
+    (ErrorKind::InvalidBoundary, 5),
+    (ErrorKind::InvalidBool, 6),
+    (ErrorKind::InvalidUtf8, 7),
+    (ErrorKind::InvalidTag, 8),
+    (ErrorKind::UnsortedKeys, 9),
+    (ErrorKind::DuplicateKey, 10),
+    (ErrorKind::IndexOutOfBounds, 11),
+    (ErrorKind::MissingKey, 12),
+    (ErrorKind::MissingValue, 13),
+    (ErrorKind::Utf8Boundary, 14),
+    (ErrorKind::Capacity, 15),
+    (ErrorKind::Allocation, 16),
+    (ErrorKind::DepthExceeded, 17),
+    (ErrorKind::WrongOwner, 18),
+    (ErrorKind::NotWritable, 19),
+    (ErrorKind::BorrowConflict, 20),
+    (ErrorKind::GrowthLimit, 21),
+    (ErrorKind::RentShortfall, 22),
+    (ErrorKind::Unauthorized, 23),
+    (ErrorKind::InvalidPayer, 24),
+    (ErrorKind::DuplicateAccount, 25),
+    (ErrorKind::AlreadyInitialized, 26),
+    (ErrorKind::Closed, 27),
+    (ErrorKind::InvalidSchema, 30),
+    (ErrorKind::WrongVariant, 31),
+    (ErrorKind::InvalidFloat, 32),
+    (ErrorKind::InvalidPadding, 33),
+    (ErrorKind::DuplicateIndex, 34),
 ];
 
 #[kani::proof]
@@ -46,27 +45,26 @@ fn error_codes_faults() {
     let b: usize = kani::any();
     kani::assume(a < KINDS.len() && b < KINDS.len());
     let offset: u32 = kani::any();
-    let error = Error::new(KINDS[a], offset);
-    assert_eq!(KINDS[a] as usize, a + 1);
-    assert_eq!(error.custom_code(), Some(0xB101 + a as u32));
+    let (kind_a, disc_a) = KINDS[a];
+    let (kind_b, _) = KINDS[b];
+    let error = Error::new(kind_a, offset);
+    assert_eq!(kind_a as u16, disc_a);
+    assert_eq!(error.custom_code(), Some(0xB100 + u32::from(disc_a)));
     assert_eq!(
-        error.custom_code() == Error::from(KINDS[b]).custom_code(),
+        error.custom_code() == Error::from(kind_b).custom_code(),
         a == b
     );
-    let expected = match (offset, a + 1) {
+    let expected = match (offset, disc_a) {
         (Error::NO_OFFSET, 18) => ProgramError::InvalidAccountOwner,
         (Error::NO_OFFSET, 20) => ProgramError::AccountBorrowFailed,
         (Error::NO_OFFSET, 21) => ProgramError::InvalidRealloc,
         (Error::NO_OFFSET, 22) => ProgramError::AccountNotRentExempt,
         (Error::NO_OFFSET, 26) => ProgramError::AccountAlreadyInitialized,
-        _ => ProgramError::Custom(0xB101 + a as u32),
+        _ => ProgramError::Custom(0xB100 + u32::from(disc_a)),
     };
     assert_eq!(ProgramError::from(error), expected);
-    assert_eq!(
-        Error::from(KINDS[a]),
-        Error::new(KINDS[a], Error::NO_OFFSET)
-    );
-    kani::cover!(a == 32, "last stable fault included");
+    assert_eq!(Error::from(kind_a), Error::new(kind_a, Error::NO_OFFSET));
+    kani::cover!(a == 31, "last stable fault included");
 }
 
 #[kani::proof]

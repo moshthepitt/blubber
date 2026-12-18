@@ -10,7 +10,7 @@ pub struct Limits {
 }
 
 /// Named record with numeric tags.
-#[blubber::schema]
+#[blubber::record]
 pub struct Record {
     /// UTF-8 record name.
     pub name: Str,
@@ -19,7 +19,7 @@ pub struct Record {
 }
 
 /// The complete format-1 tour account.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct MyAccount {
     /// Authority allowed to run the exercise.
     pub authority: Address,

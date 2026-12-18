@@ -9,7 +9,6 @@ publish = false
 [workspace]
 
 [features]
-verify-on-load = ["blubber/verify-on-load"]
 
 [dependencies]
 blubber = { path = "../../crates/blubber", default-features = false, features = ["derive", "pinocchio"] }

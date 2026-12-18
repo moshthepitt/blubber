@@ -16,7 +16,7 @@ REFERENCE = re.compile(r'^\s*\[[^\]\n]+\]:\s+<?([^\s<>]+)>?', re.M)
 CODE = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.S)
 REPO_PATH = re.compile(
     r'(?<![\w./:@-])(?:/|(?:\.\.?/)*)'
-    r'(?:scripts|verification|benchmarks|programs|crates|clients|tests|fuzz|docs|\.github|\.cargo)/'
+    r'(?:scripts|verification|benchmarks|programs|crates|clients|tools|tests|fuzz|docs|\.github|\.cargo)/'
     r'[\w.%+@~-]+(?:/[\w.%+@~-]+)*/?(?:#[\w.%-]+)?'
 )
 FENCES = re.compile(
@@ -27,11 +27,14 @@ COMMENTS = re.compile(r"<!--.*?-->", re.S)
 
 
 def docs(root):
+    llms = root / "llms.txt"
+    if llms.is_file():
+        yield llms, llms.read_text()
     for path in sorted(root.rglob("*.md")):
         if any(parent in {".git", "target", ".tmp", "node_modules"} for parent in path.relative_to(root).parts):
             continue
         yield path, path.read_text()
-    for base in ("crates", "programs", "tests", "benchmarks", "verification", "fuzz"):
+    for base in ("crates", "programs", "tools", "tests", "benchmarks", "verification", "fuzz"):
         for path in sorted((root / base).rglob("*.rs")):
             lines = re.findall(r"^\s*//!(?: |$)([^\n]*)", path.read_text(), re.M)
             if lines:

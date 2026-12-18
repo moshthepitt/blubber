@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+Released 2026-12-18.
+
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` and `blubber-codegen` move to `0.5.0`, with `blubber` pinning `blubber-core` and `blubber-derive` at `=0.5.0`. Wire [format 1](SPEC.md#wire-formats) (`[disc:8][used_len:4][payload]`) and schema discriminators stay byte-for-byte compatible, and all Blubber Rust crates keep `#![forbid(unsafe_code)]`.
+
+### Direct `&mut [u8]` sessions and unified Verus byte splicer
+
+- **Unified `blubber_core::splice` and `Layout::Flat`** - Replaced 13 legacy edit pipelines with five Verus-verified `splice` functions over non-overlapping `envelope`, `fixed` and `var` byte slices, backed by a bounded directional mover and 0 `copy_within` calls outside `crates/blubber-core/`. Consolidated `blubber-core` encoding into `encode/{primitives,product,list,map}` and merged `CheckedLayout` into `Layout::Flat`. Verus checks `blubber-core` under `--no-cheating` (proving panic-free no-write-on-error splices, untouched-byte bounds, and exact format 1 `validate` equivalence), alongside Kani harnesses and `blubber-model` differential tests; see [`ASSURANCE.md`](ASSURANCE.md).
+- **Direct `&mut [u8]` accounts with no wrapper traits or locked error state** - Removed `ReadStorage`, `WriteStorage`, `SliceStore`, `VecStore`, `Headroom`, `EditOptions`, `CommitInfo`, `verify-on-load`, `max-depth-16` and the old poisoned-session state machine. Accounts operate directly on `&mut [u8]` (working in Pinocchio, Anchor `try_borrow_mut_data()` and host slices) with fixed schema depth `MAX_DEPTH = 16` and no mutation or resize in `Drop`.
+- **Explicit checked and unchecked loads** - `T::read`, `T::edit` and `blubber::pinocchio::{read, edit}` run full format 1 validation up front; `read_unchecked` and `edit_unchecked` check only the 12-byte header. Fixed-prefix getters on types where every byte pattern is valid are infallible; constrained fixed and variable getters return `Result`.
+- **New primitives, split borrows and multi-field tuple enums** - Added generic `[T; N]: Fixed` (and `Schema` when `T::UNCONSTRAINED`), arbitrary-`N` disjoint fixed borrows (`get_disjoint_mut<const N>` on fixed lists and maps, plus `get_disjoint_by_index_mut<const N>` on fixed maps, rejecting duplicates with `ErrorKind::DuplicateIndex`), `split_fixed_mut()` and `split_mut()` for simultaneous disjoint fixed and variable edits, multi-field enum tuple variants `Variant(A, B, ...)` across Rust, codegen and TypeScript, migration helpers (`session::{write_migrated_slice, migrate_from_prefix}` and `pinocchio::{migrate_prefix, migrate}`), single-splice `extend(&[T: Fixed])`, in-place `upsert` and `blubber::prelude::*`.
+- **Closure-scoped Pinocchio adapter** - `blubber::pinocchio::{create, read, edit, read_unchecked, edit_unchecked, migrate_prefix, migrate, trim, close}` with `Grow::{None, Spare { bytes, payer }}` and `Payer::{Prepaid, Signer, Pda}`. Skips both `resize` and `Rent::get()` whenever existing spare capacity covers the edit, and supports checking authority before resizing.
+
+### Schema IR export and TypeScript client updates (`blubber-codegen` and `blubber-client` 0.5.0)
+
+- **Metadata-driven schema export** - `#[blubber::account]` and `#[blubber::record]` emit `const META` (stripped on `target_os = "solana"`). Host programs export Schema IR v1 JSON via `blubber::meta::export_schema_json(&[Account::META, ...])` (requires `alloc`), replacing the legacy `syn` source parser (`parser.rs` and `verify.rs` deleted from `blubber-codegen`).
+- **Two-pass TypeScript encoder, zero-copy Kit view fetchers and snapshot decoding** - `blubber-client` replaces intermediate output-buffer allocations with a unified two-pass encoder (`getSizeFromValue` allocates no output buffers), replaces exception-based UTF-8 error scanning with a linear RFC 3629 scanner, copies input bytes before decoding so concurrent callers cannot mutate bytes mid-check, adds `fetchBlubberAccountView` and `fetchMaybeBlubberAccountView` in `blubber-client/kit` alongside multi-field `b.tuple`, checks `Object.hasOwn` on decoded objects and keeps `dist/index.js` under 8 KiB gzipped.
+- **Live end-to-end Rust -> SBF -> codegen -> TypeScript -> LiteSVM gate** - `scripts/verify.py` compiles `blubber_quickstart.so` and `blubber_demo.so`, exports `Queue::META` and `MyAccount::META`, runs `blubber-codegen --kit` and executes live LiteSVM transactions with `BLUBBER_REQUIRE_LITESVM=1` (0 skipped).
+
+### Budgets, docs and release assurance
+
+- Tightened all 22 headline SBF v3 CU budgets and 4 SBF v3/v0 `.text` ceilings in [`benchmarks/budgets.toml`](benchmarks/budgets.toml) to measured v0.5 + 5% (with peak stack frames `<= 3,840 B` across v3 and v0, plus overflow and thin-LTO canaries).
+- Rewrote `SPEC.md`, `README.md`, `docs/*.md` and crate READMEs for v0.5, added root `llms.txt` for agents, kept 18/18 compiling doctests (0 ignored), added a 3-item handler checklist in `docs/agents.md` and `crates/blubber/README.md`, and added an Anchor `&mut [u8]` recipe.
+- Wired 6-shard full Miri (Stacked and Tree Borrows) and the full Kani suite into `release.yml` alongside cold `--no-cache` release receipts.
+
 ## 0.4.1
 
 Released 2026-12-15.

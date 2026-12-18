@@ -42,7 +42,6 @@ fn callback_error_keeps_the_failing_callbacks_edit() {
             fail_at: Some(1),
         },
         100,
-        false,
     );
     assert_eq!(outcome.result, Err(Error::Callback));
     assert_eq!(outcome.callbacks.visit, 2);
@@ -54,7 +53,6 @@ fn callback_error_keeps_the_failing_callbacks_edit() {
         model.encode().unwrap(),
         b"\x03\0\0\0\x04\0\0\0\x04\0\0\0longc"
     );
-    assert!(!outcome.poisoned);
 }
 
 #[test]
@@ -72,7 +70,6 @@ fn callback_capacity_retains_only_completed_children() {
             fail_at: None,
         },
         16,
-        false,
     );
     assert_eq!(outcome.result, Err(Error::Capacity));
     assert_eq!(outcome.callbacks.visit, 2);
@@ -80,7 +77,6 @@ fn callback_capacity_retains_only_completed_children() {
         model.value(),
         &Value::List(vec![text("aa"), text("b"), text("c")])
     );
-    assert!(!outcome.poisoned);
 }
 
 #[test]
@@ -98,7 +94,7 @@ fn exact_count_and_exact_key_rejections_preserve_the_tree() {
         },
     ] {
         assert_eq!(
-            model.apply_api(&[], &edit, 100, false).result,
+            model.apply_api(&[], &edit, 100).result,
             Err(Error::InvalidBoundary)
         );
         assert_eq!(model, before);
@@ -116,7 +112,6 @@ fn export_preserves_the_short_buffer_and_spare_bytes() {
             capacity: 0,
         },
         100,
-        false,
     );
     assert_eq!(short.result, Err(Error::Capacity));
     assert_eq!(short.destination, Some(vec![]));
@@ -128,7 +123,6 @@ fn export_preserves_the_short_buffer_and_spare_bytes() {
             capacity: 4,
         },
         100,
-        false,
     );
     assert_eq!(copied.result, Ok(ApiReturn::Removed(Some(1))));
     assert_eq!(copied.destination, Some(vec![b'a', 0xa5, 0xa5, 0xa5]));
@@ -154,7 +148,6 @@ fn absent_selection_skips_callbacks_and_required_selection_fails() {
                 fail: true,
             },
             100,
-            false,
         );
         assert_eq!(
             outcome.result,
@@ -184,7 +177,6 @@ fn occupied_initializer_is_unused_and_returned_editor_is_reused() {
             consuming: false,
         },
         100,
-        false,
     );
     assert_eq!(outcome.result, Ok(ApiReturn::SelectedValue(text("a"))));
     assert_eq!(outcome.callbacks.make, 0);
@@ -209,7 +201,6 @@ fn occupied_callback_error_skips_initializer_and_reuse() {
             consuming: true,
         },
         100,
-        false,
     );
     assert_eq!(outcome.result, Err(Error::Callback));
     assert_eq!((outcome.callbacks.modify, outcome.callbacks.make), (1, 0));
@@ -244,7 +235,6 @@ fn vacancy_calls_initializer_once_and_default_ignores_input() {
                 consuming: false,
             },
             100,
-            false,
         );
         assert_eq!(outcome.result, Err(Error::InvalidPath));
         assert_eq!(outcome.callbacks.modify, 0);
@@ -270,23 +260,4 @@ fn vacancy_calls_initializer_once_and_default_ignores_input() {
             )
         );
     }
-}
-
-#[test]
-fn sticky_poison_precedes_callbacks_and_caller_writes() {
-    let mut model = words();
-    let before = model.clone();
-    let outcome = model.apply_api(
-        &[],
-        &ApiEdit::RemoveInto {
-            segment: Segment::Index(0),
-            capacity: 3,
-        },
-        100,
-        true,
-    );
-    assert_eq!(outcome.result, Err(Error::Poisoned));
-    assert_eq!(outcome.destination, Some(vec![0xa5; 3]));
-    assert!(outcome.poisoned);
-    assert_eq!(model, before);
 }

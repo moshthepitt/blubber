@@ -1,6 +1,6 @@
 //! Tier 2 cross-language Format 1 codec parity vectors (`verification/codec-vectors.json`).
 
-use blubber::{Address, Error, ErrorKind, FixedOption, List, Map, SliceStore, Str};
+use blubber::{AccountSchema, Address, Error, ErrorKind, FixedOption, List, Map, Str};
 use serde_json::{json, Value};
 
 #[blubber::schema(account, namespace = "vec:scalars")]
@@ -127,57 +127,30 @@ fn err_case(name: &str, schema: &str, bytes: &[u8], result: blubber::Result<()>)
     })
 }
 
-fn init_scalars(init: ScalarsAccountInit, spare: usize) -> Vec<u8> {
-    let used = ScalarsAccount::encoded_len_of(&init).unwrap() as usize;
-    let mut buf = vec![0xa5u8; used + spare];
+fn init_account<A: AccountSchema>(init: A::Init<'_>, spare: usize, fill: u8) -> Vec<u8> {
+    let used = 12 + A::measure(&init).unwrap() as usize;
+    let mut buf = vec![fill; used + spare];
     buf[..8].fill(0);
-    let mut store = SliceStore::new(&mut buf);
-    ScalarsAccount::initialize(&mut store, init)
-        .unwrap()
-        .commit()
-        .unwrap();
-    ScalarsAccount::load(&buf).unwrap().validate().unwrap();
+    let written = blubber::session::init_slice::<A>(&mut buf, init).unwrap() as usize;
+    assert_eq!(written, used);
+    crate::support::validate_account::<A>(&buf).unwrap();
     buf
+}
+
+fn init_scalars(init: ScalarsAccountInit, spare: usize) -> Vec<u8> {
+    init_account::<ScalarsAccount>(init, spare, 0xa5)
 }
 
 fn init_tlo(init: TextListOptAccountInit<'_>, spare: usize) -> Vec<u8> {
-    let used = TextListOptAccount::encoded_len_of(&init).unwrap() as usize;
-    let mut buf = vec![0xa5u8; used + spare];
-    buf[..8].fill(0);
-    let mut store = SliceStore::new(&mut buf);
-    TextListOptAccount::initialize(&mut store, init)
-        .unwrap()
-        .commit()
-        .unwrap();
-    TextListOptAccount::load(&buf).unwrap().validate().unwrap();
-    buf
+    init_account::<TextListOptAccount>(init, spare, 0xa5)
 }
 
 fn init_maps(init: MapsAccountInit<'_>) -> Vec<u8> {
-    let used = MapsAccount::encoded_len_of(&init).unwrap() as usize;
-    let mut buf = vec![0u8; used];
-    let mut store = SliceStore::new(&mut buf);
-    MapsAccount::initialize(&mut store, init)
-        .unwrap()
-        .commit()
-        .unwrap();
-    MapsAccount::load(&buf).unwrap().validate().unwrap();
-    buf
+    init_account::<MapsAccount>(init, 0, 0)
 }
 
 fn init_efo(init: EnumsFixedOptAccountInit<'_>) -> Vec<u8> {
-    let used = EnumsFixedOptAccount::encoded_len_of(&init).unwrap() as usize;
-    let mut buf = vec![0u8; used];
-    let mut store = SliceStore::new(&mut buf);
-    EnumsFixedOptAccount::initialize(&mut store, init)
-        .unwrap()
-        .commit()
-        .unwrap();
-    EnumsFixedOptAccount::load(&buf)
-        .unwrap()
-        .validate()
-        .unwrap();
-    buf
+    init_account::<EnumsFixedOptAccount>(init, 0, 0)
 }
 
 fn build_vectors() -> Value {
@@ -275,7 +248,8 @@ fn build_vectors() -> Value {
         }
     }));
 
-    let validate_scalars = |b: &[u8]| ScalarsAccount::load(b).and_then(|a| a.validate());
+    let validate_scalars =
+        |b: &[u8]| crate::support::validate_account::<ScalarsAccount>(b).map(|_| ());
     invalid.push(err_case(
         "envelope_truncated",
         "scalars",
@@ -420,7 +394,8 @@ fn build_vectors() -> Value {
         }
     }));
 
-    let validate_tlo = |b: &[u8]| TextListOptAccount::load(b).and_then(|a| a.validate());
+    let validate_tlo =
+        |b: &[u8]| crate::support::validate_account::<TextListOptAccount>(b).map(|_| ());
     // Text field starts at 12 + 5*4 = 32.
     {
         // "ok\xff!" (4 bytes)
@@ -676,7 +651,7 @@ fn build_vectors() -> Value {
         }
     }));
 
-    let validate_maps = |b: &[u8]| MapsAccount::load(b).and_then(|a| a.validate());
+    let validate_maps = |b: &[u8]| crate::support::validate_account::<MapsAccount>(b).map(|_| ());
     // m_u16 starts at 12 + 5*4 = 32; entries at 36 (stride 6: 2B BE key + 4B val)
     {
         let mut b = m1.clone();
@@ -842,7 +817,8 @@ fn build_vectors() -> Value {
         }
     }));
 
-    let validate_efo = |b: &[u8]| EnumsFixedOptAccount::load(b).and_then(|a| a.validate());
+    let validate_efo =
+        |b: &[u8]| crate::support::validate_account::<EnumsFixedOptAccount>(b).map(|_| ());
     {
         let mut b = efo1.clone();
         b[30] = 99;

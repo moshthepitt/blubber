@@ -11,13 +11,8 @@ fn every_representative_schema_has_the_same_digest_on_host_and_sbf() {
     let owner = Pubkey::new_from_array([7; 32]);
     let state = Pubkey::new_from_array([8; 32]);
     let mut vm = Mollusk::default();
-    let artifact = std::env::var("BLUBBER_DIGEST_ARTIFACT").unwrap_or_else(|_| {
-        if cfg!(feature = "depth16") {
-            "blubber_cu_fixture_16".into()
-        } else {
-            "blubber_cu_fixture".into()
-        }
-    });
+    let artifact =
+        std::env::var("BLUBBER_DIGEST_ARTIFACT").unwrap_or_else(|_| "blubber_cu_fixture".into());
     vm.add_program(&owner, &artifact);
     let directory = std::env::var_os("BLUBBER_SCHEMA_WORD_DIR").map(std::path::PathBuf::from);
     if let Some(directory) = &directory {
@@ -27,7 +22,8 @@ fn every_representative_schema_has_the_same_digest_on_host_and_sbf() {
         let (name, table) = digests::table(index).unwrap();
         if let Some(directory) = &directory {
             let bytes: Vec<_> = table
-                .words()
+                .flat_words()
+                .unwrap()
                 .iter()
                 .flat_map(|word| word.to_le_bytes())
                 .collect();

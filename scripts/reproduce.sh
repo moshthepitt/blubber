@@ -47,7 +47,7 @@ Usage: bash scripts/reproduce.sh <command> [args...]
   ci             Run Tier 1 PR/push CI checks (verify.py ci)
   verus          Run Verus core proof + toolchain canary
   kani           Run pruned high-ROI Kani harnesses
-  miri [--full]  Run focused or 4-shard full Miri checks
+  miri [--full]  Run focused or 6-shard full Miri checks
   sbf [smoke]    Run SBF v3/v0 stack-frame + Mollusk + CU budget checks
   mutants        Run 2-stage cargo-mutants with exemptions enforcement
   release-check  Run Tier 3 full release gate and write crates.json

@@ -37,7 +37,7 @@ pub(crate) fn string(value: &str) -> Result<String> {
 
 pub(crate) fn measure_list<T: OwnedSchema>(values: &[T::Owned]) -> Result<u32> {
     crate::schema::check_depth::<List<T>>()?;
-    blubber_core::encoding_list::measure(
+    blubber_core::encode::list::measure(
         &crate::product::owned_list::<T>(values),
         T::KIND == Kind::Variable,
         None,
@@ -50,7 +50,7 @@ pub(crate) fn encode_list<T: OwnedSchema>(values: &[T::Owned], destination: &mut
     } else {
         None
     };
-    blubber_core::encoding_list::encode(
+    blubber_core::encode::list::encode(
         &crate::product::owned_list::<T>(values),
         destination,
         width,
@@ -133,7 +133,7 @@ fn decode_list_wide<T: OwnedSchema>(
 
 pub(crate) fn measure_map<K: MapKey, V: OwnedSchema>(values: &[(K, V::Owned)]) -> Result<u32> {
     crate::schema::check_depth::<Map<K, V>>()?;
-    blubber_core::encoding_map::measure(
+    blubber_core::encode::map::measure(
         &crate::product::owned_map::<K, V>(values),
         K::SIZE,
         V::KIND == Kind::Variable,
@@ -150,7 +150,7 @@ pub(crate) fn encode_map<K: MapKey, V: OwnedSchema>(
     } else {
         None
     };
-    blubber_core::encoding_map::encode(
+    blubber_core::encode::map::encode(
         &crate::product::owned_map::<K, V>(values),
         destination,
         K::SIZE,

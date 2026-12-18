@@ -13,22 +13,6 @@ pub(super) fn record_map_width(width: Option<u32>) {
     MAP_WIDTH.with(|observed| observed.set(Some(width)));
 }
 
-pub(crate) struct LoopBudget(usize);
-
-impl LoopBudget {
-    pub(crate) fn new(limit: usize) -> Self {
-        Self(limit)
-    }
-
-    pub(crate) fn step(&mut self) {
-        self.0 = self.0.checked_sub(1).unwrap_or_else(|| {
-            use std::io::Write as _;
-            let _ = writeln!(std::io::stderr(), "loop progress budget exceeded");
-            std::process::exit(101)
-        });
-    }
-}
-
 #[test]
 fn schema_metadata_depth_counts_every_container() {
     assert_eq!(Str::__DEPTH, 1);
@@ -115,11 +99,9 @@ impl Schema for MeasuredBool {
     const __HEADER: &'static [u32] = <bool as Schema>::__HEADER;
     type __Children = crate::__private::Nil;
     type Read<'a> = bool;
-    type Mut<'a> = ();
     type Init<'a> = u8;
     type Removed = bool;
 
-    fn project(_: crate::__private::Projection<'_, Self>) {}
     fn read(view: View<'_>) -> Result<bool> {
         <bool as Schema>::read(view)
     }

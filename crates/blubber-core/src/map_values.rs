@@ -108,7 +108,6 @@ pub proof fn offsets_witness()
 /// Invalid key bytes can differ while count and value selection agree.
 pub proof fn admission_witness()
 {
-    reveal(crate::Layout::head_spec);
     reveal(crate::layout_head::head_spec);
     let layout = crate::Layout::Map { key: crate::KeyLayout { width: 1, domain: crate::KeyDomain::Bool },
         value: &crate::Layout::Leaf(crate::Leaf::Bool) };

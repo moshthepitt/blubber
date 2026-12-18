@@ -1,5 +1,6 @@
 //! Complete schema validation with a bounded stack of offset-only frames.
 
+use crate::flat_layout::FlatTable;
 use crate::layout::fixed_width;
 #[cfg(verus_only)]
 use crate::layout::{descriptor_fields, descriptor_valid, width_spec};
@@ -7,6 +8,7 @@ use crate::list_layout::list_element_at;
 use crate::map_layout::map_value_at;
 use crate::struct_layout::struct_variable_field_at;
 use crate::words::add_bounded;
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{
     check_layout, fixed_region, partition_enum, partition_list, partition_map, partition_option,
@@ -402,7 +404,15 @@ pub(crate) open spec fn parts_valid(parts: Parts, bytes: Seq<u8>, layout: Layout
         Parts::Struct(p) => struct_layout::partition_iff(Ok(p), bytes, layout),
         Parts::List(p) => list_layout::partition_iff(Ok(p), bytes, layout),
         Parts::Map(p) => map_layout::partition_iff(Ok(p), bytes, layout),
-        Parts::Option(p) => leaves::option_partition_iff(Ok(p), bytes, layout),
+        Parts::Option(p) => match layout.head() {
+            LayoutHead::Option { .. } => leaves::option_partition_iff(Ok(p), bytes, layout),
+            LayoutHead::FixedOption { width, .. } =>
+                bytes.len() == width && width >= 2 && match p {
+                    None => bytes[0] == 0,
+                    Some(span) => bytes[0] == 1 && span == (Span { start: 1, end: width }),
+                },
+            _ => false,
+        },
     }
 }
 
@@ -429,12 +439,66 @@ fn enter_float(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result
     Ok(Parts::Done)
 }
 
+#[cold]
+#[inline(never)]
+fn enter_fixed_option(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result<Parts>)
+    requires
+        descriptor_valid(*layout, MAX_DEPTH as nat),
+        matches!(layout.head(), LayoutHead::FixedOption { .. }),
+    ensures
+        match result {
+            Ok(parts) => parts_valid(parts, bytes@, *layout, semantic),
+            Err(error) => !local_valid(bytes@, *layout, semantic)
+                && local_fault(bytes@, *layout, semantic, error),
+        },
+{
+    if let Layout::Flat(checked) = layout {
+        checked.witness();
+        proof { crate::layout::certified_width(*checked); }
+    }
+    proof {
+        reveal(crate::layout_head::head_spec);
+        reveal(leaves::fixed_option_shape);
+        reveal(leaves::fixed_option_padding_valid);
+        reveal(local_fault);
+        reveal_with_fuel(descriptor_valid, 2);
+    }
+    let width = match layout {
+        Layout::Flat(checked) => checked.header(1),
+        Layout::FixedOption { width, .. } => *width,
+        _ => {
+            proof { assert(false); }
+            return Err(ErrorKind::InvalidSchema.into());
+        },
+    };
+    if bytes.len() < width as usize {
+        return Err(Error::new(ErrorKind::Truncated, 0));
+    }
+    if bytes.len() != width as usize {
+        return Err(Error::new(ErrorKind::InvalidBoundary, width));
+    }
+    let tail = &bytes[1..];
+    proof { assert(tail@ =~= bytes@.subrange(1, bytes@.len() as int)); }
+    match bytes[0] {
+        0 => {
+            if semantic {
+                if let Err(error) = crate::leaves::check_zero_padding(tail) {
+                    return Err(error.rebase(1));
+                }
+            }
+            Ok(Parts::Option(None))
+        },
+        1 => Ok(Parts::Option(Some(Span { start: 1, end: width }))),
+        _ => Err(Error::new(ErrorKind::InvalidTag, 0)),
+    }
+}
+
 // Local checks run once per node. Map keys precede value traversal.
 pub(crate) fn enter(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: Result<Parts>)
     ensures
         match result {
             Ok(parts) => parts_valid(parts, bytes@, *layout, semantic),
-            Err(error) => if !matches!(layout.head(), LayoutHead::Enum { .. } | LayoutHead::FixedOption { .. }) {
+            Err(error) => if !matches!(layout.head(), LayoutHead::Enum { .. }) {
                 !local_valid(bytes@, *layout, semantic) && local_fault(bytes@, *layout, semantic, error)
             } else {
                 error == (Error::Fault { kind: ErrorKind::InvalidSchema, offset: Error::NO_OFFSET })
@@ -467,8 +531,10 @@ pub(crate) fn enter(bytes: &[u8], layout: &Layout, semantic: bool) -> (result: R
         }
     } else if tag == 9 {
         Parts::Struct(partition_struct(bytes, layout)?)
+    } else if tag == 15 {
+        return enter_fixed_option(bytes, layout, semantic);
     } else {
-        if tag == 11 || tag == 15 { return Err(ErrorKind::InvalidSchema.into()); }
+        if tag == 11 { return Err(ErrorKind::InvalidSchema.into()); }
         return enter_float(bytes, layout, semantic);
     };
     Ok(parts)
@@ -482,13 +548,15 @@ pub(crate) fn count(parts: &Parts, layout: &Layout, Ghost(bytes): Ghost<Seq<u8>>
 {
     match parts {
         Parts::Done => 0,
-        Parts::Struct(_) => if let Layout::Flat{checked}=layout {
+        Parts::Struct(_) => if let Layout::Flat(checked) = layout {
             proof{reveal(crate::layout_head::head_spec);}
             checked.header(3)+checked.header(4)
-        } else { match layout.head() {
-            LayoutHead::Struct { fixed, variable, .. } => (fixed.len() + variable.len()) as u32,
-            _ => { assert(false); 0 },
-        }
+        } else {
+            proof { reveal(crate::layout_head::head_spec); }
+            match layout {
+                Layout::Struct { fixed, variable, .. } => (fixed.len() + variable.len()) as u32,
+                _ => { assert(false); 0 },
+            }
         },
         Parts::List(p) => p.count,
         Parts::Map(p) => p.count,
@@ -530,13 +598,13 @@ pub(crate) fn child(
     ensures match result {
         Ok((span, child)) => span == child_span(bytes@, *layout, index as int)
             && child == child_layout(*layout, index as int)
-            && (matches!(*layout, Layout::Flat { .. }) ==> matches!(child, Layout::Flat { .. }))
+            && (matches!(*layout, Layout::Flat(_)) ==> matches!(child, Layout::Flat(_)))
             && span.start <= span.end <= bytes.len(),
         Err(_) => false,
     },
 {
     hide(crate::words::le_word);
-    if let Layout::Flat{checked}=layout {
+    if let Layout::Flat(checked) = layout {
         checked.witness();
         proof{reveal(crate::layout_head::head_spec);}
         match parts {
@@ -548,49 +616,50 @@ pub(crate) fn child(
                     let (_,offset,child)=checked.field(index as usize,false);
                     proof{crate::layout::certified_width(child);}
                     let width=child.header(1);
-                    return Ok((Span{start:offset,end:offset+width},Layout::Flat{checked:child}));
+                    return Ok((Span{start:offset,end:offset+width},Layout::Flat(child)));
                 } else {
                     let ordinal=(index as usize-nf) as u16;
                     let span=struct_variable_field_at(bytes,layout,p,ordinal)?;
-                    return Ok((span,Layout::Flat{checked:checked.child(ordinal as usize,true)}));
+                    return Ok((span,Layout::Flat(checked.child(ordinal as usize,true))));
                 }
             },
-            Parts::Option(Some(span))=>return Ok((*span,Layout::Flat{checked:checked.only_child()})),
+            Parts::Option(Some(span))=>return Ok((*span,Layout::Flat(checked.only_child()))),
             Parts::List(p)=>{
                 let span=list_element_at(bytes,layout,p,index)?;
-                return Ok((span,Layout::Flat{checked:checked.only_child()}));
+                return Ok((span,Layout::Flat(checked.only_child())));
             },
             Parts::Map(p)=>{
                 let span=map_value_at(bytes,layout,p,index)?;
-                return Ok((span,Layout::Flat{checked:checked.only_child()}));
+                return Ok((span,Layout::Flat(checked.only_child())));
             },
             _=>{},
         }
     }
-    match (layout.head(), parts) {
-        (LayoutHead::Struct { fixed, variable, fixed_bytes: _size }, Parts::Struct(p)) => {
+    proof { reveal(crate::layout_head::head_spec); }
+    match (layout, parts) {
+        (Layout::Struct { fixed, variable, fixed_bytes: _size }, Parts::Struct(p)) => {
             if (index as usize) < fixed.len() {
-                proof { fixed_bounds(fixed.view(), variable.view(), _size, 0, 0, 0, MAX_DEPTH as nat); }
-                let field = &fixed.get(index as usize);
-                let width = match fixed_width(&field.layout) {
+                proof { fixed_bounds(crate::Fields::Fixed(fixed).view(), crate::Fields::Variable(variable).view(), *_size, 0, 0, 0, MAX_DEPTH as nat); }
+                let field = &fixed[index as usize];
+                let width = match fixed_width(field.layout) {
                     Some(width) => width,
                     None => { assert(false); return Err(ErrorKind::InvalidSchema.into()); },
                 };
-                Ok((Span { start: field.offset, end: field.offset + width }, field.layout))
+                Ok((Span { start: field.offset, end: field.offset + width }, *field.layout))
             } else {
                 let ordinal = (index as usize - fixed.len()) as u16;
                 let span = struct_variable_field_at(bytes, layout, p, ordinal)?;
-                Ok((span, variable.get(ordinal as usize).layout))
+                Ok((span, *variable[ordinal as usize].layout))
             }
         },
-        (LayoutHead::Option { value }, Parts::Option(Some(span))) => Ok((*span, value)),
-        (LayoutHead::List { element }, Parts::List(p)) => {
+        (Layout::Option { value } | Layout::FixedOption { value, .. }, Parts::Option(Some(span))) => Ok((*span, **value)),
+        (Layout::List { element }, Parts::List(p)) => {
             let span = list_element_at(bytes, layout, p, index)?;
-            Ok((span, element))
+            Ok((span, **element))
         },
-        (LayoutHead::Map { value, .. }, Parts::Map(p)) => {
+        (Layout::Map { value, .. }, Parts::Map(p)) => {
             let span = map_value_at(bytes, layout, p, index)?;
-            Ok((span, value))
+            Ok((span, **value))
         },
         _ => { assert(false); Err(ErrorKind::InvalidSchema.into()) },
     }
@@ -600,12 +669,12 @@ pub(crate) fn child(
 // metadata fact to the existing byte-level relation, including active depth.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(240)]
-proof fn unrestricted_schema(bytes: Seq<u8>, checked: crate::CheckedLayout, budget: nat, semantic: bool)
+proof fn unrestricted_schema(bytes: Seq<u8>, checked: FlatTable, budget: nat, semantic: bool)
     requires checked.valid(), crate::flat_layout::unrestricted(checked.view(),checked.root_index()),
         checked.view()[checked.root_index()+2] <= budget <= MAX_DEPTH,
         bytes.len() == checked.view()[checked.root_index()+1],
-    ensures schema_valid(bytes,Layout::Flat{checked},budget,semantic),
-        leaves::fixed_value_valid(bytes,Layout::Flat{checked},budget),
+    ensures schema_valid(bytes,Layout::Flat(checked),budget,semantic),
+        leaves::fixed_value_valid(bytes,Layout::Flat(checked),budget),
     decreases budget, 1int, 0int,
 {
     checked.metadata();
@@ -613,7 +682,7 @@ proof fn unrestricted_schema(bytes: Seq<u8>, checked: crate::CheckedLayout, budg
     crate::layout::certified_descriptor(checked,MAX_DEPTH as nat);
     crate::layout::certified_width(checked);
     reveal(crate::layout_head::head_spec);
-    let layout = Layout::Flat{checked};
+    let layout = Layout::Flat(checked);
     if checked.view()[checked.root_index()] == 9 {
         let fixed = crate::Fields::Flat{layout:&checked,variable:false}.view();
         let variable = crate::Fields::Flat{layout:&checked,variable:true}.view();
@@ -629,14 +698,14 @@ proof fn unrestricted_schema(bytes: Seq<u8>, checked: crate::CheckedLayout, budg
 
 #[verifier::spinoff_prover]
 #[verifier::rlimit(240)]
-proof fn unrestricted_struct_suffix(bytes: Seq<u8>, checked: crate::CheckedLayout, i: int,
+proof fn unrestricted_struct_suffix(bytes: Seq<u8>, checked: FlatTable, i: int,
     budget: nat, semantic: bool)
     requires checked.valid(), checked.view()[checked.root_index()]==9,
         crate::flat_layout::unrestricted(checked.view(),checked.root_index()),
         checked.view()[checked.root_index()+2] <= budget <= MAX_DEPTH,
         bytes.len() == checked.view()[checked.root_index()+1],
         0 <= i <= checked.view()[checked.root_index()+3],
-    ensures children_valid(bytes,Layout::Flat{checked},i,(budget-1) as nat,semantic),
+    ensures children_valid(bytes,Layout::Flat(checked),i,(budget-1) as nat,semantic),
         leaves::fixed_fields_valid(bytes,crate::Fields::Flat{layout:&checked,variable:false}.view(),i,budget),
     decreases budget, 0int, checked.view()[checked.root_index()+3]-i,
 {
@@ -659,7 +728,7 @@ proof fn unrestricted_struct_suffix(bytes: Seq<u8>, checked: crate::CheckedLayou
         crate::layout::certified_width(next);
         // The checked packed-field relation also bounds child metadata depth.
         unrestricted_field_depth(w,r,w[r+5] as int,w[r+3] as int,0,0,i);
-        let span=child_span(bytes,Layout::Flat{checked},i);
+        let span=child_span(bytes,Layout::Flat(checked),i);
         assert(span.start <= span.end <= bytes.len());
         unrestricted_schema(bytes.subrange(span.start as int,span.end as int),next,(budget-1) as nat,semantic);
         unrestricted_struct_suffix(bytes,checked,i+1,budget,semantic);
@@ -678,12 +747,12 @@ proof fn unrestricted_field_depth(w:Seq<u32>,r:int,start:int,nf:int,i:int,offset
 
 #[verifier::spinoff_prover]
 #[verifier::rlimit(240)]
-proof fn unrestricted_collection_suffix(bytes:Seq<u8>,layout:Layout,checked:crate::CheckedLayout,
+proof fn unrestricted_collection_suffix(bytes:Seq<u8>,layout:Layout,checked:FlatTable,
     i:int,budget:nat,semantic:bool)
     requires local_valid(bytes,layout,semantic), checked.valid(),
         match layout.head() {
-            LayoutHead::List{element}=>element==Layout::Flat{checked},
-            LayoutHead::Map{value,..}=>value==Layout::Flat{checked},
+            LayoutHead::List{element}=>element==Layout::Flat(checked),
+            LayoutHead::Map{value,..}=>value==Layout::Flat(checked),
             _=>false,
         },
         crate::flat_layout::unrestricted(checked.view(),checked.root_index()),
@@ -695,7 +764,7 @@ proof fn unrestricted_collection_suffix(bytes:Seq<u8>,layout:Layout,checked:crat
     checked.metadata();
     crate::layout::certified_width(checked);
     reveal(crate::layout_head::head_spec);
-    assert(width_spec(Layout::Flat{checked})==Some(checked.view()[checked.root_index()+1]));
+    assert(width_spec(Layout::Flat(checked))==Some(checked.view()[checked.root_index()+1]));
     reveal_with_fuel(children_valid,2);
     if i<child_count(bytes,layout) {
         let span=child_span(bytes,layout,i);
@@ -1234,10 +1303,16 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
 {
     hide(children_valid);hide(schema_valid);hide(child_valid);hide(descriptor_valid);
     hide(search::lex_less);hide(search::keys_ordered);hide(search::keys_canonical);
-    let leaf=match layout.head() {
-        LayoutHead::List{element}=>element,
-        LayoutHead::Map{value,..}=>value,
-        _=>return Ok(false),
+    proof { reveal(crate::layout_head::head_spec); }
+    let leaf = match layout {
+        Layout::Flat(checked) => {
+            checked.witness();
+            let t = checked.header(0);
+            if t == 7 || t == 8 { Layout::Flat(checked.only_child()) } else { return Ok(false); }
+        }
+        Layout::List { element } => **element,
+        Layout::Map { value, .. } => **value,
+        _ => return Ok(false),
     };
     if leaf.tag() > 5 || budget <= 1 { return Ok(false); }
     let n=count(parts,layout,Ghost(bytes@),semantic);
@@ -1249,8 +1324,8 @@ fn scan_leaf_children(bytes:&[u8],layout:&Layout,parts:&Parts,budget:usize,seman
         assert(descriptor_valid(leaf,MAX_DEPTH as nat));
     }
     check_layout(&leaf,MAX_DEPTH)?;
-    let is_str = matches!(leaf.head(), LayoutHead::Str);
-    let is_bool = matches!(leaf.head(), LayoutHead::Leaf(crate::Leaf::Bool));
+    let is_str = leaf.tag() == 5;
+    let is_bool = leaf.tag() == 3;
     if is_str {
         #[allow(clippy::collapsible_match)]
         match parts {
@@ -1347,7 +1422,7 @@ fn skip_unrestricted(_bytes:&[u8],layout:&Layout,_parts:&Parts,budget:usize,_sem
     hide(parts_valid); hide(local_valid); hide(descriptor_valid);
     hide(children_valid); hide(child_valid); hide(schema_valid);
     proof { assert(local_valid(_bytes@,*layout,_semantic)) by { reveal(parts_valid); } }
-    if let Layout::Flat{checked}=layout {
+    if let Layout::Flat(checked) = layout {
         checked.witness();
         proof { reveal(crate::layout_head::head_spec); }
         let tag=checked.header(0);
@@ -1476,16 +1551,16 @@ proof fn lift_subtree_fault(bytes:Seq<u8>,root:Layout,depth:nat,region:Span,node
 
 #[verifier::spinoff_prover]
 #[verifier::rlimit(240)]
-proof fn wrapper_schema(bytes:Seq<u8>,checked:crate::CheckedLayout,budget:nat,semantic:bool)
+proof fn wrapper_schema(bytes:Seq<u8>,checked:FlatTable,budget:nat,semantic:bool)
     requires checked.valid(), bytes.len()<=u32::MAX, 0<budget<=MAX_DEPTH,
         checked.view()[checked.root_index()]==9,
         checked.view()[checked.root_index()+3]==0,
         checked.view()[checked.root_index()+4]==1,
-    ensures local_valid(bytes,Layout::Flat{checked},semantic),
-        schema_valid(bytes,Layout::Flat{checked},budget,semantic)
+    ensures local_valid(bytes,Layout::Flat(checked),semantic),
+        schema_valid(bytes,Layout::Flat(checked),budget,semantic)
             == (budget>1 && schema_valid(bytes,
-                child_layout(Layout::Flat{checked},0),(budget-1) as nat,semantic)),
-        child_span(bytes,Layout::Flat{checked},0)==(Span{start:0,end:bytes.len() as u32}),
+                child_layout(Layout::Flat(checked),0),(budget-1) as nat,semantic)),
+        child_span(bytes,Layout::Flat(checked),0)==(Span{start:0,end:bytes.len() as u32}),
 {
     checked.metadata();
     crate::layout::certified_descriptor(checked,MAX_DEPTH as nat);
@@ -1495,21 +1570,21 @@ proof fn wrapper_schema(bytes:Seq<u8>,checked:crate::CheckedLayout,budget:nat,se
     reveal_with_fuel(schema_valid,2);
     reveal_with_fuel(children_valid,3);
     assert(bytes.subrange(0,bytes.len() as int) =~= bytes);
-    assert(local_valid(bytes,Layout::Flat{checked},semantic));
-    assert(child_count(bytes,Layout::Flat{checked})==1);
-    assert(children_valid(bytes,Layout::Flat{checked},0,(budget-1) as nat,semantic)
-        == (budget>1 && schema_valid(bytes,child_layout(Layout::Flat{checked},0),(budget-1) as nat,semantic)));
+    assert(local_valid(bytes,Layout::Flat(checked),semantic));
+    assert(child_count(bytes,Layout::Flat(checked))==1);
+    assert(children_valid(bytes,Layout::Flat(checked),0,(budget-1) as nat,semantic)
+        == (budget>1 && schema_valid(bytes,child_layout(Layout::Flat(checked),0),(budget-1) as nat,semantic)));
 }
 
 // A certified leaf needs only its exact width and restricted byte domain.
 #[inline(always)]
 #[verifier::spinoff_prover]
-fn flat_leaf(bytes:&[u8],checked:crate::CheckedLayout<'static>,semantic:bool,Ghost(budget):Ghost<usize>)
+fn flat_leaf(bytes:&[u8],checked:FlatTable,semantic:bool,Ghost(budget):Ghost<usize>)
     ->(result:Result<()>)
     requires bytes.len()<=u32::MAX,0<budget<=MAX_DEPTH,
         crate::flat_layout::is_leaf_tag(checked.view()[checked.root_index()]),
-    ensures result.is_ok()==schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic),
-        result.is_err() ==> subtree_fault(bytes@,Layout::Flat{checked},budget as nat,semantic,result.unwrap_err()),
+    ensures result.is_ok()==schema_valid(bytes@,Layout::Flat(checked),budget as nat,semantic),
+        result.is_err() ==> subtree_fault(bytes@,Layout::Flat(checked),budget as nat,semantic,result.unwrap_err()),
 {
     checked.witness();
     proof {
@@ -1517,7 +1592,7 @@ fn flat_leaf(bytes:&[u8],checked:crate::CheckedLayout<'static>,semantic:bool,Gho
         reveal(crate::layout_head::head_spec);
         reveal_with_fuel(children_valid,2);
     }
-    let ghost layout=Layout::Flat{checked};
+    let ghost layout=Layout::Flat(checked);
     let tag=checked.header(0);
     if tag!=5 {
         let width=checked.header(1);
@@ -1551,21 +1626,21 @@ fn flat_leaf(bytes:&[u8],checked:crate::CheckedLayout<'static>,semantic:bool,Gho
 // traversal stack. Complex shapes continue through the bounded general walker.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(240)]
-fn simple_flat(bytes:&[u8],checked:crate::CheckedLayout<'static>,budget:usize,semantic:bool)
+fn simple_flat(bytes:&[u8],checked:FlatTable,budget:usize,semantic:bool)
     ->(result:Result<bool>)
     requires bytes.len()<=u32::MAX, 0<budget<=MAX_DEPTH,
     ensures match result {
-        Ok(done)=>if done { schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic) }
+        Ok(done)=>if done { schema_valid(bytes@,Layout::Flat(checked),budget as nat,semantic) }
             else { checked.view()[checked.root_index()] != 11 && checked.view()[checked.root_index()] != 15 },
-        Err(error)=>!schema_valid(bytes@,Layout::Flat{checked},budget as nat,semantic)
-            && subtree_fault(bytes@,Layout::Flat{checked},budget as nat,semantic,error),
+        Err(error)=>!schema_valid(bytes@,Layout::Flat(checked),budget as nat,semantic)
+            && subtree_fault(bytes@,Layout::Flat(checked),budget as nat,semantic,error),
     },
     decreases budget, 1int,
 {
     checked.witness();
     proof {crate::layout::certified_descriptor(checked,MAX_DEPTH as nat);}
     let tag=checked.header(0);
-    let layout=Layout::Flat{checked};
+    let layout=Layout::Flat(checked);
     if crate::flat_layout::leaf_tag(tag) {
         flat_leaf(bytes,checked,semantic,Ghost(budget))?;
         return Ok(true);
@@ -1584,7 +1659,7 @@ fn simple_flat(bytes:&[u8],checked:crate::CheckedLayout<'static>,budget:usize,se
                 lift_child_faults(bytes@,layout,budget as nat,Span{start:0,end:bytes.len() as u32},
                     layout,budget as nat,semantic,0);
                 lift_subtree_fault(bytes@,layout,budget as nat,Span{start:0,end:bytes.len() as u32},
-                    Layout::Flat{checked:child},(budget-1) as nat,semantic,result.unwrap_err());
+                    Layout::Flat(child),(budget-1) as nat,semantic,result.unwrap_err());
             }
         }
         return result;
@@ -1663,16 +1738,16 @@ proof fn selected_child_schema(bytes:Seq<u8>,layout:Layout,index:int,span:Span,c
 #[cold]
 #[inline(never)]
 fn validate_fixed_option_node(
-    bytes: &[u8], checked: crate::CheckedLayout<'static>, budget: usize, semantic: bool,
+    bytes: &[u8], checked: FlatTable, budget: usize, semantic: bool,
 ) -> (result: Result<()>)
     requires bytes.len() <= u32::MAX, 0 < budget <= MAX_DEPTH,
         checked.view()[checked.root_index()] == 15,
-    ensures result.is_ok() == schema_valid(bytes@, Layout::Flat { checked }, budget as nat, semantic),
-        result.is_err() ==> subtree_fault(bytes@, Layout::Flat { checked }, budget as nat, semantic, result.unwrap_err()),
+    ensures result.is_ok() == schema_valid(bytes@, Layout::Flat(checked), budget as nat, semantic),
+        result.is_err() ==> subtree_fault(bytes@, Layout::Flat(checked), budget as nat, semantic, result.unwrap_err()),
     decreases budget, 0int,
 {
     checked.witness();
-    let ghost layout = Layout::Flat { checked };
+    let ghost layout = Layout::Flat(checked);
     let ghost root = Span { start: 0, end: bytes.len() as u32 };
     proof {
         reveal(crate::layout_head::head_spec);
@@ -1721,7 +1796,7 @@ fn validate_fixed_option_node(
         },
         1 => {
             if budget == 1 { return Err(ErrorKind::DepthExceeded.into()); }
-            let child = Layout::Flat { checked: checked.only_child() };
+            let child = Layout::Flat(checked.only_child());
             if let Err(error) = validate_node(tail, &child, budget - 1, semantic) {
                 proof {
                     let span = Span { start: 1, end: bytes.len() as u32 };
@@ -1770,10 +1845,10 @@ pub proof fn fixed_option_validation_iff(bytes: Seq<u8>, layout: Layout, budget:
 proof fn fixed_option_validation_witness()
 {
     let checked = crate::flat_layout::fixed_option_checked_fixture();
-    let layout = Layout::Flat { checked };
+    let layout = Layout::Flat(checked);
     crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
     reveal(crate::layout_head::head_spec);
-    let child = Layout::Flat { checked: checked.retarget(0) };
+    let child = Layout::Flat(checked.retarget(0));
     checked.retarget_valid(0);
     crate::layout::certified_width(checked.retarget(0));
     crate::layout::certified_descriptor(checked.retarget(0), MAX_DEPTH as nat);
@@ -1909,14 +1984,14 @@ pub proof fn enum_validation_iff(bytes: Seq<u8>, layout: Layout, budget: nat, se
 proof fn enum_validation_witness()
 {
     let checked = crate::flat_layout::enum_checked_fixture();
-    let layout = Layout::Flat { checked };
+    let layout = Layout::Flat(checked);
     crate::layout::certified_descriptor(checked, MAX_DEPTH as nat);
     reveal(crate::layout_head::head_spec);
     reveal(leaves::enum_partition);
     reveal_with_fuel(crate::flat_layout::variant_index, 2);
     let exact = seq![7u8, 1];
     let invalid = seq![7u8, 2];
-    let child = Layout::Flat { checked: checked.retarget(0) };
+    let child = Layout::Flat(checked.retarget(0));
     let span = Span { start: 1, end: 2 };
     checked.retarget_valid(0);
     crate::layout::certified_width(checked.retarget(0));
@@ -1945,7 +2020,7 @@ proof fn enum_validation_witness()
 #[verifier::rlimit(240)]
 fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result:Result<()>)
     requires bytes.len()<=u32::MAX,0<budget<=MAX_DEPTH,
-        matches!(*layout, Layout::Flat { .. }),
+        matches!(*layout, Layout::Flat(_)),
     ensures result.is_ok()==schema_valid(bytes@,*layout,budget as nat,semantic),
         result.is_err() ==> subtree_fault(bytes@,*layout,budget as nat,semantic,result.unwrap_err()),
     decreases budget, 2int,
@@ -1953,7 +2028,7 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
     hide(search::lex_less);hide(search::keys_ordered);hide(search::keys_canonical);hide(utf8::utf8_valid);
     hide(schema_valid);
     proof { reveal(crate::layout_head::head_spec); }
-    if let Layout::Flat{checked}=layout {
+    if let Layout::Flat(checked) = layout {
         match simple_flat(bytes,*checked,budget,semantic) {
             Ok(true)=>return Ok(()),
             Ok(false)=>{},
@@ -1980,7 +2055,7 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
     let mut i=0u32;
     while i<n
         invariant 0<budget<=MAX_DEPTH,bytes.len()<=u32::MAX,
-            matches!(*layout, Layout::Flat { .. }),
+            matches!(*layout, Layout::Flat(_)),
             root_region.start==0,root_region.end==bytes.len(),
             faults_lift(bytes@,*layout,budget as nat,root_region,*layout,budget as nat,semantic),
             parts_valid(parts,bytes@,*layout,semantic),local_valid(bytes@,*layout,semantic),
@@ -1996,7 +2071,7 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
         proof {
             selected_child_schema(bytes@,*layout,i as int,span,node,(budget-1) as nat,semantic);
             reveal(crate::layout_head::head_spec);
-            assert(matches!(node, Layout::Flat { .. }));
+            assert(matches!(node, Layout::Flat(_)));
         }
         if budget==1 {
             proof {
@@ -2028,113 +2103,22 @@ fn validate_node(bytes:&[u8],layout:&Layout,budget:usize,semantic:bool)->(result
     Ok(())
 }
 
-#[cold]
-#[inline(never)]
-fn validate_fixed_option_unflat_node(
-    bytes: &[u8], layout: &Layout, budget: usize, semantic: bool,
-) -> (result: Result<()>)
-    requires bytes.len() <= u32::MAX, 0 < budget <= MAX_DEPTH,
-        matches!(layout.head(), LayoutHead::FixedOption { .. }),
-    ensures result.is_ok() == schema_valid(bytes@, *layout, budget as nat, semantic),
-        result.is_err() ==> subtree_fault(bytes@, *layout, budget as nat, semantic, result.unwrap_err()),
-    decreases budget, 0int,
-{
-    check_layout(layout, MAX_DEPTH)?;
-    let ghost root = Span { start: 0, end: bytes.len() as u32 };
-    proof {
-        reveal(crate::layout_head::head_spec);
-        reveal(leaves::fixed_option_shape);
-        reveal(leaves::fixed_option_padding_valid);
-        assert(bytes@.subrange(0, bytes.len() as int) =~= bytes@);
-        assert(faults_lift(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic))
-            by { reveal(faults_lift); }
-        fixed_option_validation_iff(bytes@, *layout, budget as nat, semantic);
-    }
-    let (width, value) = match layout.head() {
-        LayoutHead::FixedOption { width, value } => (width, value),
-        _ => {
-            proof { assert(false); }
-            return Err(ErrorKind::InvalidSchema.into());
-        },
-    };
-    if bytes.len() < width as usize {
-        proof {
-            reveal(local_fault);
-            lift_local_fault(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic,
-                Error::Fault { kind: ErrorKind::Truncated, offset: 0 });
-        }
-        return Err(Error::new(ErrorKind::Truncated, 0));
-    }
-    if bytes.len() != width as usize {
-        proof {
-            reveal(local_fault);
-            lift_local_fault(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic,
-                Error::Fault { kind: ErrorKind::InvalidBoundary, offset: width });
-        }
-        return Err(Error::new(ErrorKind::InvalidBoundary, width));
-    }
-    let tail = &bytes[1..];
-    proof { assert(tail@ =~= bytes@.subrange(1, bytes@.len() as int)); }
-    match bytes[0] {
-        0 => {
-            if semantic {
-                if let Err(error) = crate::leaves::check_zero_padding(tail) {
-                    let rebased = error.rebase(1);
-                    proof {
-                        reveal(local_fault);
-                        assert(local_fault(bytes@, *layout, semantic, rebased));
-                        lift_local_fault(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic, rebased);
-                    }
-                    return Err(rebased);
-                }
-            }
-            Ok(())
-        },
-        1 => {
-            if budget == 1 { return Err(ErrorKind::DepthExceeded.into()); }
-            proof {
-                reveal_with_fuel(descriptor_valid, 2);
-                assert(descriptor_valid(value, (MAX_DEPTH - 1) as nat));
-                crate::layout::descriptor_valid_monotone(value, (MAX_DEPTH - 1) as nat, MAX_DEPTH as nat);
-            }
-            if let Err(error) = validate_stack(tail, &value, budget - 1, semantic) {
-                proof {
-                    let span = Span { start: 1, end: bytes.len() as u32 };
-                    lift_child_faults(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic, 0);
-                    lift_subtree_fault(bytes@, *layout, budget as nat, span, value, (budget - 1) as nat, semantic, error);
-                }
-                return Err(error.rebase(1));
-            }
-            Ok(())
-        },
-        _ => {
-            proof {
-                reveal(local_fault);
-                lift_local_fault(bytes@, *layout, budget as nat, root, *layout, budget as nat, semantic,
-                    Error::Fault { kind: ErrorKind::InvalidTag, offset: 0 });
-            }
-            Err(Error::new(ErrorKind::InvalidTag, 0))
-        },
-    }
-}
-
 #[inline(always)]
 fn is_tagged_layout(layout: &Layout) -> (result: bool)
-    ensures result == matches!(layout.head(), LayoutHead::Enum { .. } | LayoutHead::FixedOption { .. }),
+    ensures result == matches!(layout.head(), LayoutHead::Enum { .. }),
 {
     proof { reveal(crate::layout_head::head_spec); }
-    matches!(layout, Layout::Flat { checked } if checked.header(0) == 11 || checked.header(0) == 15)
-        || matches!(layout, Layout::FixedOption { .. })
+    matches!(layout, Layout::Flat(checked) if checked.header(0) == 11)
 }
 
-// Reuse the entry result slot. The stack discards the completed enum or fixed option
+// Reuse the entry result slot. The stack discards the completed enum
 // before interpreting the returned parts as an entered frame.
 #[cold]
 #[inline(never)]
 fn enter_enum_frame(bytes: &[u8], layout: &Layout, budget: usize, semantic: bool)
     -> (result: Result<Parts>)
     requires bytes.len() <= u32::MAX, 0 < budget <= MAX_DEPTH,
-        matches!(layout.head(), LayoutHead::Enum { .. } | LayoutHead::FixedOption { .. }),
+        matches!(layout.head(), LayoutHead::Enum { .. }),
     ensures match result {
         Ok(parts) => matches!(parts, Parts::Done) && schema_valid(bytes@, *layout, budget as nat, semantic),
         Err(error) => !schema_valid(bytes@, *layout, budget as nat, semantic)
@@ -2144,17 +2128,10 @@ fn enter_enum_frame(bytes: &[u8], layout: &Layout, budget: usize, semantic: bool
 {
     proof { reveal(crate::layout_head::head_spec); }
     match layout {
-        Layout::Flat { checked } => {
+        Layout::Flat(checked) => {
             checked.witness();
             proof { crate::layout::certified_descriptor(*checked, MAX_DEPTH as nat); }
-            if checked.header(0) == 15 {
-                validate_fixed_option_node(bytes, *checked, budget, semantic)?;
-            } else {
-                validate_enum_node(bytes, layout, budget, semantic)?;
-            }
-        },
-        Layout::FixedOption { .. } => {
-            validate_fixed_option_unflat_node(bytes, layout, budget, semantic)?;
+            validate_enum_node(bytes, layout, budget, semantic)?;
         },
         _ => {
             proof { assert(false); }
@@ -2377,7 +2354,7 @@ fn validate_tree(bytes: &[u8], layout: &Layout, max_depth: usize, semantic: bool
     if bytes.len() > u32::MAX as usize {
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
     }
-    if let Layout::Flat{..}=layout {
+    if let Layout::Flat(_) = layout {
         return validate_node(bytes,layout,max_depth,semantic);
     }
     validate_stack(bytes,layout,max_depth,semantic)

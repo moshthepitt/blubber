@@ -2,7 +2,7 @@
 repository.workspace = true
 license = "Apache-2.0"
 name = "blubber-derive"
-description = "Procedural macros #[blubber::schema] and #[derive(Fixed)], re-exported by blubber."
+description = "Procedural macros #[blubber::account], #[blubber::record], #[blubber::schema] and #[derive(Fixed)], re-exported by blubber."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

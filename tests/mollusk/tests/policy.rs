@@ -45,20 +45,20 @@ fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
     };
     // Strict host ingress stays a control, separate from the SBF policy under test.
     match workload {
-        1 => Numbers::load(&bytes).unwrap().verify().unwrap(),
-        2 => PublicKeyMap::load(&bytes).unwrap().verify().unwrap(),
-        4 => KeyWords::load(&bytes).unwrap().verify().unwrap(),
+        1 => Numbers::read(&bytes).unwrap().validate().unwrap(),
+        2 => PublicKeyMap::read(&bytes).unwrap().validate().unwrap(),
+        4 => KeyWords::read(&bytes).unwrap().validate().unwrap(),
         _ => unreachable!(),
     }
     (bytes, checksum)
 }
 
 #[test]
-#[ignore = "requires BLUBBER_D21_POINT_DIR SBF artifact; run via scripts/check-d21-pinocchio.sh"]
 fn point_access_and_repeated_loads_match_full_byte_oracles() {
-    let directory =
-        std::env::var_os("BLUBBER_D21_POINT_DIR").expect("BLUBBER_D21_POINT_DIR must be set");
-    let eager = std::env::var("BLUBBER_D21_POINT_EAGER").unwrap() == "1";
+    let directory = std::env::var_os("BLUBBER_D21_POINT_DIR")
+        .or_else(|| std::env::var_os("SBF_OUT_DIR"))
+        .expect("BLUBBER_D21_POINT_DIR or SBF_OUT_DIR must be set");
+    let eager = std::env::var("BLUBBER_D21_POINT_EAGER").ok().as_deref() == Some("1");
     let artifact = std::path::PathBuf::from(directory).join("blubber_policy");
     assert!(artifact.with_extension("so").is_file());
     let owner = Pubkey::new_from_array([7; 32]);
@@ -123,5 +123,7 @@ fn point_access_and_repeated_loads_match_full_byte_oracles() {
         }
     }
     assert_eq!(rows, 810);
-    std::fs::write(std::env::var_os("BLUBBER_D21_POINT_OUT").unwrap(), csv).unwrap();
+    if let Some(out) = std::env::var_os("BLUBBER_D21_POINT_OUT") {
+        std::fs::write(out, csv).unwrap();
+    }
 }

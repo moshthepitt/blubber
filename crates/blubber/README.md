@@ -1,14 +1,14 @@
 # `blubber`
 
-`blubber` is the main crate for Blubber, a Rust library for Solana programs that stores growable lists, strings and maps inside one account and edits them in place.
+`blubber` is the main crate for Blubber, a Rust library for Solana programs that stores growable lists, strings and maps inside one account (`&mut [u8]`) and edits them in place through a Verus-checked byte splicer.
 
 ## What this crate gives you
 
-Your program's state lives in the account's byte slice. A borrowed view reads those bytes while the borrow is live, copying scalars and borrowing strings. A generated editor appends, updates and prunes collections directly in the account bytes without decoding the account into owned `Vec`s.
+Your program's state lives straight in the account's `&mut [u8]` slice without wrapper traits or tying your handlers to one framework. A borrowed view reads fixed fields at compile-time offsets and variable fields directly from the bytes. A generated session edits collections in place without decoding the account into owned `Vec`s.
 
-By default, `blubber` enables the `derive` feature and re-exports `#[blubber::schema]` and `#[derive(blubber::Fixed)]`. `#[blubber::schema]` generates initialisers, readers and editors. `#[derive(Fixed)]` packs fixed-width structs and enums without Rust struct padding.
+By default, `blubber` enables the `derive` feature and re-exports `#[blubber::account]`, `#[blubber::record]`, `#[derive(blubber::Fixed)]` and the low-level `#[blubber::schema]` macro. Any `[T; N]` (`N > 0`) implements `Fixed` for any `T: Fixed`, and implements `Schema` when every bit pattern of `T` is valid (integers, `Address`, `[U; M]` or `#[derive(Fixed)]` structs where every field accepts all bit patterns). `fixed_mut().get_disjoint_mut([..])` lends `N` non-overlapping mutable slots by index or map key with no `unsafe`.
 
-`blubber` 0.4.1 is Apache-2.0 licensed; see [release status](https://github.com/moshthepitt/blubber/blob/main/README.md#release-status). Fixed-slot and single-item libraries can be faster on single-item lookups and edits; see [the comparison](https://github.com/moshthepitt/blubber/blob/main/benchmarks/COMPARE.md).
+`blubber` is under the Apache-2.0 licence; see [release status](https://github.com/moshthepitt/blubber/blob/v0.5.0/README.md#release-status). Fixed-slot and single-item libraries can be faster on single-item lookups and edits; see [the comparison](https://github.com/moshthepitt/blubber/blob/v0.5.0/benchmarks/COMPARE.md).
 
 ## Install
 
@@ -17,57 +17,49 @@ By default, `blubber` enables the `derive` feature and re-exports `#[blubber::sc
 For a Pinocchio program, enable `pinocchio`:
 
 ```sh
-cargo add blubber@0.4.1 --features pinocchio
+cargo add blubber --features pinocchio
 ```
 
-Or in `Cargo.toml`:
+For Anchor or bare `&mut [u8]` handlers, the default features (`derive`) are enough:
 
-```toml
-[dependencies]
-blubber = { version = "0.4.1", features = ["pinocchio"] }
+```sh
+cargo add blubber
 ```
 
 Optional features:
 
-- **`derive`** - Enabled by default; provides `#[blubber::schema]` and `#[derive(blubber::Fixed)]`.
-- **`pinocchio`** - On-chain account creation, rent funding, headroom sizing, safe closing and `blubber::pinocchio_sdk` re-exports.
-- **`alloc`** - `VecStore`, owned mirror conversions, `Headroom::OnDemand`, and heap-staged string list (`ListMut<Str>::rewrite_with`) and map rewrites.
-- **`verify-on-load`** - Final programs only; turns lazy loads into full scans, so keep it out of libraries because Cargo feature unification would change downstream crates' load checks.
-- **`max-depth-16`** - Final programs only; raises nested schema depth from 8 to 16 without changing account bytes, so keep it out of libraries because Cargo feature unification would increase downstream crates' stack use.
+- **`derive`** - Enabled by default; exports `#[blubber::account]`, `#[blubber::record]`, `#[blubber::schema]` and `#[derive(blubber::Fixed)]`.
+- **`pinocchio`** - Closure-scoped Solana runtime adapter (`blubber::pinocchio::{create, read, edit, read_unchecked, edit_unchecked, migrate_prefix, migrate, trim, close}`), `Grow`, `Payer` and `blubber::pinocchio_sdk` re-exports.
+- **`alloc`** - `OwnedSchema` mirrors and JSON schema export (`blubber::meta::export_schema_json`).
 
 ## Try it on the host
 
-`SliceStore` wraps a mutable byte slice for off-chain tests and tools. With `alloc`, `VecStore` wraps a growable `Vec<u8>`.
+Every account works straight on any `&mut [u8]` slice:
 
 ```rust
-use blubber::{List, SliceStore};
+use blubber::prelude::*;
 
-#[blubber::schema(account)]
-struct Scores { values: List<u64> }
+#[blubber::account]
+pub struct Scores {
+    pub values: List<u64>,
+}
 
-let mut bytes = [0; 128];
-let mut store = SliceStore::new(&mut bytes);
-let mut scores = Scores::initialize(&mut store, ScoresInit { values: &[3, 4] })?;
-scores.values_mut().push(5)?;
-let receipt = scores.commit()?;
-let scores = Scores::load(&bytes[..receipt.used_len as usize])?;
-assert_eq!(scores.values().try_get(2)?, Some(5));
+fn main() -> blubber::Result<()> {
+    let mut bytes = [0u8; 128];
+    let _used = Scores::init(&mut bytes, ScoresInit { values: &[3, 4] })?;
+    Scores::edit(&mut bytes, |s| s.values().push(5))?;
+    let view = Scores::read(&bytes)?;
+    assert_eq!(view.values()?.get(2)?, Some(5));
+    Ok(())
+}
 ```
 
-For a Pinocchio handler, see [create an account](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#create-an-account) and [choose a load](https://github.com/moshthepitt/blubber/blob/main/docs/trust-model.md#choose-a-load). For TypeScript clients, see [`blubber-client`](https://github.com/moshthepitt/blubber/blob/main/clients/typescript/README.md).
+For a Pinocchio handler, see [create an account](https://github.com/moshthepitt/blubber/blob/v0.5.0/docs/guide.md#create-an-account) and [choose a load](https://github.com/moshthepitt/blubber/blob/v0.5.0/docs/trust-model.md#choose-a-load). For Anchor handlers, see [use Blubber in an Anchor handler](https://github.com/moshthepitt/blubber/blob/v0.5.0/docs/recipes.md#use-blubber-in-an-anchor-handler). For TypeScript clients, see [`blubber-client`](https://github.com/moshthepitt/blubber/blob/v0.5.0/clients/typescript/README.md).
 
 ## Check the handler
 
-Before you finish a handler, run through the checklist below. Full task routing is in [`docs/agents.md`](https://github.com/moshthepitt/blubber/blob/main/docs/agents.md#find-the-task).
+Before you finish a handler, run through the checklist below. Full task routing is in [`docs/agents.md`](https://github.com/moshthepitt/blubber/blob/v0.5.0/docs/agents.md#find-the-task).
 
-- **Import Pinocchio through Blubber** - Import `AccountView`, `Address` and entrypoints from `blubber::pinocchio_sdk`, not a separate `pinocchio` dependency, so versions cannot diverge.
-- **Owner and signer** - Pass the runtime `program_id` as the expected owner, never a pubkey from instruction data. Blubber checks account ownership; your handler checks the signer and stored authority.
-- **Lazy vs checked loads** - Check whether each loader is lazy or checked, because host and Pinocchio use different defaults. A lazy load checks the header up front and validates fields as you read them. Pinocchio `with_read`, `with_edit*`, `Store::load`, `T::load_mut(Store)` and host `T::load_trusted` are lazy. Host `T::load`, host `T::load_mut`, and any `*_checked*` call scan all used bytes up front. Use lazy loads only when your program created or migrated the account under this schema and every writer since kept it valid.
-- **Headroom and growth** - The default is `Headroom::UpTo(0)`, so any edit that outgrows existing spare bytes fails. Pass `Headroom::UpTo(peak_growth.saturating_sub(spare))`, `Headroom::EnsureSpare(n)`, `Headroom::Max`, or `Headroom::OnDemand` with `alloc` and a global allocator. `Headroom::EnsureSpare(n)` requests spare bytes up to the runtime growth window; it does not guarantee all `n` bytes.
-- **Funding and PDA payers** - Use `Funding::Prepaid` for existing lamports, `Funding::TopUp` for a writable, signing, System-owned, data-empty payer, or `Funding::TopUpSigned` with a `PdaPayer`. Include the bump byte as the last slice of PDA signer seeds in `with_pda_seeds` and `PdaPayer`, because Pinocchio signs with those exact slices.
-- **Shrink and refund** - Commit keeps the opening length by default, so `.with_refund(recipient)` refunds nothing unless the edit calls `shrink_to_fit()`. Chain `.with_sweep_surplus(true)` only when you also want to sweep extra lamports above the final rent requirement.
-- **Close safely** - Close accounts only through `close` or `with_close`, which scrub the header before draining lamports. Authenticated loads reject zero-lamport accounts with `ErrorKind::Closed`.
-- **Fallible reads** - Use `try_get`, `try_iter` and `try_<field>` so corrupt bytes return an error instead of panicking.
-- **Borrows, commit and rollback** - Scoped edits (`with_edit*`) commit on `Ok`. Direct edits must call `.commit()` before returning or running a CPI, or rent settlement is skipped. Return edit errors with `?` so the transaction rolls back; if you swallow an error, earlier writes remain in the account bytes.
-- **Batch and fixed-guard edits** - Use fixed guards and batch operations for multi-item updates instead of per-item shifting loops. Open `fixed_mut()` on fixed-width lists or maps for repeated in-place edits or disjoint swaps (`get_two_mut`), and use `swap_remove` on fixed-width lists when order does not matter. For sorted map batches use `pop_first_n`, `pop_last_n`, `extend_sorted` or `remove_sorted`, and for bulk string transforms under `alloc` use `rewrite_with` on lists or `rewrite_values_with` on maps.
-- **Features and SBF stack** - Enable `verify-on-load` and `max-depth-16` only in final program crates, not libraries, because Cargo unifies features across dependencies and would change downstream crates' load checks or stack use. Check SBF build logs for stack-frame warnings and move heavy enum match arms into `#[inline(never)]` helpers.
+- **Import Pinocchio through Blubber and authorise before growth** - Import `AccountView`, `Address` and entrypoints from `blubber::pinocchio_sdk` so versions can't diverge. Always pass the runtime `program_id` (treat instruction-data addresses as untrusted), and verify signers and stored authority (for example in `pinocchio::read_unchecked`) before calling `pinocchio::edit` with `Grow::Spare` or moving rent.
+- **Pick checked vs unchecked explicitly and propagate errors with `?`** - `read` and `edit` scan all used bytes up front on both host slices and Pinocchio; `read_unchecked` and `edit_unchecked` check the 12-byte header and minimum length only and require a known Blubber writer history. Drop borrows before any Cross-Program Invocation (CPI), reopen with checked `read` or `edit` if the callee could have modified the account, and return errors with `?` so earlier writes roll back on-chain.
+- **Use `Grow::Spare`, explicit `trim`/`close`, and check SBF stack** - `Grow::None` rejects edits that outgrow spare bytes; `Grow::Spare { bytes, payer }` resizes only when `data_len - used_len < bytes` (PDA seeds passed to `create` or `Payer::Pda` must end with the bump byte). Neither dropping a handle nor shrinking a collection resizes the account automatically: call `pinocchio::trim` to shrink and refund, and `pinocchio::close` to drain and close. Check `cargo build-sbf` logs for stack-frame warnings (Solana's 4,096 B SBF hardware limit; this repo enforces 3,840 B).

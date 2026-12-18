@@ -10,10 +10,6 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[features]
-verify-on-load = ["blubber/verify-on-load"]
-corrupt = []
-
 [dependencies]
 blubber = { workspace = true, features = ["derive", "pinocchio"] }
 pinocchio.workspace = true

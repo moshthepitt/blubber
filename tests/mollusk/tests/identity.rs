@@ -7,13 +7,14 @@ use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
 #[test]
-#[ignore = "requires BLUBBER_IDENTITY_DIR SBF artifact; run via scripts/check-d21.sh"]
 fn all_identity_vectors_match_host_on_every_runtime_mapping() {
-    // Ordinary workspace tests use the tour artifact, which has no identity
-    // opcode. The cumulative D21 lane supplies its dedicated fresh ELF.
-    let directory =
-        std::env::var_os("BLUBBER_IDENTITY_DIR").expect("BLUBBER_IDENTITY_DIR must be set");
-    let artifact = std::path::PathBuf::from(directory).join("blubber_cu_fixture");
+    let artifact = if let Some(directory) = std::env::var_os("BLUBBER_IDENTITY_DIR") {
+        std::path::PathBuf::from(directory).join("blubber_cu_fixture")
+    } else {
+        let directory = std::env::var_os("SBF_OUT_DIR")
+            .expect("BLUBBER_IDENTITY_DIR or SBF_OUT_DIR must be set");
+        std::path::PathBuf::from(directory).join("blubber_cu_fixture")
+    };
     assert!(artifact.with_extension("so").is_file());
     let owner = Pubkey::new_from_array([7; 32]);
     let state = Pubkey::new_from_array([8; 32]);

@@ -6,25 +6,20 @@ use blubber::{Address, Error, ErrorKind, List, Map, Schema, Str, View};
 #[test]
 fn point_offsets_and_full_width_indices() {
     let bytes = super::encoded::<List<u64>>(&&[7, 91, u64::MAX][..]);
-    for layout in [
-        *<List<u64>>::LAYOUT,
-        blubber_core::Layout::Flat {
-            checked: blubber::__layout_of!(List<u64>),
-        },
-    ] {
+    for layout in [*<List<u64>>::LAYOUT, blubber::__layout_of!(List<u64>)] {
         let list = View::new(&bytes, layout, u32::MAX - bytes.len() as u32)
             .unwrap()
             .read::<List<u64>>()
             .unwrap();
         for (index, value) in [7, 91, u64::MAX].into_iter().enumerate() {
-            assert_eq!(list.try_get(index), Ok(Some(value)));
-            assert_eq!(list.try_get(index), list.try_iter().nth(index).transpose());
+            assert_eq!(list.get(index), Ok(Some(value)));
+            assert_eq!(list.get(index), list.iter().nth(index).transpose());
         }
         for index in [3, u32::MAX as usize, usize::MAX] {
-            assert_eq!(list.try_get(index), Ok(None));
+            assert_eq!(list.get(index), Ok(None));
         }
         #[cfg(target_pointer_width = "64")]
-        assert_eq!(list.try_get(1usize << 32), Ok(None));
+        assert_eq!(list.get(1usize << 32), Ok(None));
     }
 }
 
@@ -45,8 +40,8 @@ fn point_domains_precede_equality_and_value_reads() {
                 } else {
                     Ok(None)
                 };
-                assert_eq!(map.try_get(&query), expected);
-                assert_eq!(map.try_contains_key(&query), expected.map(|v| v.is_some()));
+                assert_eq!(map.get(&query), expected);
+                assert_eq!(map.contains_key(&query), expected.map(|v| v.is_some()));
             }
             let bytes = [1, 0, 0, 0, byte];
             let list = View::new(&bytes, <List<bool>>::LAYOUT, base)
@@ -54,14 +49,14 @@ fn point_domains_precede_equality_and_value_reads() {
                 .read::<List<bool>>()
                 .unwrap();
             assert_eq!(
-                list.try_get(0),
+                list.get(0),
                 if byte <= 1 {
                     Ok(Some(byte == 1))
                 } else {
                     Err(Error::new(ErrorKind::InvalidBool, base + 4))
                 }
             );
-            assert_eq!(list.try_get(usize::MAX), Ok(None));
+            assert_eq!(list.get(usize::MAX), Ok(None));
         }
         let bytes = [1, 0, 0, 0, 1, byte];
         let map = View::new(&bytes, <Map<bool, bool>>::LAYOUT, 23)
@@ -69,14 +64,14 @@ fn point_domains_precede_equality_and_value_reads() {
             .read::<Map<bool, bool>>()
             .unwrap();
         assert_eq!(
-            map.try_get(&true),
+            map.get(&true),
             if byte <= 1 {
                 Ok(Some(byte == 1))
             } else {
                 Err(Error::new(ErrorKind::InvalidBool, 28))
             }
         );
-        assert_eq!(map.try_contains_key(&true), Ok(true));
+        assert_eq!(map.contains_key(&true), Ok(true));
     }
 }
 
@@ -87,14 +82,14 @@ fn point_foreign_layouts_keep_both_directions() {
         .unwrap()
         .read::<List<Str>>()
         .unwrap();
-    assert_eq!(list.try_get(0), Ok(Some("ab")));
-    assert_eq!(list.try_get(1), Ok(Some("cd")));
+    assert_eq!(list.get(0), Ok(Some("ab")));
+    assert_eq!(list.get(1), Ok(Some("cd")));
     let narrow = View::new(&fixed, <List<u16>>::LAYOUT, 29)
         .unwrap()
         .read::<List<u8>>()
         .unwrap();
     assert_eq!(
-        narrow.try_get(0),
+        narrow.get(0),
         Err(Error::new(ErrorKind::InvalidBoundary, 34))
     );
     let variable = super::encoded::<List<Str>>(&&["ab", "cd"][..]);
@@ -102,22 +97,22 @@ fn point_foreign_layouts_keep_both_directions() {
         .unwrap()
         .read::<List<u16>>()
         .unwrap();
-    assert_eq!(list.try_get(0), Ok(Some(0x6261)));
-    assert_eq!(list.try_get(1), Ok(Some(0x6463)));
+    assert_eq!(list.get(0), Ok(Some(0x6261)));
+    assert_eq!(list.get(1), Ok(Some(0x6463)));
     let fixed = super::encoded::<Map<u8, u16>>(&&[(1, 0x6261), (3, 0x6463)][..]);
     let map = View::new(&fixed, <Map<u8, u16>>::LAYOUT, 29)
         .unwrap()
         .read::<Map<u8, Str>>()
         .unwrap();
-    assert_eq!(map.try_get(&1), Ok(Some("ab")));
-    assert_eq!(map.try_get(&3), Ok(Some("cd")));
+    assert_eq!(map.get(&1), Ok(Some("ab")));
+    assert_eq!(map.get(&3), Ok(Some("cd")));
     let variable = super::encoded::<Map<u8, Str>>(&&[(1, "ab"), (3, "cd")][..]);
     let map = View::new(&variable, <Map<u8, Str>>::LAYOUT, 29)
         .unwrap()
         .read::<Map<u8, u16>>()
         .unwrap();
-    assert_eq!(map.try_get(&1), Ok(Some(0x6261)));
-    assert_eq!(map.try_get(&3), Ok(Some(0x6463)));
+    assert_eq!(map.get(&1), Ok(Some(0x6261)));
+    assert_eq!(map.get(&3), Ok(Some(0x6463)));
 }
 
 #[test]
@@ -158,22 +153,22 @@ fn point_probe_equality_full_keys_halves_and_misses() {
         .unwrap();
     for (i, key) in keys.iter().enumerate() {
         let query = Address::new_from_array(*key);
-        assert_eq!(fixed.try_get(&query), Ok(Some(i as u64)));
-        assert_eq!(variable.try_get(&query), Ok(Some("é")));
+        assert_eq!(fixed.get(&query), Ok(Some(i as u64)));
+        assert_eq!(variable.get(&query), Ok(Some("é")));
         for at in 0..32 {
             let mut absent = *key;
             absent[at] ^= 0x80;
             if keys.binary_search(&absent).is_err() {
                 let query = Address::new_from_array(absent);
-                assert_eq!(fixed.try_get(&query), Ok(None));
-                assert_eq!(variable.try_get(&query), Ok(None));
+                assert_eq!(fixed.get(&query), Ok(None));
+                assert_eq!(variable.get(&query), Ok(None));
             }
         }
     }
-    assert_eq!(fixed.try_len(), Ok(keys.len()));
-    assert_eq!(fixed.try_iter().count(), keys.len());
-    assert_eq!(fixed.try_get(&Address::new_from_array([0; 32])), Ok(None));
-    assert_eq!(fixed.try_get(&Address::new_from_array([255; 32])), Ok(None));
+    assert_eq!(fixed.len(), keys.len());
+    assert_eq!(fixed.iter().count(), keys.len());
+    assert_eq!(fixed.get(&Address::new_from_array([0; 32])), Ok(None));
+    assert_eq!(fixed.get(&Address::new_from_array([255; 32])), Ok(None));
 }
 
 std::thread_local! {
@@ -218,7 +213,7 @@ fn point_search_progress_and_once_per_probe_decoding() {
     for query in [0, 1, 2, 3, 4, 5, 6, 255] {
         PROBES.with(|count| count.set(0));
         assert_eq!(
-            map.try_get(&ProbeKey(query)),
+            map.get(&ProbeKey(query)),
             Ok(match query {
                 1 => Some(7),
                 3 => Some(9),

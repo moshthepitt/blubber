@@ -1,8 +1,10 @@
 //! Scalar domains, composed fixed values, and exact tagged partitions.
 
+use crate::flat_layout::FlatTable;
 use crate::layout::fixed_width;
 #[cfg(verus_only)]
 use crate::layout::{descriptor_fields, descriptor_valid, width_spec};
+#[cfg(verus_only)]
 use crate::LayoutHead;
 use crate::{check_layout, fixed_region, Error, ErrorKind, Layout, Leaf, Result, Span, MAX_DEPTH};
 use vstd::prelude::*;
@@ -388,16 +390,16 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
     decreases _budget, 2int,
 {
     proof { reveal(crate::layout_head::head_spec); }
-    if let Layout::Flat {checked}=layout {
-        return validate_fixed_flat(bytes,*checked,_budget);
+    if let Layout::Flat(checked) = layout {
+        return validate_fixed_flat(bytes, *checked, _budget);
     }
-    match layout.head() {
-        LayoutHead::Leaf(Leaf::Bool) => {
+    match layout {
+        Layout::Leaf(Leaf::Bool) => {
             if bytes[0] > 1 {
                 return Err(Error::new(ErrorKind::InvalidBool, 0));
             }
         },
-        LayoutHead::Leaf(leaf) => {
+        Layout::Leaf(leaf) => {
             if matches!(leaf, Leaf::F32 | Leaf::F64) {
                 proof {
                     if matches!(leaf, Leaf::F32) {
@@ -409,9 +411,10 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
                 validate_float_leaf(bytes, matches!(leaf, Leaf::F64))?;
             }
         },
-        LayoutHead::Struct { fixed_bytes: _fixed_bytes, fixed, variable: _variable } => {
+        Layout::Struct { fixed_bytes: _fixed_bytes, fixed, variable: _variable } => {
+            let _fixed_bytes = *_fixed_bytes;
             proof {
-                assert(_variable.view() =~= Seq::<crate::Field>::empty());
+                assert(crate::Fields::Variable(_variable).view() =~= Seq::<crate::Field>::empty());
                 assert(*layout != Layout::Leaf(Leaf::Bool));
                 assert(*layout != Layout::Leaf(Leaf::F32));
                 assert(*layout != Layout::Leaf(Leaf::F64));
@@ -426,29 +429,29 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
                     *layout != Layout::Leaf(Leaf::F64),
                     bytes.len() == _fixed_bytes,
                     fixed_value_valid(bytes@, *layout, _budget as nat)
-                        == fixed_fields_valid(bytes@, fixed.view(), 0, _budget as nat),
-                    descriptor_fields(fixed.view(), Seq::empty(), _fixed_bytes,
+                        == fixed_fields_valid(bytes@, crate::Fields::Fixed(fixed).view(), 0, _budget as nat),
+                    descriptor_fields(crate::Fields::Fixed(fixed).view(), Seq::empty(), _fixed_bytes,
                         i as int, 0, offset as int, _budget as nat),
-                    fixed_fields_valid(bytes@, fixed.view(), 0, _budget as nat)
-                        == fixed_fields_valid(bytes@, fixed.view(), i as int, _budget as nat),
+                    fixed_fields_valid(bytes@, crate::Fields::Fixed(fixed).view(), 0, _budget as nat)
+                        == fixed_fields_valid(bytes@, crate::Fields::Fixed(fixed).view(), i as int, _budget as nat),
                 decreases fixed.len() - i,
             {
                 proof {
                     reveal_with_fuel(descriptor_fields, 2);
                     reveal_with_fuel(fixed_fields_valid, 2);
                 }
-                let field = &fixed.get(i);
-                let width = match fixed_width(&field.layout) {
+                let field = &fixed[i];
+                let width = match fixed_width(field.layout) {
                     Some(width) => width,
                     None => { assert(false); return Err(ErrorKind::InvalidSchema.into()); },
                 };
                 let end = offset + width;
                 // The packed metadata relation bounds this child's end by the
                 // complete fixed extent; the proof below unfolds the suffix.
-                proof { fixed_suffix_bound(fixed.view(), _fixed_bytes, i as int,
+                proof { fixed_suffix_bound(crate::Fields::Fixed(fixed).view(), _fixed_bytes, i as int,
                     offset as int, _budget as nat); }
                 let child = &bytes[offset as usize..end as usize];
-                match validate_fixed_inner(child, &field.layout, _budget - 1) {
+                match validate_fixed_inner(child, field.layout, _budget - 1) {
                     Ok(()) => {},
                     Err(error) => {
                         proof { fixed_fault_rebase(error, bytes@, offset, end); }
@@ -459,12 +462,12 @@ fn validate_fixed_inner(bytes: &[u8], layout: &Layout, _budget: usize) -> (resul
                 i += 1;
             }
         },
-        LayoutHead::FixedOption { width: _, value } => {
+        Layout::FixedOption { width: _, value } => {
             proof {
                 reveal_with_fuel(descriptor_valid, 2);
-                assert(descriptor_valid(value, (_budget - 1) as nat));
+                assert(descriptor_valid(**value, (_budget - 1) as nat));
             }
-            return validate_fixed_option_unflat(bytes, &value, _budget);
+            return validate_fixed_option_unflat(bytes, value, _budget);
         },
         _ => { assert(false); return Err(ErrorKind::InvalidSchema.into()); },
     }
@@ -510,12 +513,12 @@ fn validate_fixed_option_unflat(bytes: &[u8], child: &Layout, budget: usize) -> 
 }
 
 // Flat roots carry only integer metadata through the recursive byte walk.
-fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _budget: usize)
+fn validate_fixed_flat(bytes: &[u8], checked: FlatTable, _budget: usize)
     -> (result: Result<()>)
-    requires descriptor_valid(Layout::Flat {checked}, _budget as nat),
+    requires descriptor_valid(Layout::Flat(checked), _budget as nat),
         bytes.len() <= u32::MAX,
-        width_spec(Layout::Flat {checked}) == Some(bytes.len() as u32),
-    ensures result.is_ok() == fixed_value_valid(bytes@, Layout::Flat {checked}, _budget as nat),
+        width_spec(Layout::Flat(checked)) == Some(bytes.len() as u32),
+    ensures result.is_ok() == fixed_value_valid(bytes@, Layout::Flat(checked), _budget as nat),
         result.is_err() ==> fixed_domain_fault(result.unwrap_err(), bytes@),
     decreases _budget, 1int,
 {
@@ -553,7 +556,7 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
     }
     let _fixed_bytes=checked.header(1);
     let nf=checked.header(3) as usize;
-    let ghost layout=Layout::Flat {checked};
+    let ghost layout=Layout::Flat(checked);
     let ghost fixed=crate::Fields::Flat {layout:&checked,variable:false}.view();
     proof {
         assert(crate::Fields::Flat {layout:&checked,variable:true}.view() =~= Seq::<crate::Field>::empty());
@@ -567,7 +570,7 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
             checked.view()[checked.root_index()+4]==0,
             fixed==(crate::Fields::Flat {layout:&checked,variable:false}).view(),
             _fixed_bytes==checked.view()[checked.root_index()+1],
-            layout==(Layout::Flat {checked}),
+            layout==Layout::Flat(checked),
             bytes.len()==_fixed_bytes,
             fixed_value_valid(bytes@,layout,_budget as nat)
                 ==fixed_fields_valid(bytes@,fixed,0,_budget as nat),
@@ -584,7 +587,7 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
         proof {crate::layout::certified_width(child);}
         let width=child.header(1);
         proof {
-            assert(fixed[i as int].layout==Layout::Flat {checked:child});
+            assert(fixed[i as int].layout==Layout::Flat(child));
             assert(_field_offset==offset);
             fixed_suffix_bound(fixed,_fixed_bytes,i as int,offset as int,_budget as nat);
         }
@@ -604,14 +607,14 @@ fn validate_fixed_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, _bu
 
 #[cold]
 #[inline(never)]
-fn validate_fixed_option_flat(bytes: &[u8], checked: crate::CheckedLayout<'static>, budget: usize)
+fn validate_fixed_option_flat(bytes: &[u8], checked: FlatTable, budget: usize)
     -> (result: Result<()>)
     requires checked.view()[checked.root_index()] == 15,
-        descriptor_valid(Layout::Flat { checked }, budget as nat),
+        descriptor_valid(Layout::Flat(checked), budget as nat),
         bytes.len() <= u32::MAX,
-        width_spec(Layout::Flat { checked }) == Some(bytes.len() as u32),
+        width_spec(Layout::Flat(checked)) == Some(bytes.len() as u32),
     ensures
-        result.is_ok() == fixed_value_valid(bytes@, Layout::Flat { checked }, budget as nat),
+        result.is_ok() == fixed_value_valid(bytes@, Layout::Flat(checked), budget as nat),
         result.is_err() ==> fixed_domain_fault(result.unwrap_err(), bytes@),
     decreases budget, 0int,
 {
@@ -645,26 +648,26 @@ fn validate_fixed_option_flat(bytes: &[u8], checked: crate::CheckedLayout<'stati
 
 #[cold]
 #[inline(never)]
-fn validate_fixed_enum(bytes: &[u8], checked: crate::CheckedLayout<'static>, budget: usize)
+fn validate_fixed_enum(bytes: &[u8], checked: FlatTable, budget: usize)
     -> (result: Result<()>)
     requires checked.view()[checked.root_index()] == 11,
-        descriptor_valid(Layout::Flat { checked }, budget as nat),
-        width_spec(Layout::Flat { checked }).is_some(),
+        descriptor_valid(Layout::Flat(checked), budget as nat),
+        width_spec(Layout::Flat(checked)).is_some(),
     ensures
-        result.is_ok() == fixed_value_valid(bytes@, Layout::Flat { checked }, budget as nat),
+        result.is_ok() == fixed_value_valid(bytes@, Layout::Flat(checked), budget as nat),
         result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
-        result.is_err() && width_spec(Layout::Flat { checked }).unwrap() == bytes@.len()
+        result.is_err() && width_spec(Layout::Flat(checked)).unwrap() == bytes@.len()
             ==> fixed_domain_fault(result.unwrap_err(), bytes@),
     decreases budget, 0int,
 {
-    let layout = Layout::Flat { checked };
+    let layout = Layout::Flat(checked);
     proof {
         reveal(crate::layout_head::head_spec);
         enum_partition_metadata(bytes@,layout,budget as nat);
     }
     let partition = partition_enum(bytes, &layout)?;
     let pad_start = if let Some((span, child)) = partition.payload {
-        let Layout::Flat { checked: child } = child else {
+        let Layout::Flat(child) = child else {
             proof { assert(false); }
             return Err(ErrorKind::InvalidSchema.into());
         };
@@ -725,7 +728,7 @@ pub fn validate_fixed(bytes: &[u8], layout: &Layout) -> (result: Result<()>)
         result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
 {
     proof { reveal(crate::layout_head::head_spec); }
-    if let Layout::Flat { checked } = layout {
+    if let Layout::Flat(checked) = layout {
         if checked.header(0) == 11 {
             checked.witness();
             proof {
@@ -849,14 +852,17 @@ pub fn partition_option(bytes: &[u8], layout: &Layout) -> (result: Result<Option
         result.is_err() ==> crate::error::fault_within(result.unwrap_err(), bytes@.len()),
 {
     check_layout(layout, MAX_DEPTH)?;
-    let value = if let Layout::Flat { checked } = layout {
+    let value = if let Layout::Flat(checked) = layout {
         proof { reveal(crate::layout_head::head_spec); }
         if checked.header(0) != 6 { return Err(ErrorKind::InvalidSchema.into()); }
-        Layout::Flat { checked: checked.only_child() }
-    } else { match layout.head() {
-        LayoutHead::Option { value } => value,
-        _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
-    }};
+        Layout::Flat(checked.only_child())
+    } else {
+        proof { reveal(crate::layout_head::head_spec); }
+        match layout {
+            Layout::Option { value } => **value,
+            _ => return Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET)),
+        }
+    };
     if bytes.len() > u32::MAX as usize {
         return Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET));
     }
@@ -885,10 +891,10 @@ pub struct EnumPartition {
 }
 
 /// Child selected by a certified variant record.
-pub open spec fn enum_variant_child(checked: crate::CheckedLayout<'static>, i: int) -> Option<Layout> {
+pub open spec fn enum_variant_child(checked: FlatTable, i: int) -> Option<Layout> {
     let w = checked.view();
     let at = w[checked.root_index()+5] + 8*i;
-    if w[at+2] == 1 { Some(Layout::Flat { checked: checked.retarget(w[at+3] as int) }) }
+    if w[at+2] == 1 { Some(Layout::Flat(checked.retarget(w[at+3] as int))) }
     else { None }
 }
 
@@ -974,7 +980,7 @@ pub proof fn enum_partition_metadata(bytes: Seq<u8>, layout: Layout, budget: nat
                     &&& span.start == 1
                     &&& span.start <= span.end <= bytes.len()
                     &&& (width_spec(layout).is_none() ==> span.end == bytes.len())
-                    &&& budget > 1 && matches!(child, Layout::Flat { .. })
+                    &&& budget > 1 && matches!(child, Layout::Flat(_))
                     &&& descriptor_valid(child, (budget-1) as nat)
                     &&& (width_spec(layout).is_some()
                         ==> width_spec(child) == Some((span.end - span.start) as u32))
@@ -1003,10 +1009,10 @@ pub proof fn enum_partition_metadata(bytes: Seq<u8>, layout: Layout, budget: nat
             checked.variant_metadata(i);
             let at = w[r+5] + 8*i;
             let child = enum_variant_child(*checked,i);
-            let width = if let Some(Layout::Flat { checked: child }) = child {
+            let width = if let Some(Layout::Flat(child)) = child {
                 crate::layout::certified_descriptor(child, (budget-1) as nat);
                 crate::layout::certified_width(child);
-                width_spec(Layout::Flat { checked: child })
+                width_spec(Layout::Flat(child))
             } else { None };
             if w[r+1] == 0 {
                 tagged_value_extent(bytes.len() as int, child.is_some(), width);
@@ -1029,7 +1035,7 @@ proof fn variant_index_lower_bound(words: Seq<u32>, root: int, tag: u8, i: int)
 proof fn enum_partition_witness()
 {
     let checked = crate::flat_layout::enum_checked_fixture();
-    let layout = Layout::Flat { checked };
+    let layout = Layout::Flat(checked);
     crate::layout::certified_descriptor(checked, 2);
     reveal(crate::layout_head::head_spec);
     reveal(enum_partition);
@@ -1048,7 +1054,6 @@ proof fn enum_partition_witness()
 /// Checks enum metadata, the wire length, and the tag before looking at the
 /// active variant's extent. Unit variants occupy one byte. A payload gets the
 /// exact suffix after the tag and must match its child's width for fixed kind.
-#[cold]
 #[inline(never)]
 pub fn partition_enum(bytes: &[u8], layout: &Layout) -> (result: Result<EnumPartition>)
     ensures result == enum_partition(bytes@, *layout),
@@ -1059,7 +1064,7 @@ pub fn partition_enum(bytes: &[u8], layout: &Layout) -> (result: Result<EnumPart
     Ok(partition)
 }
 
-pub(crate) open spec fn enum_ordinal(checked: crate::CheckedLayout<'static>, tag: u8) -> int {
+pub(crate) open spec fn enum_ordinal(checked: FlatTable, tag: u8) -> int {
     crate::flat_layout::variant_index(checked.view(), checked.root_index(), tag, 0)
 }
 
@@ -1083,7 +1088,7 @@ pub(crate) fn partition_enum_indexed(bytes: &[u8], layout: &Layout)
     proof { reveal(crate::layout_head::head_spec); }
     check_layout(layout, MAX_DEPTH)?;
     let checked = match layout {
-        Layout::Flat { checked } if checked.header(0) == 11 => *checked,
+        Layout::Flat(checked) if checked.header(0) == 11 => *checked,
         _ => return Err(ErrorKind::InvalidSchema.into()),
     };
     if bytes.len() > u32::MAX as usize {
@@ -1116,7 +1121,7 @@ pub(crate) fn partition_enum_indexed(bytes: &[u8], layout: &Layout)
         tagged_payload(bytes.len(), child.is_some(), width)?
     };
     let payload = match (span, child) {
-        (Some(span), Some(checked)) => Some((span, Layout::Flat { checked })),
+        (Some(span), Some(checked)) => Some((span, Layout::Flat(checked))),
         _ => None,
     };
     let ordinal = ((at - checked.header(5) as usize) / 8) as u32;
@@ -1205,7 +1210,7 @@ proof fn enum_projection_contract(bytes: Seq<u8>, layout: Layout, tag: u8)
 proof fn enum_edit_witness()
 {
     let checked = crate::flat_layout::enum_checked_fixture();
-    let layout = Layout::Flat { checked };
+    let layout = Layout::Flat(checked);
     let before = seq![7u8, 1];
     let after = seq![7u8, 0];
     reveal(crate::layout_head::head_spec);

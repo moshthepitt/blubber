@@ -41,8 +41,6 @@ pub enum Error {
     InvalidPath,
     /// A caller callback returned its chosen error after completing its edit.
     Callback,
-    /// The session was already poisoned before this operation.
-    Poisoned,
 }
 
 impl fmt::Display for Error {
@@ -66,7 +64,6 @@ impl fmt::Display for Error {
             Self::Missing => "selected value is absent",
             Self::InvalidPath => "path does not match schema",
             Self::Callback => "caller callback error",
-            Self::Poisoned => "session already poisoned",
         })
     }
 }
