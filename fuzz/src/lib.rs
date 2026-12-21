@@ -758,6 +758,7 @@ pub fn edit(data: &[u8]) {
 
         let before = buf.clone();
         let before_oracle = oracle.clone();
+        let mut step1_mutated = false;
         let res: Result<()> = FuzzAccount::edit(&mut buf, |acc| {
             match op {
                 0 => {
@@ -925,11 +926,19 @@ pub fn edit(data: &[u8]) {
                     assert_eq!(removed, expected);
                 }
                 19 => {
-                    // entry_or_insert on variable map labels + nested Str edit.
+                    // entry_or_insert on variable map labels + nested Str edit on the returned
+                    // handle. Track whether step 1 actually inserted so Theorem A is checked
+                    // cleanly on both mutations without losing insert-branch AncestorRun coverage.
                     let k = u16::from(a % 10);
                     let def = ascii_str(a, usize::from(b % 4));
                     let next = ascii_str(b, usize::from(a % 5));
-                    acc.labels().entry_or_insert(k, &def)?.set(&next)?;
+                    let was_absent = !oracle.labels.contains_key(&k);
+                    let mut entry = acc.labels().entry_or_insert(k, &def)?;
+                    if was_absent {
+                        oracle.labels.insert(k, def);
+                        step1_mutated = true;
+                    }
+                    entry.set(&next)?;
                     oracle.labels.insert(k, next);
                 }
                 20 => {
@@ -1028,11 +1037,13 @@ pub fn edit(data: &[u8]) {
             Ok(())
         });
 
-        if res.is_err() {
+        if res.is_err() && !step1_mutated {
             // Theorem A: zero byte writes on any Err!
             assert_eq!(buf, before, "Theorem A violated on op={op}");
             oracle = before_oracle;
         } else {
+            // Either the op succeeded, or step 1 of op=19 inserted a new entry before step 2
+            // returned Err (preserving step 1's exact canonical state with zero step-2 writes).
             let active = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
             let expected = oracle.encode();
             assert_eq!(
@@ -1068,6 +1079,15 @@ pub fn edit_seeds() -> Vec<(&'static str, Vec<u8>)> {
             "tight_capacity",
             vec![
                 0, 3, 1, 11, 4, 2, 7, 5, 1, 2, 8, 3, 5, 13, 2, 5, 16, 2, 3, 19, 3, 5, 20, 1, 1,
+            ],
+        ),
+        (
+            "entry_or_insert_tight",
+            vec![
+                0, 3, 1, 11, 4, 2, 7, 5, 1, 2, 8, 3, 5, 13, 2, 5, 16, 6, 3, 19, 67, 5, 20, 1, 2, 8,
+                3, 5, 13, 2, 5, 16, 6, 19, 3, 3, 5, 20, 1, 1, 11, 4, 2, 255, 255, 8, 5, 2, 7, 3,
+                12, 255, 5, 16, 6, 3, 0, 3, 1, 255, 255, 255, 255, 255, 6, 3, 37, 3, 5, 20, 19, 19,
+                5, 20, 181, 181, 181, 181, 181, 181, 181, 181, 181, 1, 181, 181, 1, 181, 1, 1,
             ],
         ),
         ("corrupt_root", corrupt),

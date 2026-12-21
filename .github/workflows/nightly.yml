@@ -57,3 +57,10 @@ jobs:
       - name: Run libFuzzer target (600s)
         working-directory: fuzz
         run: cargo +"$FUZZ_NIGHTLY" fuzz run "${{ matrix.target }}" -- -max_total_time=600 -max_len=65536 -timeout=30
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/**
+          if-no-files-found: ignore

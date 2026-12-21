@@ -194,6 +194,71 @@ def find_mutants_bin() -> str:
     raise SystemExit("cargo-mutants 27.1.0 not found (install into refs/formal-tools/mutants-tool)")
 
 
+def fuzz_env() -> dict[str, str]:
+    env = base_env()
+    for k in ("RUSTC", "RUSTDOC"):
+        env.pop(k, None)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "target/fuzz")
+    path_parts: list[str] = []
+    if (TOOLS_DIR / "fuzz-cli/bin").is_dir():
+        path_parts.append(str(TOOLS_DIR / "fuzz-cli/bin"))
+    if (TOOLS_DIR / "miri-rustup").is_dir():
+        rustup = TOOLS_DIR / "miri-rustup"
+        env["RUSTUP_HOME"] = str(rustup)
+        env["RUSTUP_TOOLCHAIN"] = "nightly-2025-12-08"
+        path_parts.append(str(rustup / "toolchains/nightly-2025-12-08-x86_64-unknown-linux-gnu/bin"))
+    else:
+        env["RUSTUP_TOOLCHAIN"] = "nightly-2025-12-08"
+    if path_parts:
+        env["PATH"] = f"{':'.join(path_parts)}:{env['PATH']}"
+    if not env.get("CXX"):
+        sbf_rust = Path(os.environ.get("BLUBBER_SBF_RUST") or (Path.home() / ".cache/solana/v1.53/platform-tools/rust"))
+        sbf_cxx = sbf_rust.parent / "llvm/bin/clang++"
+        if sbf_cxx.is_file():
+            env["CXX"] = str(sbf_cxx)
+    cxx_headers = TOOLS_DIR / "fuzz-cxx/usr/include/c++/12"
+    if cxx_headers.is_dir():
+        flags = f"-isystem {cxx_headers} -isystem {TOOLS_DIR / 'fuzz-cxx/usr/include/x86_64-linux-gnu/c++/12'}"
+        env["CXXFLAGS"] = f"{env['CXXFLAGS']} {flags}".strip() if env.get("CXXFLAGS") else flags
+    cxx_lib = TOOLS_DIR / "fuzz-cxx/lib"
+    if cxx_lib.is_dir():
+        env["LIBRARY_PATH"] = f"{cxx_lib}:{env['LIBRARY_PATH']}" if env.get("LIBRARY_PATH") else str(cxx_lib)
+    return env
+
+
+def check_fuzz(targets: list[str] | None = None, seconds: int = 30) -> None:
+    env = fuzz_env()
+    if not shutil.which("cargo-fuzz", path=env["PATH"]):
+        raise SystemExit("cargo-fuzz not found on PATH or under refs/formal-tools/fuzz-cli/bin")
+    chosen = targets or ["validate", "edit"]
+    for target in chosen:
+        scratch_corpus = ROOT / "target/fuzz-corpus" / target
+        artifacts_dir = ROOT / "target/fuzz-artifacts" / target
+        scratch_corpus.mkdir(parents=True, exist_ok=True)
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        seed_corpus = ROOT / "fuzz/corpus" / target
+        log(f"Running libFuzzer target '{target}' for {seconds}s...")
+        run_cmd(
+            [
+                "cargo",
+                "fuzz",
+                "run",
+                target,
+                str(scratch_corpus),
+                str(seed_corpus),
+                "--fuzz-dir",
+                str(ROOT / "fuzz"),
+                "--",
+                f"-max_total_time={seconds}",
+                "-max_len=65536",
+                "-timeout=30",
+                f"-artifact_prefix={artifacts_dir}/",
+            ],
+            cwd=ROOT,
+            env=env,
+        )
+
+
 # ---------------------------------------------------------------------------
 # ELF .stack_sizes & .text parser (Anti-Trap #7: unstripped target/sbpf* ELFs)
 # ---------------------------------------------------------------------------
@@ -1142,6 +1207,9 @@ def main() -> None:
     p_mut.add_argument("--file", action="append", default=[])
     p_mut.add_argument("--base", default="HEAD~1")
     p_mut.add_argument("--no-cache", action="store_true")
+    p_fuzz = sub.add_parser("fuzz", help="Run timed libFuzzer smoke/soak campaign")
+    p_fuzz.add_argument("--target", action="append", choices=["validate", "edit"], default=[])
+    p_fuzz.add_argument("--seconds", type=int, default=30)
     p_rel = sub.add_parser("release-check", help="Tier 3 release gate (cold by default)")
     p_rel.add_argument("--no-cache", action="store_true", help="Cold run (default)")
     p_rel.add_argument("--allow-cache", action="store_true", help="Developer retry with cache (skips receipt write)")
@@ -1171,6 +1239,8 @@ def main() -> None:
     elif args.cmd == "mutants":
         mode = "boundary" if args.boundary else ("files" if args.file else "diff")
         check_mutants(mode, args.file or None, args.base, use_cache=not args.no_cache)
+    elif args.cmd == "fuzz":
+        check_fuzz(args.target or None, seconds=args.seconds)
     elif args.cmd == "export":
         export_public(args.dest, verify_build=not args.no_verify_build)
     elif args.cmd == "ci":
