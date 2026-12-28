@@ -1,4 +1,4 @@
-//! Whole-instruction uninstrumented SBF v3 compute-unit benchmarks for Blubber v0.5.
+//! Whole-instruction uninstrumented SBF v3 compute-unit benchmarks for Blubber v0.6.
 //!
 //! Every case verifies exact resulting account state before printing `name,cu,0,0`.
 #![forbid(unsafe_code)]
@@ -17,7 +17,7 @@ const BALANCE: u64 = 10_000_000_000;
 
 fn init_bytes<A: blubber::Account>(init: A::Init<'_>, spare: usize) -> Vec<u8> {
     let payload = A::measure(&init).unwrap() as usize;
-    let mut buf = vec![0u8; 12 + payload + spare];
+    let mut buf = vec![0u8; 16 + payload + spare];
     let _ = A::init(&mut buf, init).unwrap();
     buf
 }
@@ -105,7 +105,7 @@ fn main() {
     run_case(&vm, "pubkey100_front", ix1(7), &one_acct(m100));
     run_case(&vm, "pubkey100_common_prefix", ix1(8), &one_acct(m100_cp));
 
-    // 3. Checked defaults
+    // 3. Full verified edits
     run_case(
         &vm,
         "validated_scalar",
@@ -114,7 +114,7 @@ fn main() {
     );
     run_case(&vm, "validated_string_same8", ix1(10), &one_acct(orig_text));
 
-    // 4. N=1000 v0.5 performance primitives
+    // 4. N=1000 performance primitives
     let map1000_items = sorted_keys_u32(1000);
     let map1000 = init_bytes::<PublicKeyMap>(
         PublicKeyMapInit {
@@ -166,7 +166,7 @@ fn main() {
         &one_acct(pref1000),
     );
 
-    // 5. Realistic bounded-PDA shard scaling (256 entries per PDA on Format 1)
+    // 5. Realistic bounded-PDA shard scaling (256 entries per PDA)
     let shard_items: Vec<_> = (0..256u32)
         .map(|i| {
             let mut k = [0u8; 32];

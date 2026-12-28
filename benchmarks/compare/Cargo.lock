@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "blubber"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blubber-core",
  "blubber-derive",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "blubber-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "solana-program-error",
  "vstd",
@@ -453,17 +453,13 @@ dependencies = [
 
 [[package]]
 name = "blubber-derive"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "blubber-model"
-version = "0.5.0"
 
 [[package]]
 name = "borsh"
@@ -592,7 +588,6 @@ name = "compare-harness"
 version = "0.1.0"
 dependencies = [
  "blubber",
- "blubber-model",
  "borsh",
  "compare-program",
  "mollusk-svm",

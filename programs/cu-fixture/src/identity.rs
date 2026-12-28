@@ -1,14 +1,49 @@
-//! identity vectors, shared by host, MSRV and fresh SBF fixtures.
+//! Identity v2 vectors shared by host and SBF fixtures.
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
-use blubber::{AccountSchema, Address, List, Map, Str};
 
-/// Source-independent vector exported as ordinary constant data.
-pub type Vector = (&'static str, [u8; 8], &'static str, u32, &'static [u8]);
+use blubber::prelude::*;
+use blubber::WireDescriptor;
+
+/// Source-independent Identity v2 vector exported as ordinary constant data.
+pub struct Vector {
+    /// Human-readable vector name.
+    pub name: &'static str,
+    /// 8-byte Identity v2 discriminator.
+    pub discriminator: [u8; 8],
+    /// Account namespace.
+    pub namespace: &'static str,
+    /// Semantic epoch.
+    pub semantic_epoch: u32,
+    /// Canonical Identity v2 wire descriptor.
+    pub descriptor: &'static WireDescriptor,
+    /// Byte length of canonical wire descriptor bytes.
+    pub desc_len: u32,
+    /// Fixed prefix length in bytes.
+    pub fixed_prefix_len: u32,
+    /// Minimum valid account length in bytes.
+    pub min_account_len: u32,
+    /// Schema nesting depth.
+    pub depth: u8,
+}
+
+impl Vector {
+    /// Encodes this vector's deterministic 21-byte fingerprint `[disc:8][desc_len:4][fixed:4][min:4][depth:1]`.
+    pub fn fingerprint(&self) -> [u8; 21] {
+        let mut out = [0u8; 21];
+        out[0..8].copy_from_slice(&self.discriminator);
+        out[8..12].copy_from_slice(&self.desc_len.to_le_bytes());
+        out[12..16].copy_from_slice(&self.fixed_prefix_len.to_le_bytes());
+        out[16..20].copy_from_slice(&self.min_account_len.to_le_bytes());
+        out[20] = self.depth;
+        out
+    }
+}
 
 /// Default namespace and epoch remain source compatible.
-#[blubber::schema(account)]
+#[blubber::account]
 pub struct DefaultState {
+    /// Scalar value.
     pub value: u64,
 }
 
@@ -17,7 +52,7 @@ macro_rules! state {
         mod $module {
             #[allow(unused_imports)]
             use super::*;
-            #[blubber::schema(account, namespace = "test:state")]
+            #[blubber::account(namespace = "test:state")]
             pub struct State { $(pub $field: $ty),+ }
         }
     };
@@ -26,79 +61,103 @@ state!(unsigned, value: u64);
 state!(signed, value: i64);
 state!(boolean, value: bool);
 state!(byte, value: u8);
-state!(raw, value: [u8;8]);
+state!(raw, value: [u8; 8]);
 state!(first, text: Str, value: u64, flag: bool);
 state!(second, value: u64, text: Str, flag: bool);
-state!(unsigned_key, values: Map<u16, Str>);
-state!(signed_key, values: Map<i16, Str>);
-state!(bool_key, values: Map<bool, u8>);
-state!(raw_key, values: Map<[u8;2], Str>);
-state!(nested, values: List<Option<Str>>);
+state!(unsigned_key, values: FlatMap<u16, Str>);
+state!(signed_key, values: FlatMap<i16, Str>);
+state!(bool_key, values: FlatMap<bool, u8>);
+state!(raw_key, values: FlatMap<[u8; 2], Str>);
+state!(nested, values: FlatList<Option<Str>>);
 
-/// Same descriptor and namespace after a Rust rename.
-#[blubber::schema(account, namespace = "test:state")]
+/// Same wire name and namespace after a Rust field rename.
+#[blubber::account(namespace = "test:state")]
 pub struct Renamed {
+    /// Wire name matches `unsigned::State::value`.
+    #[blubber(wire_name = "value")]
     pub other_name: u64,
 }
 /// Same wire bytes with a new semantic interpretation.
-#[blubber::schema(account, namespace = "test:state", semantic_epoch = 1)]
+#[blubber::account(namespace = "test:state", semantic_epoch = 1)]
 pub struct Epoch {
+    /// Scalar value.
     pub value: u64,
 }
 /// UTF-8 namespaces use byte counts, including embedded nulls.
-#[blubber::schema(account, namespace = "ledger:λ\0v1", semantic_epoch = 4294967295)]
+#[blubber::account(namespace = "ledger:λ\0v1", semantic_epoch = 4294967295)]
 pub struct Unicode {
+    /// Scalar value.
     pub value: u64,
 }
 /// Explicit overrides preserve legacy identities independently of the layout hash.
-#[blubber::schema(account, discriminator = [1,2,3,4,5,6,7,255])]
+#[blubber::account(discriminator = [1, 2, 3, 4, 5, 6, 7, 255])]
 pub struct Override {
+    /// Signed scalar value.
     pub value: i64,
 }
 /// Native padding never enters a fixed codec descriptor.
-#[derive(Clone, Copy, blubber::Fixed)]
+#[blubber::record(fixed)]
+#[derive(Clone, Copy)]
 pub struct Padded {
     /// Checked boolean byte.
     pub flag: bool,
     /// Packed integer without native alignment.
     pub value: u64,
 }
-/// Fixed derives and schema markers describe the same packed wire contract.
-#[blubber::schema]
+/// Variable record with identical packed fields.
+#[blubber::record]
 pub struct Packed {
+    /// Checked boolean byte.
     pub flag: bool,
+    /// Packed integer.
     pub value: u64,
 }
-/// Generic instantiations preserve the resolved child's descriptor.
-#[blubber::schema]
+/// Generic fixed record preserves the resolved child's descriptor.
+#[blubber::record(fixed)]
+#[derive(Clone, Copy)]
 pub struct Generic<T> {
+    /// Inner value.
     pub value: T,
 }
+/// Domain-separated newtype (Tag 10).
+#[blubber::newtype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DomainId(pub u64);
+
 /// Renamed scalar aliases have identical descriptors.
 pub type Count = u64;
 state!(alias, value: Count);
 state!(padded, value: Padded);
 state!(packed, value: Packed);
 state!(generic, value: Generic<u64>);
-state!(bytes, value: List<u8>);
-state!(list, value: List<u8>);
+state!(bytes, value: FlatList<u8>);
+state!(chunked, value: ChunkedList<Str, 32>);
+state!(paged_map, value: PagedMap<Str, u64, 2048>);
+state!(paged_set, value: PagedSet<Address, 2048>);
+state!(newtype_id, value: DomainId);
 state!(pubkey, value: Address);
-state!(array, value: [u8;32]);
+state!(array, value: [u8; 32]);
 state!(f32_scalar, value: f32);
 state!(f64_scalar, value: f64);
 
-/// Number of nonempty, pinned identity vectors.
-pub const COUNT: usize = 27;
-fn of<T: AccountSchema>(name: &'static str) -> Vector {
-    (
+/// Number of pinned Identity v2 vectors.
+pub const COUNT: usize = 30;
+
+fn of<T: Account>(name: &'static str) -> Vector {
+    Vector {
         name,
-        T::DISCRIMINATOR,
-        T::NAMESPACE,
-        T::SEMANTIC_EPOCH,
-        T::WIRE_DESCRIPTOR_BYTES,
-    )
+        discriminator: T::DISCRIMINATOR,
+        namespace: T::NAMESPACE,
+        semantic_epoch: T::SEMANTIC_EPOCH,
+        descriptor: T::WIRE_DESCRIPTOR,
+        desc_len: T::WIRE_DESCRIPTOR.encoded_len() as u32,
+        fixed_prefix_len: T::FIXED_PREFIX_LEN as u32,
+        min_account_len: T::MIN_ACCOUNT_LEN,
+        depth: T::DEPTH,
+    }
 }
-/// Selects an exact generated descriptor and identity, without runtime hashing.
+
+/// Selects an exact Identity v2 vector without runtime hashing.
 pub fn vector(index: usize) -> Option<Vector> {
     Some(match index {
         0 => of::<DefaultState>("default"),
@@ -123,11 +182,14 @@ pub fn vector(index: usize) -> Option<Vector> {
         19 => of::<packed::State>("packed"),
         20 => of::<generic::State>("generic"),
         21 => of::<bytes::State>("bytes"),
-        22 => of::<list::State>("list"),
-        23 => of::<pubkey::State>("pubkey"),
-        24 => of::<array::State>("array"),
-        25 => of::<f32_scalar::State>("f32"),
-        26 => of::<f64_scalar::State>("f64"),
+        22 => of::<chunked::State>("chunked"),
+        23 => of::<paged_map::State>("paged_map"),
+        24 => of::<paged_set::State>("paged_set"),
+        25 => of::<newtype_id::State>("newtype_id"),
+        26 => of::<pubkey::State>("pubkey"),
+        27 => of::<array::State>("array"),
+        28 => of::<f32_scalar::State>("f32"),
+        29 => of::<f64_scalar::State>("f64"),
         _ => return None,
     })
 }

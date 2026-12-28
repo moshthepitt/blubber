@@ -7,8 +7,7 @@ publish = false
 
 [dependencies]
 compare-program = { path = "../program" }
-blubber = { path = "../../../crates/blubber", optional = true }
-blubber-model = { path = "../../../crates/blubber-model" }
+blubber = { path = "../../../crates/blubber", features = ["derive", "alloc"] }
 mollusk-svm = { version = "0.17.1", features = ["inner-instructions"] }
 solana-account = "5.4.0"
 solana-instruction = "4.0.0"
@@ -20,5 +19,5 @@ solana-transaction-status-client-types = "4.3.0"
 solana-svm = { version = "4.3.0", features = ["agave-unstable-api"] }
 
 [features]
-enums = ["dep:blubber", "compare-program/enums"]
+enums = ["compare-program/enums"]
 competitors = ["compare-program/manifest", "compare-program/baselines", "compare-program/zeropod", "compare-program/wincode", "compare-program/pinapod", "compare-program/light"]

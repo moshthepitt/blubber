@@ -1,11 +1,13 @@
 # Fuzzing
 
-Two host fuzz targets feed corrupted bytes and edit sequences into Blubber. An independent owned implementation (`blubber-model`) computes the expected values and bytes as a ground-truth model. Each differential test feeds the same inputs to the model and to production `&mut [u8]` sessions, then compares the results.
+Two host fuzz targets feed arbitrary bytes and edit sequences into Blubber. An independent Rust model checks every successful operation and ensures failed calls leave every byte untouched.
 
 ## Choose a target
 
-- [`validate`](fuzz_targets/validate.rs) - picks one of 24 representative schemas (up to depth 8, including full account headers, fixed/padded/variable enums, `[T; N]`, `[bool; 3]` `Fixed` decoding where only `0x00`/`0x01` are valid per byte, and `Address` maps), compares checked validity and canonical round-tripping against `blubber-model`, and probes lazy `ListRef`/`MapRef` readers (`get`, `iter`, `range`, `keys`, `first_key_value`, `last_key_value`).
-- [`edit`](fuzz_targets/edit.rs) - runs in two modes chosen by bit 7 of the first byte: valid-root differential mode executes up to 32 three-byte edit commands across 24 v0.5 mutation ops (including `extend_sorted`, `remove_sorted`, `remove_if`, `entry_or_insert`, `into_variant_record` and `get_disjoint_by_index_mut`), checking exact active bytes against `blubber-model` on `Ok` and checking that zero bytes changed on `Err`; corrupt-root mode starts from arbitrary untrusted bytes and runs `read`, `read_unchecked` and `edit_unchecked`, failing if any call panics or modifies bytes on `Err`.
+- [`validate`](fuzz_targets/validate.rs) - picks one of 28 representative schemas and container families (up to nesting depth 16 and over-depth 17, including the 16-byte account header, `ChunkedList`, `PagedMap`, `FlatMap`, `FlatSet`, `PagedSet`, fixed and variable enums, `[T; N]`, `[bool; 3]`, `FixedOption`, and newtypes), checks zero panics, checks validation and read parity, and verifies that failed header mutations write zero bytes.
+- [`edit`](fuzz_targets/edit.rs) - runs in two modes chosen by bit 7 of the first byte:
+  - **Valid-root differential mode** drives edits across every collection and enum family on an account against an independent Rust model, checking exact logical parity on `Ok`, wrapping `edit_gen` increments, agreement across `open_verified` and `open_path_checked`, and zero byte writes on `Err`.
+  - **Corrupt-root mode** starts from arbitrary untrusted bytes and runs `open`, `open_path_checked`, `open_verified`, and single-op edits across all field families, failing if any call panics or modifies bytes on `Err`.
 
 ## Run a target
 
@@ -46,12 +48,12 @@ To regenerate the directed host seeds (without requiring `libFuzzer` or a host C
 cargo +1.100.0 run -p blubber-fuzz-replay --example seed --locked
 ```
 
-When a fuzz run finds a failure, reduce it to a minimal input and add a named deterministic regression test in [`crates/blubber/tests/session_05.rs`](../crates/blubber/tests/session_05.rs) or [`crates/blubber/tests/v05_differential.rs`](../crates/blubber/tests/v05_differential.rs) before merging. Leave the rest of the evolving scratch corpus under `target/`.
+When a fuzz run finds a failure, reduce it to a minimal input and add a named deterministic regression test in [`crates/blubber/tests/handles_collections.rs`](../crates/blubber/tests/handles_collections.rs) or [`tests/fuzz-replay`](../tests/fuzz-replay/) before merging. Leave the rest of the evolving scratch corpus under `target/`.
 
 ## Check what the run covered
 
-An unchecked load checks the 12-byte header up front and validates each variable field as you touch it. When a target runs a fallible read or edit on an invalid root, corrupt bytes outside the touched path can stay untouched. Earlier edits that succeeded before a later error also remain in storage unless the transaction rolls back or the caller restores the bytes.
+A lazy open (`open`) checks the 16-byte header up front and validates each variable field as you touch it. When a target runs a fallible read or edit on an invalid root, corrupt bytes outside the touched path can stay untouched. Earlier edits that succeeded before a later error also remain in storage unless the transaction rolls back or the caller restores the bytes.
 
-Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Strict validation still checks the complete selected region. The input layout is in [`src/lib.rs`](src/lib.rs).
+Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Strict validation (`open_verified` / `Schema::validate`) still checks the complete selected region. The input layout is in [`src/lib.rs`](src/lib.rs).
 
-The host fixtures test 24 representative schemas up to depth 8, and edit histories are capped at 32 commands. Because the schemas and histories are bounded, a passing timed run is bounded evidence, not a proof over every schema or history length. Continuous fuzzing runs in `nightly.yml`, while deterministic differential tests live in [`crates/blubber/tests/v05_differential.rs`](../crates/blubber/tests/v05_differential.rs). See [`ASSURANCE.md#reproduce`](../ASSURANCE.md#reproduce) for proof boundaries and reproduction commands.
+The host fixtures test 28 representative schemas and containers up to depth 16/17, and edit histories are capped per input. Because the schemas and histories are bounded, a passing timed run is bounded evidence, not a proof over every schema or history length. Continuous fuzzing runs in `nightly.yml`, and deterministic host replays run on every workspace test pass. See [`ASSURANCE.md#reproduce`](../ASSURANCE.md#reproduce) for proof boundaries and reproduction commands.

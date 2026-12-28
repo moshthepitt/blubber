@@ -5,7 +5,6 @@ extern crate alloc;
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 pub mod blubber_adapter;
-pub mod blubber_checked_adapter;
 #[cfg(feature = "baselines")]
 pub mod bytemuck_adapter;
 #[cfg(feature = "baselines")]
@@ -139,9 +138,9 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     }
     let checksum = match lib {
         0 => owned::borsh_run(state, *w, *op, n)?,
-        1 => blubber_adapter::run::<false>(id, state, *w, *op, n)?,
-        13 => blubber_adapter::run::<true>(id, state, *w, *op, n)?,
-        14 => blubber_checked_adapter::run::<false>(id, state, *w, *op, n)?,
+        1 => blubber_adapter::run::<true, false>(id, state, *w, *op, n)?,
+        13 => blubber_adapter::run::<false, false>(id, state, *w, *op, n)?,
+        14 => blubber_adapter::run::<true, true>(id, state, *w, *op, n)?,
         #[cfg(feature = "baselines")]
         3 => bytemuck_adapter::run(state, *w, *op)?,
         #[cfg(feature = "baselines")]

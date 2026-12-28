@@ -1,6 +1,7 @@
-//! Depth-16 wide-value stack stress fixture running through the v0.5 splice kernel.
+//! Depth-16 wide-value stack stress fixture running through the Wire v2 splice kernel.
 
 use super::*;
+use blubber::pinocchio::{self, Grow};
 use blubber::prelude::*;
 
 #[cfg(feature = "wide")]
@@ -12,15 +13,18 @@ type Wide = [u8; 8];
 const VALUE: Wide = [7; core::mem::size_of::<Wide>()];
 const RUN: &[Wide] = &[VALUE, VALUE];
 
+// Note: `Wide = [u8; N]` has WireDescriptor::Array depth 2, so `Option<Wide>` /
+// `FlatList<Wide>` / `FlatMap<u16, Wide>` have depth 3, `Body` has depth 4,
+// `N1..N11` reach depth 15, and `Root` reaches exact `MAX_DEPTH == 16`.
 #[blubber::record]
 struct Body {
     scalar: u64,
     text: Str,
     optional: Option<Wide>,
-    fixed: List<Wide>,
-    indexed: List<Str>,
-    fixed_map: Map<u16, Wide>,
-    indexed_map: Map<u16, Str>,
+    fixed: FlatList<Wide>,
+    indexed: FlatList<Str>,
+    fixed_map: FlatMap<u16, Wide>,
+    indexed_map: FlatMap<u16, Str>,
 }
 
 macro_rules! node {
@@ -42,12 +46,13 @@ node!(N8, N7);
 node!(N9, N8);
 node!(N10, N9);
 node!(N11, N10);
-node!(N12, N11);
 
 #[blubber::account]
 struct Root {
-    child: N12,
+    child: N11,
 }
+
+const _: () = assert!(<Root as Schema>::DEPTH as usize == blubber::MAX_DEPTH);
 
 #[inline(never)]
 fn initialize(state: &mut AccountView, id: &Address) -> Result<()> {
@@ -66,19 +71,17 @@ fn initialize(state: &mut AccountView, id: &Address) -> Result<()> {
         fixed_map: &[(1, VALUE), (2, VALUE)],
         indexed_map: &[(1, "one"), (2, "two")],
     };
-    let nested = N12Init {
-        child: N11Init {
-            child: N10Init {
-                child: N9Init {
-                    child: N8Init {
-                        child: N7Init {
-                            child: N6Init {
-                                child: N5Init {
-                                    child: N4Init {
-                                        child: N3Init {
-                                            child: N2Init {
-                                                child: N1Init { child: body },
-                                            },
+    let nested = N11Init {
+        child: N10Init {
+            child: N9Init {
+                child: N8Init {
+                    child: N7Init {
+                        child: N6Init {
+                            child: N5Init {
+                                child: N4Init {
+                                    child: N3Init {
+                                        child: N2Init {
+                                            child: N1Init { child: body },
                                         },
                                     },
                                 },
@@ -98,66 +101,64 @@ fn initialize(state: &mut AccountView, id: &Address) -> Result<()> {
 
 #[inline(never)]
 fn with_body(
-    root: &mut RootEdit<'_>,
-    edit: impl FnOnce(&mut BodyEdit<'_>) -> Result<()>,
+    root: &mut RootMut<'_>,
+    edit: impl FnOnce(&mut BodyMut<'_>) -> Result<()>,
 ) -> Result<()> {
     let mut body = root
-        .child_mut()
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?
-        .into_child_mut()?;
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?
+        .child()?;
     edit(&mut body)
 }
 
 #[inline(never)]
-fn family_1(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
+fn family_1(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => body.set_scalar(body.scalar()? + 1),
-        1 => body.text()?.set("updated-depth-16"),
-        2 => body.text()?.append("-tail"),
-        3 => body.text()?.truncate(2),
-        4 => body.text()?.clear(),
-        5 => body.optional()?.set_some(VALUE),
-        6 => body.optional()?.set_none(),
-        7 => body.optional()?.set(Some(VALUE)),
+        0 => {
+            let next = body.rb().scalar() + 1;
+            body.set_scalar(next);
+            Ok(())
+        }
+        1 => body.rb().text()?.set("updated-depth-16"),
+        2 => body.rb().text()?.append("-tail"),
+        3 => body.rb().text()?.truncate(2),
+        4 => body.rb().text()?.clear(),
+        5 => body.rb().optional()?.set_some(&VALUE),
+        6 => body.rb().optional()?.set_none(),
+        7 => body.rb().optional()?.set(&Some(VALUE)),
         _ => Err(ErrorKind::InvalidBoundary.into()),
     }
 }
 
 #[inline(never)]
-fn family_2(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
+fn family_2(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => body.fixed()?.push(VALUE),
-        1 => body.fixed()?.insert(0, VALUE),
-        2 => body.fixed()?.set(0, VALUE),
-        3 => body.fixed()?.extend(RUN),
-        4 => body.fixed()?.insert_slice(1, RUN),
+        0 => body.rb().fixed()?.push(VALUE),
+        1 => body.rb().fixed()?.set(0, VALUE),
+        2 => body.rb().fixed()?.extend(RUN),
+        3 => body.rb().fixed()?.remove(0),
+        4 => {
+            let _ = body.rb().fixed()?.pop()?;
+            Ok(())
+        }
         5 => {
-            let _ = body.fixed()?.remove(0)?;
+            let _ = body.rb().fixed()?.swap_remove(0)?;
             Ok(())
         }
-        6 => {
-            let _ = body.fixed()?.pop()?;
-            Ok(())
-        }
-        7 => {
-            let _ = body.fixed()?.swap_remove(0)?;
-            Ok(())
-        }
-        8 => body.fixed()?.truncate(1),
-        9 => body.fixed()?.clear(),
-        10 => {
-            let mut f = body.fixed()?.fixed_mut()?;
-            let [mut a, mut b] = f.get_disjoint_mut([0, 1])?;
+        6 => body.rb().fixed()?.truncate(1),
+        7 => body.rb().fixed()?.clear(),
+        8 => {
+            let mut list = body.rb().fixed()?;
+            let [mut a, mut b] = list.get_disjoint_mut([0, 1])?;
             a.set(VALUE);
             b.set(VALUE);
             Ok(())
@@ -167,63 +168,46 @@ fn family_2(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_3(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
+fn family_3(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => body.indexed()?.push("three"),
-        1 => body.indexed()?.insert(0, "zero"),
-        2 => body.indexed()?.set(0, "replaced"),
-        3 => body.indexed()?.at_mut(0)?.set("nested-set"),
-        4 => body.indexed()?.at_mut(1)?.append("-more"),
-        5 => body.indexed()?.at_mut(0)?.truncate(1),
-        6 => body.indexed()?.remove(0),
-        7 => {
-            let _ = body.indexed()?.pop()?;
-            Ok(())
-        }
-        8 => body.indexed()?.truncate(1),
-        9 => body.indexed()?.clear(),
-        10 => body.indexed()?.at_mut(1)?.clear(),
+        0 => body.rb().indexed()?.push("three"),
+        1 => body.rb().indexed()?.set(0, "replaced"),
+        2 => body.rb().indexed()?.at_mut(0)?.set("nested-set"),
+        3 => body.rb().indexed()?.at_mut(1)?.append("-more"),
+        4 => body.rb().indexed()?.at_mut(0)?.truncate(1),
+        5 => body.rb().indexed()?.remove(0),
+        6 => body.rb().indexed()?.clear(),
+        7 => body.rb().indexed()?.at_mut(1)?.clear(),
         _ => Err(ErrorKind::InvalidBoundary.into()),
     }
 }
 
 #[inline(never)]
-fn family_4(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
+fn family_4(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => {
-            let _ = body.fixed_map()?.insert(3, VALUE)?;
-            Ok(())
-        }
+        0 => body.rb().fixed_map()?.insert(3, VALUE),
         1 => {
-            let _ = body.fixed_map()?.insert(1, VALUE)?;
+            let _ = body.rb().fixed_map()?.upsert(1, VALUE)?;
             Ok(())
         }
-        2 => body.fixed_map()?.upsert(4, VALUE, |v| {
-            v[0] ^= 1;
+        2 => {
+            let _ = body.rb().fixed_map()?.upsert(4, VALUE)?;
             Ok(())
-        }),
-        3 => body.fixed_map()?.upsert(2, VALUE, |v| {
-            v[0] ^= 1;
-            Ok(())
-        }),
-        4 => {
-            let mut m = body.fixed_map()?.fixed_mut()?;
+        }
+        3 => {
+            let mut m = body.rb().fixed_map()?;
             let [mut a, mut b] = m.get_disjoint_mut([&1, &2])?;
             a.set(VALUE);
             b.set(VALUE);
             Ok(())
         }
-        5 => body.fixed_map()?.for_each_mut(|_k, mut v| {
-            v.set(VALUE);
-            Ok(())
-        }),
-        6 => {
-            let _ = body.fixed_map()?.remove(&1)?;
+        4 => {
+            let _ = body.rb().fixed_map()?.remove(&1)?;
             Ok(())
         }
-        7 => body.fixed_map()?.clear(),
-        8 => {
-            let _ = body.fixed_map()?.get(&2)?;
+        5 => body.rb().fixed_map()?.clear(),
+        6 => {
+            let _ = body.rb().fixed_map()?.get(&2)?;
             Ok(())
         }
         _ => Err(ErrorKind::InvalidBoundary.into()),
@@ -231,27 +215,23 @@ fn family_4(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_5(body: &mut BodyEdit<'_>, op: u8) -> Result<()> {
+fn family_5(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => {
-            let _ = body.indexed_map()?.insert(3, "three")?;
-            Ok(())
-        }
+        0 => body.rb().indexed_map()?.insert(3, "three"),
         1 => {
-            let _ = body.indexed_map()?.insert(1, "ONE-UPDATED")?;
+            let _ = body.rb().indexed_map()?.upsert(1, "ONE-UPDATED")?;
             Ok(())
         }
-        2 => body.indexed_map()?.at_mut(&1)?.set("mutated"),
-        3 => body.indexed_map()?.at_mut(&2)?.append("-suffix"),
-        4 => body.indexed_map()?.entry_or_insert(5, "five")?.set("FIVE"),
-        5 => body.indexed_map()?.at_mut(&1)?.truncate(2),
-        6 => {
-            let _ = body.indexed_map()?.remove(&1)?;
+        2 => body.rb().indexed_map()?.at_mut(&1)?.set("mutated"),
+        3 => body.rb().indexed_map()?.at_mut(&2)?.append("-suffix"),
+        4 => body.rb().indexed_map()?.at_mut(&1)?.truncate(2),
+        5 => {
+            let _ = body.rb().indexed_map()?.remove(&1)?;
             Ok(())
         }
-        7 => body.indexed_map()?.clear(),
-        8 => {
-            let _ = body.indexed_map()?.get(&2)?;
+        6 => body.rb().indexed_map()?.clear(),
+        7 => {
+            let _ = body.rb().indexed_map()?.get(&2)?;
             Ok(())
         }
         _ => Err(ErrorKind::InvalidBoundary.into()),
@@ -264,11 +244,14 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     };
     match *ix {
         [0] => initialize(state, id).map_err(Into::into),
-        [family, op] => blubber::pinocchio::edit::<Root>(state, id, Grow::None, |root| {
-            if family == 6 {
-                root.validate()
-            } else {
-                with_body(root, |body| match family {
+        [6, 0] => {
+            pinocchio::account_readonly::<Root>(state, id).read_verified(|_| Ok::<(), Error>(()))
+        }
+        [family, op] => pinocchio::account::<Root>(state, id)
+            .skip_auth()
+            .grow(Grow::None)?
+            .edit(|mut root| {
+                with_body(&mut root, |body| match family {
                     1 => family_1(body, op),
                     2 => family_2(body, op),
                     3 => family_3(body, op),
@@ -276,9 +259,7 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
                     5 => family_5(body, op),
                     _ => Err(ErrorKind::InvalidBoundary.into()),
                 })
-            }
-        })
-        .map_err(Into::into),
+            }),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }

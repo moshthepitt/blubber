@@ -1,0 +1,111 @@
+//! Compile consumers for `#[blubber::account]`, `#[blubber::record]`, and `#[blubber::newtype]`
+//! under renamed dependencies, `#![no_std]`, `#![forbid(unsafe_code)]`, and `#![deny(warnings, missing_docs)]`.
+
+#![forbid(unsafe_code)]
+
+#[path = "support/consumer.rs"]
+mod consumer;
+use consumer::{repo_root, Consumer};
+
+#[test]
+fn v06_macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    let consumer = Consumer::new(
+        root,
+        "v06-derive-ui",
+        format!(
+            "[package]\nname = \"blubber-v06-derive-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+             [workspace]\n\
+             [dependencies]\nwire = {{ package = \"blubber\", path = {:?} }}\n",
+            root.join("crates/blubber")
+        ),
+        None,
+    );
+    let header =
+        "#![no_std]\n#![forbid(unsafe_code)]\n#![deny(warnings, missing_docs)]\n//! Fixture.\n";
+
+    let valid = format!(
+        "{header}
+        /// Order identifier.
+        #[wire::newtype(repr = u64, epoch = 1)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        pub struct OrderId(pub u64);
+
+        /// Fixed struct.
+        #[wire::record(fixed)]
+        #[derive(Clone, Copy)]
+        pub struct Point {{
+            /// X coordinate.
+            pub x: u64,
+            /// Y coordinate.
+            pub y: u64,
+        }}
+
+        /// Padded fixed enum.
+        #[wire::record(fixed, padded)]
+        #[derive(Clone, Copy)]
+        #[repr(u8)]
+        pub enum Tag {{
+            /// Empty variant.
+            Empty = 0,
+            /// Value variant.
+            Val(u32) = 1,
+        }}
+
+        /// Nested variable struct.
+        #[wire::record]
+        pub struct Note {{
+            /// Identifier.
+            pub id: OrderId,
+            /// Body text.
+            pub body: wire::Str,
+        }}
+
+        /// Top-level account.
+        #[wire::account(namespace = \"ui.test\", semantic_epoch = 1)]
+        pub struct Vault {{
+            /// Owner address.
+            pub owner: wire::Address,
+            /// Point value.
+            pub pos: Point,
+            /// Tag value.
+            pub tag: Tag,
+            /// Notes list.
+            pub notes: wire::List<Note>,
+        }}
+        "
+    );
+    consumer.check_source("valid_renamed_no_std", "src/lib.rs", &valid, None, &[]);
+
+    let cases = [
+        (
+            "padded_without_fixed",
+            "#[wire::record(padded)]\n#[repr(u8)]\npub enum Bad { A = 0 }",
+            Some("`padded` requires `fixed`"),
+        ),
+        (
+            "padded_struct",
+            "#[wire::record(fixed, padded)]\npub struct Bad { pub a: u8 }",
+            Some("`padded` is only valid on fixed enums"),
+        ),
+        (
+            "account_on_enum",
+            "#[wire::account]\n#[repr(u8)]\npub enum Bad { A = 0 }",
+            Some("`#[blubber::account]` requires a named struct"),
+        ),
+        (
+            "newtype_generic",
+            "#[wire::newtype]\npub struct Bad<T>(pub T);",
+            Some("`#[blubber::newtype]` cannot be generic"),
+        ),
+        (
+            "reserved_disc",
+            "#[wire::account(discriminator = [0, 0, 0, 0, 0, 0, 0, 0])]\npub struct Bad { pub x: u8 }",
+            Some("[0;8]/[0xFF;8] reserved"),
+        ),
+    ];
+    for (name, body, expected) in cases {
+        let src = format!("{header}{body}\n");
+        consumer.check_source(name, "src/lib.rs", &src, expected, &[]);
+    }
+}

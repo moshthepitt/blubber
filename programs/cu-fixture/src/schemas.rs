@@ -1,4 +1,4 @@
-//! Account declarations shared by the v0.5 SBF CU fixture and host acceptance checks.
+//! Account declarations shared by the v0.6 SBF CU fixture and host acceptance checks.
 use blubber::prelude::*;
 
 /// Fixed scalar fixture.
@@ -17,19 +17,19 @@ pub struct Text {
 #[blubber::account]
 pub struct Numbers {
     /// Counted fixed-stride values.
-    pub value: List<u64>,
+    pub value: FlatList<u64>,
 }
-/// Public-key map fixture.
+/// Public-key flat map fixture.
 #[blubber::account]
 pub struct PublicKeyMap {
     /// Sorted fixed-value entries.
-    pub value: Map<Address, u64>,
+    pub value: FlatMap<Address, u64>,
 }
-/// Indexed-value map fixture.
+/// Indexed-value flat map fixture.
 #[blubber::account]
 pub struct KeyWords {
     /// Raw public keys and indexed UTF-8 values.
-    pub value: Map<Address, Str>,
+    pub value: FlatMap<Address, Str>,
 }
 /// Fixed-prefix + large collection fixture (models O(1) prefix auth on N=1000 accounts).
 #[blubber::account]
@@ -39,13 +39,13 @@ pub struct PrefixedList {
     /// Leading fixed counter.
     pub counter: u64,
     /// Large trailing collection.
-    pub values: List<u64>,
+    pub values: FlatList<u64>,
 }
-/// Bounded-PDA shard account (realistic 32 KiB-heap scaling on unchanged Format 1).
+/// Bounded-PDA shard account (256 entries per PDA).
 #[blubber::account]
 pub struct PdaShard {
     /// Shard index.
     pub shard_id: u32,
-    /// Active entries inside this bounded shard (e.g. <= 256 entries per PDA).
-    pub entries: Map<Address, u64>,
+    /// Active entries inside this bounded shard.
+    pub entries: FlatMap<Address, u64>,
 }

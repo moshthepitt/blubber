@@ -1,87 +1,183 @@
-//! Canonical word digests, read dynamically on host and SBF.
-use blubber::{Address, List, Map, RootSchema, Str};
-use blubber_core::Layout;
+//! Canonical Identity v2 WireDescriptor digests, read dynamically on host and SBF.
+use blubber::prelude::*;
+use blubber::{ListRule, MapRule, WireDescriptor};
 
 #[allow(dead_code)]
 #[path = "../../blubber-demo/src/state.rs"]
 mod demo;
 
-#[derive(Clone, Copy, blubber::Fixed)]
+#[blubber::record(fixed)]
+#[derive(Clone, Copy)]
 struct Packed {
     byte: u8,
     word: u64,
     flag: bool,
     tail: u16,
 }
-#[blubber::schema]
+
+#[blubber::record]
 struct Sentinels {
     before: [u8; 257],
     text: Str,
     packed: Packed,
     after: u32,
 }
-#[blubber::schema]
-struct Generic<T> {
-    first: u16,
-    value: T,
-    tail: Str,
-}
 
-/// Number of concrete representative schemas in this build.
+#[blubber::newtype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct DigestId(pub u64);
+
+/// Number of concrete representative Wire v2 schemas in this build.
 pub const fn count() -> usize {
-    9
+    10
 }
 
-/// Concrete table; references are constructed in code, without static handles.
-pub fn table(index: usize) -> Option<(&'static str, Layout)> {
+/// Representative Wire v2 descriptors checked identically on host and SBF.
+pub fn table(index: usize) -> Option<(&'static str, &'static WireDescriptor)> {
     Some(match index {
-        0 => ("demo", demo::MyAccount::__layout()),
-        1 => ("sentinels", Sentinels::__layout()),
-        2 => ("fixed_list", blubber::__layout_of!(List<Packed>)),
-        3 => ("indexed_list", blubber::__layout_of!(List<Str>)),
-        4 => ("fixed_map", blubber::__layout_of!(Map<Address, u64>)),
-        5 => ("indexed_map", blubber::__layout_of!(Map<u16, Str>)),
-        6 => (
-            "generic",
-            blubber::__layout_of!(Generic<Map<Address, Option<Str>>>),
-        ),
-        7 => (
-            "depth8",
-            blubber::__layout_of!(List<List<List<List<List<List<List<u64>>>>>>>),
-        ),
+        0 => ("demo", <demo::MyAccount as Schema>::WIRE_DESCRIPTOR),
+        1 => ("sentinels", <Sentinels as Schema>::WIRE_DESCRIPTOR),
+        2 => ("flat_list_fixed", <FlatList<Packed> as Schema>::WIRE_DESCRIPTOR),
+        3 => ("chunked_list_str", <ChunkedList<Str, 32> as Schema>::WIRE_DESCRIPTOR),
+        4 => ("flat_map_addr", <FlatMap<Address, u64> as Schema>::WIRE_DESCRIPTOR),
+        5 => ("paged_map_str", <PagedMap<Str, Str, 2048> as Schema>::WIRE_DESCRIPTOR),
+        6 => ("flat_set_newtype", <FlatSet<DigestId> as Schema>::WIRE_DESCRIPTOR),
+        7 => ("paged_set_addr", <PagedSet<Address, 2048> as Schema>::WIRE_DESCRIPTOR),
         8 => (
+            "depth8",
+            <FlatList<FlatList<FlatList<FlatList<FlatList<FlatList<FlatList<u64>>>>>>> as Schema>::WIRE_DESCRIPTOR,
+        ),
+        9 => (
             "depth16",
-            blubber::__layout_of!(
-                List<
-                    List<
-                        List<
-                            List<
-                                List<
-                                    List<List<List<List<List<List<List<List<List<List<u64>>>>>>>>>>,
+            <FlatList<
+                FlatList<
+                    FlatList<
+                        FlatList<
+                            FlatList<
+                                FlatList<
+                                    FlatList<
+                                        FlatList<
+                                            FlatList<
+                                                FlatList<
+                                                    FlatList<
+                                                        FlatList<
+                                                            FlatList<
+                                                                FlatList<FlatList<u64>>,
+                                                            >,
+                                                        >,
+                                                    >,
+                                                >,
+                                            >,
+                                        >,
+                                    >,
                                 >,
                             >,
                         >,
                     >,
-                >
-            ),
+                >,
+            > as Schema>::WIRE_DESCRIPTOR,
         ),
         _ => return None,
     })
 }
 
-/// Hashes canonical little-endian words through dynamic, safe table reads.
-/// The input seed prevents replacing the result with a compile-time constant.
-pub fn digest(table: Layout, seed: u8) -> u64 {
-    let words = core::hint::black_box(table.flat_words().unwrap_or(&[]));
-    let root = table.flat_root().unwrap_or(0);
-    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ u64::from(seed);
-    for value in [words.len() as u32, root as u32]
-        .into_iter()
-        .chain(words.iter().copied())
-    {
-        for byte in value.to_le_bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-        }
+fn mix(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash = (*hash ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
     }
+}
+
+fn mix_str(hash: &mut u64, s: &str) {
+    mix(hash, &(s.len() as u32).to_le_bytes());
+    mix(hash, s.as_bytes());
+}
+
+fn hash_desc(hash: &mut u64, desc: &WireDescriptor) {
+    match core::hint::black_box(desc) {
+        WireDescriptor::Unsigned(w) => mix(hash, &[1, *w]),
+        WireDescriptor::Signed(w) => mix(hash, &[2, *w]),
+        WireDescriptor::Bool => mix(hash, &[3]),
+        WireDescriptor::Address => mix(hash, &[4]),
+        WireDescriptor::Str => mix(hash, &[5]),
+        WireDescriptor::Option { rule, child } => {
+            mix(hash, &[6, *rule as u8]);
+            hash_desc(hash, child);
+        }
+        WireDescriptor::List {
+            rule,
+            block_size,
+            elem,
+        } => {
+            mix(hash, &[7, *rule as u8]);
+            if matches!(rule, ListRule::Chunked) {
+                mix(hash, &block_size.to_le_bytes());
+            }
+            hash_desc(hash, elem);
+        }
+        WireDescriptor::Map {
+            rule,
+            page_size,
+            key,
+            val,
+        } => {
+            mix(hash, &[8, *rule as u8]);
+            if matches!(rule, MapRule::PagedMap | MapRule::PagedSet) {
+                mix(hash, &page_size.to_le_bytes());
+            }
+            hash_desc(hash, key);
+            if let Some(v) = val {
+                hash_desc(hash, v);
+            }
+        }
+        WireDescriptor::Struct {
+            fixed_bytes,
+            fields,
+            ..
+        } => {
+            mix(hash, &[9]);
+            mix(hash, &fixed_bytes.to_le_bytes());
+            mix(hash, &(fields.len() as u16).to_le_bytes());
+            for f in *fields {
+                mix_str(hash, f.wire_name);
+                hash_desc(hash, f.desc);
+            }
+        }
+        WireDescriptor::Newtype {
+            wire_name,
+            epoch,
+            repr,
+        } => {
+            mix(hash, &[10]);
+            mix_str(hash, wire_name);
+            mix(hash, &epoch.to_le_bytes());
+            hash_desc(hash, repr);
+        }
+        WireDescriptor::Enum { rule, variants, .. } => {
+            mix(hash, &[11, *rule as u8]);
+            mix(hash, &(variants.len() as u16).to_le_bytes());
+            for v in *variants {
+                mix(hash, &[v.tag]);
+                mix_str(hash, v.wire_name);
+                mix(hash, &[u8::from(v.payload.is_some())]);
+                if let Some(p) = v.payload {
+                    hash_desc(hash, p);
+                }
+            }
+        }
+        WireDescriptor::Array { len, elem } => {
+            mix(hash, &[12]);
+            mix(hash, &len.to_le_bytes());
+            hash_desc(hash, elem);
+        }
+        WireDescriptor::F32 => mix(hash, &[13]),
+        WireDescriptor::F64 => mix(hash, &[14]),
+    }
+}
+
+/// Hashes canonical `WireDescriptor` fields dynamically across host and SBF.
+/// The input seed prevents constant folding.
+pub fn digest(desc: &WireDescriptor, seed: u8) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ u64::from(seed);
+    hash_desc(&mut hash, desc);
     hash
 }

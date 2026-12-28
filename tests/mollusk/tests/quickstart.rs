@@ -1,9 +1,9 @@
-//! Run the quickstart instructions against the deployed program.
+//! Run the quickstart instructions against the deployed Wire Format v2 program.
 
 #![forbid(unsafe_code)]
 
 use blubber::{Error, ErrorKind};
-use blubber_quickstart::{Queue, QueueView};
+use blubber_quickstart::{Queue, QueueRef};
 use mollusk_svm::{result::Check, Mollusk};
 use pinocchio::{account::MAX_PERMITTED_DATA_INCREASE, error::ProgramError};
 use solana_account::Account;
@@ -35,12 +35,16 @@ fn instruction(authority: Pubkey, value: Option<u64>) -> Instruction {
     }
 }
 
+fn used_len(bytes: &[u8]) -> usize {
+    u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize
+}
+
 // docs:start queue-client-read
-fn read_queue(address: Pubkey, account: &Account) -> Option<QueueView<'_>> {
+fn read_queue(address: Pubkey, account: &Account) -> Option<QueueRef<'_>> {
     if address != STATE || account.owner != PROGRAM {
         return None;
     }
-    let queue = Queue::read(&account.data).ok()?;
+    let queue = Queue::open_verified(&account.data).ok()?;
     (queue.authority().to_bytes() == AUTHORITY.to_bytes()).then_some(queue)
 }
 // docs:end queue-client-read
@@ -60,13 +64,13 @@ fn creates_and_pushes_with_exact_lengths_and_rent() {
         mollusk_svm::program::keyed_account_for_system_program(),
     ];
     let values = [4, 9];
-    let exact_lengths = [48, 56, 64];
-    // 12-byte envelope, 32-byte authority, 4-byte count, then u64 values.
+    let exact_lengths = [52, 60, 68];
+    // 16-byte Envelope v2, 32-byte authority, 4-byte count, then u64 values.
     for (count, value) in [None, Some(values[0]), Some(values[1])]
         .into_iter()
         .enumerate()
     {
-        let length = 48 + count * 8;
+        let length = 52 + count * 8;
         assert_eq!(length, exact_lengths[count]);
         let rent = mollusk.sysvars.rent.minimum_balance(length);
         let result = mollusk.process_and_validate_instruction(
@@ -87,13 +91,14 @@ fn creates_and_pushes_with_exact_lengths_and_rent() {
         let state = result.get_account(&STATE).unwrap();
         let queue = read_queue(STATE, state).unwrap();
         assert_eq!(queue.authority().to_bytes(), AUTHORITY.to_bytes());
-        assert_eq!(queue.used_len() as usize, length);
+        assert_eq!(used_len(&state.data), length);
         assert_eq!(state.data.len(), length);
         assert_eq!(
             queue
                 .values()
                 .unwrap()
                 .iter()
+                .unwrap()
                 .collect::<blubber::Result<Vec<_>>>()
                 .unwrap(),
             values[..count]
@@ -166,10 +171,10 @@ fn migrates_borsh_queues_in_place() {
         let values: Vec<u64> = (0..count).map(|index| u64::MAX - index * 257).collect();
         let accounts = migration_accounts(&mollusk, &values);
         let old_state = &accounts[0].1;
-        let new_len = 48 + values.len() * 8;
+        let new_len = 52 + values.len() * 8;
         let rent = mollusk.sysvars.rent.minimum_balance(new_len);
         let top_up = rent - old_state.lamports;
-        assert_eq!(new_len - old_state.data.len(), 4);
+        assert_eq!(new_len - old_state.data.len(), 8);
         assert!(new_len - old_state.data.len() <= MAX_PERMITTED_DATA_INCREASE);
         // This case was already larger than the growth window before migration.
         if count == 1280 {
@@ -197,14 +202,15 @@ fn migrates_borsh_queues_in_place() {
         let state = result.get_account(&STATE).unwrap();
         assert_eq!(&state.data[..8], &Queue::DISCRIMINATOR);
         assert_eq!(state.data.len(), new_len);
-        let queue = Queue::read(&state.data).unwrap();
+        let queue = Queue::open_verified(&state.data).unwrap();
         assert_eq!(queue.authority().to_bytes(), AUTHORITY.to_bytes());
-        assert_eq!(queue.used_len() as usize, new_len);
+        assert_eq!(used_len(&state.data), new_len);
         assert_eq!(
             queue
                 .values()
                 .unwrap()
                 .iter()
+                .unwrap()
                 .collect::<blubber::Result<Vec<_>>>()
                 .unwrap(),
             values
@@ -303,7 +309,7 @@ fn migration_rejects_a_shortfall_and_a_second_migration() {
     let instruction = migrate_instruction();
     let mut accounts = migration_accounts(&mollusk, &[4, 9]);
     let state = &accounts[0].1;
-    let top_up = mollusk.sysvars.rent.minimum_balance(state.data.len() + 4) - state.lamports;
+    let top_up = mollusk.sysvars.rent.minimum_balance(state.data.len() + 8) - state.lamports;
     accounts[2].1.lamports = top_up - 1;
     rejected_migration(
         &mollusk,

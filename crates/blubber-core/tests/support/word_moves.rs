@@ -4,7 +4,7 @@
 
 #[test]
 fn small_moves_preserve_snapshots_at_every_length_and_distance() {
-    use blubber_core::{raw::move_bytes, Span};
+    use blubber_core::{move_bytes, Span};
     let before: [u8; 40] = core::array::from_fn(|i| (i * 73 + 19) as u8);
     for count in 0..=17 {
         for distance in 1..=17 {
@@ -37,7 +37,7 @@ fn small_moves_preserve_snapshots_at_every_length_and_distance() {
 
 #[test]
 fn word_moves_capture_original_source_in_both_directions_for_every_tail() {
-    use blubber_core::{raw::move_bytes, Span};
+    use blubber_core::{move_bytes, Span};
     // Miri keeps the same word/tail overlaps with a complete smaller frame.
     const CAPACITY: usize = if cfg!(miri) { 64 } else { 1088 };
     for tail in 0..8 {

@@ -1,6 +1,9 @@
-//! Full-width production arithmetic and bounded directory publication.
+//! Full-width production arithmetic and bounded `u32`/`i64` helpers.
 
-use blubber_core::{checked_add, checked_delta, checked_mul, checked_span, checked_u32, ErrorKind};
+use blubber_core::{
+    add_bounded_u32, checked_add, checked_delta, checked_mul, checked_span, checked_u32,
+    mul_bounded, sub_bounded_u32, ErrorKind,
+};
 
 #[kani::proof]
 fn arithmetic_add() {
@@ -97,4 +100,32 @@ fn arithmetic_span() {
         "span exceeds limit"
     );
     kani::cover!(end <= limit as u64, "valid span");
+}
+
+#[kani::proof]
+fn arithmetic_add_bounded_u32() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    kani::assume((a as u64) + (b as u64) <= u32::MAX as u64);
+    assert_eq!(add_bounded_u32(a, b) as u64, a as u64 + b as u64);
+    kani::cover!(a > 0 && b > 0 && a + b == u32::MAX, "max bounded u32 sum");
+}
+
+#[kani::proof]
+fn arithmetic_sub_bounded_u32() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    kani::assume(a >= b);
+    assert_eq!(sub_bounded_u32(a, b), a - b);
+    kani::cover!(a == u32::MAX && b == 1, "upper bounded u32 sub");
+    kani::cover!(a == b, "equal bounded u32 sub");
+}
+
+#[kani::proof]
+fn arithmetic_mul_bounded() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    kani::assume((a as u64) * (b as u64) <= u32::MAX as u64);
+    assert_eq!(mul_bounded(a, b) as u64, (a as u64) * (b as u64));
+    kani::cover!(a > 1 && b > 1, "nontrivial bounded u32 mul");
 }

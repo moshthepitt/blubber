@@ -1,4 +1,4 @@
-//! SBF enum compute rows with exact state and checksum assertions on Blubber v0.5.
+//! SBF enum compute rows with exact state and checksum assertions on Blubber v0.6.
 
 #![forbid(unsafe_code)]
 
@@ -71,15 +71,28 @@ fn routes(list: Route, map: Route) -> Vec<u8> {
 }
 
 fn scalar(value: Route) -> Vec<u8> {
-    let mut bytes = vec![0; 12 + Route::SIZE as usize];
+    let mut bytes = vec![0; 16 + Route::SIZE as usize];
     let used = RouteRoot::init(&mut bytes, RouteRootInit { route: value }).unwrap();
     bytes.truncate(used as usize);
     bytes
 }
 
-fn active_bytes(bytes: &[u8]) -> &[u8] {
-    let used = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    &bytes[..used]
+/// Checks active bytes after 1 edit match freshly initialized `expected` (with `edit_gen == 1`).
+fn assert_edited_eq(actual: &[u8], expected_init: &[u8], label: &str) {
+    let used = u32::from_le_bytes(actual[8..12].try_into().unwrap()) as usize;
+    let active = &actual[..used];
+    assert_eq!(active.len(), expected_init.len(), "{label}: length");
+    assert_eq!(
+        &active[..14],
+        &expected_init[..14],
+        "{label}: envelope prefix"
+    );
+    assert_eq!(
+        u16::from_le_bytes(active[14..16].try_into().unwrap()),
+        1,
+        "{label}: edit_gen"
+    );
+    assert_eq!(&active[16..], &expected_init[16..], "{label}: payload");
 }
 
 fn execute(vm: &Mollusk, label: &str, op: u8, before: &[u8], checksum: u64) -> Vec<u8> {
@@ -139,8 +152,8 @@ fn variable_enum_rows() {
         ("map_project_push", 8, &resting, &pushed_map),
     ] {
         let actual = execute(&vm, label, op, before, 0);
-        assert_eq!(active_bytes(&actual), after.as_slice(), "{label}");
-        OrderBook::read(&actual).unwrap().validate().unwrap();
+        assert_edited_eq(&actual, after, label);
+        let _ = OrderBook::open_verified(&actual).unwrap();
     }
 }
 
@@ -160,18 +173,23 @@ fn fixed_enum_rows() {
     ] {
         assert_eq!(execute(&vm, label, op, before, checksum), *before);
     }
-    assert_eq!(
-        execute(&vm, "fixed_list_switch", 12, &both, 0),
-        routes(opaque, opaque)
+    assert_edited_eq(
+        &execute(&vm, "fixed_list_switch", 12, &both, 0),
+        &routes(opaque, opaque),
+        "fixed_list_switch",
     );
     let mapped = routes(opaque, pair);
-    assert_eq!(
-        execute(&vm, "fixed_map_switch", 13, &mapped, 0),
-        routes(opaque, opaque)
+    assert_edited_eq(
+        &execute(&vm, "fixed_map_switch", 13, &mapped, 0),
+        &routes(opaque, opaque),
+        "fixed_map_switch",
     );
     let root = execute(&vm, "fixed_root_switch", 14, &standalone, 0);
-    assert_eq!(root, scalar(opaque));
-    assert_eq!(RouteRoot::read(&root).unwrap().route().unwrap(), opaque);
+    assert_edited_eq(&root, &scalar(opaque), "fixed_root_switch");
+    assert_eq!(
+        RouteRoot::open_verified(&root).unwrap().route().unwrap(),
+        opaque
+    );
 }
 
 #[test]
@@ -185,11 +203,14 @@ fn wide_enum_dispatch() {
         let used = WideAccount::init(&mut bytes, wide_init(last)).unwrap();
         bytes.truncate(used as usize);
         let actual = execute(&vm, label, 15, &bytes, 0);
-        let loaded = WideAccount::read(&actual).unwrap();
-        loaded.validate().unwrap();
+        let loaded = WideAccount::open_verified(&actual).unwrap();
         let items = wide_items(loaded).unwrap();
         assert_eq!(
-            items.iter().collect::<blubber::Result<Vec<_>>>().unwrap(),
+            items
+                .iter()
+                .unwrap()
+                .collect::<blubber::Result<Vec<_>>>()
+                .unwrap(),
             [first, "after"]
         );
     }

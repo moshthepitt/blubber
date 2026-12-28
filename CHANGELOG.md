@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0
+
+Redesigned `blubber`, `blubber-core`, `blubber-derive`, `blubber-client` and `blubber-codegen` for `0.6.0` (`blubber` pins `blubber-core` and `blubber-derive` at `=0.6.0`). All published Rust crates keep `#![forbid(unsafe_code)]`, `no_std`, zero hidden heap allocation and Rust 1.89.0 MSRV.
+
+### Account header and layout-bound identity
+
+- **Unified 16-byte account header** - Every account (both variable and all-fixed) starts with `[discriminator: 8][used_len: u32 LE][ver: u8 (= 2)][flags: u8][edit_gen: u16 LE]`. Adds permanent `[0xFF; 8]` + `FLAG_CLOSED` tombstones to block same-transaction account revival, a 2-CU `FLAG_CPI_LOCK` reentrancy guard, wire version checks (`ErrorKind::UnsupportedVersion`), reserved-flags checks (`ErrorKind::InvalidFlags`), and a wrapping `edit_gen` counter bumped on every `edit` commit.
+- **Layout-bound SHA-256 account identity** - Adds dedicated `Address` (replacing `Raw(N)`), recursive `Array` (`[T; N]` works as a full `Schema` for any `T: Fixed`, including `[bool; N]` and `[f32; N]`), and domain-separated `Newtype`. Hashes struct field and enum variant `wire_name`s by default (overridable via `#[blubber(wire_name = "...")]`) to catch accidental field swaps.
+
+### New collections (`ChunkedList`, `PagedMap`, `FlatSet`, `PagedSet`)
+
+- **`ChunkedList<T, const B: usize = 32>`** - Blocked variable-element list using compact 2-byte `u16` inner offsets (widening automatically via bit 15 to 4-byte `u32` offsets for chunks past 32,767 B) and per-chunk UTF-8 batching (`validate_str_batched`), reducing rent on large string lists by ~14%.
+- **`PagedMap<K, V, const P: usize = 2048>` (`Map<K, V>`) and `PagedSet<K, const P: usize = 2048>` (`Set<K>`)** - Supports both fixed keys and variable `Str` keys. Uses a zero-padding inline root while `<= P` bytes and promotes automatically to a level-stratified height 1 to 4 B+tree of `P`-byte pages (`kind = 1` internal, `kind = 3` leaf) with local in-page mutation, zero-heap compaction, and `O(log n)` checked lookups. Entries exceeding `P - 18` bytes return `ErrorKind::PageCapacity`.
+- **`FlatList<T>` (`List<T>`), `FlatMap<K, V>` and `FlatSet<K>`** - Compact zero-overhead flat collections for fixed-width items and small maps/sets, with `get_disjoint_mut`, `extend_sorted` and `remove_sorted` on fixed flat collections.
+
+### Simpler Rust API and Pinocchio 0.12 adapter
+
+- **Minimal macros and sealed traits** - Consolidated 4 macros into `#[blubber::account]`, `#[blubber::record]` (with `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`. `#[blubber::account]` and `#[blubber::record]` emit 4 types (`Foo`, `FooInit`, `FooRef`, `FooMut`); fixed records and newtypes emit 1 type. Sealed `Fixed`, `PodFixed`, `Key` (`MapKey`), `FixedKey`, `Schema` and `Account` remove all legacy `__*_AUDITED` flags and runtime layout tables.
+- **Simpler handles and typed enum editing** - Terminal mutations take `&mut self`; nested descent consumes `self` while every handle offers `.rb()` to reborrow the parent; variable enums generate `as_<variant>_mut()` for in-place variant field edits; `blubber::transform::{transform_in_place, migrate_from_prefix, write_migrated_slice}` provide zero-heap in-place migrations; collections expose typed headroom helpers (`push_bytes`, `insert_bytes`, `promote_bytes`, `delta_bytes`).
+- **Three explicit open modes** - Lazy open default (`open` / `edit`), `O(log n)` checked map/set lookups (`open_path_checked` / `.read_path_checked`), and `O(n)` checked open (`open_verified` / `edit_verified`).
+- **Pinocchio 0.12 adapter, built-in `guard` and `entrypoint!`** - `pinocchio::create` (with out-of-line `StateAuth::CanonicalPda` bump derivation), chained `pinocchio::account().authorize().grow().edit()` enforcing authorise-before-grow at compile time, `.cpi_locked(...)` reentrancy guard, `.trim(RefundPolicy::{Keep, Always, IfRentExempt})`, tombstone `.close(recipient)`, `pinocchio::edit_pair`, `blubber::guard` (`require_*`, `check_spl_token_account`, `IxCursor`), and `blubber::entrypoint!`.
+
+### Formal verification, codegen and TypeScript client
+
+- **End-to-end Verus proofs and 102 Kani harnesses** - Deleted the runtime `Layout`/`FlatTable` interpreter from `blubber-core`. Verus verifies **669 items** under `--no-cheating --rlimit 60` (0 errors), wiring `crates/blubber-core/src/proofs/preservation.rs` directly into `splice_region` and `splice_indexed` to prove unbounded schema-validity preservation across edits, alongside **102 Kani harnesses**, 6-shard Miri (Stacked and Tree Borrows) and static repository checks in `scripts/verify.py`.
+- **Simpler `blubber-codegen` and `blubber-client`** - `blubber::export_schema_json(&[Account::EXPORT, ...])` exports pre-resolved schema JSON straight from `rustc`. `blubber-client` bundles decoding, encoding, checked-by-default views (`viewAccount` / `viewAccountUnchecked`) and SHA-256 identity into one portable ESM entrypoint (`dist/index.js` `< 12 KiB` gzipped; `blubber-client/kit` and `blubber-client/json` each `< 2 KiB` gzipped).
+
 ## 0.5.0
 
 Released 2026-12-18.

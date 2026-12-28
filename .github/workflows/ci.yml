@@ -24,7 +24,7 @@ jobs:
       - run: cargo test --locked -p blubber --no-default-features --doc
       - run: cargo test --locked -p blubber-core -p blubber-derive -p blubber-model
       - run: cargo test --locked -p blubber --features alloc,derive
-      - run: cargo test --locked -p blubber --all-features --lib --test session_05 --test primitives_05 --test anchor_recipe_05 --test v05_differential --test it
+      - run: cargo test --locked -p blubber --all-features --lib --test traits_identity --test handles_collections --test pinocchio --test guard --test derive_e2e --test ts_parity
       - run: cargo test --locked -p blubber-fuzz-replay -p blubber-doc-examples -p blubber-ide-consumer
       - name: Check minimum Rust
         run: |

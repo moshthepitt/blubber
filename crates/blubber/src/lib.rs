@@ -1,7 +1,7 @@
-//! Blubber stores growable lists, strings and maps inside Solana account bytes (`&mut [u8]`)
-//! and edits them in place through a Verus-checked byte splicer.
+//! Blubber stores growable lists, strings, maps, and sets inside Solana account bytes
+//! (`&mut [u8]`) and edits them in place through a Verus-verified byte engine.
 //!
-//! ## Try it on any `&mut [u8]` slice (host, Anchor or Pinocchio)
+//! ## Try it on any `&mut [u8]` slice (host, Anchor, or Pinocchio)
 //!
 //! ```
 //! # #[cfg(feature = "derive")]
@@ -15,8 +15,8 @@
 //!
 //! let mut bytes = [0u8; 128];
 //! let _used = Scores::init(&mut bytes, ScoresInit { values: &[3, 4] })?;
-//! Scores::edit(&mut bytes, |s| s.values().push(5))?;
-//! let view = Scores::read(&bytes)?;
+//! Scores::edit(&mut bytes, |mut s| s.values().push(5))?;
+//! let view = Scores::open(&bytes)?;
 //! assert_eq!(view.values()?.get(2)?, Some(5));
 //! # Ok(())
 //! # }
@@ -24,7 +24,7 @@
 //! # fn main() {}
 //! ```
 
-#![cfg_attr(not(any(test, blubber_progress_guards)), no_std)]
+#![no_std]
 #![forbid(unsafe_code)]
 
 extern crate self as blubber;
@@ -32,51 +32,44 @@ extern crate self as blubber;
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[doc(hidden)]
-pub mod __private;
-mod account;
-mod codecs;
-/// Canonical wire contracts and compile-time schema identity.
+pub mod codecs;
+pub mod collections;
+#[cfg(all(feature = "alloc", not(target_os = "solana")))]
+pub mod export;
+#[cfg(feature = "pinocchio")]
+pub mod guard;
+pub mod handles;
 pub mod identity;
-/// Compile-time structural metadata (`const META`) for off-chain schema export (stripped on Solana SBF).
-#[cfg(not(target_os = "solana"))]
-pub mod meta;
-#[cfg(feature = "alloc")]
-mod owned;
 #[cfg(feature = "pinocchio")]
 pub mod pinocchio;
 pub mod prelude;
-mod product;
-mod readers;
-mod schema;
-mod schema_table;
-/// Split-borrow `&mut [u8]` account session backed by `blubber_core::splice`.
-pub mod session;
-mod view;
+pub mod schema;
+pub mod transform;
 
-pub use account::AccountSchema;
-pub use blubber_core::{Error, ErrorKind, Result};
-pub use codecs::{Fixed, FixedOption, MapKey};
-pub use readers::{
-    BatchedListIter, BatchedMapIter, ListIter, ListRef, MapIter, MapKeys, MapRef, MapValues,
-};
-#[cfg(feature = "alloc")]
-pub use schema::OwnedSchema;
-pub use schema::{Kind, List, Map, RootSchema, Schema, Str};
-pub use session::{
-    Account, AccountBuf, AccountViewBuf, FixedCell, SliceFixedListMut, SliceFixedMapMut,
-    VarListMut, VarMapMut, VarOptionMut, VarStrMut, VarValueMut,
-};
-/// A 32-byte Solana account address, usable as a scalar or a map key.
-pub use solana_address::Address;
-pub use view::View;
-
-/// The SDK used by the account runtime adapter, including the entrypoint macros.
+/// The Pinocchio SDK used by the on-chain account runtime adapter.
 #[cfg(feature = "pinocchio")]
 pub use ::pinocchio as pinocchio_sdk;
-
+pub use blubber_core::{Error, ErrorKind, Result, MAX_DEPTH};
 #[cfg(feature = "derive")]
-pub use blubber_derive::{account, record, schema, Fixed};
+pub use blubber_derive::{account, newtype, record};
+pub use codecs::{
+    __private, Combine, CombinedMode, Constrained, Fixed, FixedBuf, FixedKey, FixedOption,
+    FixedOut, Key, MapKey, Pod, PodFixed, ReadMode, CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS,
+};
+#[cfg(all(feature = "alloc", not(target_os = "solana")))]
+pub use export::{export_schema_json, format_hex, namespace_to_pascal_ident, SCHEMA_IR_VERSION};
+#[cfg(not(target_os = "solana"))]
+pub use identity::AccountExport;
+pub use identity::{
+    account_discriminator, assert_valid_discriminator, EnumRule, EnumVariantDesc, ListRule,
+    MapRule, OptionRule, StructFieldDesc, WireDescriptor, IDENTITY_DOMAIN, WIRE_VERSION,
+};
+pub use schema::{
+    Account, ChunkedList, FixedMut, FlatList, FlatMap, FlatSet, Kind, List, Map, OptionMut,
+    PagedMap, PagedSet, Schema, Set, Str, StrMut,
+};
+/// A 32-byte Solana account address, usable as a fixed scalar or map key.
+pub use solana_address::Address;
 
 /// Example expansion of `#[blubber::account]` for docs.rs.
 #[cfg(all(doc, docsrs, feature = "derive"))]

@@ -26,6 +26,9 @@ fn encode(lib: u8, shape: u8, op: u8) -> Vec<u8> {
             )
             .unwrap();
             bytes.truncate(used as usize);
+            if op != READ {
+                bytes[14..16].copy_from_slice(&1u16.to_le_bytes());
+            }
             bytes
         }
         (1, FIXED) => {
@@ -42,6 +45,9 @@ fn encode(lib: u8, shape: u8, op: u8) -> Vec<u8> {
             )
             .unwrap();
             bytes.truncate(used as usize);
+            if op != READ {
+                bytes[14..16].copy_from_slice(&1u16.to_le_bytes());
+            }
             bytes
         }
         // PinaPod's compact string uses a u8 length at this capacity.

@@ -1,9 +1,11 @@
 //! One runtime cohort; independent decoded-content and checksum oracles.
 #![forbid(unsafe_code)]
-use blubber_model::{IntWidth, Key, KeySchema, Schema, Value};
+use blubber::prelude::*;
 use borsh::BorshDeserialize;
 use compare_program as fixture;
-use compare_program::blubber_adapter::{KeyWords, Numbers, PublicKeyMap, Words};
+use compare_program::blubber_adapter::{
+    KeyWords, KeyWordsInit, Numbers, NumbersInit, PublicKeyMap, PublicKeyMapInit, Words, WordsInit,
+};
 use mollusk_svm::{result::Check, Mollusk};
 use serde_json::json;
 use solana_account::Account;
@@ -111,38 +113,108 @@ fn expected(mut d: Data, op: u8, n: usize) -> (Data, u64) {
     }
     (d, out)
 }
-fn schema(d: &Data) -> (Schema, Value, [u8; 8]) {
-    let (inner, v, disc) = match d {
-        Data::List(v) => (
-            Schema::List(Box::new(Schema::Unsigned(IntWidth::W8))),
-            Value::List(v.iter().map(|x| Value::Unsigned((*x).into())).collect()),
-            Numbers::DISCRIMINATOR,
-        ),
-        Data::Map(v) => (
-            Schema::Map(KeySchema::Pubkey, Box::new(Schema::Unsigned(IntWidth::W8))),
-            Value::Map(
-                v.iter()
-                    .map(|(k, x)| (Key::Pubkey(*k), Value::Unsigned((*x).into())))
-                    .collect(),
-            ),
-            PublicKeyMap::DISCRIMINATOR,
-        ),
-        Data::Words(v) => (
-            Schema::List(Box::new(Schema::Str)),
-            Value::List(v.iter().cloned().map(Value::Str).collect()),
-            Words::DISCRIMINATOR,
-        ),
-        Data::WordMap(v) => (
-            Schema::Map(KeySchema::Pubkey, Box::new(Schema::Str)),
-            Value::Map(
-                v.iter()
-                    .map(|(k, x)| (Key::Pubkey(*k), Value::Str(x.clone())))
-                    .collect(),
-            ),
-            KeyWords::DISCRIMINATOR,
-        ),
-    };
-    (Schema::Struct(vec![inner]), Value::Struct(vec![v]), disc)
+fn blubber_encode(d: &Data) -> Vec<u8> {
+    match d {
+        Data::List(v) => {
+            let init = NumbersInit { value: v };
+            let len = Numbers::encoded_len_of(&init).unwrap() as usize;
+            let mut out = vec![0u8; len];
+            let used = Numbers::init(&mut out, init).unwrap() as usize;
+            assert_eq!(used, len);
+            out
+        }
+        Data::Map(v) => {
+            let entries: Vec<(Address, u64)> = v
+                .iter()
+                .map(|(k, x)| (Address::new_from_array(*k), *x))
+                .collect();
+            let init = PublicKeyMapInit { value: &entries };
+            let len = PublicKeyMap::encoded_len_of(&init).unwrap() as usize;
+            let mut out = vec![0u8; len];
+            let used = PublicKeyMap::init(&mut out, init).unwrap() as usize;
+            assert_eq!(used, len);
+            out
+        }
+        Data::Words(v) => {
+            let refs: Vec<&str> = v.iter().map(String::as_str).collect();
+            let init = WordsInit { value: &refs };
+            let len = Words::encoded_len_of(&init).unwrap() as usize;
+            let mut out = vec![0u8; len];
+            let used = Words::init(&mut out, init).unwrap() as usize;
+            assert_eq!(used, len);
+            out
+        }
+        Data::WordMap(v) => {
+            let entries: Vec<(Address, &str)> = v
+                .iter()
+                .map(|(k, s)| (Address::new_from_array(*k), s.as_str()))
+                .collect();
+            let init = KeyWordsInit { value: &entries };
+            let len = KeyWords::encoded_len_of(&init).unwrap() as usize;
+            let mut out = vec![0u8; len];
+            let used = KeyWords::init(&mut out, init).unwrap() as usize;
+            assert_eq!(used, len);
+            out
+        }
+    }
+}
+
+fn blubber_verify(bytes: &[u8], d: &Data) {
+    assert!(bytes.len() >= 16, "blubber header truncated");
+    let used_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    assert_eq!(bytes.len(), used_len, "blubber exact trim");
+    match d {
+        Data::List(wanted) => {
+            let view = Numbers::open_verified(bytes).expect("Numbers open_verified");
+            let got: Vec<u64> = view
+                .value()
+                .unwrap()
+                .iter()
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert_eq!(&got, wanted, "Numbers logical oracle");
+        }
+        Data::Map(wanted) => {
+            let view = PublicKeyMap::open_verified(bytes).expect("PublicKeyMap open_verified");
+            let got: BTreeMap<K, u64> = view
+                .value()
+                .unwrap()
+                .iter()
+                .unwrap()
+                .map(|r| {
+                    let (k, v) = r.unwrap();
+                    (k.to_bytes(), v)
+                })
+                .collect();
+            assert_eq!(&got, wanted, "PublicKeyMap logical oracle");
+        }
+        Data::Words(wanted) => {
+            let view = Words::open_verified(bytes).expect("Words open_verified");
+            let got: Vec<String> = view
+                .value()
+                .unwrap()
+                .iter()
+                .unwrap()
+                .map(|r| r.unwrap().to_owned())
+                .collect();
+            assert_eq!(&got, wanted, "Words logical oracle");
+        }
+        Data::WordMap(wanted) => {
+            let view = KeyWords::open_verified(bytes).expect("KeyWords open_verified");
+            let got: BTreeMap<K, String> = view
+                .value()
+                .unwrap()
+                .iter()
+                .unwrap()
+                .map(|r| {
+                    let (k, v) = r.unwrap();
+                    (k.to_bytes(), v.to_owned())
+                })
+                .collect();
+            assert_eq!(&got, wanted, "KeyWords logical oracle");
+        }
+    }
 }
 fn star_encode(d: &Data) -> Vec<u8> {
     match d {
@@ -231,11 +303,7 @@ fn encode(lib: u8, d: &Data) -> Vec<u8> {
             Data::WordMap(v) => borsh::to_vec(v),
         }
         .unwrap(),
-        1 | 13 | 14 => {
-            let (s, v, disc) = schema(d);
-            let len = 12 + s.encode(&v).unwrap().len();
-            s.encode_account(disc, &v, len).unwrap()
-        }
+        1 | 13 | 14 => blubber_encode(d),
         2 => star_encode(d),
         3 => {
             let Data::List(v) = d else { unreachable!() };
@@ -306,7 +374,12 @@ fn verify(lib: u8, bytes: &[u8], d: &Data) {
         return;
     }
 
-    if matches!(lib, 1 | 2 | 6 | 13 | 14) {
+    if matches!(lib, 1 | 13 | 14) {
+        blubber_verify(bytes, d);
+        return;
+    }
+
+    if matches!(lib, 2 | 6) {
         assert_eq!(bytes, encode(lib, d), "independent full-byte oracle");
         return;
     }
@@ -539,12 +612,28 @@ fn main() {
                             &[Check::success(), Check::inner_instruction_count(0)],
                             &Default::default(),
                         );
-                        assert_eq!(
-                            &idle.get_account(&state).unwrap().data,
-                            &before,
-                            "idle must preserve all bytes"
-                        );
-                        verify(lib, &idle.get_account(&state).unwrap().data, &data);
+                        let idle_after = &idle.get_account(&state).unwrap().data;
+                        if matches!(lib, 1 | 13 | 14) && idle_op == 10 {
+                            assert_eq!(idle_after.len(), before.len(), "idle must preserve length");
+                            assert_eq!(
+                                &idle_after[..14],
+                                &before[..14],
+                                "idle must preserve header"
+                            );
+                            assert_eq!(
+                                u16::from_le_bytes([idle_after[14], idle_after[15]]),
+                                1,
+                                "idle edit increments edit_gen"
+                            );
+                            assert_eq!(
+                                &idle_after[16..],
+                                &before[16..],
+                                "idle must preserve payload"
+                            );
+                        } else {
+                            assert_eq!(idle_after, &before, "idle must preserve all bytes");
+                        }
+                        verify(lib, idle_after, &data);
                         assert_eq!(&idle.return_data[..8], &0u64.to_le_bytes());
                         let ih = if heap {
                             Some(u64::from_le_bytes(

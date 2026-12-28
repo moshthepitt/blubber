@@ -15,11 +15,11 @@ Include the crate, `blubber-codegen` or `blubber-client` version and a small cas
 - A `blubber-codegen` schema, discriminator or `assertContract` mismatch against Rust's compiled layout or `SPEC.md`.
 - A broken claim in [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim).
 
-Your handler still checks who may act, and an unchecked load skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).
+Your handler still checks who may act, and a lazy open (`open` / `edit`) skips untouched bytes by design; see [`docs/trust-model.md#choose-a-load`](docs/trust-model.md#choose-a-load).
 
 ## Supported versions
 
-Only the active minor release line (`0.5.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`, `0.3.x`, `0.4.x`) are out of support and receive no backports; upgrade to the current line.
+Only the active minor release line (`0.6.x`) receives security fixes. Prior lines (`0.1.x`, `0.2.x`, `0.3.x`, `0.4.x`, `0.5.x`) are out of support and receive no backports; upgrade to the current line.
 
 ## Response, advisories and yanking
 
@@ -32,4 +32,4 @@ I maintain Blubber on a best-effort basis with the following targets:
 
 ## External review
 
-Blubber has not had an external audit yet. I plan to arrange one for the `0.5.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).
+Blubber hasn't had an external audit yet. I plan to arrange one for the `0.6.x` release series. For what the proofs and tests in this repository cover and what stays outside them, see [`ASSURANCE.md#trust-boundaries`](ASSURANCE.md#trust-boundaries).

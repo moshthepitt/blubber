@@ -1,97 +1,37 @@
-import { account, registry } from './account.js';
-import { schemaBuilders } from './schema.js';
+import { checkDepth, checkIntRange, encodeAddress, encodeBase58, fail, getMeta, req } from './core.js';
+import { prependErrorPath } from './errors.js';
 
-/** Schema and account builder namespace (`b.u64()`, `b.str()`, `b.account(...)`, `b.registry(...)`). */
-export type BlubberBuilders = typeof schemaBuilders & {
-  readonly account: typeof account;
-  readonly registry: typeof registry;
-};
-
-/** Schema and account builder namespace (`b.u64()`, `b.str()`, `b.account(...)`, `b.registry(...)`). */
-export const b: BlubberBuilders = { ...schemaBuilders, account, registry };
+/** @internal Shared helpers for subpath exports (`blubber-client/json`). */
+export const _j = { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, f: fail, m: getMeta, p: prependErrorPath, r: req };
 
 export {
-  BlubberError,
-  BlubberErrorCode,
-  errorKindFromCustomCode,
-  formatPath,
-  isBlubberError,
-  type BlubberErrorCodeMap,
-  type BlubberErrorKind,
-  type PathSegment,
+  BlubberError, BlubberErrorCode, errorKindFromCustomCode, formatPath, isBlubberError,
+  type BlubberErrorCodeMap, type BlubberErrorKind, type PathSegment,
 } from './errors.js';
 
 export {
-  blubberJsonReplacer,
-  decodeValue,
-  encodeValue,
-  mapGet,
-  mapHas,
-  type DecodeOptions,
-  type EncodeOptions,
-} from './wire.js';
+  HEADER_LEN, FLAG_CLOSED, FLAG_CPI_LOCK, MAX_DEPTH, WIRE_VERSION,
+  decodeValue, encodeAccountInto, encodeValue, mapGet, mapHas, parseEnvelope,
+  viewAccount, viewAccountUnchecked, viewValue, viewValueUnchecked,
+  type AccountEncodeOptions, type AccountEnvelope, type AccountView, type Address,
+  type Base58EncodedBytes, type Base64EncodedBytes, type DecodeOptions, type DecodeResult,
+  type EncodeOptions, type EnumMeta, type EnvelopeHeader, type FixedPrefixDecodeOptions,
+  type FixedPrefixEnvelope, type ListView, type MapView, type ReadonlyUint8Array,
+  type SetView, type StructMeta, type StructView, type TypedArrayFor, type ValueView,
+} from './core.js';
 
 export {
-  computeAccountIdentity,
-  encodeWireDescriptor,
-  type CodecIdentity,
-  type KeyDomainName,
-  type WireDescriptorNode,
-  type WireKeyDescriptor,
-  type WireVariantDescriptor,
-} from './descriptor.js';
-
-export {
-  isNone,
-  isSome,
-  mapToJsMap,
-  none,
-  some,
-  unwrapOption,
-  type AnyFixedSchema,
-  type AnyKeySchema,
-  type AnySchema,
-  type AnyVariant,
-  type CustomSchema,
-  type FieldMap,
-  type FixedFieldMap,
-  type Infer,
-  type InferInput,
-  type MapMode,
-  type MapOptions,
-  type MapSchema,
-  type PrimitiveKeySchema,
-  type Schema,
-  type Simplify,
-  type StructIn,
-  type StructOut,
-  type StructSchema,
-  type TaggedOption,
+  account, b, computeAccountIdentity, encodeWireDescriptor, identityPreimage,
+  isNone, isSome, mapToJsMap, none, registry, some, unwrapOption,
+  type AccountOptions, type AccountRegistry, type AccountSchema, type AnyAccountSchema,
+  type AnyFixedKeySchema, type AnyFixedSchema, type AnyKeySchema, type AnySchema,
+  type AnyVariant, type ArraySchema, type Base58MemcmpFilter, type Base64MemcmpFilter,
+  type BlubberCodec, type BlubberDecoder, type BlubberEncoder, type ChunkedListSchema,
+  type ContractExpectation, type DataSlice, type EnumOptions, type EnumSchema,
+  type FieldMap, type FixedFieldKeys, type FixedFieldMap, type FixedFieldsIn,
+  type FixedFieldsOut, type FlatListSchema, type FlatMapSchema, type FlatSetSchema,
+  type Infer, type InferInput, type MapMode, type MemcmpFilter, type MemcmpOptions,
+  type NewtypeSchema, type PagedMapSchema, type PagedSetSchema, type PrimitiveKeySchema,
+  type RegistryDecoded, type RegistryViewed, type Schema, type SetMode, type Simplify,
+  type StructIn, type StructOptions, type StructOut, type StructSchema, type TaggedOption,
 } from './schema.js';
-
-export type { Address, Base58EncodedBytes, Base64EncodedBytes, ReadonlyUint8Array } from './codec-primitives.js';
-
-export type {
-  AccountEncodeOptions,
-  AccountEnvelope,
-  AccountOptions,
-  AccountRegistry,
-  AccountSchema,
-  AnyAccountSchema,
-  Base58MemcmpFilter,
-  Base64MemcmpFilter,
-  BlubberCodec,
-  BlubberDecoder,
-  BlubberEncoder,
-  ContractExpectation,
-  DataSlice,
-  DecodeResult,
-  FixedFieldKeys,
-  FixedFieldsIn,
-  FixedFieldsOut,
-  FixedPrefixDecodeOptions,
-  FixedPrefixEnvelope,
-  MemcmpFilter,
-  MemcmpOptions,
-  RegistryDecoded,
-} from './account.js';

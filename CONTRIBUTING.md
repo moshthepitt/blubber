@@ -51,7 +51,7 @@ Keep `#![forbid(unsafe_code)]` in crate roots because published crates stay in s
 
 If you change `blubber-core`, run `bash scripts/reproduce.sh verus` (`cargo verus verify -p blubber-core --locked --fwd-verus-args-to roots -- --no-cheating --rlimit 60`). Keep `--no-cheating` enabled so Verus rejects unproven assumptions. See [`ASSURANCE.md#reproduce`](ASSURANCE.md#reproduce).
 
-To reproduce a byte or edit mismatch, replay a fuzz input via [`fuzz/README.md#run-a-target`](fuzz/README.md#run-a-target) or run the differential suite in [`crates/blubber/tests/v05_differential.rs`](crates/blubber/tests/v05_differential.rs) (`cargo test -p blubber --features alloc,derive --test v05_differential --locked`). A differential test feeds the same edits to an independent reference model and to production `&mut [u8]` sessions, then compares the bytes.
+To reproduce a byte or edit mismatch, replay a fuzz input via [`fuzz/README.md#run-a-target`](fuzz/README.md#run-a-target) or run the deterministic fuzz-replay suite (`cargo test -p blubber-fuzz-replay --locked`). The differential oracle feeds the same edits to an independent Rust model and to production `&mut [u8]` account handles, then compares the bytes and logical values.
 
 ## How patches land
 

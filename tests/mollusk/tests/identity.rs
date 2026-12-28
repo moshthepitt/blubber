@@ -1,5 +1,6 @@
-//! Fresh SBF identity and canonical descriptor agreement with pinned host vectors.
+//! Fresh SBF Identity v2 and canonical descriptor agreement with pinned host vectors.
 #![forbid(unsafe_code)]
+
 use blubber_cu_fixture::identity;
 use mollusk_svm::{result::Check, Mollusk};
 use solana_account::Account;
@@ -26,8 +27,8 @@ fn all_identity_vectors_match_host_on_every_runtime_mapping() {
             mollusk_svm::program::ProgramCache::new(&vm.feature_set, &vm.compute_budget, false);
         vm.add_program(&owner, artifact.to_str().unwrap());
         for index in 0..identity::COUNT {
-            let (name, discriminator, _, _, descriptor) = identity::vector(index).unwrap();
-            let expected: Vec<_> = discriminator.iter().chain(descriptor).copied().collect();
+            let vec = identity::vector(index).unwrap();
+            let expected = vec.fingerprint();
             let accounts = [(
                 state,
                 Account {
@@ -46,8 +47,9 @@ fn all_identity_vectors_match_host_on_every_runtime_mapping() {
                 vm.process_and_validate_instruction(&instruction, &accounts, &[Check::success()]);
             assert_eq!(
                 result.get_account(&state).unwrap().data,
-                expected,
-                "{name}; profile {profile}"
+                expected.as_slice(),
+                "{}; profile {profile}",
+                vec.name
             );
         }
     }

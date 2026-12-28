@@ -7,7 +7,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
-include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs", "/tests/support/prefer_large_unit.rs"]
+include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs"]
 keywords = ["solana", "serialization", "verification"]
 categories = ["no-std", "encoding"]
 
@@ -27,6 +27,3 @@ verify = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-blubber-model.workspace = true

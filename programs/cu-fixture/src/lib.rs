@@ -1,25 +1,21 @@
-//! Whole-instruction SBF compute-unit & identity acceptance fixture for Blubber v0.5.
+//! Whole-instruction SBF compute-unit & identity acceptance fixture for Blubber v0.6.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-/// Representative integer tables and their canonical digests.
+/// Representative Wire v2 descriptors and their canonical dynamic digests.
 pub mod digests;
-/// Canonical identity vectors.
+/// Canonical Identity v2 vectors.
 pub mod identity;
-/// Shared concrete v0.5 account schemas.
+/// Shared concrete v0.6 account schemas.
 pub mod schemas;
 
+use ::pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
+use blubber::pinocchio::{self as bp, Grow, Payer, RefundPolicy};
 use blubber::prelude::*;
-use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 use schemas::{Number, Numbers, PdaShard, PrefixedList, PublicKeyMap, Text};
 
-#[cfg(target_os = "solana")]
-pinocchio::program_entrypoint!(process_instruction, 3);
-#[cfg(target_os = "solana")]
-pinocchio::no_allocator!();
-#[cfg(target_os = "solana")]
-pinocchio::nostd_panic_handler!();
+blubber::entrypoint!(process_instruction, 3);
 
 /// Replacement text for string benchmark opcodes 1..=3.
 pub fn text(op: u8) -> &'static str {
@@ -48,7 +44,7 @@ const EXTEND_16: [u64; 16] = [
     1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 1015,
 ];
 
-/// Runs one whole-instruction v0.5 operation.
+/// Runs one whole-instruction v0.6 operation.
 pub fn process_instruction(
     program_id: &Address,
     accounts: &mut [AccountView],
@@ -62,31 +58,31 @@ pub fn process_instruction(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
 
-    // 32: identity vector check (writes discriminator || descriptor into state.data)
+    // 32: identity vector check (writes 21-byte Identity v2 fingerprint into state.data)
     if op == 32 {
         let [idx] = *rest else {
             return Err(ProgramError::InvalidInstructionData);
         };
-        let Some((_, disc, _, _, desc)) = identity::vector(idx as usize) else {
+        let Some(vec) = identity::vector(idx as usize) else {
             return Err(ProgramError::InvalidInstructionData);
         };
+        let fp = vec.fingerprint();
         let mut data = state
             .try_borrow_mut()
             .map_err(|_| ProgramError::AccountBorrowFailed)?;
-        if data.len() != disc.len() + desc.len() {
+        if data.len() != fp.len() {
             return Err(ProgramError::InvalidAccountData);
         }
-        data[..disc.len()].copy_from_slice(&disc);
-        data[disc.len()..].copy_from_slice(desc);
+        data.copy_from_slice(&fp);
         return Ok(());
     }
 
-    // 20: schema digest check (writes digests::digest(table, seed) into state.data)
+    // 20: schema digest check (writes digests::digest(desc, seed) into state.data)
     if op == 20 {
         let [idx, seed] = *rest else {
             return Err(ProgramError::InvalidInstructionData);
         };
-        let Some((_, table)) = digests::table(idx as usize) else {
+        let Some((_, desc)) = digests::table(idx as usize) else {
             return Err(ProgramError::InvalidInstructionData);
         };
         let mut data = state
@@ -95,17 +91,19 @@ pub fn process_instruction(
         if data.len() != 8 {
             return Err(ProgramError::InvalidAccountData);
         }
-        data.copy_from_slice(&digests::digest(table, seed).to_le_bytes());
+        data.copy_from_slice(&digests::digest(desc, seed).to_le_bytes());
         return Ok(());
     }
 
     match op {
-        // 0: scalar unchecked write
-        0 => blubber::pinocchio::edit_unchecked::<Number>(state, program_id, Grow::None, |n| {
-            n.set_value(123);
-            Ok(())
-        })?,
-        // 1..=3: string same8 / grow32 / shrink1 (unchecked)
+        // 0: scalar lazy write
+        0 => bp::account::<Number>(state, program_id)
+            .skip_auth()
+            .edit(|mut n| {
+                n.set_value(123);
+                Ok::<(), Error>(())
+            })?,
+        // 1..=3: string same8 / grow32 / shrink1 (lazy)
         1..=3 => {
             let grow = if op == 2 {
                 Grow::Spare {
@@ -115,63 +113,55 @@ pub fn process_instruction(
             } else {
                 Grow::None
             };
-            blubber::pinocchio::edit_unchecked::<Text>(state, program_id, grow, |t| {
-                t.value().set(text(op))
-            })?;
+            bp::account::<Text>(state, program_id)
+                .skip_auth()
+                .grow(grow)?
+                .edit(|mut t| t.value().set(text(op)))?;
         }
         // 4: list100_push
         4 => {
-            blubber::pinocchio::edit_unchecked::<Numbers>(
-                state,
-                program_id,
-                Grow::Spare {
+            bp::account::<Numbers>(state, program_id)
+                .skip_auth()
+                .grow(Grow::Spare {
                     bytes: 8,
                     payer: Payer::Prepaid,
-                },
-                |l| l.value().push(100),
-            )?;
+                })?
+                .edit(|mut l| l.value().push(100))?;
         }
         // 5..=8: pubkey100 append/middle/front/common_prefix
         5..=8 => {
             let k = Address::new_from_array(key(op - 5));
-            blubber::pinocchio::edit_unchecked::<PublicKeyMap>(
-                state,
-                program_id,
-                Grow::Spare {
+            bp::account::<PublicKeyMap>(state, program_id)
+                .skip_auth()
+                .grow(Grow::Spare {
                     bytes: 40,
                     payer: Payer::Prepaid,
-                },
-                |m| {
-                    let _ = m.value().insert(k, 123)?;
-                    Ok(())
-                },
-            )?;
+                })?
+                .edit(|mut m| m.value().insert(k, 123))?;
         }
-        // 9: validated_scalar (checked edit)
-        9 => blubber::pinocchio::edit::<Number>(state, program_id, Grow::None, |n| {
-            n.set_value(123);
-            Ok(())
-        })?,
-        // 10: validated_string_same8 (checked edit)
-        10 => blubber::pinocchio::edit::<Text>(state, program_id, Grow::None, |t| {
-            t.value().set(text(1))
-        })?,
+        // 9: validated_scalar (full verified edit)
+        9 => bp::account::<Number>(state, program_id)
+            .skip_auth()
+            .edit_verified(|mut n| {
+                n.set_value(123);
+                Ok::<(), Error>(())
+            })?,
+        // 10: validated_string_same8 (full verified edit)
+        10 => bp::account::<Text>(state, program_id)
+            .skip_auth()
+            .edit_verified(|mut t| t.value().set(text(1)))?,
         // 11: map1000_fixed_mut_get_set
         11 => {
             let mut target = [0u8; 32];
             target[..4].copy_from_slice(&(500u32).to_be_bytes());
             let k = Address::new_from_array(target);
-            blubber::pinocchio::edit_unchecked::<PublicKeyMap>(
-                state,
-                program_id,
-                Grow::None,
-                |m| {
-                    let mut f = m.value().fixed_mut()?;
-                    f.get_mut(&k)?
-                        .ok_or(ErrorKind::MissingKey)?
-                        .update(|x| *x += 1)
-                },
-            )?;
+            bp::account::<PublicKeyMap>(state, program_id)
+                .skip_auth()
+                .edit(|mut m| {
+                    let mut slot = m.value().at_mut(&k)?;
+                    slot.set(slot.get() + 1);
+                    Ok::<(), Error>(())
+                })?;
         }
         // 12: map1000_disjoint3 (3-way get_disjoint_mut on N=1000 map)
         12 => {
@@ -181,100 +171,87 @@ pub fn process_instruction(
                 Address::new_from_array(k)
             };
             let (k1, k2, k3) = (make(10), make(500), make(990));
-            blubber::pinocchio::edit_unchecked::<PublicKeyMap>(
-                state,
-                program_id,
-                Grow::None,
-                |m| {
-                    let mut f = m.value().fixed_mut()?;
-                    let [mut a, mut b, mut c] = f.get_disjoint_mut([&k1, &k2, &k3])?;
-                    a.update(|x| *x -= 10)?;
-                    b.update(|x| *x += 9)?;
-                    c.update(|x| *x += 1)?;
-                    Ok(())
-                },
-            )?;
+            bp::account::<PublicKeyMap>(state, program_id)
+                .skip_auth()
+                .edit(|mut m| {
+                    let mut map = m.value();
+                    let [mut a, mut b, mut c] = map.get_disjoint_mut([&k1, &k2, &k3])?;
+                    a.set(a.get() - 10);
+                    b.set(b.get() + 9);
+                    c.set(c.get() + 1);
+                    Ok::<(), Error>(())
+                })?;
         }
         // 13: list1000_swap_remove_mid
-        13 => blubber::pinocchio::edit_unchecked::<Numbers>(state, program_id, Grow::None, |l| {
-            let _ = l.value().swap_remove(500)?;
-            Ok(())
-        })?,
+        13 => bp::account::<Numbers>(state, program_id)
+            .skip_auth()
+            .edit(|mut l| {
+                let _ = l.value().swap_remove(500)?;
+                Ok::<(), Error>(())
+            })?,
         // 14: list1000_fixed_mut_set
-        14 => blubber::pinocchio::edit_unchecked::<Numbers>(state, program_id, Grow::None, |l| {
-            l.value().fixed_mut()?.set(500, 999)
-        })?,
+        14 => bp::account::<Numbers>(state, program_id)
+            .skip_auth()
+            .edit(|mut l| l.value().set(500, 999))?,
         // 15: list1000_extend16 (atomic 16-item batch splice)
-        15 => blubber::pinocchio::edit_unchecked::<Numbers>(
-            state,
-            program_id,
-            Grow::Spare {
+        15 => bp::account::<Numbers>(state, program_id)
+            .skip_auth()
+            .grow(Grow::Spare {
                 bytes: 128,
                 payer: Payer::Prepaid,
-            },
-            |l| l.value().extend(&EXTEND_16),
-        )?,
+            })?
+            .edit(|mut l| l.value().extend(&EXTEND_16))?,
         // 16: prefix1000_read_unchecked (O(1) fixed-prefix read on N=1000 account)
         16 => {
-            let out = blubber::pinocchio::read_unchecked_with::<PrefixedList, u64>(
-                state,
-                program_id,
-                |p| Ok(p.counter() + u64::from(p.authority().as_ref()[0])),
-            )?;
+            let out = bp::account_readonly::<PrefixedList>(state, program_id)
+                .read(|p| Ok::<u64, Error>(p.counter() + u64::from(p.authority().as_ref()[0])))?;
             pinocchio::cpi::set_return_data(&out.to_le_bytes());
         }
-        // 17: pda_shard_insert_256 (bounded PDA shard scaling on Format 1)
+        // 17: pda_shard_insert_256
         17 => {
             let mut k = [0u8; 32];
             k[..4].copy_from_slice(&(128u32 * 2 + 1).to_be_bytes());
             let addr = Address::new_from_array(k);
-            blubber::pinocchio::edit_unchecked::<PdaShard>(
-                state,
-                program_id,
-                Grow::Spare {
+            bp::account::<PdaShard>(state, program_id)
+                .skip_auth()
+                .grow(Grow::Spare {
                     bytes: 40,
                     payer: Payer::Prepaid,
-                },
-                |s| {
-                    let _ = s.entries().insert(addr, 777)?;
-                    Ok(())
-                },
-            )?;
+                })?
+                .edit(|mut s| s.entries().insert(addr, 777))?;
         }
         // 18: grow_spare_prepaid_same (0 Rent::get, 0 CPIs when spare already covers)
-        18 => blubber::pinocchio::edit_unchecked::<Numbers>(
-            state,
-            program_id,
-            Grow::Spare {
+        18 => bp::account::<Numbers>(state, program_id)
+            .skip_auth()
+            .grow(Grow::Spare {
                 bytes: 8,
                 payer: Payer::Prepaid,
-            },
-            |l| l.value().push(42),
-        )?,
+            })?
+            .edit(|mut l| l.value().push(42))?,
         // 19: grow_spare_topup_200 (1 System transfer CPI + resize)
         19 => {
             let [payer, system_program] = extra else {
                 return Err(ProgramError::NotEnoughAccountKeys);
             };
-            blubber::pinocchio::edit_unchecked::<Numbers>(
-                state,
-                program_id,
-                Grow::Spare {
+            bp::account::<Numbers>(state, program_id)
+                .skip_auth()
+                .grow(Grow::Spare {
                     bytes: 200,
                     payer: Payer::Signer {
                         payer,
                         system_program,
                     },
-                },
-                |l| l.value().push(42),
-            )?;
+                })?
+                .edit(|mut l| l.value().push(42))?;
         }
         // 21: trim_refund_64 (explicit shrink + surplus refund)
         21 => {
             let [payer, ..] = extra else {
                 return Err(ProgramError::NotEnoughAccountKeys);
             };
-            blubber::pinocchio::trim::<Numbers>(state, program_id, Some(payer))?;
+            let _ = bp::account::<Numbers>(state, program_id)
+                .skip_auth()
+                .trim(RefundPolicy::Always(payer))?;
         }
         _ => return Err(ProgramError::InvalidInstructionData),
     }

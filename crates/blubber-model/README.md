@@ -1,5 +1,10 @@
 # `blubber-model`
 
-Independent reference encoder for Blubber's tests and benchmarks.
-It builds expected account bytes separately from `blubber-core` so differential tests can compare the two.
-This crate is internal and unpublished; program code should depend on `blubber`.
+Independent host reference model for Blubber differential tests.
+
+Implements the 16-byte account header and every Blubber schema type
+(`Unsigned`, `Signed`, `Bool`, `F32`, `F64`, `Address`, `Str`, `Array`,
+`Newtype`, `Option`, `FixedOption`, `FlatList`, `ChunkedList`, `FlatMap`,
+`FlatSet`, `PagedMap` inline + paged B+tree, `PagedSet` inline + paged B+tree,
+`Struct`, and `Enum`) without sharing codecs or byte-moving code with
+`blubber-core` or `blubber`.

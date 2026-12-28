@@ -1,39 +1,39 @@
 # Compute-unit datasets
 
-This page documents two sets of Solana compute-unit (CU) data: the current **v0.5.0** headline SBF v3 budgets enforced in [`benchmarks/budgets.toml`](budgets.toml), and the archived **v0.4** baseline CSV series under `benchmarks/data/*.csv`. SBF is Solana's on-chain build target; v3 is the primary architecture and v0 stays supported alongside it.
+This page documents two sets of Solana compute-unit (CU) data: the current **v0.6.0** headline SBF v3 budgets enforced in [`benchmarks/budgets.toml`](budgets.toml), and the archived **v0.4** baseline CSV series under `benchmarks/data/*.csv`. SBF is Solana's on-chain build target; v3 is the primary architecture and v0 stays supported alongside it.
 
 Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv) as a sample v0.4 CSV row. It looks up an ordinary distinct key (not a shared-prefix key) near the front of a fixed-value map on SBF v0 and takes 706 CU for the whole instruction.
 
 A measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For historical caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
 
-## v0.5.0 headline budgets (SBF v3)
+## v0.6.0 headline budgets (SBF v3)
 
-These 22 whole-instruction SBF v3 measurements come from the v0.5.0 `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1). Each row is enforced as a regression ceiling (5% above measured CU, rounded up) in [`benchmarks/budgets.toml`](budgets.toml).
+These 22 whole-instruction SBF v3 measurements come from the v0.6.0 `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1). Each row is enforced as a regression ceiling (5% above measured CU, rounded up) in [`benchmarks/budgets.toml`](budgets.toml).
 
 | Scenario | Measured whole CU | Budget ceiling |
 |---|---:|---:|
-| `scalar` | 97 | 102 |
-| `string_same8` | 546 | 574 |
-| `string_grow32` | 825 | 867 |
-| `string_shrink1` | 546 | 574 |
-| `list100_push` | 942 | 990 |
-| `pubkey100_append` | 1,762 | 1,851 |
-| `pubkey100_middle` | 1,908 | 2,004 |
-| `pubkey100_front` | 2,079 | 2,183 |
-| `pubkey100_common_prefix` | 1,908 | 2,004 |
-| `validated_scalar` | 355 | 373 |
-| `validated_string_same8` | 690 | 725 |
-| `map1000_fixed_mut_get_set` | 462 | 486 |
-| `map1000_disjoint3` | 2,974 | 3,123 |
-| `list1000_swap_remove_mid` | 608 | 639 |
-| `list1000_fixed_mut_set` | 283 | 298 |
-| `list1000_extend16` | 960 | 1,008 |
-| `prefix1000_read_unchecked` | 248 | 261 |
-| `pda_shard_insert_256` | 2,168 | 2,277 |
-| `grow_spare_prepaid_same` | 718 | 754 |
-| `grow_spare_topup_200` | 2,234 | 2,346 |
-| `trim_refund_64` | 369 | 388 |
-| `tour` | 73,095 | 76,750 |
+| `scalar` | 108 | 114 |
+| `string_same8` | 225 | 237 |
+| `string_grow32` | 560 | 588 |
+| `string_shrink1` | 268 | 282 |
+| `list100_push` | 630 | 662 |
+| `pubkey100_append` | 890 | 935 |
+| `pubkey100_middle` | 1,582 | 1,662 |
+| `pubkey100_front` | 2,062 | 2,166 |
+| `pubkey100_common_prefix` | 1,642 | 1,725 |
+| `validated_scalar` | 107 | 113 |
+| `validated_string_same8` | 289 | 304 |
+| `map1000_fixed_mut_get_set` | 311 | 327 |
+| `map1000_disjoint3` | 910 | 956 |
+| `list1000_swap_remove_mid` | 353 | 371 |
+| `list1000_fixed_mut_set` | 172 | 181 |
+| `list1000_extend16` | 599 | 629 |
+| `prefix1000_read_unchecked` | 254 | 267 |
+| `pda_shard_insert_256` | 2,299 | 2,414 |
+| `grow_spare_prepaid_same` | 365 | 384 |
+| `grow_spare_topup_200` | 1,960 | 2,058 |
+| `trim_refund_64` | 350 | 368 |
+| `tour` | 54,443 | 57,166 |
 
 ## Choose a dataset (archived v0.4 baseline series)
 

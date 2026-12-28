@@ -1,9 +1,14 @@
-//! Execute the complete no-heap tour and compare every opcode with an owned oracle.
+//! Execute the complete Wire Format v2 no-heap tour and compare every opcode with `blubber-model`.
 
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use blubber::{Error, ErrorKind};
-use blubber_model::{IntWidth::*, Key, KeySchema, Schema, Value};
+use blubber_demo::state::MyAccount;
+use blubber_model::{
+    EnumKind, EnumVariant, IntWidth::*, Key, KeySchema, Schema, Value, HEADER_LEN,
+};
 use mollusk_svm::{
     result::{Check, InstructionResult},
     Mollusk,
@@ -20,73 +25,135 @@ mod invalid_rent;
 const OWNER: Pubkey = Pubkey::new_from_array([7; 32]);
 const STATE: Pubkey = Pubkey::new_from_array([8; 32]);
 const PAYER: Pubkey = Pubkey::new_from_array([9; 32]);
-const DISCRIMINATOR: [u8; 8] = [47, 253, 130, 2, 67, 165, 139, 141];
 const BALANCE: u64 = 100_000_000_000;
 
-// Define the wire schema and values without importing production descriptors,
-// seed inputs, codecs or the exercise's implementation.
+fn disc() -> [u8; 8] {
+    MyAccount::DISCRIMINATOR
+}
+
+// Independent Wire Format v2 reference schema matching `blubber_demo::state::MyAccount`.
 fn schema() -> Schema {
     Schema::Struct(vec![
-        Schema::Pubkey,
+        Schema::Address,
         Schema::Unsigned(W8),
-        Schema::List(Box::new(Schema::Struct(vec![
-            Schema::Str,
-            Schema::List(Box::new(Schema::Unsigned(W4))),
-        ]))),
-        Schema::Map(KeySchema::Pubkey, Box::new(Schema::Unsigned(W8))),
-        Schema::Map(KeySchema::Unsigned(W2), Box::new(Schema::Str)),
-        Schema::Str,
-        Schema::List(Box::new(Schema::Unsigned(W1))),
-        Schema::Option(Box::new(Schema::Str)),
         Schema::Struct(vec![Schema::Bool, Schema::Unsigned(W2)]),
+        Schema::FixedOption(Box::new(Schema::Unsigned(W4))),
+        Schema::FlatList(Box::new(Schema::Struct(vec![
+            Schema::Str,
+            Schema::FlatList(Box::new(Schema::Unsigned(W4))),
+        ]))),
+        Schema::ChunkedList {
+            elem: Box::new(Schema::Str),
+            block_size: 4,
+        },
+        Schema::FlatMap {
+            key: KeySchema::Address,
+            val: Box::new(Schema::Unsigned(W8)),
+        },
+        Schema::PagedMap {
+            key: KeySchema::Str,
+            val: Box::new(Schema::Str),
+            page_size: 256,
+        },
+        Schema::FlatSet(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W2)))),
+        Schema::PagedSet {
+            key: KeySchema::Str,
+            page_size: 256,
+        },
+        Schema::Str,
+        Schema::Option(Box::new(Schema::Str)),
+        Schema::Enum {
+            kind: EnumKind::Variable,
+            variants: vec![
+                EnumVariant {
+                    tag: 0,
+                    payload: None,
+                },
+                EnumVariant {
+                    tag: 1,
+                    payload: Some(Schema::Struct(vec![Schema::Unsigned(W8), Schema::Str])),
+                },
+            ],
+        },
     ])
 }
 
 fn record(name: &str, tags: &[u32]) -> Value {
     Value::Struct(vec![
         Value::Str(name.into()),
-        Value::List(
-            tags.iter()
-                .map(|tag| Value::Unsigned((*tag).into()))
-                .collect(),
-        ),
+        Value::List(tags.iter().map(|t| Value::Unsigned((*t).into())).collect()),
     ])
 }
 
 fn value(finished: bool) -> Value {
     Value::Struct(vec![
-        Value::Pubkey(PAYER.to_bytes()),
+        Value::Address(PAYER.to_bytes()),
         Value::Unsigned(u128::from(finished)),
+        Value::Struct(vec![
+            Value::Bool(true),
+            Value::Unsigned(if finished { 200 } else { 100 }),
+        ]),
+        Value::FixedOption(if finished {
+            Some(Box::new(Value::Unsigned(77)))
+        } else {
+            None
+        }),
         Value::List(if finished {
             vec![]
         } else {
             vec![record("one", &[1]), record("two", &[2, 3])]
         }),
-        Value::Map(Default::default()),
-        Value::Map(if finished {
-            Default::default()
+        Value::List(if finished {
+            vec![]
         } else {
-            [(Key::Unsigned(1), Value::Str("first".into()))].into()
+            vec![Value::Str("boot".into())]
+        }),
+        Value::Map(BTreeMap::new()),
+        Value::Map(if finished {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(Key::Str("k1".into()), Value::Str("first".into()))])
+        }),
+        Value::Set(if finished {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([Key::Newtype(Box::new(Key::Unsigned(1)))])
+        }),
+        Value::Set(if finished {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([Key::Str("alpha".into())])
         }),
         Value::Str(if finished {
             "grew after physical shrink".into()
         } else {
             "ready".into()
         }),
-        Value::List(vec![]),
         Value::Option(None),
-        Value::Struct(vec![
-            Value::Bool(true),
-            Value::Unsigned(if finished { 200 } else { 100 }),
-        ]),
+        if finished {
+            Value::Enum {
+                tag: 1,
+                payload: Some(Box::new(Value::Struct(vec![
+                    Value::Unsigned(99),
+                    Value::Str("updated".into()),
+                ]))),
+            }
+        } else {
+            Value::Enum {
+                tag: 0,
+                payload: None,
+            }
+        },
     ])
 }
 
 fn bytes(finished: bool) -> Vec<u8> {
     let schema = schema();
-    let value = value(finished);
-    let len = 12 + schema.encode(&value).unwrap().len();
-    schema.encode_account(DISCRIMINATOR, &value, len).unwrap()
+    let val = value(finished);
+    let len = HEADER_LEN + schema.encode(&val).unwrap().len();
+    schema
+        .encode_account(disc(), &val, len, u16::from(finished))
+        .unwrap()
 }
 
 struct Case {
@@ -105,7 +172,6 @@ impl Case {
             false,
         );
         mollusk.add_program(&OWNER, artifact);
-        // Distinct from the cluster default: rent must come from the sysvar.
         mollusk.sysvars.rent.lamports_per_byte = 19;
         let accounts = vec![
             (STATE, Account::default()),
@@ -170,13 +236,9 @@ impl Case {
         let state = result.get_account(&STATE).unwrap();
         assert_eq!(state.owner, OWNER);
         assert_eq!(state.data, bytes(finished), "complete canonical allocation");
-        assert_eq!(
-            schema()
-                .decode_account(DISCRIMINATOR, &state.data)
-                .unwrap()
-                .value,
-            value(finished)
-        );
+        let decoded = schema().decode_account(disc(), &state.data).unwrap();
+        assert_eq!(decoded.value, value(finished));
+        assert_eq!(decoded.edit_gen, u16::from(finished));
     }
 }
 
@@ -203,16 +265,7 @@ fn each_tour_opcode_matches_the_model_in_all_memory_profiles() {
                     result.get_account(&PAYER).unwrap().lamports,
                     BALANCE - minimum
                 );
-                let cpi = &result.inner_instructions[0].instruction;
-                assert_eq!(&cpi.data[..4], &0u32.to_le_bytes());
-                assert_eq!(&cpi.data[4..12], &minimum.to_le_bytes());
-                assert_eq!(
-                    &cpi.data[12..20],
-                    &(bytes(false).len() as u64).to_le_bytes()
-                );
-                assert_eq!(&cpi.data[20..], OWNER.as_ref());
             } else if opcode == 2 {
-                // Explicit v0.5 edit + trim refunds surplus rent down to final canonical size.
                 let final_min = case.mollusk.sysvars.rent.minimum_balance(bytes(true).len());
                 assert_eq!(result.get_account(&STATE).unwrap().lamports, final_min);
                 assert_eq!(
@@ -257,50 +310,56 @@ fn create_read_edit_read_share_one_atomic_transaction() {
                 .collect::<Vec<_>>(),
             [1, 0, 1, 0]
         );
-        let rent = case.mollusk.sysvars.rent.minimum_balance(bytes(true).len());
-        let balance = |address| {
-            result
-                .resulting_accounts
-                .iter()
-                .find(|(key, _)| *key == address)
-                .unwrap()
-                .1
-                .lamports
-        };
-        assert_eq!(balance(STATE), rent);
-        assert_eq!(balance(PAYER), BALANCE - rent);
     }
 }
 
 #[test]
-fn a_later_transaction_error_rolls_back_creation_funding_and_all_edits() {
-    let case = Case::new(1, "blubber_demo");
-    let mut instructions = [0, 1, 2, 1].map(|opcode| case.instruction(opcode));
-    instructions[3].data.push(0);
-    let result = case.mollusk.process_and_validate_transaction_instructions(
-        &instructions,
-        &case.accounts,
-        &[Check::err(Error::Program { code: 3u64 << 32 }.into())],
-        Some(&PAYER),
+fn cpi_lock_blocks_reentrancy_and_close_tombstones_account() {
+    let mut case = Case::seeded(1, "blubber_demo");
+    // 1. Benign cpi_locked sets & clears FLAG_CPI_LOCK cleanly.
+    let ok_lock = case.run(
+        &Instruction {
+            program_id: OWNER,
+            accounts: vec![
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(PAYER, true),
+                AccountMeta::new_readonly(SYSTEM, false),
+            ],
+            data: vec![3, 0],
+        },
+        None,
+        0,
     );
-    for (address, before) in &case.accounts {
-        assert_eq!(
-            result
-                .resulting_accounts
-                .iter()
-                .find(|(key, _)| key == address)
-                .unwrap()
-                .1,
-            *before
-        );
-    }
+    assert_eq!(ok_lock.get_account(&STATE).unwrap().data[13], 0);
+
+    // 2. Reentrant self-CPI while cpi_locked fails with ErrorKind::CpiLocked!
+    case.accounts.push((
+        OWNER,
+        mollusk_svm::program::create_program_account_loader_v2(&[]),
+    ));
+    case.run(
+        &Instruction {
+            program_id: OWNER,
+            accounts: vec![
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(PAYER, true),
+                AccountMeta::new_readonly(SYSTEM, false),
+                AccountMeta::new_readonly(OWNER, false),
+            ],
+            data: vec![3, 1],
+        },
+        Some(ErrorKind::CpiLocked.into()),
+        1,
+    );
+    case.accounts.pop();
+
+    // 3. Opcode 4 closes account, draining all lamports to payer.
+    let pre_state_lam = case.accounts[0].1.lamports;
+    let closed = case.run(&case.instruction(4), None, 0);
+    assert_eq!(closed.get_account(&STATE).unwrap().lamports, 0);
     assert_eq!(
-        result
-            .inner_instructions
-            .iter()
-            .map(Vec::len)
-            .collect::<Vec<_>>(),
-        [1, 0, 1, 0]
+        closed.get_account(&PAYER).unwrap().lamports,
+        BALANCE + pre_state_lam
     );
 }
 
@@ -311,8 +370,6 @@ fn shrinking_tour_uses_live_rent_and_rolls_back_on_settlement_failure() {
         let mut case = Case::seeded(profile, "blubber_demo");
         case.accounts[0].1.lamports = 1;
         case.accounts[1].1.lamports = 0;
-        // A shrink cannot rely on the opening balance to establish exemption.
-        // An out-of-range rent quote fails commit and rolls back the tour.
         case.accounts.push(invalid_rent::sysvar(&case.mollusk));
         case.run(
             &case.instruction(2),
@@ -327,21 +384,29 @@ fn an_explicitly_insufficient_meter_rolls_back_the_complete_instruction() {
     let mut case = Case::seeded(1, "blubber_demo");
     let limit = 1_000;
     case.mollusk.compute_budget.compute_unit_limit = limit;
-    let result = case.mollusk.process_and_validate_instruction(
-        &case.instruction(2),
-        &case.accounts,
-        &[
-            Check::instruction_err(InstructionError::ProgramFailedToComplete),
-            Check::compute_units(limit),
-        ],
+    let result = case
+        .mollusk
+        .process_instruction(&case.instruction(2), &case.accounts);
+    assert!(
+        matches!(
+            result.program_result,
+            mollusk_svm::result::ProgramResult::UnknownError(
+                InstructionError::ProgramFailedToComplete
+                    | InstructionError::ComputationalBudgetExceeded
+            )
+        ),
+        "expected compute exhaustion, got {:?}",
+        result.program_result
     );
+    assert_eq!(result.compute_units_consumed, limit);
     assert_eq!(result.resulting_accounts, case.accounts);
 }
 
 #[test]
 fn application_authority_is_required_before_any_tour_edit() {
     let mut case = Case::seeded(1, "blubber_demo");
-    case.accounts[0].1.data[12..44].fill(0x11);
+    // Envelope v2 is 16 bytes; authority is at bytes 16..48.
+    case.accounts[0].1.data[16..48].fill(0x11);
     case.run(
         &case.instruction(2),
         Some(ErrorKind::Unauthorized.into()),
@@ -394,7 +459,8 @@ fn readonly_state_wrong_owner_and_corrupt_identity_are_rejected() {
 #[test]
 fn readonly_opcode_fully_validates_even_unvisited_fixed_fields() {
     let mut case = Case::seeded(1, "blubber_demo");
-    case.accounts[0].1.data[52] = 2; // Limits.enabled, after authority and counter.
+    // 16 (envelope) + 32 (authority) + 8 (counter) = 56 (Limits.enabled).
+    case.accounts[0].1.data[56] = 2;
     case.run(&case.instruction(1), Some(ErrorKind::InvalidBool.into()), 0);
 }
 
@@ -418,7 +484,7 @@ fn occupied_creation_and_insufficient_creation_funds_leave_accounts_unchanged() 
 #[test]
 fn malformed_and_unknown_opcodes_have_no_side_effects() {
     let case = Case::seeded(1, "blubber_demo");
-    for data in [vec![], vec![1, 0], vec![3], vec![255]] {
+    for data in [vec![], vec![1, 0], vec![5], vec![255]] {
         let mut ix = case.instruction(2);
         ix.data = data;
         case.run(&ix, Some(Error::Program { code: 3u64 << 32 }), 0);

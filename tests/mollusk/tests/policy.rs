@@ -1,5 +1,6 @@
-//! Fresh point-access costs with independent wire and checksum oracles.
+//! Fresh point-access costs with independent Wire Format v2 and checksum oracles.
 #![forbid(unsafe_code)]
+
 use blubber_cu_fixture::schemas::{KeyWords, Numbers, PublicKeyMap};
 use mollusk_svm::{result::ProgramResult, Mollusk};
 use solana_account::Account;
@@ -14,8 +15,10 @@ fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
         4 => KeyWords::DISCRIMINATOR,
         _ => unreachable!(),
     };
+    // 16-byte Wire Format v2 envelope: [disc:8][used_len:4][ver=2:1][flags=0:1][edit_gen=0:2]
     let mut bytes = identity.to_vec();
     bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[2, 0, 0, 0]);
     bytes.extend_from_slice(&(n as u32).to_le_bytes());
     for i in 0..n {
         if workload != 1 {
@@ -45,9 +48,15 @@ fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
     };
     // Strict host ingress stays a control, separate from the SBF policy under test.
     match workload {
-        1 => Numbers::read(&bytes).unwrap().validate().unwrap(),
-        2 => PublicKeyMap::read(&bytes).unwrap().validate().unwrap(),
-        4 => KeyWords::read(&bytes).unwrap().validate().unwrap(),
+        1 => {
+            let _ = Numbers::open_verified(&bytes).unwrap();
+        }
+        2 => {
+            let _ = PublicKeyMap::open_verified(&bytes).unwrap();
+        }
+        4 => {
+            let _ = KeyWords::open_verified(&bytes).unwrap();
+        }
         _ => unreachable!(),
     }
     (bytes, checksum)
@@ -84,7 +93,7 @@ fn point_access_and_repeated_loads_match_full_byte_oracles() {
                         ..Account::default()
                     },
                 )];
-                for (policy, name) in [(1, "lazy"), (2, "checked"), (13, "trusted")] {
+                for (policy, name) in [(1, "lazy"), (2, "verified"), (13, "path_checked")] {
                     for (offset, repeat) in [(0, 1), (20, 2), (40, 8)] {
                         for op in [0, if workload == 1 { 2 } else { 1 }] {
                             let instruction = Instruction {

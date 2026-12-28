@@ -29,20 +29,19 @@ const ERROR_KINDS = errorNamesMatch[1].split(' ');
 const KIND_INDEX = new Map(ERROR_KINDS.map((k, i) => [k, i + 1]).filter(([k]) => k));
 const KIND_RE = new RegExp(`'(${ERROR_KINDS.filter(Boolean).join('|')})'`, 'g');
 
-// Fold internal BlubberErrorKind string literals in core modules to their 1..34 ErrorKind
+// Fold internal BlubberErrorKind string literals in core modules to their 1..38 ErrorKind
 // discriminant while keeping full symbolic BlubberErrorKind names in source and runtime errors.
 const foldErrorKinds = {
   name: 'fold-error-kinds',
   setup(b) {
-    b.onLoad({ filter: /\/src\/(wire|codec-primitives|schema|account|descriptor|view)\.ts$/ }, ({ path }) => ({
+    b.onLoad({ filter: /\/src\/(core|schema|kit|json)\.ts$/ }, ({ path }) => ({
       contents: readFileSync(path, 'utf8').replace(KIND_RE, (m, k) => String(KIND_INDEX.get(k) ?? m)),
       loader: 'ts',
     }));
   },
 };
 
-// Bundle core modules into dist/index.js (no cross-file import/export overhead,
-// zero dual-BlubberError risk since ./kit and ./json import from ./index.js).
+// Bundle core modules into dist/index.js (<= 8,192 B gzipped, zero dual-BlubberError risk).
 await build({
   ...shared,
   entryPoints: ['src/index.ts'],
@@ -54,7 +53,7 @@ await build({
 // Emit optional subpaths as standalone ESM files referencing ./index.js.
 await build({
   ...shared,
-  entryPoints: ['src/kit.ts', 'src/json.ts', 'src/view.ts'],
+  entryPoints: ['src/kit.ts', 'src/json.ts'],
   bundle: false,
   plugins: [foldErrorKinds],
 });

@@ -1,10 +1,10 @@
 # Traversal measurements
 
-These tables are archived **v0.4** baseline measurements recording the cost of reading and rewriting collections across SBF v0 and v3. SBF is Solana's on-chain build target; v3 is the primary architecture and v0 stays supported alongside it. Each measurement depends on the workload, the caller and the run setup, so the tables below keep wins and losses together. For current v0.5.0 CU numbers, see [`benchmarks/CU.md#v050-headline-budgets-sbf-v3`](CU.md#v050-headline-budgets-sbf-v3) and [`benchmarks/COMPARE.md#reproduce-the-comparison`](COMPARE.md#reproduce-the-comparison).
+These tables are archived **v0.4** baseline measurements recording the cost of reading and rewriting collections across SBF v0 and v3. SBF is Solana's on-chain build target; v3 is the primary architecture and v0 stays supported alongside it. Each measurement depends on the workload, the caller and the run setup, so the tables below keep wins and losses together. For current v0.6.0 CU numbers, see [`benchmarks/CU.md#v060-headline-budgets-sbf-v3`](CU.md#v060-headline-budgets-sbf-v3) and [`benchmarks/COMPARE.md#reproduce-the-comparison`](COMPARE.md#reproduce-the-comparison).
 
 ## Ordinary caller costs
 
-Both the primary and alternate callers record historical v0.4 traversal methods (`try_iter`, `try_for_each_mut`, `fill`, `rewrite_from`, `fill_values`, `rewrite_values` and `rewrite_values_from`). In v0.5.0, the live reader and session API exposes `iter`, `VarMapMut::for_each_mut`, `fixed_mut()` (`fill`, `fill_values`, `set`), `extend`, `replace` and `upsert`. The alternate caller changes the instruction dispatcher and cursor loop so you can see how caller shape moves the numbers. Current v0.5.0 headline SBF v3 CU budgets and SBF v3/v0 stack budgets live in [`benchmarks/budgets.toml`](budgets.toml).
+Both the primary and alternate callers record historical v0.4 traversal methods (`try_iter`, `try_for_each_mut`, `fill`, `rewrite_from`, `fill_values`, `rewrite_values` and `rewrite_values_from`). In v0.6.0, the live API exposes `iter`, `get_disjoint_mut`, `extend`, `extend_sorted`, `remove_sorted`, `set_<field>`, `put` and `swap_remove`. The alternate caller changes the instruction dispatcher and cursor loop so you can see how caller shape moves the numbers. Current v0.6.0 headline SBF v3 CU budgets and SBF v3/v0 stack budgets live in [`benchmarks/budgets.toml`](budgets.toml).
 
 Whole CU, idle and delta follow [`docs/performance.md#measure-the-whole-handler`](../docs/performance.md#measure-the-whole-handler); see [`benchmarks/CU.md#read-a-row`](CU.md#read-a-row) for the column layout. In the tables below, **slope** is CU per extra item between `n=100` and `n=1000`, and **31-byte shared prefix** tests 32-byte map keys that share their first 31 bytes.
 
@@ -12,7 +12,7 @@ Read runs fold decoded values and any copied map keys into a checksum so the com
 
 At `n=1000`, v0.4 `rewrite_values` took 123,960 CU on SBF v0 and 123,958 CU on SBF v3 for plain keys, and 132,949 CU on SBF v0 and 132,947 CU on SBF v3 for common-prefix keys.
 
-In the two tables below, the `Policy` (`enforced` or `monitored`) and original-target columns record the earlier v0.4 traversal design targets. `scripts/verify.py sbf` enforces the 22 current v0.5.0 headline SBF v3 cases in [`benchmarks/budgets.toml`](budgets.toml).
+In the two tables below, the `Policy` (`enforced` or `monitored`) and original-target columns record the earlier v0.4 traversal design targets. `scripts/verify.py sbf` enforces the 22 current v0.6.0 headline SBF v3 cases in [`benchmarks/budgets.toml`](budgets.toml).
 
 | Ordinary operation | Primary slope, v0 / v3 | Alternate slope, v0 / v3 | Primary whole CU n=1000, v0 / v3 | Alternate whole CU n=1000, v0 / v3 | Policy |
 |---|---|---|---|---|---|
@@ -51,7 +51,7 @@ A bulk fill repeats one replacement across a collection. A rewrite supplies a re
 
 On SBF v3 at 1,000 plain-key entries on a checked load, manual staging in one `String` plus end offsets uses 41,008 bytes of heap, and manual fixed-width slices use 33,008 bytes (matching SBF v0). Both exceed the default 32 KiB Solana heap.
 
-The historical v0.4 `MapMut<K, Str>::rewrite_values_with` path (listed as **Library transform** below) wrote replacements straight into one packed output buffer and allocated an end-offset table only when string lengths differed. On SBF v3 at 1,000 items with plain keys, it took 176,016 CU and 17,008 bytes of heap, compared with 260,976 CU and 33,008 bytes for manual batching, saving 84,960 CU. See [`docs/recipes.md#replace-a-collection`](../docs/recipes.md#replace-a-collection) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values) for v0.5.0 collection replacement patterns.
+The historical v0.4 `MapMut<K, Str>::rewrite_values_with` path (listed as **Library transform** below) wrote replacements straight into one packed output buffer and allocated an end-offset table only when string lengths differed. On SBF v3 at 1,000 items with plain keys, it took 176,016 CU and 17,008 bytes of heap, compared with 260,976 CU and 33,008 bytes for manual batching, saving 84,960 CU. See [`docs/recipes.md#edit-disjoint-slots-and-batch-updates`](../docs/recipes.md#edit-disjoint-slots-and-batch-updates) and [`docs/performance.md#replace-many-values`](../docs/performance.md#replace-many-values) for v0.6.0 batch update patterns.
 
 | Same old-value recipe, plain keys, n=1000 | Primary CU, v0 / v3 | Alternate CU, v0 / v3 | Heap bytes |
 |---|---|---|---|
@@ -75,6 +75,6 @@ Isolated diagnostic builds insert phase markers to show where a pass spends work
 
 ## Check the evidence and reproduce
 
-These tables are archived v0.4 measurements retained for historical reference. To reproduce the current v0.5.0 SBF CU and stack-frame budgets against [`benchmarks/budgets.toml`](budgets.toml), run `python3 scripts/verify.py sbf` from the repository root (see [`benchmarks/CU.md#reproduce`](CU.md#reproduce)).
+These tables are archived v0.4 measurements retained for historical reference. To reproduce the current v0.6.0 SBF CU and stack-frame budgets against [`benchmarks/budgets.toml`](budgets.toml), run `python3 scripts/verify.py sbf` from the repository root (see [`benchmarks/CU.md#reproduce`](CU.md#reproduce)).
 
 See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries) for what the checks cover.

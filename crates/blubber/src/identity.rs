@@ -1,523 +1,486 @@
-//! Versioned wire descriptors and compile-time account identities.
-//!
-//! This metadata describes the codec contract, independently of implementation
-//! tables and native Rust layout. See `SPEC.md` for the byte grammar.
+//! Account identity wire descriptors (`WireDescriptor` tags 1..=14) and
+//! compile-time SHA-256 account discriminator derivation.
 
-use blubber_core::{KeyDomain, KeyLayout};
+use blubber_core::chunked_list::CHUNK_COUNT_MASK;
+use blubber_core::paged_map::{MAX_PAGE_SIZE, MIN_PAGE_SIZE};
+use sha2_const_stable::Sha256;
 
-use crate::Kind;
+/// Blubber wire format version word included in identity derivation.
+pub const WIRE_VERSION: u32 = 2;
 
-/// Stable identity of a handwritten codec, independent of its Rust type name.
-#[derive(Clone, Copy, Debug)]
-pub struct CodecIdentity {
-    /// Application-controlled, nonempty codec namespace.
-    pub namespace: &'static str,
-    /// Incremented when the codec's wire or semantic contract changes.
-    pub epoch: u32,
+/// Domain separation prefix for SHA-256 account discriminator derivation.
+pub const IDENTITY_DOMAIN: &[u8] = b"blubber\0schema\0v2\0";
+
+/// Optional encoding rule (Tag 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OptionRule {
+    /// Variable-width optional (`Option<T>`).
+    Variable = 1,
+    /// Fixed-width zero-padded optional (`FixedOption<T>`).
+    Fixed = 2,
 }
 
-/// Canonical map-key contract, including its order-preserving encoding.
-#[derive(Clone, Copy, Debug)]
-pub struct WireKey {
-    /// Fixed width and canonical key domain.
-    pub layout: KeyLayout,
-    /// Explicit identity for handwritten encoders; absent for built-ins.
-    pub codec: Option<CodecIdentity>,
+/// List encoding rule (Tag 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ListRule {
+    /// Compact flat list (`FlatList<T>`).
+    Flat = 1,
+    /// Blocked variable list (`ChunkedList<T, B>`).
+    Chunked = 2,
 }
 
-/// One explicitly tagged enum arm in the canonical wire descriptor.
+/// Map / set encoding rule (Tag 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MapRule {
+    /// Compact flat map (`FlatMap<K, V>`, fixed `K`).
+    FlatMap = 1,
+    /// Paged B+tree map (`PagedMap<K, V, P>`, fixed or `Str` `K`).
+    PagedMap = 2,
+    /// Compact flat set (`FlatSet<K>`, fixed `K`, 0-byte values).
+    FlatSet = 3,
+    /// Paged B+tree set (`PagedSet<K, P>`, fixed or `Str` `K`, 0-byte values).
+    PagedSet = 4,
+}
+
+/// Enum encoding rule (Tag 11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EnumRule {
+    /// Variable-width tagged enum.
+    Variable = 1,
+    /// Fixed-width tagged enum with equal payload widths across variants.
+    EqualFixed = 2,
+    /// Fixed-width zero-padded tagged enum with unequal payload widths.
+    PaddedFixed = 3,
+}
+
+/// One declaration-ordered field inside [`WireDescriptor::Struct`].
 #[derive(Clone, Copy, Debug)]
-pub struct WireVariant {
-    /// The tag byte written on the wire.
+pub struct StructFieldDesc {
+    /// Rust field identifier (for off-chain schema JSON export; not hashed).
+    pub name: &'static str,
+    /// Wire field name hashed into account identity (defaults to `name`).
+    pub wire_name: &'static str,
+    /// Field wire descriptor.
+    pub desc: &'static WireDescriptor,
+}
+
+/// One explicitly tagged variant inside [`WireDescriptor::Enum`], in ascending tag order.
+#[derive(Clone, Copy, Debug)]
+pub struct EnumVariantDesc {
+    /// Rust variant identifier (for off-chain schema JSON export; not hashed).
+    pub name: &'static str,
+    /// Wire variant name hashed into account identity (defaults to `name`).
+    pub wire_name: &'static str,
+    /// Explicit wire discriminant tag byte (`0..=255`).
     pub tag: u8,
-    /// The exact child wire contract, or `None` for a unit arm.
+    /// Payload wire descriptor, or `None` for a unit variant.
     pub payload: Option<&'static WireDescriptor>,
 }
 
-/// Canonical format-1 codec tree, without optimization or native-layout data.
-///
-/// Struct children occur in declaration order. Their kinds determine packed
-/// fixed offsets and variable payload ordinals. Field and Rust type names do
-/// not enter this contract. Handwritten schemas must declare `Custom` metadata
-/// before using automatic account identities; their implementation remains an
-/// assurance boundary.
-#[non_exhaustive]
+macro_rules! impl_desc_ctors {
+    ($($wd:ty),*) => {$(
+        impl StructFieldDesc {
+            /// Constructs a field descriptor whose `wire_name` equals `name`.
+            pub const fn new(name: &'static str, desc: &'static $wd) -> Self { Self::with_wire_name(name, name, desc) }
+            /// Constructs a field descriptor with an explicit `wire_name` override.
+            pub const fn with_wire_name(name: &'static str, wire_name: &'static str, desc: &'static $wd) -> Self { Self { name, wire_name, desc } }
+        }
+        impl EnumVariantDesc {
+            /// Constructs a unit variant descriptor whose `wire_name` equals `name`.
+            pub const fn unit(name: &'static str, tag: u8) -> Self { Self::with_wire_name(name, name, tag, None) }
+            /// Constructs a payload-bearing variant descriptor whose `wire_name` equals `name`.
+            pub const fn with_payload(name: &'static str, tag: u8, payload: &'static $wd) -> Self { Self::with_wire_name(name, name, tag, Some(payload)) }
+            /// Constructs a variant descriptor with an explicit `wire_name` override.
+            pub const fn with_wire_name(name: &'static str, wire_name: &'static str, tag: u8, payload: Option<&'static $wd>) -> Self { Self { name, wire_name, tag, payload } }
+        }
+    )*};
+}
+impl_desc_ctors!(WireDescriptor);
+
+/// Canonical account identity wire descriptor tree (tags `1..=14`, zero gaps, no `Raw(N)`).
 #[derive(Clone, Copy, Debug)]
 pub enum WireDescriptor {
-    /// No stable codec contract supplied; automatic identity generation rejects it.
-    Unspecified,
-    /// Little-endian unsigned integer with a supported byte width.
-    Unsigned(u32),
-    /// Little-endian two's-complement integer with a supported byte width.
-    Signed(u32),
-    /// A single byte restricted to zero or one.
+    /// Tag 1: little-endian unsigned integer (`1 | 2 | 4 | 8 | 16` bytes).
+    Unsigned(u8),
+    /// Tag 2: little-endian two's-complement signed integer (`1 | 2 | 4 | 8 | 16` bytes).
+    Signed(u8),
+    /// Tag 3: single byte restricted to `0` or `1`.
     Bool,
-    /// Four-byte IEEE 754 binary32 little-endian value with canonical NaN.
-    F32,
-    /// Eight-byte IEEE 754 binary64 little-endian value with canonical NaN.
-    F64,
-    /// Positive-width raw bytes, with no native padding.
-    Raw(u32),
-    /// UTF-8 bytes delimited by the parent region.
+    /// Tag 4: dedicated 32-byte Solana account address.
+    Address,
+    /// Tag 5: parent-delimited UTF-8 string.
     Str,
-    /// Tag zero alone, or tag one followed by the child encoding.
-    Option(&'static WireDescriptor),
-    /// Tag zero with zero-padded bytes, or tag one followed by the fixed-width child encoding.
-    FixedOption(&'static WireDescriptor),
-    /// A u32 count with fixed-stride or elided-terminal-end elements.
-    List(&'static WireDescriptor),
-    /// Sorted keys with fixed-stride values or stored cumulative value ends.
+    /// Tag 6: variable (`Option<T>`) or fixed zero-padded (`FixedOption<T>`) optional.
+    Option {
+        /// Selects variable vs fixed-width option rule.
+        rule: OptionRule,
+        /// Inner value descriptor.
+        child: &'static WireDescriptor,
+    },
+    /// Tag 7: counted list (`FlatList<T>` or `ChunkedList<T, B>`).
+    List {
+        /// Selects flat vs chunked list rule.
+        rule: ListRule,
+        /// Maximum items per chunk for `ListRule::Chunked` (ignored for `Flat`).
+        block_size: u16,
+        /// Element wire descriptor.
+        elem: &'static WireDescriptor,
+    },
+    /// Tag 8: sorted map or set (`FlatMap`, `PagedMap`, `FlatSet`, `PagedSet`).
     Map {
-        /// Key codec; `None` rejects automatic identity generation.
-        key: Option<WireKey>,
-        /// Value codec.
-        value: &'static WireDescriptor,
+        /// Selects flat/paged and map/set wire rule.
+        rule: MapRule,
+        /// Page size in bytes for `PagedMap`/`PagedSet` (ignored for flat rules).
+        page_size: u16,
+        /// Recursive key wire descriptor (fixed keys or `Str`).
+        key: &'static WireDescriptor,
+        /// Value wire descriptor (`Some` for maps, `None` for sets).
+        val: Option<&'static WireDescriptor>,
     },
-    /// Declaration-ordered children, packed into a fixed prefix and variable tail.
-    Struct(&'static [&'static WireDescriptor]),
-    /// Enum kind rule and variants in strictly increasing tag order.
+    /// Tag 9: declaration-ordered struct with packed fixed prefix and optional variable tail.
+    Struct {
+        /// Rust struct name (for off-chain export; not hashed).
+        name: &'static str,
+        /// Exact byte width of the packed fixed prefix.
+        fixed_bytes: u32,
+        /// Fields in declaration order.
+        fields: &'static [StructFieldDesc],
+    },
+    /// Tag 10: domain-separated fixed/key newtype (`#[blubber::newtype(repr = T)]`).
+    Newtype {
+        /// Stable wire name hashed into account identity.
+        wire_name: &'static str,
+        /// Semantic epoch for this newtype domain.
+        epoch: u32,
+        /// Underlying fixed representation descriptor.
+        repr: &'static WireDescriptor,
+    },
+    /// Tag 11: explicitly tagged `#[repr(u8)]` enum with variants in ascending tag order.
     Enum {
-        /// Selects the variable or fixed wire rule.
-        kind: Kind,
-        /// Declared tags and their optional payloads.
-        variants: &'static [WireVariant],
+        /// Rust enum name (for off-chain export; not hashed).
+        name: &'static str,
+        /// Selects variable, equal-fixed, or zero-padded fixed enum rule.
+        rule: EnumRule,
+        /// Variants in strictly ascending tag order.
+        variants: &'static [EnumVariantDesc],
     },
-    /// Zero-padded fixed-kind enum with unequal-width variants in strictly increasing tag order.
-    PaddedEnum {
-        /// Declared tags and their optional fixed-width payloads.
-        variants: &'static [WireVariant],
+    /// Tag 12: homogeneous fixed-width array `[T; N]` (`len >= 1`).
+    Array {
+        /// Number of elements (`>= 1`).
+        len: u32,
+        /// Element wire descriptor (positive fixed width).
+        elem: &'static WireDescriptor,
     },
-    /// Explicit handwritten codec identity and its underlying wire contract.
-    Custom {
-        /// Stable application-controlled codec name and epoch.
-        codec: CodecIdentity,
-        /// Structural/domain contract implemented by the codec.
-        wire: &'static WireDescriptor,
-    },
+    /// Tag 13: 4-byte IEEE-754 binary32 little-endian float with canonical NaN `0x7fc0_0000`.
+    F32,
+    /// Tag 14: 8-byte IEEE-754 binary64 little-endian float with canonical NaN `0x7ff8_0000_0000_0000`.
+    F64,
 }
 
-const fn add(a: usize, b: usize) -> usize {
+/// Compile-time metadata for off-chain schema JSON export (stripped on Solana SBF).
+#[cfg(not(target_os = "solana"))]
+#[derive(Clone, Copy, Debug)]
+pub struct AccountExport {
+    /// Rust struct name.
+    pub name: &'static str,
+    /// Stable application namespace.
+    pub namespace: &'static str,
+    /// Application semantic epoch included in account identity derivation.
+    pub semantic_epoch: u32,
+    /// Explicit discriminator override, if declared via `discriminator = [...]`.
+    pub discriminator_override: Option<[u8; 8]>,
+    /// Pre-computed 8-byte account discriminator.
+    pub discriminator: [u8; 8],
+    /// Byte length of the packed fixed prefix, excluding the 16-byte account header.
+    pub fixed_prefix_len: u32,
+    /// Minimum valid account length in bytes (`16 + MIN_SIZE`).
+    pub min_account_len: u32,
+    /// Maximum nesting depth of this account schema.
+    pub depth: u8,
+    /// Rust doc-comment lines on the account struct.
+    pub docs: &'static [&'static str],
+    /// Root [`WireDescriptor::Struct`] for this account.
+    pub descriptor: &'static WireDescriptor,
+}
+
+const fn add_len(a: usize, b: usize) -> usize {
     match a.checked_add(b) {
         Some(n) if n <= u32::MAX as usize => n,
-        _ => panic!("canonical descriptor exceeds u32"),
+        _ => panic!("canonical wire descriptor exceeds u32"),
     }
 }
 
-const fn enum_payload_width(payload: Option<&WireDescriptor>) -> u32 {
-    if let Some(child) = payload {
-        let width = match child.fixed_width() {
-            Some(width) => width,
+const fn lp_str_len(s: &str) -> usize {
+    assert!(
+        !s.is_empty(),
+        "Blubber wire_name / namespace must be nonempty"
+    );
+    add_len(4, s.len())
+}
+
+const fn req_pos(d: &WireDescriptor) -> u32 {
+    match d.fixed_width() {
+        Some(w) if w > 0 => w,
+        _ => panic!("expected positive fixed width"),
+    }
+}
+
+const fn check_map(rule: MapRule, ps: u16, key: &WireDescriptor, has_val: bool) -> bool {
+    assert!(
+        has_val == matches!(rule, MapRule::FlatMap | MapRule::PagedMap),
+        "MapRule val mismatch"
+    );
+    let paged = matches!(rule, MapRule::PagedMap | MapRule::PagedSet);
+    if paged {
+        assert!(
+            ps >= MIN_PAGE_SIZE && ps <= MAX_PAGE_SIZE,
+            "page_size out of range"
+        );
+    } else {
+        assert!(
+            key.fixed_width().is_some(),
+            "FlatMap/FlatSet requires fixed key"
+        );
+    }
+    paged
+}
+
+/// Single canonical Tag 1..=14 wire encoder shared by `encoded_len`, `hash_into`, and `encode_vec`.
+macro_rules! emit_wire_node {
+    ($desc:expr, $b:ident => $e:expr, $s:ident => $lp:expr, $c:ident => $ch:expr) => {{
+        use WireDescriptor as W;
+        macro_rules! e { ($v:expr) => {{ let $b: &[u8] = $v; $e; }}; }
+        macro_rules! lp { ($v:expr) => {{ let $s: &str = $v; $lp; }}; }
+        macro_rules! ch { ($v:expr) => {{ let $c: &W = $v; $ch; }}; }
+        match $desc {
+            W::Unsigned(w) => e!(&[1, *w]),
+            W::Signed(w) => e!(&[2, *w]),
+            W::Bool => e!(&[3]),
+            W::Address => e!(&[4]),
+            W::Str => e!(&[5]),
+            W::Option { rule, child } => { e!(&[6, *rule as u8]); ch!(child); }
+            W::List { rule, block_size, elem } => {
+                e!(&[7, *rule as u8]);
+                if matches!(rule, ListRule::Chunked) {
+                    assert!(*block_size >= 1 && *block_size <= CHUNK_COUNT_MASK, "block_size out of range");
+                    e!(&block_size.to_le_bytes());
+                }
+                ch!(elem);
+            }
+            W::Map { rule, page_size, key, val } => {
+                let paged = check_map(*rule, *page_size, key, val.is_some());
+                e!(&[8, *rule as u8]);
+                if paged { e!(&page_size.to_le_bytes()); }
+                ch!(key);
+                if let Some(v) = val { ch!(v); }
+            }
+            W::Struct { fixed_bytes, fields, .. } => {
+                e!(&[9]); e!(&fixed_bytes.to_le_bytes()); e!(&(fields.len() as u16).to_le_bytes());
+                let (mut off, mut ord, mut i) = (0u32, 0u32, 0usize);
+                while i < fields.len() {
+                    let f = fields[i];
+                    if let Some(w) = f.desc.fixed_width() { e!(&[0]); e!(&off.to_le_bytes()); off += w; }
+                    else { e!(&[1]); e!(&ord.to_le_bytes()); ord += 1; }
+                    lp!(f.wire_name); ch!(f.desc); i += 1;
+                }
+            }
+            W::Newtype { wire_name, epoch, repr } => { e!(&[10]); lp!(wire_name); e!(&epoch.to_le_bytes()); ch!(repr); }
+            W::Enum { rule, variants, .. } => {
+                e!(&[11, *rule as u8]); e!(&(variants.len() as u16).to_le_bytes());
+                let mut i = 0usize;
+                while i < variants.len() {
+                    assert!(i == 0 || variants[i - 1].tag < variants[i].tag, "Enum tags must be ascending");
+                    let v = variants[i];
+                    e!(&[v.tag]); lp!(v.wire_name); e!(&[v.payload.is_some() as u8]);
+                    if let Some(c) = v.payload { ch!(c); }
+                    i += 1;
+                }
+            }
+            W::Array { len, elem } => { e!(&[12]); e!(&len.to_le_bytes()); ch!(elem); }
+            W::F32 => e!(&[13]),
+            W::F64 => e!(&[14]),
+        }
+    }};
+}
+
+const fn struct_width(fixed_bytes: u32, fields: &[StructFieldDesc]) -> Option<u32> {
+    assert!(
+        !fields.is_empty() && fields.len() <= u16::MAX as usize,
+        "bad struct fields"
+    );
+    let (mut sum, mut all_fixed, mut i) = (0usize, true, 0);
+    while i < fields.len() {
+        match fields[i].desc.fixed_width() {
+            Some(w) => sum = add_len(sum, w as usize),
+            None => all_fixed = false,
+        }
+        i += 1;
+    }
+    assert!(sum == fixed_bytes as usize, "Struct fixed_bytes mismatch");
+    if !all_fixed {
+        return None;
+    }
+    assert!(sum > 0, "Fixed struct must have positive width");
+    Some(fixed_bytes)
+}
+
+const fn enum_width(rule: EnumRule, variants: &[EnumVariantDesc]) -> Option<u32> {
+    assert!(
+        !variants.is_empty() && variants.len() <= 256,
+        "bad enum variants"
+    );
+    if matches!(rule, EnumRule::Variable) {
+        return None;
+    }
+    let (mut lo, mut hi, mut i) = (u32::MAX, 0u32, 0);
+    while i < variants.len() {
+        let w = match variants[i].payload {
+            Some(c) => req_pos(c),
             None => 0,
         };
-        assert!(
-            width > 0,
-            "fixed enum payload must have positive fixed width"
-        );
-        width
-    } else {
-        0
+        if w < lo {
+            lo = w;
+        }
+        if w > hi {
+            hi = w;
+        }
+        i += 1;
     }
+    let ok = match rule {
+        EnumRule::EqualFixed => lo == hi,
+        EnumRule::PaddedFixed => lo < hi,
+        EnumRule::Variable => true,
+    };
+    assert!(ok, "enum variant widths violate EnumRule");
+    Some(add_len(1, hi as usize) as u32)
 }
 
 impl WireDescriptor {
-    /// Fixed encoded width, or `None` for a variable encoding.
+    /// Returns the fixed encoded byte width, or `None` for a variable-width descriptor.
     pub const fn fixed_width(&self) -> Option<u32> {
         match self {
-            Self::Unsigned(n) | Self::Signed(n) => {
-                assert!(
-                    matches!(*n, 1 | 2 | 4 | 8 | 16),
-                    "invalid integer codec width"
-                );
-                Some(*n)
+            Self::Unsigned(w) | Self::Signed(w) => {
+                assert!(matches!(*w, 1 | 2 | 4 | 8 | 16), "invalid integer width");
+                Some(*w as u32)
             }
             Self::Bool => Some(1),
+            Self::Address => Some(32),
             Self::F32 => Some(4),
             Self::F64 => Some(8),
-            Self::Raw(n) => {
-                assert!(*n > 0, "raw codec width must be positive");
-                Some(*n)
-            }
-            Self::FixedOption(child) => {
-                let width = match child.fixed_width() {
-                    Some(width) => width,
-                    None => 0,
-                };
-                assert!(
-                    width > 0,
-                    "fixed option child must have positive fixed width"
-                );
-                Some(add(1, width as usize) as u32)
-            }
-            Self::Struct(fields) => {
-                let mut width = 0;
-                let mut i = 0;
-                while i < fields.len() {
-                    match fields[i].fixed_width() {
-                        Some(n) => width = add(width, n as usize),
-                        None => return None,
-                    }
-                    i += 1;
+            Self::Str
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Option {
+                rule: OptionRule::Variable,
+                ..
+            } => None,
+            Self::Option {
+                rule: OptionRule::Fixed,
+                child,
+            } => Some(add_len(1, req_pos(child) as usize) as u32),
+            Self::Array { len, elem } => {
+                assert!(*len >= 1, "Array length must be >= 1");
+                match len.checked_mul(req_pos(elem)) {
+                    Some(t) => Some(t),
+                    None => panic!("Array width overflows u32"),
                 }
-                Some(width as u32)
             }
-            Self::Enum {
-                kind: Kind::Fixed,
-                variants,
+            Self::Newtype {
+                wire_name, repr, ..
             } => {
-                assert!(
-                    !variants.is_empty() && variants.len() <= 256,
-                    "invalid enum variant count"
-                );
-                let width = enum_payload_width(variants[0].payload);
-                let mut i = 1;
-                while i < variants.len() {
-                    assert!(
-                        enum_payload_width(variants[i].payload) == width,
-                        "fixed enum payload widths differ"
-                    );
-                    i += 1;
-                }
-                Some(add(1, width as usize) as u32)
+                assert!(!wire_name.is_empty(), "Newtype wire_name must be nonempty");
+                Some(req_pos(repr))
             }
-            Self::PaddedEnum { variants } => {
-                assert!(
-                    !variants.is_empty() && variants.len() <= 256,
-                    "invalid enum variant count"
-                );
-                let first = enum_payload_width(variants[0].payload);
-                let mut min_width = first;
-                let mut max_width = first;
-                let mut i = 1;
-                while i < variants.len() {
-                    let width = enum_payload_width(variants[i].payload);
-                    if width < min_width {
-                        min_width = width;
-                    }
-                    if width > max_width {
-                        max_width = width;
-                    }
-                    i += 1;
-                }
-                assert!(
-                    min_width < max_width,
-                    "padded fixed enum requires unequal payload widths"
-                );
-                Some(add(1, max_width as usize) as u32)
-            }
-            Self::Custom { wire, .. } => wire.fixed_width(),
-            Self::Unspecified => {
-                panic!("automatic identity requires an explicit stable codec descriptor")
-            }
-            _ => None,
+            Self::Struct {
+                fixed_bytes,
+                fields,
+                ..
+            } => struct_width(*fixed_bytes, fields),
+            Self::Enum { rule, variants, .. } => enum_width(*rule, variants),
         }
     }
 
-    const fn node_len(&self) -> usize {
-        match self {
-            Self::Unspecified => {
-                panic!("automatic identity requires an explicit stable codec descriptor")
-            }
-            Self::Unsigned(_) | Self::Signed(_) | Self::Raw(_) => {
-                let _ = self.fixed_width();
-                5
-            }
-            Self::Bool | Self::Str | Self::F32 | Self::F64 => 1,
-            Self::Option(child) | Self::List(child) => add(6, child.node_len()),
-            Self::FixedOption(child) => {
-                let _ = self.fixed_width();
-                add(6, child.node_len())
-            }
-            Self::Map { key, value } => add(add(10, key_len(*key)), value.node_len()),
-            Self::Struct(fields) => {
-                assert!(
-                    !fields.is_empty() && fields.len() <= u16::MAX as usize,
-                    "invalid struct field count"
-                );
-                let mut n = 17;
-                let mut i = 0;
-                while i < fields.len() {
-                    n = add(n, add(17, fields[i].node_len()));
-                    i += 1;
-                }
-                n
-            }
-            Self::Custom { codec, wire } => add(add(13, codec_len(*codec)), wire.node_len()),
-            Self::Enum { variants, .. } | Self::PaddedEnum { variants } => {
-                assert!(
-                    !variants.is_empty() && variants.len() <= 256,
-                    "invalid enum variant count"
-                );
-                let _ = self.fixed_width();
-                let mut len = 6;
-                let mut i = 0;
-                while i < variants.len() {
-                    assert!(
-                        i == 0 || variants[i - 1].tag < variants[i].tag,
-                        "enum variant tags must be strictly increasing"
-                    );
-                    len = add(
-                        len,
-                        match variants[i].payload {
-                            Some(child) => add(6, child.node_len()),
-                            None => 2,
-                        },
-                    );
-                    i += 1;
-                }
-                len
-            }
-        }
+    /// Computes the maximum root-to-leaf descriptor nesting depth (for compile-time cross-checks).
+    pub const fn depth(&self) -> u8 {
+        let mut best = 0u8;
+        emit_wire_node!(self, _b => {}, _s => {}, c => { let d = c.depth(); if d > best { best = d; } });
+        best.saturating_add(1)
     }
 
-    /// Length of the versioned canonical byte encoding, checked in the u32 domain.
+    /// Exact canonical account identity byte length of this descriptor node (with compile-time checks).
     pub const fn encoded_len(&self) -> usize {
-        add(4, self.node_len())
+        let _ = self.fixed_width();
+        let mut n = 0usize;
+        emit_wire_node!(self, b => n = add_len(n, b.len()), s => n = add_len(n, lp_str_len(s)), c => n = add_len(n, add_len(4, c.encoded_len())));
+        n
     }
 
-    /// Serializes this descriptor with canonical encoding version one.
-    ///
-    /// `N` must equal [`Self::encoded_len`]. Invalid or unspecified codec metadata
-    /// panics during constant evaluation when used by a generated account.
-    pub const fn encode<const N: usize>(&self) -> [u8; N] {
-        assert!(
-            N == self.encoded_len(),
-            "canonical descriptor length mismatch"
-        );
-        let mut output = Writer {
-            bytes: [0; N],
-            position: 0,
-        };
-        output.word(1);
-        output.node(self);
-        assert!(output.position == N, "canonical descriptor length mismatch");
-        output.bytes
+    /// Streams the canonical account identity bytes of this descriptor into a `const` SHA-256 hasher.
+    pub const fn hash_into(&self, mut h: Sha256) -> Sha256 {
+        let _ = self.encoded_len();
+        emit_wire_node!(self, b => h = h.update(b), s => h = hash_lp(h, s), c => h = c.hash_into(h.update(&(c.encoded_len() as u32).to_le_bytes())));
+        h
+    }
+
+    /// Materializes the canonical account identity descriptor bytes into a `Vec<u8>`.
+    #[cfg(feature = "alloc")]
+    pub fn encode_vec(&self) -> alloc::vec::Vec<u8> {
+        fn go(d: &WireDescriptor, out: &mut alloc::vec::Vec<u8>) {
+            emit_wire_node!(d, b => out.extend_from_slice(b), s => { out.extend_from_slice(&(s.len() as u32).to_le_bytes()); out.extend_from_slice(s.as_bytes()); }, c => { out.extend_from_slice(&(c.encoded_len() as u32).to_le_bytes()); go(c, out); });
+        }
+        let mut out = alloc::vec::Vec::with_capacity(self.encoded_len());
+        go(self, &mut out);
+        out
     }
 }
 
-const fn codec_len(codec: CodecIdentity) -> usize {
+const fn hash_lp(h: Sha256, s: &str) -> Sha256 {
+    h.update(&(add_len(0, s.len()) as u32).to_le_bytes())
+        .update(s.as_bytes())
+}
+
+/// Compile-time assertion rejecting `[0x00; 8]` (uninitialized) and `[0xFF; 8]` (tombstone).
+pub const fn assert_valid_discriminator(disc: [u8; 8]) {
+    let v = u64::from_le_bytes(disc);
+    assert!(v != 0, "all-zero discriminator [0x00; 8] is reserved");
     assert!(
-        !codec.namespace.is_empty(),
-        "custom codec namespace must be nonempty"
+        v != u64::MAX,
+        "all-0xFF discriminator [0xFF; 8] is reserved"
     );
-    add(0, codec.namespace.len())
 }
 
-const fn key_len(key: Option<WireKey>) -> usize {
-    let key = match key {
-        Some(key) => key,
-        None => panic!("automatic identity requires an explicit stable map-key descriptor"),
-    };
-    assert!(key.layout.width > 0, "map-key width must be positive");
-    match key.layout.domain {
-        KeyDomain::Unsigned | KeyDomain::Signed => assert!(
-            matches!(key.layout.width, 1 | 2 | 4 | 8 | 16),
-            "invalid integer key width"
-        ),
-        KeyDomain::Bool => assert!(key.layout.width == 1, "bool key width must be one"),
-        KeyDomain::Raw => (),
-        _ => panic!("unsupported map key domain"),
-    }
-    match key.codec {
-        None => 6,
-        Some(codec) => add(14, codec_len(codec)),
-    }
+/// Computes the 8-byte SHA-256 account discriminator at compile time.
+pub const fn account_discriminator(ns: &str, epoch: u32, desc: &WireDescriptor) -> [u8; 8] {
+    assert!(!ns.is_empty(), "account namespace must be nonempty");
+    let h = Sha256::new()
+        .update(IDENTITY_DOMAIN)
+        .update(&WIRE_VERSION.to_le_bytes());
+    let h = hash_lp(h, ns)
+        .update(&epoch.to_le_bytes())
+        .update(&(desc.encoded_len() as u32).to_le_bytes());
+    let d = desc.hash_into(h).finalize();
+    let disc = [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]];
+    assert_valid_discriminator(disc);
+    disc
 }
 
-struct Writer<const N: usize> {
-    bytes: [u8; N],
-    position: usize,
-}
-impl<const N: usize> Writer<N> {
-    const fn byte(&mut self, byte: u8) {
-        self.bytes[self.position] = byte;
-        self.position += 1;
-    }
-    const fn word(&mut self, word: u32) {
-        let bytes = word.to_le_bytes();
-        let mut i = 0;
-        while i < 4 {
-            self.byte(bytes[i]);
-            i += 1;
-        }
-    }
-    const fn codec(&mut self, codec: CodecIdentity) {
-        self.word(codec.namespace.len() as u32);
-        let mut i = 0;
-        while i < codec.namespace.len() {
-            self.byte(codec.namespace.as_bytes()[i]);
-            i += 1;
-        }
-        self.word(codec.epoch);
-    }
-    const fn child(&mut self, child: &WireDescriptor) {
-        self.word(child.node_len() as u32);
-        self.node(child);
-    }
-    const fn node(&mut self, node: &WireDescriptor) {
-        match node {
-            WireDescriptor::Unspecified => panic!("unspecified codec"),
-            WireDescriptor::Unsigned(n) => {
-                self.byte(1);
-                self.word(*n);
-            }
-            WireDescriptor::Signed(n) => {
-                self.byte(2);
-                self.word(*n);
-            }
-            WireDescriptor::Bool => self.byte(3),
-            WireDescriptor::Raw(n) => {
-                self.byte(4);
-                self.word(*n);
-            }
-            WireDescriptor::Str => self.byte(5),
-            WireDescriptor::F32 => self.byte(13),
-            WireDescriptor::F64 => self.byte(14),
-            WireDescriptor::Option(child) | WireDescriptor::List(child) => {
-                self.byte(if matches!(node, WireDescriptor::Option(_)) {
-                    6
-                } else {
-                    7
-                });
-                self.byte(1); // Format-1 tag/count and terminal-end rule.
-                self.child(child);
-            }
-            WireDescriptor::FixedOption(child) => {
-                self.byte(6);
-                self.byte(2); // Format-1 fixed-width optional rule.
-                self.child(child);
-            }
-            WireDescriptor::Map { key, value } => {
-                self.byte(8);
-                self.byte(1);
-                self.word(key_len(*key) as u32);
-                let key = match key {
-                    Some(key) => key,
-                    None => panic!("unspecified key codec"),
-                };
-                self.byte(match key.layout.domain {
-                    KeyDomain::Unsigned => 1,
-                    KeyDomain::Signed => 2,
-                    KeyDomain::Bool => 3,
-                    KeyDomain::Raw => 4,
-                    _ => panic!("unsupported map key domain"),
-                });
-                self.word(key.layout.width);
-                self.byte(if key.codec.is_some() { 1 } else { 0 });
-                if let Some(codec) = key.codec {
-                    self.codec(codec);
-                }
-                self.child(value);
-            }
-            WireDescriptor::Struct(fields) => {
-                self.byte(9);
-                let mut count = 0;
-                let mut width = 0;
-                let mut i = 0;
-                while i < fields.len() {
-                    if let Some(n) = fields[i].fixed_width() {
-                        count += 1;
-                        width = add(width, n as usize);
-                    }
-                    i += 1;
-                }
-                self.word(width as u32);
-                self.word(count);
-                self.word(fields.len() as u32 - count);
-                self.word(fields.len() as u32);
-                let mut fixed_ordinal = 0;
-                let mut variable_ordinal = 0;
-                let mut offset = 0;
-                i = 0;
-                while i < fields.len() {
-                    self.word(i as u32);
-                    if let Some(n) = fields[i].fixed_width() {
-                        self.byte(0);
-                        self.word(fixed_ordinal);
-                        self.word(offset as u32);
-                        fixed_ordinal += 1;
-                        offset = add(offset, n as usize);
-                    } else {
-                        self.byte(1);
-                        self.word(variable_ordinal);
-                        self.word(0);
-                        variable_ordinal += 1;
-                    }
-                    self.child(fields[i]);
-                    i += 1;
-                }
-            }
-            WireDescriptor::Custom { codec, wire } => {
-                self.byte(10);
-                self.codec(*codec);
-                self.child(wire);
-            }
-            WireDescriptor::Enum { kind, variants } => {
-                self.byte(11);
-                self.byte(match kind {
-                    Kind::Variable => 1,
-                    Kind::Fixed => 2,
-                });
-                self.word(variants.len() as u32);
-                let mut i = 0;
-                while i < variants.len() {
-                    let variant = variants[i];
-                    self.byte(variant.tag);
-                    self.byte(variant.payload.is_some() as u8);
-                    if let Some(child) = variant.payload {
-                        self.child(child);
-                    }
-                    i += 1;
-                }
-            }
-            WireDescriptor::PaddedEnum { variants } => {
-                self.byte(11);
-                self.byte(3);
-                self.word(variants.len() as u32);
-                let mut i = 0;
-                while i < variants.len() {
-                    let variant = variants[i];
-                    self.byte(variant.tag);
-                    self.byte(variant.payload.is_some() as u8);
-                    if let Some(child) = variant.payload {
-                        self.child(child);
-                    }
-                    i += 1;
-                }
-            }
-        }
-    }
-}
-
-/// Computes the layout-bound SHA-256 account identity in constant evaluation.
-///
-/// Generated accounts call this only from associated constants. The preimage is
-/// `blubber\0schema\0`, format 1 (u32 LE), length-prefixed namespace, semantic
-/// epoch (u32 LE), and length-prefixed canonical descriptor. The first eight
-/// SHA-256 bytes identify a contract; they supply no authentication or integrity.
-/// Panics for a length above u32 or an all-zero identity (reserved for new data).
-#[doc(hidden)]
-pub const fn account_identity(namespace: &str, epoch: u32, descriptor: &[u8]) -> [u8; 8] {
-    let mut hash = sha2_const_stable::Sha256::new();
-    hash = hash.update(b"blubber\0schema\0");
-    hash = hash.update(&1u32.to_le_bytes());
-    hash = hash.update(&(add(0, namespace.len()) as u32).to_le_bytes());
-    hash = hash.update(namespace.as_bytes());
-    hash = hash.update(&epoch.to_le_bytes());
-    hash = hash.update(&(add(0, descriptor.len()) as u32).to_le_bytes());
-    hash = hash.update(descriptor);
-    let digest = hash.finalize();
-    let bytes = [
-        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
-    ];
-    let mut nonzero = false;
-    let mut i = 0;
-    while i < 8 {
-        nonzero = nonzero || bytes[i] != 0;
-        i += 1;
-    }
-    assert!(
-        nonzero,
-        "all-zero discriminator is reserved; select a different semantic epoch"
+/// Materializes the complete account identity SHA-256 preimage bytes for testing and off-chain tools.
+#[cfg(feature = "alloc")]
+pub fn identity_preimage_vec(ns: &str, epoch: u32, desc: &WireDescriptor) -> alloc::vec::Vec<u8> {
+    let db = desc.encode_vec();
+    let mut out = alloc::vec::Vec::with_capacity(IDENTITY_DOMAIN.len() + 16 + ns.len() + db.len());
+    let (v, nl, ep, dl) = (
+        WIRE_VERSION.to_le_bytes(),
+        (ns.len() as u32).to_le_bytes(),
+        epoch.to_le_bytes(),
+        (db.len() as u32).to_le_bytes(),
     );
-    bytes
+    for p in [IDENTITY_DOMAIN, &v, &nl, ns.as_bytes(), &ep, &dl, &db] {
+        out.extend_from_slice(p);
+    }
+    out
 }

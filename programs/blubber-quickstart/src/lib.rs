@@ -3,15 +3,12 @@
 #![forbid(unsafe_code)]
 
 mod migrate;
-use blubber::pinocchio::{self, Grow, Payer};
+use blubber::guard::{self, IxCursor};
+use blubber::pinocchio::{self, Grow, Payer, StateAuth};
 use blubber::pinocchio_sdk::{error::ProgramError, AccountView, ProgramResult};
 use blubber::prelude::*;
-#[cfg(target_os = "solana")]
-blubber::pinocchio_sdk::program_entrypoint!(process_instruction, 4);
-#[cfg(target_os = "solana")]
-blubber::pinocchio_sdk::no_allocator!();
-#[cfg(target_os = "solana")]
-blubber::pinocchio_sdk::nostd_panic_handler!();
+
+blubber::entrypoint!(process_instruction, 4);
 
 /// An append-only queue of numbers.
 #[blubber::account]
@@ -24,37 +21,40 @@ pub struct Queue {
 
 /// Accounts: `[queue, authority, payer, system_program]`. Opcodes: `0` create, `1` push `u64`, `2` migrate Borsh.
 pub fn process_instruction(id: &Address, accts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [state, auth, payer, sys] = accts else {
+    let [state, auth, payer, system_program] = accts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    let mut ix = IxCursor::new(data);
     let funding = Payer::Signer {
         payer,
-        system_program: sys,
+        system_program,
     };
-    match data {
-        [0] if auth.is_signer() => {
+    match ix.take_u8()? {
+        0 => {
+            ix.finish()?;
             let init = QueueInit {
-                authority: *auth.address(),
+                authority: *guard::require_signer(auth)?,
                 values: &[],
             };
-            pinocchio::create::<Queue>(state, id, funding, 0, None, init).map(|_| ())
+            pinocchio::create::<Queue>(state, id, funding, 0, StateAuth::Signer, init)
         }
-        [1, b @ ..] if b.len() == 8 && auth.is_signer() => {
-            let val = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
-            pinocchio::read_unchecked::<Queue>(state, id, |q| {
-                (q.authority() == *auth.address())
-                    .then_some(())
-                    .ok_or(ErrorKind::Unauthorized.into())
-            })?;
+        1 => {
+            let val = ix.take_u64()?;
+            ix.finish()?;
+            let signer = *guard::require_signer(auth)?;
             let grow = Grow::Spare {
                 bytes: 8,
                 payer: funding,
             };
-            pinocchio::edit::<Queue>(state, id, grow, |q| q.values().push(val))
+            pinocchio::account::<Queue>(state, id)
+                .authorize(|q| guard::require_authority(q.authority(), &signer))?
+                .grow(grow)?
+                .edit(|mut q| q.values().push(val))
         }
-        [2] => migrate::run(id, state, auth, payer, sys),
-        [0] | [1, ..] if !auth.is_signer() => return Err(ProgramError::MissingRequiredSignature),
-        _ => return Err(ProgramError::InvalidInstructionData),
+        2 => {
+            ix.finish()?;
+            migrate::run(id, state, auth, payer, system_program)
+        }
+        _ => Err(ProgramError::InvalidInstructionData),
     }
-    .map_err(Into::into)
 }

@@ -1,4 +1,4 @@
-//! Fixed-list, fixed-map and indexed-map point access with matched wire layouts, keys and checksums.
+//! Fixed-list, fixed-map and indexed-map point access with matched Wire v2 layouts and checksums.
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
@@ -9,29 +9,23 @@ use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 #[blubber::account]
 pub struct Numbers {
     /// Counted integers.
-    pub value: List<u64>,
+    pub value: FlatList<u64>,
 }
 /// Fixed-map workload from the comparison fixture.
 #[blubber::account]
 pub struct PublicKeyMap {
     /// Sorted raw keys and copied values.
-    pub value: Map<Address, u64>,
+    pub value: FlatMap<Address, u64>,
 }
 /// Indexed-map workload from the comparison fixture.
 #[blubber::account]
 pub struct KeyWords {
     /// Sorted raw keys and indexed eight-byte strings.
-    pub value: Map<Address, Str>,
+    pub value: FlatMap<Address, Str>,
 }
 
-#[cfg(target_os = "solana")]
-pinocchio::program_entrypoint!(run, 1);
-#[cfg(target_os = "solana")]
-pinocchio::no_allocator!();
-#[cfg(target_os = "solana")]
-pinocchio::nostd_panic_handler!();
+blubber::entrypoint!(run, 1);
 
-// Keep the comparison's full-byte key and UTF-8 checksum work.
 fn middle_key(n: usize) -> Address {
     let mut key = [42; 32];
     key[..4].copy_from_slice(&(2 * (n / 2 + 1) as u32).to_be_bytes());
@@ -41,9 +35,9 @@ fn middle_key(n: usize) -> Address {
 /// Runs first and repeated typed loads under one genuine shared guard.
 ///
 /// Instruction `[policy, workload, operation, count_lo, count_hi]` uses policies
-/// 1/2/13 for unchecked/checked/unchecked-slice; adding 20 or 40 repeats twice or eight
+/// 1/2/13 for safe-lazy/full-verified/path-checked; adding 20 or 40 repeats twice or eight
 /// times. Operation zero admits only; W1 operation two reads the middle item;
-/// W2/W4 operation one looks up that key. Totals include owner/guard/return work.
+/// W2/W4 operation one looks up that key.
 pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
     let [policy, workload, op, lo, hi] = *ix else {
         return Err(ProgramError::InvalidInstructionData);
@@ -117,8 +111,9 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
     macro_rules! load {
         ($schema:ty) => {
             match POLICY {
-                2 => <$schema>::read(bytes)?,
-                _ => <$schema>::read_unchecked(bytes)?,
+                2 => <$schema>::open_verified(bytes)?,
+                13 => <$schema>::open_path_checked(bytes)?,
+                _ => <$schema>::open(bytes)?,
             }
         };
     }
@@ -129,7 +124,7 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
                 if op == 0 {
                     0
                 } else {
-                    root.value()?.get(n / 2)?.unwrap_or(0)
+                    root.value()?.get((n / 2) as u32)?.unwrap_or(0)
                 }
             }
             2 => {

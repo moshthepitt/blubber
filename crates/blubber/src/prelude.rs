@@ -1,13 +1,10 @@
-//! Common imports for Blubber accounts, records, collections, and error handling.
-//!
-//! ```
-//! use blubber::prelude::*;
-//! ```
+//! Convenient imports for defining and editing Blubber accounts and records.
 
-#[cfg(feature = "pinocchio")]
-pub use crate::pinocchio::{Grow, Payer};
-#[cfg(feature = "derive")]
-pub use crate::{account, record, schema, Fixed};
 pub use crate::{
-    Account, Address, Error, ErrorKind, FixedOption, List, Map, MapKey, Result, Schema, Str,
+    Account, Address, ChunkedList, Error, ErrorKind, Fixed, FixedKey, FixedOption, FlatList,
+    FlatMap, FlatSet, Key, List, Map, MapKey, PagedMap, PagedSet, PodFixed, Result, Schema, Set,
+    Str,
 };
+
+#[cfg(feature = "derive")]
+pub use crate::{account, newtype, record};

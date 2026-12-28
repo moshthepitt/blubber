@@ -2,8 +2,7 @@
 
 //! Original-source semantics, exact move footprints, and complete error frames.
 
-use blubber_core::raw::move_bytes;
-use blubber_core::{Error, ErrorKind, Span};
+use blubber_core::{move_bytes, Error, ErrorKind, Span};
 
 #[test]
 fn every_small_move_matches_an_independent_source_snapshot() {

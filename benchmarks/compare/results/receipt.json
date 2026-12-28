@@ -1,19 +1,21 @@
 {
   "artifacts": {
-    "calibration-v0/blubber_cu_fixture.so": "91a93517c8f6aef2e7643e6ab0d0a38ca1e97858e0528714c1d3dee1a837998d",
-    "calibration-v3/blubber_cu_fixture.so": "1db4b04cc2b47a4e90c7666eb22c248072c42ae1d9aa40d56972d911771654ec",
-    "heap-v0/compare_program.so": "9c602c54e0f7d7d41ce4a73bcf0ed859001415d87458ac997bae79be3fa84419",
+    "enums-v0/compare_program.so": "5ddb7c28048537b183f94e85e812071bf8d04833066779aa1fd1953c8ee34a03",
+    "enums-v0/compare_star.so": "8ee9bf5ccc083cda9e96c5fbcdf5cd60981782f352c4e75a6c2929690d707c2d",
+    "enums-v3/compare_program.so": "772c87afc28c595aa6b1e5fc4cf7f9bd5736a8eba666a0b7bbae58201910bc01",
+    "enums-v3/compare_star.so": "cdc3a8b171c87b86989826a8cbc4b4e8d8bfb3eb3fc45a0dc6cb040e6fe9ea9d",
+    "heap-v0/compare_program.so": "dd90588ed06b98eac0635d80e2edcdebfc70038958c2f970611780c46a097ae0",
     "heap-v0/compare_slab.so": "563753f3c82214c4a8c9f01a69b25a96e63ca0e66a0d8edcf70e82ec93d8dda9",
-    "heap-v0/compare_star.so": "49e32eb9090f7d8efd3a9beb8385940730369ea42a303c72bb64138bcda50986",
-    "heap-v3/compare_program.so": "23fec4e0d8c444011e6230ece655077e2bde46672a2e77599f312aee234e698a",
-    "heap-v3/compare_slab.so": "03fa381243c0da0e129f948d5927c8a195b7243cc7eda7ec14297474caa2c215",
-    "heap-v3/compare_star.so": "310c40c75bffd85457af6b2c13a72844bfd3db7ac47f0fb7f2ac0b85e3d758d4",
-    "v0/compare_program.so": "ce8f4fe78f0432a0aa1cf948e7e47f27cf713354224f325a3bd4b8363d7341b1",
+    "heap-v0/compare_star.so": "c0c804269ba2546519eaa6d9ccb96674d030e22b4930df21fd247a9b55d786a3",
+    "heap-v3/compare_program.so": "b93ac67b1a8ba21d2675de5d675beb4093ca1d482dee6c61ed71382c75420598",
+    "heap-v3/compare_slab.so": "ab6dd8bc328f6ff54ee1ee07e30852194079c5b16ad7532e170f70384bc0d458",
+    "heap-v3/compare_star.so": "9dd6f531988e3c6ed4699f4b943d7c21e490c51d587a95c1b682d84892fb850d",
+    "v0/compare_program.so": "82a11bdecace5d0c555afb5bc56989ad3403a21f024ffc4abca630e854c01c9b",
     "v0/compare_slab.so": "8b49666a030bc82084e22db43b1185131d0695d7d0011d89a4ab6676c9656c8f",
-    "v0/compare_star.so": "2e86964b376552d14aefc6e497335c52dde512e472fe3293a0df9c7a062f4bfe",
-    "v3/compare_program.so": "48e1c78099ba0e82a468eb57750f70113d0dd0a5794624e3517352c8eb3130fd",
+    "v0/compare_star.so": "25822ee87698c765aae1052710683969bc42b332ef859970a36b720e109bad07",
+    "v3/compare_program.so": "034df52e80f1df6f0335a7aa71bfea3f4f5cbce64f00cfe3be47d2e1c166b252",
     "v3/compare_slab.so": "4cda5a432b1609b0be219ec9729940f7c4a3ff490103b6851b1dce71c92353a5",
-    "v3/compare_star.so": "253318f78ec4d71df04f5c18ca5e2a96e40f7fabafd80b4449b4596aa0010e10"
+    "v3/compare_star.so": "40a61cbaa01138aff53924084bc736d4fe21b11aefb2e9cc32b20719e1b40f00"
   },
   "competitors": {
     "anchor_slab": {
@@ -56,63 +58,63 @@
     },
     "blubber": {
       "capabilities": {
-        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
-        "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
-        "storage": "unsized borrowed",
-        "validation": "lazy O(1) header and discriminator checks (read_unchecked / edit_unchecked); touched paths checked on access"
+        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
+        "formal": "Verus (--no-cheating, 669 verified), Kani (102 harnesses) and 6-shard Miri (repository gates)",
+        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on List<Str> growth and shrink via edit_and_trim(RefundPolicy::Keep))",
+        "storage": "unsized borrowed (FlatList<u64>, FlatMap<Address, u64>, ChunkedList<Str>, FlatMap<Address, Str>)",
+        "validation": "mixed checked reads (read_verified) and lazy edits (edit)"
       },
-      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
-      "commit_date": "2026-12-17",
+      "commit": "6b33840dbef87808e8ce185a30ace239e3935f78",
+      "commit_date": "2026-12-28",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
+      "source_sha256": "d750aa6f0effe96fca7a66b02ba09314ae79b034b84dd3b510554d54445150ea",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     "blubber_checked": {
       "capabilities": {
-        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
-        "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
-        "storage": "unsized borrowed",
-        "validation": "explicit checked reads and mutable loads: complete root, strict keys and UTF-8"
+        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
+        "formal": "Verus (--no-cheating, 669 verified), Kani (102 harnesses) and 6-shard Miri (repository gates)",
+        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on List<Str> growth and shrink via edit_verified_and_trim(RefundPolicy::Keep))",
+        "storage": "unsized borrowed (FlatList<u64>, FlatMap<Address, u64>, ChunkedList<Str>, FlatMap<Address, Str>)",
+        "validation": "explicit checked reads and edits (read_verified / edit_verified): complete root, strict keys and UTF-8"
       },
-      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
-      "commit_date": "2026-12-17",
+      "commit": "6b33840dbef87808e8ce185a30ace239e3935f78",
+      "commit_date": "2026-12-28",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
+      "source_sha256": "d750aa6f0effe96fca7a66b02ba09314ae79b034b84dd3b510554d54445150ea",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     "blubber_trusted": {
       "capabilities": {
-        "account_integration": "native Pinocchio closure adapter (read/edit checked, read_unchecked/edit_unchecked lazy)",
-        "formal": "Verus kernel; bounded Kani typed checks (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and exact Grow::Spare { bytes, payer: Payer::Prepaid } for growth; pinocchio::trim on shrink",
-        "storage": "unsized borrowed",
-        "validation": "lazy O(1) header and discriminator checks (read_unchecked / edit_unchecked); touched paths checked on access"
+        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
+        "formal": "Verus (--no-cheating, 669 verified), Kani (102 harnesses) and 6-shard Miri (repository gates)",
+        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on List<Str> growth and shrink via edit_and_trim(RefundPolicy::Keep))",
+        "storage": "unsized borrowed (FlatList<u64>, FlatMap<Address, u64>, ChunkedList<Str>, FlatMap<Address, Str>)",
+        "validation": "lazy O(1) header and discriminator checks (read / edit); touched paths checked on access"
       },
-      "commit": "12559a8c32389fbf5a1e5156b4dcbf4f74e6608a",
-      "commit_date": "2026-12-17",
+      "commit": "6b33840dbef87808e8ce185a30ace239e3935f78",
+      "commit_date": "2026-12-28",
       "license": "Apache-2.0",
       "package": "blubber",
-      "source_sha256": "e52e04764273667743a9d5888eaf7ec734e3147fa11ca2050f4f0dde71fbdfc6",
+      "source_sha256": "d750aa6f0effe96fca7a66b02ba09314ae79b034b84dd3b510554d54445150ea",
       "unsafe_syntax": {
         "count": 0,
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     "borsh": {
       "capabilities": {
@@ -452,37 +454,36 @@
   },
   "compute_unit_limit": 40000000,
   "handwritten_unsafe_syntax": 0,
-  "harness_sha256": "ab4fbae5a1f39b64130f4a2fa0dc6319373b15adb5ea93c99ca0ea0004e784ac",
+  "harness_sha256": "59298728ef6a066c5cf1945c21ef964288e8e0be8da7b51ad7aea4c2dc8bb9c3",
   "heap_limit": 262144,
-  "lock_sha256": "ae7c65bee56e5611120e37d57a8ea221861314f326952d58d98459cdf2a15544",
+  "lock_sha256": "fe0027a4c62ea80af4b545e47167a696c2007d7948740c7f228d8a92db3fc93e",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,
     "lto": "fat",
     "overflow-checks": true
   },
-  "recorded_utc": "2026-12-17T15:53:03.710870+00:00",
+  "recorded_utc": "2026-12-28T19:09:43.197459+00:00",
   "result_files": {
-    "benchmarks/compare/results/all.csv": "6b75951753af808ce9c8f4aceb112bb2b4831ddd50e73a0caf2172737cbd0ee5",
-    "benchmarks/compare/results/all.json": "ce524f213ac57d0ae7d739a5c41b7e8244baafad1517b9c11ed3f1bc046fbdba",
-    "benchmarks/compare/results/calibration-v0.json": "d94a586f0ee01b94ecd67b8e6839c6942ffa44901aafb68d6ab6c13dd60c1900",
-    "benchmarks/compare/results/calibration-v3.json": "44c0bf60aab43c249f0eb05a403c27eed8302405ac7fbed64aaa420195a51916",
-    "benchmarks/compare/results/heap-v0.json": "98098f58e5352aa4f865b9c3376dbd6b46206f12342a89fde859380e84b2be8a",
-    "benchmarks/compare/results/heap-v3.json": "60113641b34b862c8e150a57cee3140e72c0f6ae67490989779c20fed5cfe6ae",
-    "benchmarks/compare/results/mainnet-32k-v0.json": "0cd020b8af7c0d2648c73c1cdb15baae72ce6b510c520ea47c50084b5d2dae65",
-    "benchmarks/compare/results/mainnet-32k-v3.json": "004d519416467bca45be3f4d722b244397c1afc81eb4bedbb1c552f76424e019",
-    "benchmarks/compare/results/v0.json": "4f1e17d8a8ce5d7dd72edb1d0da4b0bb6229dd817384f514f30eaf9f421be6d6",
-    "benchmarks/compare/results/v3.json": "18db3803756194df54ec418c68109a00315806278fd03c3947207f57255fff84"
+    "benchmarks/compare/results/all.csv": "ac0b1cdc291ff278228c318027a166fac3eeb0447103a6158019095c5788daba",
+    "benchmarks/compare/results/all.json": "a60f7381da1179762e44996616fa404f2c8f5f787afd06def1add8c3aff94569",
+    "benchmarks/compare/results/enums-v0.json": "37f50e585ae3ef8e81ebcc2de5bf2a30b19ef365c65e24b6787c07b83cb6338b",
+    "benchmarks/compare/results/enums-v3.json": "859e9987a332edee277447bc3a18224acd1d637b2681c486381ffd8903cd2b98",
+    "benchmarks/compare/results/heap-v0.json": "7739593fd6617d15ab18443a79cf2b7e27ecf0678a553da84a6c12f3c6c9338c",
+    "benchmarks/compare/results/heap-v3.json": "4ca323b671fc044ed86144789db6bd6270594dbe3ba189738ae70e2ce1f4c230",
+    "benchmarks/compare/results/mainnet-32k-v0.json": "be033b3d59d9bdd4010e19ac5a6b90b4c09ee21927dee658fc26fa7e538722e0",
+    "benchmarks/compare/results/mainnet-32k-v3.json": "026460c5428ffac9b3f39124f3c2185f6c9850321df66261395436b7b85fe2ed",
+    "benchmarks/compare/results/v0.json": "46c2ccaca5a0c8384af0d311eccd2fe77cf2680fbe64c4d4c2a9684f65749281",
+    "benchmarks/compare/results/v3.json": "a286dd4d4b397d9a4a854d435a7d8cae9039e7ca1ada0dc29f3c9c10a3c42143"
   },
   "rows": 1740,
   "sbf_features": {
-    "calibration": "mixed-operations",
     "compare-program": "baselines,zeropod,wincode,pinapod,light,manifest",
     "compare-slab": "native entrypoint; shared helpers no-entrypoint",
     "compare-star": "native entrypoint; shared helpers no-entrypoint",
     "diagnostic": "heap"
   },
-  "source_sha256": "558690dd313aef7fba9a643649a437a833d2db21d8a411f49948cc3a070ff40f",
+  "source_sha256": "2a4b4a60a2b2ae13d0b22d519f599a2ec25889e1275cd660acb90a7438999c32",
   "tools": {
     "cargo-build-sbf": {
       "path": "sbf-builder/cargo-build-sbf",

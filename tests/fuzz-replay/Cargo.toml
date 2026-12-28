@@ -1,14 +1,11 @@
 [package]
 license = "Apache-2.0"
 name = "blubber-fuzz-replay"
-description = "Host replay of the shared v0.5 fuzz oracles and committed corpus"
+description = "Host replay of Wire Format v2 differential validation and edit oracles"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
-
-[lib]
-path = "../../fuzz/src/lib.rs"
 
 [dependencies]
 blubber = { workspace = true, features = ["alloc", "derive"] }

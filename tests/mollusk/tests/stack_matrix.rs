@@ -46,7 +46,7 @@ fn all_depths_widths_and_edit_families_execute_within_sbf_frames() {
             )],
             &[Check::success()],
         );
-        for (family, count) in [(1, 8), (2, 11), (3, 11), (4, 9), (5, 9), (6, 1)] {
+        for (family, count) in [(1, 8), (2, 9), (3, 8), (4, 7), (5, 8), (6, 1)] {
             for op in 0..count {
                 let result = mollusk.process_and_validate_instruction(
                     &ix(vec![family, op]),

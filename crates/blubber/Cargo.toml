@@ -7,7 +7,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 readme = "README.md"
-include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs", "!/src/readers_kani.rs"]
+include = ["/Cargo.toml", "/README.md", "/LICENSE", "/src/**/*.rs"]
 keywords = ["solana", "serialization", "zero-copy"]
 categories = ["no-std", "data-structures", "encoding"]
 
@@ -34,10 +34,7 @@ solana-program-log = { workspace = true, optional = true }
 
 [dev-dependencies]
 sha2.workspace = true
-bumpalo = "3.20.3"
 serde_json = "1.0.154"
-blubber-model.workspace = true
-proptest = { version = "1.9.0", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

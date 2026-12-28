@@ -1,17 +1,18 @@
-//! Compiler-resolved schema export bridge for end-to-end Rust -> codegen -> TS -> LiteSVM QA.
+//! Compiler-resolved Schema IR v2 export bridge for end-to-end Rust -> codegen -> TS -> LiteSVM QA.
 
 #![forbid(unsafe_code)]
 
-use blubber::meta::export_schema_json;
+use blubber::export_schema_json;
 
 #[test]
 fn export_demo_and_quickstart_schemas() {
     let json = export_schema_json(&[
-        blubber_demo::state::MyAccount::META,
-        blubber_quickstart::Queue::META,
+        blubber_demo::state::MyAccount::EXPORT,
+        blubber_quickstart::Queue::EXPORT,
     ])
-    .expect("export compiler-resolved schema JSON");
+    .expect("export compiler-resolved Schema IR v2 JSON");
 
+    assert!(json.contains("\"version\": 2"));
     assert!(json.contains("\"name\": \"MyAccount\""));
     assert!(json.contains("\"name\": \"Queue\""));
 

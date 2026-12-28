@@ -2,10 +2,10 @@
 
 //! Wire words, full-width arithmetic, spans, and stable error behavior.
 
-use blubber_core::raw::write_u32;
 use blubber_core::{
-    checked_add, checked_delta, checked_mul, checked_span, checked_u32, read_u32, Error, ErrorKind,
-    Span,
+    checked_add, checked_delta, checked_mul, checked_span, checked_u32, encode_bytes,
+    is_valid_f32_bytes, is_valid_f64_bytes, read_u32, write_u16_le, write_u32, write_u32_le,
+    write_zeroes, Error, ErrorKind, Span,
 };
 
 const OVERFLOW: Error = Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET);
@@ -247,4 +247,36 @@ fn errors_format_only_on_request() {
     );
     fn accepts_core_error(_: &dyn core::error::Error) {}
     accepts_core_error(&OVERFLOW);
+}
+
+#[test]
+fn float_canonical_nan_and_encode_primitives_match_spec() {
+    assert!(is_valid_f32_bytes(&0.0f32.to_le_bytes()));
+    assert!(is_valid_f32_bytes(&(-0.0f32).to_le_bytes()));
+    assert!(is_valid_f32_bytes(&f32::INFINITY.to_le_bytes()));
+    assert!(is_valid_f32_bytes(&f32::NEG_INFINITY.to_le_bytes()));
+    assert!(is_valid_f32_bytes(&0x7fc0_0000u32.to_le_bytes()));
+    assert!(!is_valid_f32_bytes(&0x7fc0_0001u32.to_le_bytes()));
+    assert!(!is_valid_f32_bytes(&0xffc0_0000u32.to_le_bytes()));
+    assert!(!is_valid_f32_bytes(&[0u8; 3]));
+
+    assert!(is_valid_f64_bytes(&0.0f64.to_le_bytes()));
+    assert!(is_valid_f64_bytes(&(-0.0f64).to_le_bytes()));
+    assert!(is_valid_f64_bytes(&f64::INFINITY.to_le_bytes()));
+    assert!(is_valid_f64_bytes(&f64::NEG_INFINITY.to_le_bytes()));
+    assert!(is_valid_f64_bytes(&0x7ff8_0000_0000_0000u64.to_le_bytes()));
+    assert!(!is_valid_f64_bytes(&0x7ff8_0000_0000_0001u64.to_le_bytes()));
+    assert!(!is_valid_f64_bytes(&0xfff8_0000_0000_0000u64.to_le_bytes()));
+    assert!(!is_valid_f64_bytes(&[0u8; 7]));
+
+    let mut dst = [0xAAu8; 10];
+    encode_bytes(b"hello", &mut dst[2..7]);
+    assert_eq!(&dst, b"\xAA\xAAhello\xAA\xAA\xAA");
+    write_zeroes(&mut dst[3..6]);
+    assert_eq!(&dst, b"\xAA\xAAh\x00\x00\x00o\xAA\xAA\xAA");
+    write_u16_le(&mut dst, 1, 0x1234);
+    assert_eq!(&dst[0..4], &[0xAA, 0x34, 0x12, 0x00]);
+    write_u32_le(&mut dst, 4, 0xdead_beef);
+    assert_eq!(&dst[4..8], &0xdead_beefu32.to_le_bytes());
+    assert_eq!(dst[8], 0xAA);
 }

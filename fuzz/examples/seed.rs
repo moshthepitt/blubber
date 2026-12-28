@@ -1,4 +1,4 @@
-//! Recreates the small checked-in seed set without running libFuzzer.
+//! Recreates the small checked-in Wire v2 seed set without running libFuzzer.
 #![forbid(unsafe_code)]
 
 fn main() -> std::io::Result<()> {
@@ -9,7 +9,7 @@ fn main() -> std::io::Result<()> {
     ] {
         std::fs::create_dir_all(root.join(target))?;
         for (name, bytes) in seeds {
-            std::fs::write(root.join(target).join(format!("v05-{name}")), bytes)?;
+            std::fs::write(root.join(target).join(format!("v06-{name}")), bytes)?;
         }
     }
     Ok(())

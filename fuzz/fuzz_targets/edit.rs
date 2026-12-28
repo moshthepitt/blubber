@@ -1,4 +1,4 @@
-//! Bounded edits of arbitrary and independently encoded account states.
+//! Bounded Wire v2 differential edits and corrupt-root Theorem A checks.
 #![no_main]
 #![forbid(unsafe_code)]
 

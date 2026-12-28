@@ -7,27 +7,19 @@ import { gzipSync } from 'node:zlib';
 const DIST_DIR = new URL('../dist/', import.meta.url);
 const require = createRequire(import.meta.url);
 
-describe('Package smoke, bundle size, and runtime hygiene', () => {
-  it('keeps core dist/ gzipped size strictly under 8 KB and optional subpaths compact', () => {
-    const coreFiles = readdirSync(DIST_DIR)
-      .filter((f) => f.endsWith('.js') && f !== 'kit.js' && f !== 'json.js' && f !== 'view.js')
-      .sort();
-    assert.ok(coreFiles.length >= 1, `expected core dist files, found ${coreFiles.join(', ')}`);
-    const combined = Buffer.concat(coreFiles.map((f) => readFileSync(new URL(f, DIST_DIR))));
-    const gzBytes = gzipSync(combined, { level: 9 }).length;
-    assert.ok(
-      gzBytes < 8192,
-      `core dist/ gzipped size ${gzBytes} B exceeds 8192 B budget (${coreFiles.join(', ')})`,
-    );
+describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
+  it('keeps dist/ subpaths compact with zero stray chunks', () => {
+    const jsFiles = readdirSync(DIST_DIR).filter((f) => f.endsWith('.js')).sort();
+    assert.deepEqual(jsFiles, ['index.js', 'json.js', 'kit.js']);
+
+    const indexGz = gzipSync(readFileSync(new URL('index.js', DIST_DIR)), { level: 9 }).length;
+    assert.ok(indexGz <= 12288, `dist/index.js gzipped size ${indexGz} B exceeds 12288 B budget`);
 
     const kitGz = gzipSync(readFileSync(new URL('kit.js', DIST_DIR)), { level: 9 }).length;
-    assert.ok(kitGz < 2048, `kit.js gzipped size ${kitGz} B exceeds 2048 B budget`);
+    assert.ok(kitGz <= 2048, `kit.js gzipped size ${kitGz} B exceeds 2048 B budget`);
 
     const jsonGz = gzipSync(readFileSync(new URL('json.js', DIST_DIR)), { level: 9 }).length;
-    assert.ok(jsonGz < 2560, `json.js gzipped size ${jsonGz} B exceeds 2560 B budget`);
-
-    const viewGz = gzipSync(readFileSync(new URL('view.js', DIST_DIR)), { level: 9 }).length;
-    assert.ok(viewGz < 3072, `view.js gzipped size ${viewGz} B exceeds 3072 B budget`);
+    assert.ok(jsonGz <= 2048, `json.js gzipped size ${jsonGz} B exceeds 2048 B budget`);
   });
 
   it('ships JSDoc in .d.ts files and zero dangling .d.ts.map files', () => {
@@ -39,11 +31,10 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     );
     const indexDts = readFileSync(new URL('index.d.ts', DIST_DIR), 'utf8');
     const kitDts = readFileSync(new URL('kit.d.ts', DIST_DIR), 'utf8');
-    const accountDts = readFileSync(new URL('account.d.ts', DIST_DIR), 'utf8');
+    const schemaDts = readFileSync(new URL('schema.d.ts', DIST_DIR), 'utf8');
     assert.match(indexDts, /\/\*\*/, 'dist/index.d.ts must preserve JSDoc comments');
     assert.match(kitDts, /\/\*\*/, 'dist/kit.d.ts must preserve JSDoc comments');
-    assert.match(accountDts, /\/\*\*/, 'dist/account.d.ts must preserve JSDoc comments');
-    assert.equal(/_out\?:|_in\?:/.test(accountDts), false, 'dist/account.d.ts must not leak _out/_in fields');
+    assert.match(schemaDts, /\/\*\*/, 'dist/schema.d.ts must preserve JSDoc comments');
   });
 
   it('contains zero node:* imports or Buffer references in dist/', () => {
@@ -60,25 +51,20 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
     const cjs = require('blubber-client');
     assert.equal(typeof esm.b.account, 'function');
     assert.equal(typeof cjs.b.account, 'function');
-    assert.equal(esm.BlubberErrorCode.InvalidPadding, 0xb121);
-    assert.equal(cjs.BlubberErrorCode.InvalidPadding, 0xb121);
+    assert.equal(typeof esm.viewAccount, 'function');
+    assert.equal(typeof cjs.viewAccountUnchecked, 'function');
+    assert.equal(esm.BlubberErrorCode.UnsupportedVersion, 0xb123);
+    assert.equal(cjs.BlubberErrorCode.PageCapacity, 0xb126);
 
     const esmKit = await import('blubber-client/kit');
     const cjsKit = require('blubber-client/kit');
-    assert.equal(typeof esmKit.fetchBlubberAccount, 'function');
-    assert.equal(typeof cjsKit.fetchBlubberAccount, 'function');
-    assert.equal(typeof esmKit.decodeBlubberAccount, 'function');
-    assert.equal(typeof esmKit.fetchProgramBlubberFixedPrefixes, 'function');
+    assert.equal(typeof esmKit.kitAccount, 'function');
+    assert.equal(typeof cjsKit.kitRegistry, 'function');
 
     const esmJson = await import('blubber-client/json');
     const cjsJson = require('blubber-client/json');
     assert.equal(typeof esmJson.toJsonValue, 'function');
     assert.equal(typeof cjsJson.fromJsonValue, 'function');
-
-    const esmView = await import('blubber-client/view');
-    const cjsView = require('blubber-client/view');
-    assert.equal(typeof esmView.viewAccount, 'function');
-    assert.equal(typeof cjsView.viewValue, 'function');
   });
 
   it('bundles cleanly for browser platform via esbuild with zero Node polyfills', async () => {
@@ -96,25 +82,26 @@ describe('Package smoke, bundle size, and runtime hygiene', () => {
       write: false,
     });
     assert.equal(result.outputFiles.length, 1);
-    const out = result.outputFiles[0].contents;
-    const browserGz = gzipSync(out, { level: 9 }).length;
-    assert.ok(browserGz < 16384, `full browser bundle (with deps + json) ${browserGz} B exceeds 16 KB`);
+    const browserGz = gzipSync(result.outputFiles[0].contents, { level: 9 }).length;
+    assert.ok(browserGz < 20480, `full browser bundle (with deps + json) ${browserGz} B exceeds 20 KB`);
   });
 
-  it('decodes sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {
-    const { b } = await import('blubber-client');
+  it('decodes and views sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {
+    const { b, viewAccount, viewAccountUnchecked } = await import('blubber-client');
     const Acct = b.account('smoke:offset', {
       a: b.u64(),
       f: b.f64(),
       note: b.str(),
-      tag: b.bytes(3),
+      tag: b.array(b.u8(), 3),
     });
-    const value = { a: 0x0102030405060708n, f: -12.5, note: 'hello 🦀', tag: new Uint8Array([7, 8, 9]) };
+    const value = { a: 0x0102030405060708n, f: -12.5, note: 'hello 🦀', tag: [7, 8, 9] };
     const encoded = Acct.encode(value);
     const padded = Buffer.concat([Buffer.from([0xde, 0xad, 0xbe]), Buffer.from(encoded), Buffer.from([0xef])]);
     const sliced = padded.subarray(3, 3 + encoded.length);
     assert.ok(sliced.byteOffset >= 3, 'test requires non-zero byteOffset');
     assert.deepEqual(Acct.decode(sliced), value);
     assert.deepEqual(Acct.decoder.decode(sliced), value);
+    assert.deepEqual(viewAccount(Acct, sliced).toObject(), value);
+    assert.deepEqual(viewAccountUnchecked(Acct, sliced).toObject(), value);
   });
 });

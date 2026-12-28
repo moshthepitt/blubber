@@ -96,6 +96,14 @@ pub enum ErrorKind {
     InvalidPadding = 33,
     /// Two or more requested indices or keys in a disjoint mutable borrow refer to the same element.
     DuplicateIndex = 34,
+    /// The account header wire format version is not supported.
+    UnsupportedVersion = 35,
+    /// The account header flags byte contains reserved or invalid bits.
+    InvalidFlags = 36,
+    /// The account is currently locked by an in-flight CPI reentrancy guard.
+    CpiLocked = 37,
+    /// A single entry exceeds the maximum payload capacity of a paged map page.
+    PageCapacity = 38,
 }
 
 /// The result of a checked Blubber operation.

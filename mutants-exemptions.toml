@@ -8,4 +8,10 @@
 # 3. Every entry must document exact file, line, function, replacement, and mathematical reason.
 
 max_entries = 25
-exemptions = []
+
+[[exemptions]]
+file = "crates/blubber/src/codecs.rs"
+line = 224
+function = "exact_len_error"
+replacement = "<="
+reason = "exact_len_error is only called by check_exact_len after bytes.len() != expected, so actual < expected and actual <= expected are mathematically identical."

@@ -1,27 +1,25 @@
-//! Bounded checks of production v0.5 codecs, splice kernel, and account sessions.
+//! Bounded Kani model checks of production v0.6 arithmetic, Envelope v2, codecs,
+//! monomorphized derive macros, splice kernel, disjoint indexing, `ChunkedList`, and `PagedMap`.
 
 #![forbid(unsafe_code)]
+
+#[cfg(not(kani))]
+use {blubber as _, blubber_core as _, solana_program_error as _};
 
 #[cfg(kani)]
 mod arithmetic;
 
 #[cfg(kani)]
-mod leaf;
-
-#[cfg(kani)]
-mod derive_encode;
-
-#[cfg(kani)]
 mod error_codes;
 
 #[cfg(kani)]
-mod map_key;
+mod envelope;
 
 #[cfg(kani)]
-mod fixed_struct;
+mod codecs;
 
 #[cfg(kani)]
-mod tagged;
+mod derive;
 
 #[cfg(kani)]
-mod v05_splice;
+mod splice;

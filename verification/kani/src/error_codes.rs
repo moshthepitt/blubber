@@ -1,9 +1,9 @@
-//! Stable faults and lossless SDK error conversions on their canonical domain.
+//! Stable v0.6 faults (all 36 variants) and lossless SDK error conversions.
 
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
 
-const KINDS: [(ErrorKind, u16); 32] = [
+const KINDS: [(ErrorKind, u16); 36] = [
     (ErrorKind::Truncated, 1),
     (ErrorKind::Discriminator, 2),
     (ErrorKind::UsedLength, 3),
@@ -36,6 +36,10 @@ const KINDS: [(ErrorKind, u16); 32] = [
     (ErrorKind::InvalidFloat, 32),
     (ErrorKind::InvalidPadding, 33),
     (ErrorKind::DuplicateIndex, 34),
+    (ErrorKind::UnsupportedVersion, 35),
+    (ErrorKind::InvalidFlags, 36),
+    (ErrorKind::CpiLocked, 37),
+    (ErrorKind::PageCapacity, 38),
 ];
 
 #[kani::proof]
@@ -64,7 +68,7 @@ fn error_codes_faults() {
     };
     assert_eq!(ProgramError::from(error), expected);
     assert_eq!(Error::from(kind_a), Error::new(kind_a, Error::NO_OFFSET));
-    kani::cover!(a == 31, "last stable fault included");
+    kani::cover!(a == 35, "last v0.6 fault (PageCapacity=38) included");
 }
 
 #[kani::proof]
@@ -83,7 +87,6 @@ fn error_codes_program() {
         }
     );
     assert_eq!(ProgramError::from(error), sdk);
-    // All native variants are selected by the full SDK canonical u64 range.
     let native: u64 = kani::any();
     kani::assume((2..=26).contains(&native));
     let code = native << 32;
@@ -91,8 +94,6 @@ fn error_codes_program() {
     assert_eq!(Error::from(sdk.clone()), Error::Program { code });
     assert_eq!(ProgramError::from(Error::from(sdk.clone())), sdk);
     assert_eq!(u64::from(ProgramError::from(code)), code);
-    // An arbitrary stored u64 stays intact in Blubber; SDK decoding has its
-    // own fallback for noncanonical codes, so arbitrary SDK bijection is false.
     let code: u64 = kani::any();
     let base: u32 = kani::any();
     assert_eq!(Error::Program { code }.custom_code(), None);

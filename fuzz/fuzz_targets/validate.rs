@@ -1,4 +1,4 @@
-//! Corrupted exact-region and account validation with checked lazy reads.
+//! Corrupted Wire v2 region, Envelope v2, and deep schema validation with checked lazy reads.
 #![no_main]
 #![forbid(unsafe_code)]
 
