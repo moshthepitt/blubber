@@ -11,7 +11,7 @@
 //! Run with `BLUBBER_UPDATE_VECTORS=1` to regenerate the JSON files deterministically, then run
 //! normally to assert 0 drift between Rust and the committed verification vectors.
 
-#![cfg(all(feature = "alloc", feature = "derive"))]
+#![cfg(all(feature = "alloc", feature = "derive", feature = "pinocchio"))]
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
