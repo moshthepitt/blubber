@@ -2,13 +2,13 @@
 
 Growable lists, strings, maps and sets inside one Solana account (`&mut [u8]`). Edited in place with no heap allocator and no `unsafe`, backed by a Verus-verified byte engine.
 
-- **0 `unsafe` across every published crate** — 669 Verus proofs (`--no-cheating`) and 102 Kani harnesses in `blubber-core`.
-- **Built for Solana's 32 KiB heap** — 16 of 18 benchmark ops pass at 1,000 items (0 B heap on fixed and single-item ops, vs Borsh's 5/18 with 13 out-of-memory failures).
-- **Framework-independent** — works in **Anchor** (`try_borrow_mut_data()?`), **Pinocchio 0.12** (`blubber::pinocchio`), or any `&mut [u8]` slice.
+- **0 `unsafe` across every published crate** - 669 Verus proofs (`--no-cheating`) and 102 Kani harnesses in `blubber-core`.
+- **Built for Solana's 32 KiB heap** - 16 of 18 benchmark ops pass at 1,000 items (0 B heap on fixed and single-item ops, vs Borsh's 5/18 with 13 out-of-memory failures).
+- **Works in any framework** - use inside **Anchor** (`try_borrow_mut_data()?`), **Pinocchio 0.12** (`blubber::pinocchio`), or any `&mut [u8]` slice.
 
 ## What this crate gives you
 
-Put `#[blubber::account]` on a Rust struct to read and edit fields directly inside raw account bytes — no whole-account deserialisation, no fixed-capacity guesswork, and no extra PDA (program-owned address) per map entry.
+Put `#[blubber::account]` on a Rust struct to read and edit fields straight inside raw account bytes - no whole-account deserialisation, no fixed-size slot guesswork, and no extra PDA (program-owned address) per map entry.
 
 The default `derive` feature exports `#[blubber::account]`, `#[blubber::record]` (including `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`. Collections cover `FlatList<T>` (`List<T>`), `ChunkedList<T, B = 32>`, `FlatMap<K, V>`, `PagedMap<K, V, P = 2048>` (`Map<K, V>`, fixed or `Str` keys), `FlatSet<K>`, `PagedSet<K, P = 2048>` (`Set<K>`), and `[T; N]` (`N >= 1`), plus `get_disjoint_mut` for borrowing multiple fixed entries mutably with zero `unsafe`.
 
@@ -23,9 +23,9 @@ cargo add blubber --features pinocchio   # Pinocchio 0.12 programs
 cargo add blubber                        # Anchor or plain &mut [u8] handlers
 ```
 
-- **`derive`** (default) — `#[blubber::account]`, `#[blubber::record]`, `#[blubber::newtype]`.
-- **`pinocchio`** — Pinocchio 0.12 adapter (`blubber::pinocchio::{create, account, account_readonly, edit_pair}`, `Grow`, `Payer`, `StateAuth`, `RefundPolicy`), guards (`blubber::guard`), `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
-- **`alloc`** — host-side `blubber::export_schema_json` for `blubber-codegen`.
+- **`derive`** (default) - `#[blubber::account]`, `#[blubber::record]`, `#[blubber::newtype]`.
+- **`pinocchio`** - Pinocchio 0.12 adapter (`blubber::pinocchio::{create, account, account_readonly, edit_pair}`, `Grow`, `Payer`, `StateAuth`, `RefundPolicy`), guards (`blubber::guard`), `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
+- **`alloc`** - host-side `blubber::export_schema_json` for `blubber-codegen`.
 
 ## Try it on the host
 

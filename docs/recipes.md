@@ -230,13 +230,13 @@ fn main() -> blubber::Result<()> {
 ## Handle absence and callback errors
 
 - `get`, `as_<variant>_mut()` and `some_mut()` return `Ok(None)` when absent; `at_mut(index_or_key)` consumes the child handle and returns `IndexOutOfBounds` or `MissingKey`.
-- Each individual in-place edit validates before writing, leaving bytes untouched on `Err`. Inside a multi-step closure, earlier completed writes stay in the buffer until Solana rolls back the transaction — always propagate errors with `?`.
+- Each individual in-place edit validates before writing, leaving bytes untouched on `Err`. Inside a multi-step closure, earlier completed writes stay in the buffer until Solana rolls back the transaction, so propagate errors with `?`.
 
 ## Call another program
 
 Wrap cross-program calls in `.cpi_locked(|state, _lock| ...)` on `pinocchio::account`: Blubber sets `FLAG_CPI_LOCK` (`bytes[13] |= 0x02`, ~2 CU) and releases the borrow, rejects re-entrant opens with `ErrorKind::CpiLocked`, and clears the lock while running `open_verified` on return (re-locking and rejecting tampered accounts).
 
-To edit two Blubber accounts in one instruction, call `pinocchio::edit_pair::<A, B>(first, second, program_id, |mut first, mut second| ...)` — it checks distinctness (`DuplicateAccount`), owner, liveness, closed markers and CPI locks together. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
+To edit two Blubber accounts in one instruction, call `pinocchio::edit_pair::<A, B>(first, second, program_id, |mut first, mut second| ...)`. It checks distinctness (`DuplicateAccount`), owner, liveness, closed markers and CPI locks together. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
 
 ## Migrate a Borsh account
 

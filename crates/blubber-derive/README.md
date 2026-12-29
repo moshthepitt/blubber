@@ -15,6 +15,6 @@ Field names and enum variant names are hashed into the account's discriminator (
 
 ## Usage
 
-Add [`blubber`](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#install) with its default `derive` feature — it re-exports `account`, `record` and `newtype` alongside the traits their expanded code requires.
+Add [`blubber`](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#install) with its default `derive` feature. It re-exports `account`, `record` and `newtype` alongside the traits their expanded code requires.
 
 If you invoke `blubber_derive` directly, keep `blubber` in `Cargo.toml` so macro expansion can resolve `blubber` items. See the [crate rustdoc](https://docs.rs/blubber-derive/0.6.0/blubber_derive/) and [`blubber::example_generated`](https://docs.rs/blubber/0.6.0/blubber/example_generated/index.html) for expanded output.

@@ -1,6 +1,6 @@
 # `blubber-client`
 
-Read, encode and lazily view [Blubber](https://github.com/moshthepitt/blubber) Solana accounts in TypeScript — and fetch them safely with `@solana/kit`.
+Read, encode and lazily view [Blubber](https://github.com/moshthepitt/blubber) Solana accounts in TypeScript, and fetch them safely with `@solana/kit`.
 
 - **Tiny single JS/TS bundle:** `< 12 KiB` gzipped for browser, Node, Bun and Deno (zero `node:*` built-ins or `Buffer`). Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB each.
 - **Zero-drift codegen:** Generate `schema.ts` and `@solana/kit` helpers straight from Rust with `blubber-codegen`, with discriminator (8-byte account type tag) and layout checks baked in.
@@ -24,7 +24,7 @@ Export `blubber-schema.json` from a host test (`blubber::export_schema_json`, re
 blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json
 ```
 
-Every `blubber-client/kit` fetch and decode checks `programAddress`, `!executable`, `lamports > 0n`, format version, not closed (rejects the `[0xFF; 8]` permanent closed marker and `FLAG_CLOSED`), not CPI-locked, and copies bytes into a private snapshot — rejecting invalid or tampered accounts before returning data:
+Every `blubber-client/kit` fetch and decode checks `programAddress`, `!executable`, `lamports > 0n`, format version, not closed (rejects the `[0xFF; 8]` permanent closed marker and `FLAG_CLOSED`), not CPI-locked, and copies bytes into a private snapshot, rejecting invalid or tampered accounts before returning data:
 
 ```ts
 import { createSolanaRpc, address } from '@solana/kit';

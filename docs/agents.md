@@ -27,13 +27,13 @@ Route to the task below, follow the 0.6 API guard and checklist, then run [Test 
 ## Check the handler
 
 1. **MUST** declare Pinocchio entrypoints with `blubber::entrypoint!` and import `AccountView` and `Address` from `blubber::pinocchio_sdk`.
-2. **MUST** pass the runtime `program_id` (or a trusted constant) to `pinocchio::account` / `create` — **NEVER** trust an owner or program ID from instruction data.
+2. **MUST** pass the runtime `program_id` (or a trusted constant) to `pinocchio::account` / `create`. **NEVER** trust an owner or program ID from instruction data.
 3. **MUST** verify signers with `blubber::guard` and chain `.authorize(...)` or `.authorize_pda(...)` before `.grow(Grow::Spare { .. })` or `.edit(...)`.
 4. **MUST** choose the open mode explicitly: `open`/`edit` for trusted accounts, `open_path_checked` for `PagedMap`/`PagedSet` lookups, `open_verified`/`edit_verified` for untrusted bytes.
 5. **MUST** propagate every fallible edit error with `?` so Solana rolls back earlier writes in the same instruction.
 6. **MUST** wrap cross-program calls in `.cpi_locked(|state, _lock| ...)` and use `pinocchio::edit_pair` when editing two Blubber accounts together.
 7. **MUST** end `StateAuth::PdaWithBump` and `Payer::Pda` seeds with the bump byte (or use `StateAuth::CanonicalPda { seeds }`).
-8. **MUST** shrink and refund via `.trim(RefundPolicy::IfRentExempt(recipient))` and close via `.close(recipient)` — **NEVER** close by zeroing lamports manually.
+8. **MUST** shrink and refund via `.trim(RefundPolicy::IfRentExempt(recipient))` and close via `.close(recipient)`. **NEVER** close by zeroing lamports manually.
 9. **NEVER** ignore `cargo build-sbf` stack-frame warnings; move heavy match arms into `#[inline(never)]` helpers to stay under 3,840 B (Solana's hardware limit is 4,096 B).
 
 ## Test the handler

@@ -34,8 +34,8 @@ Measured by the `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1, platform-t
 ## Budgeting your handler
 
 - **Whole, idle and delta CU:** **Whole CU** is the total instruction cost (setup, open, edit and commit). **Idle** is a matching control run without the operation, and **Delta** is whole CU minus idle. Compare deltas only when both runs use the same open mode, because subtracting a lazy idle from a verified run leaves the validation scan inside the delta.
-- **Account size, growth and CU caps:** Solana caps an account at **10 MiB** and per-invocation growth at **10,240 bytes**, plus a shared per-transaction growth cap. Full-account scans and large shifts can hit the default **200,000 CU** per-instruction limit or **1,400,000 CU** per-transaction cap well before 10 MiB — cap collection sizes or shard across bounded PDAs.
-- **SBF 4 KiB stack limit:** An SBF call frame is limited to **4,096 bytes** of stack space, and `cargo build-sbf` only prints a warning when a function exceeds it — treat stack warnings as failures. `python3 scripts/verify.py sbf` inspects unstripped `.stack_sizes` and enforces a **3,840-byte** ceiling on both SBF v3 and v0.
+- **Account size, growth and CU caps:** Solana caps an account at **10 MiB** and per-invocation growth at **10,240 bytes**, plus a shared per-transaction growth cap. Full-account scans and large shifts can hit the default **200,000 CU** per-instruction limit or **1,400,000 CU** per-transaction cap well before 10 MiB; cap collection sizes or shard across bounded PDAs.
+- **SBF 4 KiB stack limit:** An SBF call frame is limited to **4,096 bytes** of stack space, and `cargo build-sbf` only prints a warning when a function exceeds it, so treat stack warnings as failures. `python3 scripts/verify.py sbf` inspects unstripped `.stack_sizes` and enforces a **3,840-byte** ceiling on both SBF v3 and v0.
 - **Release profile sensitivity:** Measured SBF frame sizes and CU use `[profile.release]` with `lto = "fat"`, `codegen-units = 1` and `overflow-checks = true`; other profiles (such as thin LTO or higher `codegen-units`) can change both stack frames and CU.
 
 ## Reproduce
