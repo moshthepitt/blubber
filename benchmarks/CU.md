@@ -1,14 +1,10 @@
-# Compute-unit datasets
+# Compute-unit budgets
 
-This page documents two sets of Solana compute-unit (CU) data: the current **v0.6.0** headline SBF v3 budgets enforced in [`benchmarks/budgets.toml`](budgets.toml), and the archived **v0.4** baseline CSV series under `benchmarks/data/*.csv`. SBF is Solana's on-chain build target; v3 is the primary architecture and v0 stays supported alongside it.
-
-Take the `map_fixed_n1000_lookup_hit_front_plain` row in [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv) as a sample v0.4 CSV row. It looks up an ordinary distinct key (not a shared-prefix key) near the front of a fixed-value map on SBF v0 and takes 706 CU for the whole instruction.
-
-A measurement's scope depends on the workload, the caller and the run setup, so check the column rules below before comparing rows. For narrative summaries, see [`docs/performance.md#find-the-numbers`](../docs/performance.md#find-the-numbers). For cross-library methods, see [`benchmarks/COMPARE.md#method`](COMPARE.md#method). For historical caller-side map rewrites, see [`benchmarks/TRAVERSAL.md#ordinary-caller-costs`](TRAVERSAL.md#ordinary-caller-costs).
+This page documents Blubber `0.6.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 15 Solana crates, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy, path-checked and verified open modes, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
 
 ## v0.6.0 headline budgets (SBF v3)
 
-These 22 whole-instruction SBF v3 measurements come from the v0.6.0 `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1). Each row is enforced as a regression ceiling (5% above measured CU, rounded up) in [`benchmarks/budgets.toml`](budgets.toml).
+Measured by the `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1, platform-tools v1.53). Each ceiling in [`benchmarks/budgets.toml`](budgets.toml) is enforced at +5% above measured whole CU (rounded up):
 
 | Scenario | Measured whole CU | Budget ceiling |
 |---|---:|---:|
@@ -35,55 +31,21 @@ These 22 whole-instruction SBF v3 measurements come from the v0.6.0 `compute_uni
 | `trim_refund_64` | 350 | 368 |
 | `tour` | 54,443 | 57,166 |
 
-## Choose a dataset (archived v0.4 baseline series)
+## Budgeting your handler
 
-Each family has a v0 and a v3 CSV under `benchmarks/data/`:
-
-- **Scaling** - [`benchmarks/data/scaling-v0.csv`](data/scaling-v0.csv) and [`benchmarks/data/scaling-v3.csv`](data/scaling-v3.csv) measure collections across size and depth. Search for a scenario name such as `map_fixed_n1000_lookup_hit_front_plain` to find its row.
-- **Lease** - [`benchmarks/data/lease-v0.csv`](data/lease-v0.csv) and [`benchmarks/data/lease-v3.csv`](data/lease-v3.csv) measure headroom, account growth and rent settlement.
-- **Extended** - [`benchmarks/data/extended-v0.csv`](data/extended-v0.csv) and [`benchmarks/data/extended-v3.csv`](data/extended-v3.csv) measure allocator choices, checked mutable paths, `ref_methods` and `to_owned`.
-- **Runtime** - [`benchmarks/data/runtime-v0.csv`](data/runtime-v0.csv) and [`benchmarks/data/runtime-v3.csv`](data/runtime-v3.csv) measure invocation, transaction, sequence and scalar runs, including expected errors.
-
-## Read a row
-
-CU is Solana's runtime work measure. Whole CU is the instruction total. Idle is a matching setup-and-finish control run, and delta subtracts idle from whole CU. Check the baseline policy before comparing deltas, because subtracting an idle with a different opening or validation policy leaves that extra work in the delta:
-
-- Scaling CSVs pick a read, checked read or mutable idle for the operation family and require the baseline to keep the starting bytes unchanged.
-- Lease CSVs use the `same` action with matching headroom, funding, refund and reservation settings.
-- Extended CSVs use a lazy idle for checked mutable rows, so their delta includes validation. The `ref_methods` and `to_owned` rows use checked idles.
-- Runtime CSVs report whole CU only and have no idle or delta columns.
-
-Diagnostic phase columns come from separately built calibrated markers. Use them to see where time goes inside an operation, not as uninstrumented instruction totals. In those columns, `moved_bytes` counts relocated byte ranges, and `ends` counts visited offset-table entries including unchanged ones.
-
-Capacity is available storage. Used length covers the header and live payload. Spare is the physical space beyond used length, so storage and raw-lease physical byte columns include spare while used-byte columns do not. Depth counts schema nodes from root to leaf.
-
-Lease CSVs also record opened and peak bytes, mid-edit resizes, zeroing, funding CPIs, top-ups, refunds, probe and resize counts, and allocator overhead. Heap is dynamic memory, and OOM means a run ran out of heap. Extended CSVs record the allocator policy.
-
-Runtime CSVs record scope, expected results, and before-and-after bytes and lamports. Solana caps account growth at the 10 MiB account limit, the 10,240-byte per-invocation limit and shared transaction limits, so a local growth request can receive less room. On Solana runtime rent errors, the account columns show the state the harness returned. Profile 0 copies account data, profile 1 uses Solana's SIMD-0460 account copy path, and profile 2 uses direct mapping, which maps account data straight into guest memory without copying.
-
-## Sample rows
-
-| SBF | Scenario | Whole CU | Idle CU | Delta CU |
-|---|---|---|---|---|
-| v0 | `list_fixed_n10_validate_all_plain` | 484 | 223 | 261 |
-| v3 | `list_fixed_n10_validate_all_plain` | 480 | 219 | 261 |
-| v0 | `map_fixed_n1000_lookup_hit_front_plain` | 706 | 227 | 479 |
-| v3 | `map_fixed_n1000_lookup_hit_front_plain` | 702 | 223 | 479 |
-| v0 | `lease_n1000_UpTo32_grow8_prepaid` | 821 | 548 | 273 |
-| v3 | `lease_n1000_UpTo32_grow8_prepaid` | 819 | 546 | 273 |
-| v0 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,606 | 275 | 1,331 |
-| v3 | `list_fixed_n1_get_mut_front_plain_no_alloc` | 1,602 | 271 | 1,331 |
-| v0 | `fresh_windows_profile2` | 1,150 | n/a | n/a |
-| v3 | `fresh_windows_profile2` | 1,144 | n/a | n/a |
+- **Whole, idle and delta CU:** **Whole CU** is the total instruction cost (setup, open, edit and commit). **Idle** is a matching control run without the operation, and **Delta** is whole CU minus idle. Compare deltas only when both runs use the same open mode, because subtracting a lazy idle from a verified run leaves the validation scan inside the delta.
+- **Account size, growth and CU caps:** Solana caps an account at **10 MiB** and per-invocation growth at **10,240 bytes**, plus a shared per-transaction growth cap. Full-account scans and large shifts can hit the default **200,000 CU** per-instruction limit or **1,400,000 CU** per-transaction cap well before 10 MiB — cap collection sizes or shard across bounded PDAs.
+- **SBF 4 KiB stack limit:** An SBF call frame is limited to **4,096 bytes** of stack space, and `cargo build-sbf` only prints a warning when a function exceeds it — treat stack warnings as failures. `python3 scripts/verify.py sbf` inspects unstripped `.stack_sizes` and enforces a **3,840-byte** ceiling on both SBF v3 and v0.
+- **Release profile sensitivity:** Measured SBF frame sizes and CU use `[profile.release]` with `lto = "fat"`, `codegen-units = 1` and `overflow-checks = true`; other profiles (such as thin LTO or higher `codegen-units`) can change both stack frames and CU.
 
 ## Reproduce
 
-Run `bash scripts/reproduce.sh sbf` (`bash scripts/reproduce.sh sbf smoke` for a quick check), or `python3 scripts/verify.py sbf`, from the repository root. The command verifies the SBF toolchain, builds the v3 and v0 ELFs, checks `.stack_sizes <= 3,840 B` and `.text` caps, and runs the negative stack-overflow and thin-LTO build checks. It then executes the Mollusk SBF v3 test suites and enforces all 22 headline SBF v3 CU budgets in [`benchmarks/budgets.toml`](budgets.toml).
+Run `python3 scripts/verify.py sbf` (`python3 scripts/verify.py sbf smoke` for a quick check) from the repository root. It verifies the SBF toolchain, builds the v3 and v0 ELFs, checks `.stack_sizes <= 3,840 B` and `.text` caps, runs the negative stack-overflow and thin-LTO checks, executes all 8 Mollusk SBF v3 runtime suites, and enforces all 22 CU ceilings in [`benchmarks/budgets.toml`](budgets.toml).
 
-Once `verify.py sbf` has populated `target/verify-sbf-v3`, you can run the `compute_units` Mollusk benchmark directly:
+Once `verify.py sbf` has populated `target/verify-sbf-v3`, run the `compute_units` benchmark directly:
 
 ```bash
 SBF_OUT_DIR="$PWD/target/verify-sbf-v3" cargo +1.100.0 bench -p blubber-mollusk --bench compute_units --locked
 ```
 
-Primary measurements run on Mollusk 0.17.1 (Agave 4.4.1) with `all_enabled()` runtime features and the default rent rate of 6,960 lamports per byte. A one-time check on 2026-11-23 at mainnet slot 473,099,816 ([`mainnet-features-2026-11-23.tsv`](data/mainnet-features-2026-11-23.tsv), all 51 Agave 4.4.1 runtime features, `pending` inactive) produced identical CU to `all_enabled()` on both v0 and v3. A comparison run at 5,080 lamports per byte changed funding and refund lamports proportionally with zero CU difference.
+Measurements use Mollusk 0.17.1 (Agave 4.4.1) with `all_enabled()` runtime features and the default rent rate of 6,960 lamports/byte. A one-time check at mainnet slot 473,099,816 (all 51 Agave 4.4.1 features, `pending` inactive) produced identical CU to `all_enabled()` on both v0 and v3, and a 5,080 lamports/byte check changed only funding/refund lamports with zero CU difference.

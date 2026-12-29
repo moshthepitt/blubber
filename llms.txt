@@ -1,15 +1,14 @@
 # Blubber
 
-> Safe-Rust (`#![forbid(unsafe_code)]`), Verus-verified library for growable lists, strings, maps and sets inside Solana accounts (`&mut [u8]`), with an optional `no_std` heap-free Pinocchio 0.12 adapter, Rust-to-TypeScript schema export (`blubber-codegen`), and a unified TypeScript client (`blubber-client`, under 12 KiB gzipped).
+> Safe-Rust (`#![forbid(unsafe_code)]`), Verus-verified library for growable lists, strings, maps and sets inside Solana accounts (`&mut [u8]`), with an optional `no_std` heap-free Pinocchio 0.12 adapter, Rust-to-TypeScript schema export (`blubber-codegen`), and a TypeScript client (`blubber-client`, under 12 KiB gzipped).
 
 ## Core documentation
 
-- Need an overview, install commands or Pinocchio quickstart -> [README.md](README.md)
-- Writing a Solana handler or checking handler rules -> [docs/agents.md](docs/agents.md)
+- Need an overview, install commands or quickstart -> [README.md](README.md)
+- Writing a Solana handler or checking 0.6 handler rules -> [docs/agents.md](docs/agents.md)
 - Defining your first Rust account, picking collections, sizing spare bytes or fixing Pinocchio version mismatches -> [docs/guide.md](docs/guide.md)
-- Looking up a recipe (PDA funding, `trim`, `close`, `cpi_locked`, `edit_pair`, Anchor `&mut [u8]`, `get_disjoint_mut`, Borsh migration, Rust indexers) -> [docs/recipes.md](docs/recipes.md)
-- Choosing lazy, path-checked or checked open modes, authority checks, failure safety or schema migrations -> [docs/trust-model.md](docs/trust-model.md)
-- Budgeting compute units (CU), heap or SBF stack frames -> [docs/performance.md](docs/performance.md)
+- Looking up a recipe (Anchor `&mut [u8]`, PDA funding, `trim`, `close`, `cpi_locked`, `edit_pair`, `get_disjoint_mut`, Borsh migration, Rust indexers) -> [docs/recipes.md](docs/recipes.md)
+- Choosing lazy, path-checked or verified open modes, authority checks, failure safety or schema migrations -> [docs/trust-model.md](docs/trust-model.md)
 - Checking exact binary byte layouts (16-byte header, `ChunkedList`, `PagedMap`, SHA-256 identity, `splice` rules, error codes `0xB101`..`0xB126`, Pinocchio limits) -> [SPEC.md](SPEC.md)
 - Auditing Verus proofs (669 verified items, end-to-end `splice` preservation), 102 Kani harnesses, Miri, mutation testing, fuzzing or trust boundaries -> [ASSURANCE.md](ASSURANCE.md)
 
@@ -22,7 +21,6 @@
 
 - Working on Blubber itself or running local verification lanes -> [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
 - Reporting a security bug or checking supported versions -> [SECURITY.md](SECURITY.md)
-- Inspecting SBF v3/v0 stack and CU budgets (`benchmarks/budgets.toml`) and archived v0.4 datasets -> [benchmarks/CU.md](benchmarks/CU.md)
-- Comparing Blubber against Borsh, fixed-layout and dynamic Solana libraries -> [benchmarks/COMPARE.md](benchmarks/COMPARE.md)
-- Reading archived v0.4 collection traversal and staging measurements -> [benchmarks/TRAVERSAL.md](benchmarks/TRAVERSAL.md)
+- Budgeting compute units (CU), heap and SBF v3/v0 stack frames (`benchmarks/budgets.toml`) -> [benchmarks/CU.md](benchmarks/CU.md)
+- Comparing Blubber v0.6 against 11 peer Solana serialisation and account libraries (15 benchmarked modes, including gaps) -> [benchmarks/COMPARE.md](benchmarks/COMPARE.md)
 - Reviewing 0.6.0 changes and release history -> [CHANGELOG.md](CHANGELOG.md)

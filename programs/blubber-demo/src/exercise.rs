@@ -127,7 +127,7 @@ fn exercise_text_and_enum(acct: &mut MyAccountMut<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Runs the complete Wire Format v2 read/edit tour after checking the stored authority.
+/// Runs the complete Blubber read/edit tour after checking the stored authority.
 ///
 /// Expects an account initialized from [`crate::state::seed`].
 pub fn exercise(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {

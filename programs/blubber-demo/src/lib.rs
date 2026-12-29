@@ -1,9 +1,9 @@
-//! Acceptance program for the Blubber v0.6 Wire Format v2 account API.
+//! Acceptance program for the Blubber account API.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
-/// The v0.6 account API acceptance exercise.
+/// Account API tour exercise.
 pub mod exercise;
 /// Shared tour schema and borrowed initialization input.
 pub mod state;

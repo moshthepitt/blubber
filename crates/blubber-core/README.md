@@ -1,26 +1,25 @@
 # `blubber-core`
 
-`blubber-core` is the low-level, allocation-free, Verus-verified byte engine underneath `blubber`. Most Solana programs should depend on [`blubber`](https://github.com/moshthepitt/blubber/blob/v0.6.0/crates/blubber/README.md#what-this-crate-gives-you) instead.
+The low-level, allocation-free, Verus-verified byte engine underneath `blubber`. Most Solana programs should depend on [`blubber`](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#what-this-crate-gives-you) instead.
 
-## Depend on `blubber` in program code
+## Why programs depend on `blubber`
 
-Calling `blubber-core` directly means you have to uphold bounds, header and offset preconditions yourself. `blubber` wraps `blubber-core`'s primitives in generated `Ref` and `Mut` handles that uphold those preconditions for you.
+Calling `blubber-core` directly means upholding every bounds, header and offset precondition yourself. `blubber` wraps these primitives in generated `Ref` and `Mut` handles that enforce those rules for you.
 
 ## What's inside
 
-`blubber-core` is `#![no_std]` and `#![forbid(unsafe_code)]`, with no runtime layout interpreter. It exposes verified primitives for:
+`blubber-core` is `#![no_std]` and `#![forbid(unsafe_code)]`, with no runtime layout interpreter. It provides verified primitives for:
 
-- 16-byte account headers (`envelope`: parse, init, `[0xFF; 8]` + `FLAG_CLOSED` tombstone, `FLAG_CPI_LOCK`, `edit_gen`)
-- Overlap-safe directional byte moves (`move_bytes`) and strided directory splicing (`splice`)
-- Blocked variable lists (`chunked_list`) and inline/paged B+tree maps and sets (`paged_map`)
-- Sorted-map batch operations (`map_ops`), pairwise-disjoint index checks (`disjoint`), key search (`search`), UTF-8 validation (`validate_utf8`), and panic-free word/byte encoding (`encode`, `words`, `Error`, `ErrorKind`)
+- 16-byte account headers — parse, init, permanent closed marker (`[0xFF; 8]` + `FLAG_CLOSED`), CPI (cross-program call) lock flag (`FLAG_CPI_LOCK`), and edit counter (`edit_gen`)
+- Overlap-safe byte shifts (`move_bytes`) and in-place single byte shifts across offset directories
+- Blocked variable lists (`chunked_list`) and paged B+tree maps and sets (`paged_map`)
+- Sorted-map batch edits (`map_ops`), non-overlapping index checks (`disjoint`), binary key search (`compare_keys`, `Search`), UTF-8 validation (`validate_utf8`), and panic-free integer encoding (`encode`, `Error`, `ErrorKind`)
 
-See the example in [crate rustdoc](https://docs.rs/blubber-core/0.6.0/blubber_core/).
+See the [crate rustdoc](https://docs.rs/blubber-core/0.6.0/blubber_core/) for module-level API examples.
 
-## Verification scope
+## Auditor scope
 
-[Verus](https://github.com/verus-lang/verus) checks `blubber-core` under `--no-cheating --rlimit 60` (**669 verified items**, 0 errors, 0 skipped proofs). It proves that verified operations never unwind (`no_unwind`), leave `used_len` and account bytes untouched on `Err`, place every replacement, suffix and tail byte accurately, and preserve unbounded-depth (`<= MAX_DEPTH`) schema validity end-to-end across `splice_region` and `splice_indexed`.
+- **Proved in [Verus](https://github.com/verus-lang/verus):** `--no-cheating --rlimit 60` verifies **669 items** (0 errors, 0 skipped proofs) — no panics or unwinds (`no_unwind`), zero bytes written and `used_len` unchanged on `Err`, exact byte placement across edits, and schema validity preserved up to `MAX_DEPTH` (16).
+- **Outside the proofs:** SDK wrappers, `rustc` / LLVM code generation, and your program's authority checks. There is no external security audit yet.
 
-SDK behaviour, compiler code generation and application authority sit outside those proofs.
-
-See [`SPEC.md#wire-formats`](https://github.com/moshthepitt/blubber/blob/v0.6.0/SPEC.md#wire-formats) for the wire format rules and [`ASSURANCE.md#production-proofs-and-bounds`](https://github.com/moshthepitt/blubber/blob/v0.6.0/ASSURANCE.md#production-proofs-and-bounds) for the full proof scope.
+See the [account byte format spec](https://github.com/moshthepitt/blubber/blob/main/SPEC.md#wire-formats) and the [full proof inventory](https://github.com/moshthepitt/blubber/blob/main/ASSURANCE.md#production-proofs-and-bounds).

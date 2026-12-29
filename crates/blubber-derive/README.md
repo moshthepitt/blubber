@@ -1,20 +1,20 @@
 # `blubber-derive`
 
-Procedural macros for [Blubber](https://github.com/moshthepitt/blubber/blob/v0.6.0/README.md), a Rust library that edits growable lists, strings, maps and sets inside Solana accounts (`&mut [u8]`) in place. Most programs get these macros through `blubber`'s default `derive` feature instead of depending on this crate directly.
+Procedural macros for [Blubber](https://github.com/moshthepitt/blubber/blob/main/README.md), generating typed readers and in-place editors over Solana account bytes (`&mut [u8]`). Most programs use these macros through `blubber`'s default `derive` feature rather than depending on this crate directly.
 
-## Choose a macro
+## Macros at a glance
 
-A schema describes your fields and how Blubber encodes them. An account root covers the whole account, while a nested record covers a field or collection item.
+| Macro | Use for | What it generates |
+| --- | --- | --- |
+| `#[blubber::account]` | Top-level Solana account (optional `namespace`, `semantic_epoch`, `discriminator`) | `Foo`, `FooInit<'a>`, `FooRef<'a>`, `FooMut<'a>`, `Account` impl, plus host-only export metadata (stripped on Solana SBF) |
+| `#[blubber::record]` | Nested variable-width struct or `#[repr(u8)]` enum | `Bar`, `BarInit<'a>`, `BarRef<'a>`, `BarMut<'a>`, plus `as_<variant>_mut()` in-place variant editors for enums |
+| `#[blubber::record(fixed)]` / `(fixed, padded)` | Fixed-width struct (concrete or generic) or fixed `#[repr(u8)]` enum (<= 128 B) packed with zero Rust padding | Implements `Fixed` and `Schema` directly on your type |
+| `#[blubber::newtype]` | Distinct typed fixed wrapper (`repr = T`, optional `epoch`, `wire_name`, `no_key`) | Implements `Fixed` (plus `Key` / `FixedKey` unless `no_key` is set) with its own distinct account identity |
 
-- **`#[blubber::account]`** - Defines a top-level account (optional `namespace = "..."`, `semantic_epoch = N`, `discriminator = [...]`). Generates 4 types (`Foo`, `FooInit<'a>`, `FooRef<'a>`, `FooMut<'a>`), implements `Schema` and `Account`, and emits off-chain `const EXPORT: AccountExport` (stripped on Solana SBF).
-- **`#[blubber::record]`** - Defines a nested variable struct or `#[repr(u8)]` tagged enum. Generates 4 types (`Bar`, `BarInit<'a>`, `BarRef<'a>`, `BarMut<'a>`), plus typed `as_<variant>_mut()` in-place variant editors for enums.
-- **`#[blubber::record(fixed)]` / `#[blubber::record(fixed, padded)]`** - Packs a fixed-width struct (concrete or generic) or fixed `#[repr(u8)]` enum (up to 128 bytes) with zero Rust padding. Emits 1 type (`Baz` itself implementing `Fixed` and `Schema`, plus `PodFixed` automatically when every field accepts all bit patterns).
-- **`#[blubber::newtype]`** - Defines a domain-separated fixed/key wrapper (`#[blubber::newtype(repr = T, epoch = N, wire_name = "...", no_key)]`) with distinct account identity (Tag 10). Emits 1 type implementing `Fixed` (and `PodFixed` / `Key` / `FixedKey` when its inner type does).
+Field names and enum variant names are hashed into the account's discriminator (8-byte account type tag) by default. Add `#[blubber(wire_name = "old_name")]` to keep the same account byte format when renaming a Rust field or variant. See [define a schema](https://github.com/moshthepitt/blubber/blob/main/docs/guide.md#define-a-schema).
 
-Struct field names and enum variant names are hashed into account identity by default; add `#[blubber(wire_name = "old_name")]` to keep wire identity across pure Rust renames. See the [guide](https://github.com/moshthepitt/blubber/blob/v0.6.0/docs/guide.md#define-a-schema).
+## Usage
 
-## Depend on `blubber` or invoke the macros directly
+Add [`blubber`](https://github.com/moshthepitt/blubber/blob/main/crates/blubber/README.md#install) with its default `derive` feature — it re-exports `account`, `record` and `newtype` alongside the traits their expanded code requires.
 
-Depend on [`blubber`](https://github.com/moshthepitt/blubber/blob/v0.6.0/crates/blubber/README.md#install) with its default `derive` feature. It re-exports `account`, `record` and `newtype` alongside the traits their expanded code needs.
-
-If you invoke `blubber_derive` directly, you still need `blubber` in `Cargo.toml`, because macro expansion resolves `blubber` as its companion crate. See the example in [crate rustdoc](https://docs.rs/blubber-derive/0.6.0/blubber_derive/) and the rendered [`blubber::example_generated`](https://docs.rs/blubber/0.6.0/blubber/example_generated/index.html) module on docs.rs.
+If you invoke `blubber_derive` directly, keep `blubber` in `Cargo.toml` so macro expansion can resolve `blubber` items. See the [crate rustdoc](https://docs.rs/blubber-derive/0.6.0/blubber_derive/) and [`blubber::example_generated`](https://docs.rs/blubber/0.6.0/blubber/example_generated/index.html) for expanded output.

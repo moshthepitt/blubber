@@ -20,40 +20,44 @@ pub struct Queue {
 }
 
 /// Accounts: `[queue, authority, payer, system_program]`. Opcodes: `0` create, `1` push `u64`, `2` migrate Borsh.
-pub fn process_instruction(id: &Address, accts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [state, auth, payer, system_program] = accts else {
+pub fn process_instruction(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    data: &[u8],
+) -> ProgramResult {
+    let [state, authority, payer, system_program] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut ix = IxCursor::new(data);
+    let mut cursor = IxCursor::new(data);
     let funding = Payer::Signer {
         payer,
         system_program,
     };
-    match ix.take_u8()? {
+    match cursor.take_u8()? {
         0 => {
-            ix.finish()?;
+            cursor.finish()?;
             let init = QueueInit {
-                authority: *guard::require_signer(auth)?,
+                authority: *guard::require_signer(authority)?,
                 values: &[],
             };
-            pinocchio::create::<Queue>(state, id, funding, 0, StateAuth::Signer, init)
+            pinocchio::create::<Queue>(state, program_id, funding, 0, StateAuth::Signer, init)
         }
         1 => {
-            let val = ix.take_u64()?;
-            ix.finish()?;
-            let signer = *guard::require_signer(auth)?;
+            let value = cursor.take_u64()?;
+            cursor.finish()?;
+            let signer = *guard::require_signer(authority)?;
             let grow = Grow::Spare {
                 bytes: 8,
                 payer: funding,
             };
-            pinocchio::account::<Queue>(state, id)
-                .authorize(|q| guard::require_authority(q.authority(), &signer))?
+            pinocchio::account::<Queue>(state, program_id)
+                .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
                 .grow(grow)?
-                .edit(|mut q| q.values().push(val))
+                .edit(|mut queue| queue.values().push(value))
         }
         2 => {
-            ix.finish()?;
-            migrate::run(id, state, auth, payer, system_program)
+            cursor.finish()?;
+            migrate::run(program_id, state, authority, payer, system_program)
         }
         _ => Err(ProgramError::InvalidInstructionData),
     }

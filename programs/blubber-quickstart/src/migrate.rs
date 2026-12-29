@@ -1,4 +1,4 @@
-//! In-place Borsh-to-Blubber v2 `Queue` migration (`Opcode 2`).
+//! In-place Borsh-to-Blubber `Queue` migration (`Opcode 2`).
 
 use crate::Queue;
 use blubber::guard;
@@ -60,7 +60,7 @@ pub(crate) fn run(
         old.len()
     };
 
-    // Envelope v2 (16 B) replaces the 8-byte Borsh discriminator (+8 B total).
+    // Blubber's 16-byte header replaces the 8-byte Borsh discriminator (+8 B total).
     let new_len = old_len
         .checked_add(8)
         .ok_or_else(|| ProgramError::from(Error::from(ErrorKind::ArithmeticOverflow)))?;

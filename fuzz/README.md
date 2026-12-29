@@ -52,8 +52,8 @@ When a fuzz run finds a failure, reduce it to a minimal input and add a named de
 
 ## Check what the run covered
 
-A lazy open (`open`) checks the 16-byte header up front and validates each variable field as you touch it. When a target runs a fallible read or edit on an invalid root, corrupt bytes outside the touched path can stay untouched. Earlier edits that succeeded before a later error also remain in storage unless the transaction rolls back or the caller restores the bytes.
+Lazy, path-checked and verified open modes follow [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode) (including untouched corrupt paths on lazy open and multi-step write visibility before rollback).
 
-Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Strict validation (`open_verified` / `Schema::validate`) still checks the complete selected region. The input layout is in [`src/lib.rs`](src/lib.rs).
+Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Verified open (`open_verified` / `Schema::validate`) still checks the complete selected region. The input layout is in [`src/lib.rs`](src/lib.rs).
 
 The host fixtures test 28 representative schemas and containers up to depth 16/17, and edit histories are capped per input. Because the schemas and histories are bounded, a passing timed run is bounded evidence, not a proof over every schema or history length. Continuous fuzzing runs in `nightly.yml`, and deterministic host replays run on every workspace test pass. See [`ASSURANCE.md#reproduce`](../ASSURANCE.md#reproduce) for proof boundaries and reproduction commands.

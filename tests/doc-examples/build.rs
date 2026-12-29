@@ -11,7 +11,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("guide.md", "../../docs/guide.md"),
         ("recipes.md", "../../docs/recipes.md"),
         ("trust-model.md", "../../docs/trust-model.md"),
-        ("performance.md", "../../docs/performance.md"),
         ("crates-blubber-readme.md", "../../crates/blubber/README.md"),
     ] {
         println!("cargo:rerun-if-changed={source}");

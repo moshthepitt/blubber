@@ -1,10 +1,28 @@
 # Blubber
 
-Growable lists, strings, maps and sets inside one Solana account (`&mut [u8]`). You edit them straight in place with no heap allocator and no `unsafe`, backed by a byte engine mathematically proved in [Verus](https://github.com/verus-lang/verus).
+Growable lists, strings, maps and sets inside one Solana account (`&mut [u8]`). Edited in place with no heap allocator and no `unsafe`, backed by a byte engine proved in [Verus](https://github.com/verus-lang/verus). Works in **Anchor**, **Pinocchio**, or any `&mut [u8]` slice.
 
-I've been writing Solana programs since the first version of [Anchor](https://github.com/solana-foundation/anchor). Back then, if you wanted a map, the advice was one Program Derived Address (PDA) per entry - which works, until every instruction has to pass around a pile of extra accounts. Fixed-size account structs (`bytemuck`, Anchor zero-copy) make you guess a max length up front and pay rent (Solana's storage deposit) for empty slots. A 1,000-slot `u64` array locks 8,008 bytes even with 100 items inside; for those 100 items, Blubber takes 820 bytes. Borsh copies the whole account onto Solana's 32 KiB heap, where large maps and strings hit out-of-memory fast. When I worked on Star Atlas, we hit that wall hard enough to leave Anchor and build [Star Frame](https://github.com/staratlasmeta/star_frame).
+I've been writing Solana programs since Anchor v0.1. Fixed zero-copy structs make you guess a max size up front and pay rent for empty slots; Borsh copies the whole account onto Solana's 32 KiB heap and hits out-of-memory fast; one PDA (program-owned address) per map entry forces every instruction to pass a pile of extra accounts. On Star Atlas we hit that wall hard enough to leave Anchor and build [Star Frame](https://github.com/staratlasmeta/star_frame). I built Blubber so you don't have to switch frameworks to fix account layout — it's just a Rust library.
 
-So I built Blubber as a library instead of another framework. Put `#[blubber::account]` on a Rust struct and you get typed readers and editors over raw account bytes - through `blubber::pinocchio` in [Pinocchio](https://github.com/anza-xyz/pinocchio), inside Anchor via `account_info.try_borrow_mut_data()?`, or on any `&mut [u8]` slice in tests.
+## The numbers (Solana SBF, 1,000 items)
+
+Measured across 11 peer Solana serialisation and account libraries (15 benchmarked modes) on Mollusk 0.17.1 / Agave 4.4.1 ([full benchmarks](benchmarks/COMPARE.md)):
+
+| Metric | Blubber | Peers |
+| --- | --- | --- |
+| **Mainnet 32 KiB heap survival** | **16 / 18** ops pass (0 B heap on fixed & single-item ops) | Star Frame 15/18 · Zeropod & Wincode 11/18 · **Borsh 5/18 (13 OOM)** |
+| **Account rent (100 map entries)** | **4,020 B** (`FlatMap<Address, u64>`) | Sokoban 1,000-slot map **56,032 B** (~93% less rent) |
+| **Account rent (1,000 × 8 B strings)** | **10,272 B** (`ChunkedList<Str>`) | Borsh **12,004 B** (-14%) · Star Frame **16,012 B** (-36%) |
+| **`List<u64>` sum (CU — compute units)** | **6,353 CU** (#1 of 10 tested) | Anchor fixed array 10,277 · Bytemuck 10,294 · Borsh 27,480 |
+| **`Map<Address, u64>` lookup** | **488 CU** (middle key) | Star Frame 537 · Manifest 572 · **Borsh 188,940** (387× slower) |
+| **Grow 1 string in 1,000-string list** | **4,255 CU** (#1 of 7 tested) | Star Frame 4,268 · **Borsh 367,098** (86× slower) |
+| **`unsafe` code & proofs** | **0 `unsafe`** · **669 Verus proofs** · 102 Kani harnesses | Wincode 457 · Bytemuck 332 · Zeropod 173 · Star Frame 164 · Anchor fixed array 112 |
+
+*Lazy open (`read` / `edit`). Blubber leads all tested peers on 7 of 18 core ops and trades single-item fixed-insert speed against specialised trees and arrays — see [full benchmarks](benchmarks/COMPARE.md) and [where Blubber trails](benchmarks/COMPARE.md#where-blubber-trails).*
+
+## What it looks like
+
+Put `#[blubber::account]` on a normal Rust struct and edit collections straight inside `&mut [u8]`:
 
 ```rust
 use blubber::prelude::*;
@@ -12,66 +30,66 @@ use blubber::prelude::*;
 #[blubber::account]
 pub struct Vault {
     pub authority: Address,
-    pub fees_bps: [u16; 4],
     pub balances: FlatMap<Address, u64>,
     pub notes: ChunkedList<Str>,
 }
 
 fn main() -> blubber::Result<()> {
-    let (from, to, fee) = (
-        Address::new_from_array([1; 32]),
-        Address::new_from_array([2; 32]),
-        Address::new_from_array([3; 32]),
-    );
-    let mut data = [0u8; 512]; // Any &mut [u8] works here: Anchor, Pinocchio, or a plain buffer.
+    let (alice, bob) = (Address::new_from_array([1; 32]), Address::new_from_array([2; 32]));
+    let mut data = [0u8; 512];
     Vault::init(&mut data, VaultInit {
-        authority: from,
-        fees_bps: [5, 10, 25, 50],
-        balances: &[(from, 1_000), (to, 100), (fee, 0)],
+        authority: alice,
+        balances: &[(alice, 1_000), (bob, 0)],
         notes: &[],
     })?;
 
-    Vault::edit(&mut data, |mut v| {
-        // Borrow 3 map entries mutably at once with no unsafe or heap.
-        let mut bal = v.balances();
-        let [mut src, mut dst, mut treasury] = bal.get_disjoint_mut([&from, &to, &fee])?;
-        src.set(src.get() - 100);
-        dst.set(dst.get() + 99);
-        treasury.set(treasury.get() + 1);
-        // Then grow a chunked string list in the same account.
-        v.notes().push("transfer")
+    Vault::edit(&mut data, |mut vault| {
+        let mut balances = vault.balances();
+        let [mut from, mut to] = balances.get_disjoint_mut([&alice, &bob])?;
+        from.set(from.get() - 100);
+        to.set(to.get() + 100);
+        vault.notes().push("settled")
     })?;
 
     let view = Vault::open_verified(&data)?;
-    assert_eq!(view.balances()?.get(&to)?, Some(199));
-    assert_eq!(view.notes()?.get(0)?, Some("transfer"));
+    assert_eq!(view.balances()?.get(&bob)?, Some(100));
+    assert_eq!(view.notes()?.get(0)?, Some("settled"));
     Ok(())
 }
 ```
 
-Any single operation that runs out of space or fails validation writes zero bytes. (Inside a multi-step closure on-chain, propagate errors with `?` so Solana rolls back earlier steps too.)
+If an edit runs out of space or hits bad bytes, Verus proves it writes **zero bytes** and never panics.
 
 ## Install
 
 ```bash
-cargo add blubber --features pinocchio   # Pinocchio programs (Rust 1.89+ for all crates)
+cargo add blubber --features pinocchio   # Pinocchio 0.12 programs (Rust 1.89+)
 cargo add blubber                        # Anchor or plain &mut [u8] handlers
 npm install blubber-client               # TypeScript client (< 12 KiB gzipped)
 cargo install blubber-codegen            # Rust -> TypeScript + Codama generator
 ```
 
-Jump straight to what you need:
+## Pick your path
 
-- **Writing a Solana handler (or agent rules)** - Start at [`docs/agents.md`](docs/agents.md#find-the-task).
-- **Full documentation map** - Open [`llms.txt`](llms.txt).
-- **Building your first Pinocchio account** - Read [`docs/guide.md`](docs/guide.md#create-an-account).
-- **Anchor handlers, PDA payers, `trim`, `close`, CPI locks or Borsh migrations** - Read [`docs/recipes.md`](docs/recipes.md).
-- **Choosing open and validation modes** - Read [`docs/trust-model.md`](docs/trust-model.md#choose-a-load).
-- **Full Solana programs (including an on-chain order book)** - See [`blubber-examples`](https://github.com/moshthepitt/blubber-examples).
+- **Already on Anchor?** Keep Anchor and drop Blubber onto `try_borrow_mut_data()?` — see the [Anchor recipe](docs/recipes.md#use-blubber-in-an-anchor-handler) and the [Anchor drop-in example + live migrations](https://github.com/moshthepitt/blubber-examples/tree/main/examples/06-anchor-dropin).
+- **Building with Pinocchio?** Start with the [Pinocchio guide](docs/guide.md#create-an-account), then grab patterns for PDA payers, rent refunds, safe account close and CPI (cross-program call) locks in [recipes](docs/recipes.md).
+- **Want full Solana programs?** Browse [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) — an on-chain order book, a single-PDA AI-agent wallet, a launchpad, a claim vault, a starter board, and the Anchor drop-in library.
+- **Need a TypeScript frontend or indexer?** Generate typed clients in one command — see [`blubber-client`](clients/typescript/README.md) and [`blubber-codegen`](tools/blubber-codegen/README.md).
+- **Auditing safety, open modes or compute budgets?** Read [`docs/trust-model.md`](docs/trust-model.md#choose-an-open-mode), [`ASSURANCE.md`](ASSURANCE.md#production-proofs-and-bounds), [`benchmarks/CU.md`](benchmarks/CU.md) and [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md).
+- **Using a coding agent?** Point it at [`docs/agents.md`](docs/agents.md#find-the-task) and [`llms.txt`](llms.txt).
+
+## Collections
+
+| Collection | Best for | Key behaviour |
+| --- | --- | --- |
+| `List<T>` (`FlatList<T>`) | Fixed-width items or small variable lists | Zero extra overhead; supports `get_disjoint_mut` on fixed items |
+| `ChunkedList<T, B = 32>` | Medium to large lists of strings or variable records | 32-item chunks cut large string-list rent by ~14% vs flat offset tables |
+| `FlatMap<K, V>` / `FlatSet<K>` | Sorted maps and sets with fixed-width keys (`Address`, ints, `[T; N]`) | Compact sorted layout; supports `get_disjoint_mut`, `extend_sorted`, `remove_sorted` |
+| `Map<K, V>` (`PagedMap`) / `Set<K>` (`PagedSet`) | Large maps or sets, or any map with `Str` keys | Compact while under 2 KiB, then splits into 2 KiB B+tree pages so edits stay local |
 
 ## Pinocchio handler
 
-On-chain, `blubber::pinocchio` enforces authorise-before-grow at compile time and keeps resizing, rent top-ups, CPI locks, trimming and closing explicit - nothing runs in `Drop`:
+On-chain, `blubber::pinocchio` enforces authorise-before-grow at compile time and keeps resizes, rent top-ups, trimming and closing explicit — nothing runs in `Drop`:
 
 ```rust,no_run
 use blubber::guard;
@@ -95,54 +113,24 @@ pub fn push(
 ) -> ProgramResult {
     let signer = *guard::require_signer(authority)?;
     pinocchio::account::<Queue>(state, program_id)
-        // 1. Authorise BEFORE any resize or rent transfer CPI.
-        .authorize(|q| guard::require_authority(q.authority(), &signer))?
-        // 2. Ensure 8 spare bytes exist (skips resize + Rent::get() if already free).
+        .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
         .grow(Grow::Spare {
             bytes: 8,
             payer: Payer::Signer { payer, system_program },
         })?
-        // 3. Push in place and bump the header edit counter.
-        .edit(|mut q| q.values().push(value))
+        .edit(|mut queue| queue.values().push(value))
 }
 ```
 
-Use `blubber::entrypoint!(process_instruction)` to declare a zero-heap Pinocchio 0.12 entrypoint, `blubber::guard` for signer, PDA, SPL Token and exact instruction-cursor checks, `.cpi_locked(...)` for a 2-CU reentrancy lock across Cross-Program Invocations (CPIs), `.trim(RefundPolicy::IfRentExempt(recipient))` to shrink and safely refund rent, `.close(recipient)` to write a permanent `[0xFF; 8]` tombstone before draining lamports, and `pinocchio::edit_pair` for atomic two-account edits.
+- **Zero-heap entrypoint & guards:** `blubber::entrypoint!` for Pinocchio 0.12, plus `blubber::guard` for signers, PDAs, SPL Token accounts and instruction-data checks.
+- **Safe CPIs & multi-account edits:** `.cpi_locked(...)` locks the account across a CPI for 2 CU and re-verifies on return; `pinocchio::edit_pair` edits two accounts together.
+- **Explicit rent recovery:** `.trim(RefundPolicy::IfRentExempt(recipient))` shrinks and refunds spare rent; `.close(recipient)` writes a permanent closed marker (`[0xFF; 8]`) before draining lamports.
 
-## Collections
+## Open modes, verification & TypeScript
 
-Pick the collection that fits your account size and access pattern:
-
-- **`List<T>` (`FlatList<T>`)** - Compact flat list with zero extra overhead for fixed-width items or small variable lists.
-- **`ChunkedList<T, B = 32>`** - Blocked variable list with 2-byte inner offsets (widening automatically to 4 bytes per chunk past 32 KiB) and per-chunk UTF-8 batching for `ChunkedList<Str>`, cutting rent on large string lists by ~14% vs flat offset tables.
-- **`FlatMap<K, V>` / `FlatSet<K>`** - Compact sorted flat map and set for fixed-width keys (`Address`, integers, `[T; N]`, newtypes), supporting `get_disjoint_mut`, `extend_sorted` and `remove_sorted`.
-- **`Map<K, V>` (`PagedMap<K, V, P = 2048>`) / `Set<K>` (`PagedSet<K, P = 2048>`)** - Supports both fixed keys and `Str` keys. Starts as a compact inline root with zero page padding while under 2 KiB, then promotes to a height 1 to 4 B+tree of 2 KiB pages so inserts and updates stay local to one page without shifting the whole account.
-
-## Open modes and formal verification
-
-You choose how much validation runs at the call site:
-
-- **Lazy open (`open` / `edit`, default)** - Checks the 16-byte account header (discriminator, version, not closed, not CPI-locked, valid `used_len`) in `O(1)` time and bounds-checks each field as you touch it. Failed edits write zero bytes.
-- **Path-checked open (`open_path_checked` / `read_path_checked`)** - Adds full root-to-leaf page, separator-key and slot checks on every `PagedMap` / `PagedSet` lookup in `O(log n)` time.
-- **Checked open (`open_verified` / `edit_verified`)** - Scans every used byte against the full schema up front in `O(n)` time.
-
-Every published Rust crate enforces `#![forbid(unsafe_code)]`, and all byte shifting lives inside `crates/blubber-core`. [Verus](https://github.com/verus-lang/verus) proves **669 items** in `blubber-core` under `--no-cheating` (0 errors, 0 skipped proofs), including unbounded schema-validity preservation across `splice`, backed by **102 [Kani](https://github.com/model-checking/kani) harnesses**, Miri strict-provenance checks, mutation testing and fuzzing. There isn't an external audit yet, though that's next on my list. [`ASSURANCE.md`](ASSURANCE.md) lists exact proof counts, commands and trust boundaries.
-
-For SBF v3 and v0 stack budgets, comparison methodology and v0.6.0 cross-library numbers across 15 libraries, see [`docs/performance.md`](docs/performance.md), [`benchmarks/COMPARE.md`](benchmarks/COMPARE.md) and [`benchmarks/compare/GAPS.md`](benchmarks/compare/GAPS.md).
-
-## Rust to TypeScript in one command
-
-`#[blubber::account]` emits compile-time export metadata (`const EXPORT`, stripped on Solana SBF). Export it from a host test with `blubber::export_schema_json` (requires `alloc`) and generate `schema.ts`, `@solana/kit` helpers and Codama (Solana IDL) adapters:
-
-```bash
-blubber-codegen --kit --out-ts ts/schema.ts schema.json
-```
-
-`blubber-client` bundles the decoder, encoder, checked-by-default view engine (`viewAccount` / `viewAccountUnchecked`) and SHA-256 identity helpers into one portable ESM entrypoint (`dist/index.js` under 12 KiB gzipped; zero Node built-ins), with optional subpaths `blubber-client/kit` and `blubber-client/json` (each under 2 KiB gzipped). Every generated account ends with `.assertContract({ discriminatorHex, minAccountLen, fixedPrefixLen })`, and `blubber-codegen --check` catches Rust/TypeScript drift in CI. See [`clients/typescript/README.md`](clients/typescript/README.md) and [`tools/blubber-codegen/README.md`](tools/blubber-codegen/README.md).
-
-## Examples
-
-If you want to see Blubber in full Solana programs, [`blubber-examples`](https://github.com/moshthepitt/blubber-examples) has five Pinocchio programs and an Anchor drop-in library, including an on-chain order book, an AI-agent smart account, a token launchpad, a vault and an Anchor migration guide.
+- **Three open modes:** Lazy (`open` / `edit`, default `O(1)` header check), path-checked (`open_path_checked`, `O(log n)` B+tree check), or verified (`open_verified` / `edit_verified`, full `O(n)` scan). Pick yours in [`docs/trust-model.md`](docs/trust-model.md#choose-an-open-mode).
+- **Formally proved core:** Every published crate forbids `unsafe`. Verus proves **669 items** in `blubber-core` under `--no-cheating` (0 errors, 0 skipped proofs), backed by **102 Kani harnesses**, Miri, mutation tests and fuzzing — see [`ASSURANCE.md`](ASSURANCE.md#production-proofs-and-bounds).
+- **Zero-drift TypeScript:** Export `blubber-schema.json` from a host test with `blubber::export_schema_json` (`alloc` feature), then run `blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json`. `blubber-client` ships as a single JS/TS bundle (< 12 KiB gzipped; browser, Node, Bun and Deno) with `blubber-client/kit` and `blubber-client/json` (< 2 KiB each). Run `blubber-codegen --check` in CI to catch drift.
 
 ## Release status
 

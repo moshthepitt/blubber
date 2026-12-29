@@ -39,7 +39,7 @@ pub enum Status {
     } = 1,
 }
 
-/// Comprehensive Wire Format v2 tour account exercising all collection families and types.
+/// Tour account exercising every Blubber collection family and field type.
 #[blubber::account]
 pub struct MyAccount {
     /// Authority allowed to run mutations, CPI locks, and close.

@@ -14,23 +14,23 @@
 //!     pub balances: PagedMap<Address, u64>,
 //! }
 //!
-//! let mut buf = vec![0u8; 512];
-//! let auth = Address::new_from_array([1; 32]);
+//! let mut data = vec![0u8; 512];
+//! let authority = Address::new_from_array([1; 32]);
 //! let _ = Ledger::init(
-//!     &mut buf,
+//!     &mut data,
 //!     LedgerInit {
-//!         authority: auth,
+//!         authority,
 //!         notes: &["genesis"],
-//!         balances: &[(auth, 100)],
+//!         balances: &[(authority, 100)],
 //!     },
 //! )?;
-//! Ledger::edit(&mut buf, |mut acct| {
-//!     acct.notes().push("next")?;
-//!     acct.balances().upsert(auth, 250)
+//! Ledger::edit(&mut data, |mut ledger| {
+//!     ledger.notes().push("next")?;
+//!     ledger.balances().upsert(authority, 250)
 //! })?;
-//! let view = Ledger::open_verified(&buf)?;
+//! let view = Ledger::open_verified(&data)?;
 //! assert_eq!(view.notes()?.get(1)?, Some("next"));
-//! assert_eq!(view.balances()?.get(auth)?, Some(250));
+//! assert_eq!(view.balances()?.get(authority)?, Some(250));
 //! # Ok(())
 //! # }
 //! # #[cfg(not(feature = "derive"))]
@@ -54,10 +54,6 @@ mod recipes {}
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/trust-model.md"))]
 mod trust_model {}
-
-#[cfg(doctest)]
-#[doc = include_str!(concat!(env!("OUT_DIR"), "/performance.md"))]
-mod performance {}
 
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/crates-blubber-readme.md"))]
