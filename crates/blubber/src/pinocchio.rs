@@ -62,6 +62,10 @@ const fn is_fixed<A: Account>() -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Payer<'a> {
     /// The state account already holds sufficient lamports to cover rent.
+    ///
+    /// On [`AccountOp::grow`] (`Grow::Spare`), skips `Rent::get()` (`-220 CU`) and relies on
+    /// Solana's runtime end-of-transaction rent-exemption check; on [`create`], checks
+    /// rent-exemption eagerly and returns `Err(ErrorKind::RentShortfall)` if underfunded.
     #[default]
     Prepaid,
     /// A writable System-owned signer funds any net rent deficit.
@@ -322,9 +326,9 @@ macro_rules! impl_reads {
     (@m $($(#[$doc:meta])+ $name:ident => $open:path,)+) => {$(
         $(#[$doc])+
         #[inline(always)]
-        pub fn $name<R, E: Into<Pe>>(&self, f: impl FnOnce(A::Ref<'_>) -> Result<R, E>) -> Res<R> {
+        pub fn $name<R>(&self, f: impl FnOnce(A::Ref<'_>) -> Res<R>) -> Res<R> {
             authenticate(self.0, self.1)?;
-            f($open(&self.0.try_borrow()?)?).map_err(Into::into)
+            f($open(&self.0.try_borrow()?)?)
         }
     )+};
     ($($ty:ty $([$s:ident])?),+) => {$(
@@ -332,8 +336,6 @@ macro_rules! impl_reads {
             impl_reads!(@m
                 /// Opens a lazy (`O(1)`) immutable view over the account.
                 read => A::open,
-                /// Opens a path-checked (`O(log n)` per lookup) immutable view over the account.
-                read_path_checked => A::open_path_checked,
                 /// Opens a checked (`O(n)`) immutable view over the account.
                 read_verified => A::open_verified,
             );
@@ -345,16 +347,16 @@ macro_rules! impl_edits {
     ($($(#[$doc:meta])+ $name:ident, $(#[$tdoc:meta])+ $tname:ident => $verify:expr,)+) => {$(
         $(#[$doc])+
         #[inline(always)]
-        pub fn $name<R, E: Into<Pe>>(mut self, f: impl FnOnce(A::Mut<'_>) -> Result<R, E>) -> Res<R> {
+        pub fn $name<R>(mut self, f: impl FnOnce(A::Mut<'_>) -> Res<R>) -> Res<R> {
             let (out, _, _) = self.edit_inner($verify, f)?;
             Ok(out)
         }
         $(#[$tdoc])+
         #[inline(always)]
-        pub fn $tname<R, E: Into<Pe>>(
+        pub fn $tname<R>(
             mut self,
             refund: RefundPolicy<'_>,
-            f: impl FnOnce(A::Mut<'_>) -> Result<R, E>,
+            f: impl FnOnce(A::Mut<'_>) -> Res<R>,
         ) -> Res<R> {
             let (out, used, cur) = self.edit_inner($verify, f)?;
             apply_trim(self.0, used, cur, refund)?;
@@ -369,15 +371,12 @@ impl<'a, A: Account> AccountOp<'a, A, Unchecked> {
     /// Authenticates owner/liveness/writability, opens a lazy view, and runs `check`
     /// BEFORE any growth, rent transfer, or mutation is permitted.
     #[inline(always)]
-    pub fn authorize<E: Into<Pe>>(
-        self,
-        f: impl FnOnce(A::Ref<'_>) -> Result<(), E>,
-    ) -> Res<AccountOp<'a, A, Authorized>> {
+    pub fn authorize(self, f: impl FnOnce(A::Ref<'_>) -> Res) -> Res<AccountOp<'a, A, Authorized>> {
         check_writable_auth(self.0, self.1)?;
         let g = self.0.try_borrow()?;
         let h = crate::schema::parse_header_fast::<A>(&g)?;
         let view = A::open_ref(&g[HDR_LEN as usize..h.used_len as usize], HDR_LEN)?;
-        f(view).map_err(Into::into)?;
+        f(view)?;
         drop(g);
         Ok(AccountOp(self.0, self.1, Some(h.used_len), PhantomData))
     }
@@ -428,10 +427,10 @@ impl<'a, A: Account> AccountOp<'a, A, Authorized> {
 
 impl<'a, A: Account, S: CanMutate> AccountOp<'a, A, S> {
     #[inline(always)]
-    fn edit_inner<R, E: Into<Pe>>(
+    fn edit_inner<R>(
         &mut self,
         verify: bool,
-        f: impl FnOnce(A::Mut<'_>) -> Result<R, E>,
+        f: impl FnOnce(A::Mut<'_>) -> Res<R>,
     ) -> Res<(R, u32, usize)> {
         let mut g = match self.2 {
             Some(_) => self.0.try_borrow_mut()?,
@@ -444,9 +443,7 @@ impl<'a, A: Account, S: CanMutate> AccountOp<'a, A, S> {
             Some(u) => u,
             None => crate::schema::parse_header_fast::<A>(&g)?.used_len,
         };
-        let out = crate::schema::run_edit_parsed::<A, R, Pe>(&mut g, initial_used, verify, |h| {
-            f(h).map_err(Into::into)
-        })?;
+        let out = crate::schema::run_edit_parsed::<A, R, Pe>(&mut g, initial_used, verify, f)?;
         let used = u32::from_le_bytes([g[8], g[9], g[10], g[11]]);
         let cur = g.len();
         Ok((out, used, cur))
@@ -465,16 +462,13 @@ impl<'a, A: Account, S: CanMutate> AccountOp<'a, A, S> {
 
     /// Runs `cpi` with `FLAG_CPI_LOCK` set and data unborrowed, then always clears the lock and
     /// runs `A::open_verified` (re-locking fail-closed on tampering).
-    pub fn cpi_locked<R, E: Into<Pe>>(
-        self,
-        cpi: impl FnOnce(&mut View, CpiLockToken) -> Result<R, E>,
-    ) -> Res<R> {
+    pub fn cpi_locked<R>(self, cpi: impl FnOnce(&mut View, CpiLockToken) -> Res<R>) -> Res<R> {
         if self.2.is_none() {
             check_writable_auth_no_borrow(self.0, self.1)?;
         }
         let (d, m, f) = (&A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, is_fixed::<A>());
         envelope::set_cpi_lock(&mut self.0.try_borrow_mut()?, d, m, f)?;
-        let cpi_res = cpi(self.0, CpiLockToken(())).map_err(Into::into);
+        let cpi_res = cpi(self.0, CpiLockToken(()));
         check_writable_auth_no_borrow(self.0, self.1)?;
         finish_cpi_lock_bytes::<A, R>(&mut self.0.try_borrow_mut()?, cpi_res)
     }
@@ -504,11 +498,11 @@ impl<'a, A: Account, S: CanMutate> AccountOp<'a, A, S> {
 }
 
 /// Atomically opens two distinct Blubber accounts mutably after authenticating both.
-pub fn edit_pair<A: Account, B: Account, R, E: Into<Pe>>(
+pub fn edit_pair<A: Account, B: Account, R>(
     a: &mut View,
     b: &mut View,
     owner: &Address,
-    f: impl FnOnce(A::Mut<'_>, B::Mut<'_>) -> Result<R, E>,
+    f: impl FnOnce(A::Mut<'_>, B::Mut<'_>) -> Res<R>,
 ) -> Res<R> {
     check_distinct(a, b)?;
     check_writable_auth_no_borrow(a, owner)?;
@@ -517,9 +511,7 @@ pub fn edit_pair<A: Account, B: Account, R, E: Into<Pe>>(
     let ha = crate::schema::parse_header_fast::<A>(&ga)?;
     let hb = crate::schema::parse_header_fast::<B>(&gb)?;
     crate::schema::run_edit_parsed::<A, R, Pe>(&mut ga, ha.used_len, false, |ma| {
-        crate::schema::run_edit_parsed::<B, R, Pe>(&mut gb, hb.used_len, false, |mb| {
-            f(ma, mb).map_err(Into::into)
-        })
+        crate::schema::run_edit_parsed::<B, R, Pe>(&mut gb, hb.used_len, false, |mb| f(ma, mb))
     })
 }
 
@@ -730,6 +722,10 @@ fn transfer_signed(from: &View, to: &View, lamports: u64, seeds: &[&[u8]]) -> Re
 
 #[inline(never)]
 fn grow_and_fund(to: &mut View, o: &Address, cur: usize, target: usize, p: Payer<'_>) -> Res<bool> {
+    if matches!(p, Payer::Prepaid) {
+        to.resize(target)?;
+        return Ok(false);
+    }
     let lamports = rent_deficit(to, o, target, p, true)?;
     to.resize(target)?;
     if lamports == 0 {

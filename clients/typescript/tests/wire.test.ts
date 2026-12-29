@@ -39,21 +39,29 @@ function expectErr(fn: () => unknown, kind: keyof typeof BlubberErrorCode, offse
   return caught;
 }
 
-describe('Wire v2: ErrorKind table (1..=38) and 16-byte Envelope v2', () => {
-  it('matches blubber_core::ErrorKind 1..=38 with retired 28..=29 gaps', () => {
+describe('Wire v2: Compacted ErrorKind table (1..=33, 0xB101..=0xB121) and 16-byte Envelope v2', () => {
+  it('matches blubber_core::ErrorKind 1..=33 contiguously with zero gaps', () => {
+    assert.equal(Object.keys(BlubberErrorCode).length, 33);
     assert.equal(BlubberErrorCode.Truncated, 0xb101);
-    assert.equal(BlubberErrorCode.Closed, 0xb11b);
-    assert.equal(errorKindFromCustomCode(0xb11c), null);
-    assert.equal(errorKindFromCustomCode(0xb11d), null);
-    assert.equal(BlubberErrorCode.InvalidSchema, 0xb11e);
-    assert.equal(BlubberErrorCode.UnsupportedVersion, 0xb123);
-    assert.equal(BlubberErrorCode.InvalidFlags, 0xb124);
-    assert.equal(BlubberErrorCode.CpiLocked, 0xb125);
-    assert.equal(BlubberErrorCode.PageCapacity, 0xb126);
-    assert.equal(errorKindFromCustomCode(0xb127), null);
+    assert.equal(BlubberErrorCode.MissingKey, 0xb10c);
+    assert.equal(BlubberErrorCode.Utf8Boundary, 0xb10d);
+    assert.equal(BlubberErrorCode.Capacity, 0xb10e);
+    assert.equal(BlubberErrorCode.DepthExceeded, 0xb10f);
+    assert.equal(BlubberErrorCode.Closed, 0xb119);
+    assert.equal(BlubberErrorCode.InvalidSchema, 0xb11a);
+    assert.equal(BlubberErrorCode.WrongVariant, 0xb11b);
+    assert.equal(BlubberErrorCode.InvalidFloat, 0xb11c);
+    assert.equal(BlubberErrorCode.InvalidPadding, 0xb11d);
+    assert.equal(BlubberErrorCode.DuplicateIndex, 0xb11e);
+    assert.equal(BlubberErrorCode.UnsupportedVersion, 0xb11f);
+    assert.equal(BlubberErrorCode.InvalidFlags, 0xb120);
+    assert.equal(BlubberErrorCode.CpiLocked, 0xb121);
     assert.equal(errorKindFromCustomCode(0xb100), null);
-    for (const [k, code] of Object.entries(BlubberErrorCode)) {
-      assert.equal(errorKindFromCustomCode(code), k);
+    assert.equal(errorKindFromCustomCode(0xb122), null);
+    for (let code = 0xb101; code <= 0xb121; code++) {
+      const k = errorKindFromCustomCode(code);
+      assert.ok(k, `expected ErrorKind for 0x${code.toString(16)}`);
+      assert.equal(BlubberErrorCode[k], code);
       const e = new BlubberError(code);
       assert.equal(e.kind, k);
       assert.equal(e.code, code);
@@ -199,7 +207,7 @@ describe('Wire v2: Primitives, Arrays, Newtypes, Options, Structs, and Enums', (
       mat: Matrix,
       raw4: Bytes4,
       optNull: b.option(b.str()),
-      optTag: b.taggedOption(b.option(b.u16())),
+      optTag: b.option(b.option(b.u16()), { tagged: true }),
       optFix: b.fixedOption(b.u32()),
       eq: EqEnum,
       pad: PadEnum,
@@ -242,117 +250,129 @@ describe('Wire v2: Primitives, Arrays, Newtypes, Options, Structs, and Enums', (
   });
 });
 
-describe('Wire v2: ChunkedList<T, B> (empty, narrow/wide boundary, batched UTF-8)', () => {
-  it('encodes/decodes empty, multi-chunk, exact 32,767/32,768 narrow/wide boundary, and rejects corrupt chunks', () => {
-    const List = b.chunkedList(b.str(), 4);
-    assert.deepEqual(encodeValue(List, []), new Uint8Array([0, 0, 0, 0]));
-    assert.deepEqual(decodeValue(List, new Uint8Array([0, 0, 0, 0])), []);
+describe('Wire v2: Unified List<T> (flat packed for fixed T, chunked B = 32 for variable T)', () => {
+  it('encodes/decodes flat fixed lists, multi-chunk B = 32 variable lists, 32,767/32,768 wide boundary, and rejects corrupt chunks', () => {
+    const U8List = b.list(b.u8());
+    const u8Bytes = encodeValue(U8List, new Uint8Array([1, 2, 3]));
+    assert.deepEqual(u8Bytes, new Uint8Array([3, 0, 0, 0, 1, 2, 3]));
+    assert.deepEqual(decodeValue(U8List, u8Bytes), [1, 2, 3]);
 
-    const items = ['alpha', '🦀beta', '', 'gamma', 'delta', '世界', 'zeta', 'eta', 'theta'];
-    const encoded = encodeValue(List, items);
-    assert.deepEqual(decodeValue(List, encoded), items);
+    const StrList = b.list(b.str());
+    assert.deepEqual(encodeValue(StrList, []), new Uint8Array([0, 0, 0, 0]));
+    assert.deepEqual(decodeValue(StrList, new Uint8Array([0, 0, 0, 0])), []);
+
+    // > 32 items exercises multi-chunk B = 32 outer directory
+    const items = Array.from({ length: 70 }, (_, i) => (i % 5 === 0 ? `🦀-${i}` : i % 7 === 0 ? '' : `item-${i}-世界`));
+    const encoded = encodeValue(StrList, items);
+    assert.equal(encoded[4]! | (encoded[5]! << 8), 3); // ceil(70 / 32) == 3 chunks
+    assert.deepEqual(decodeValue(StrList, encoded), items);
 
     // Narrow limit boundary: 32,767 bytes -> wide=false (bit 15 == 0); 32,768 bytes -> wide=true (bit 15 == 1)
-    const BigList = b.chunkedList(b.str(), 2);
     const sNarrow = ['a'.repeat(32767)];
-    const bNarrow = encodeValue(BigList, sNarrow);
-    // 8B header + 2B chunk hdr (n=1, wide=0) + 32767B payload
+    const bNarrow = encodeValue(StrList, sNarrow);
     assert.equal(bNarrow.length, 8 + 2 + 32767);
     assert.equal(bNarrow[8]! | (bNarrow[9]! << 8), 1);
-    assert.deepEqual(decodeValue(BigList, bNarrow), sNarrow);
+    assert.deepEqual(decodeValue(StrList, bNarrow), sNarrow);
 
     // Flip wide bit on narrow chunk -> non-canonical InvalidBoundary
     const nonCanonWide = bNarrow.slice();
     nonCanonWide[9]! |= 0x80;
-    expectErr(() => decodeValue(BigList, nonCanonWide), 'InvalidBoundary', 8);
+    expectErr(() => decodeValue(StrList, nonCanonWide), 'InvalidBoundary', 8);
 
     const sWide = ['a'.repeat(32760), 'b'.repeat(8)]; // total 32768 > 32767 -> wide=true
-    const bWide = encodeValue(BigList, sWide);
-    // 8B header + 2B chunk hdr (n=2, wide=1) + 4B inner end + 32768B payload
+    const bWide = encodeValue(StrList, sWide);
     assert.equal(bWide.length, 8 + 2 + 4 + 32768);
     assert.equal(bWide[8]! | (bWide[9]! << 8), 0x8002);
-    assert.deepEqual(decodeValue(BigList, bWide), sWide);
+    assert.deepEqual(decodeValue(StrList, bWide), sWide);
 
-    // Mid-codepoint split in ChunkedList<Str> must fail with InvalidUtf8 at exact split offset
-    const split = encodeValue(BigList, ['🦀', 'a']); // 4B + 1B = 5B, inner end at offset 10..12 = 4
-    split[10] = 2; // split inside 4-byte 🦀!
-    expectErr(() => decodeValue(BigList, split), 'InvalidUtf8', 14);
+    // Mid-codepoint split in List<Str> must fail with InvalidUtf8 at exact split offset
+    const split = encodeValue(StrList, ['🦀', 'a']);
+    split[10] = 2; // split inside 4-byte 🦀
+    expectErr(() => decodeValue(StrList, split), 'InvalidUtf8', 14);
   });
 });
 
-describe('Wire v2: FlatMap, FlatSet, PagedMap (Mode 0 & Mode 1 B+Tree), and PagedSet', () => {
-  it('roundtrips FlatMap (fixed & var, signed key order), FlatSet, and mapGet/mapHas', () => {
-    const M = b.flatMap(b.i16(), b.str());
-    const enc = encodeValue(M, [[10, 'pos'], [-5, 'neg'], [0, 'zero']]);
-    const dec = decodeValue(M, enc);
-    assert.deepEqual(dec, [[-5, 'neg'], [0, 'zero'], [10, 'pos']]);
-    assert.equal(mapGet(dec, -5, b.i16()), 'neg');
-    assert.equal(mapHas(dec, 99, b.i16()), false);
-    assert.equal(M.get(dec, 10), 'pos');
-    assert.equal(M.has(dec, 0), true);
-    assert.equal(mapToJsMap(dec).get(0), 'zero');
+describe('Wire v2: Unified Map<K, V> and Set<K> (flat packed + chunked B = 32 with 3 entry framings)', () => {
+  it('roundtrips flat Map/Set, all 3 chunked Map framings, 1B/5B klen headers, and cross-chunk ordering checks', () => {
+    // 1. Flat Map (Fixed K, Fixed V)
+    const FlatM = b.map(b.u32(), b.u64());
+    const flatEnc = encodeValue(FlatM, [[10, 100n], [2, 20n]]);
+    assert.equal(flatEnc.length, 4 + 2 * 12);
+    assert.deepEqual(decodeValue(FlatM, flatEnc), [[2, 20n], [10, 100n]]);
 
-    expectErr(() => encodeValue(M, [[1, 'a'], [-1, 'b']], { strictKeyOrder: true }), 'UnsortedKeys');
-    expectErr(() => encodeValue(M, [[1, 'a'], [1, 'b']]), 'DuplicateKey');
+    // 2. Chunked Map: Fixed K (signed i16) + Var V (Str)
+    const FixKVarV = b.map(b.i16(), b.str());
+    const enc1 = encodeValue(FixKVarV, [[10, 'pos'], [-5, 'neg'], [0, 'zero']]);
+    const dec1 = decodeValue(FixKVarV, enc1);
+    assert.deepEqual(dec1, [[-5, 'neg'], [0, 'zero'], [10, 'pos']]);
+    assert.equal(mapGet(dec1, -5, b.i16()), 'neg');
+    assert.equal(mapHas(dec1, 99, b.i16()), false);
+    assert.equal(FixKVarV.get(dec1, 10), 'pos');
+    assert.equal(FixKVarV.has(dec1, 0), true);
+    assert.equal(mapToJsMap(dec1).get(0), 'zero');
 
-    const S = b.flatSet(b.address(), { as: 'set' });
-    const sDec = decodeValue(S, encodeValue(S, [ADDR_C, ADDR_A, ADDR_B]));
+    expectErr(() => encodeValue(FixKVarV, [[1, 'a'], [-1, 'b']], { strictKeyOrder: true }), 'UnsortedKeys');
+    expectErr(() => encodeValue(FixKVarV, [[1, 'a'], [1, 'b']]), 'DuplicateKey');
+
+    // 3. Chunked Map: Var K (Str) + Fixed V (u32), multi-chunk (> 32 items)
+    const VarKFixV = b.map(b.str(), b.u32());
+    const entries2: [string, number][] = Array.from({ length: 70 }, (_, i) => [`k${String(i).padStart(3, '0')}`, i * 10]);
+    const enc2 = encodeValue(VarKFixV, entries2);
+    assert.equal(enc2[4]! | (enc2[5]! << 8), 3); // 3 chunks
+    assert.deepEqual(decodeValue(VarKFixV, enc2), entries2);
+
+    // 4. Chunked Map: Var K (Str) + Var V (Str) with 1-byte (<=254) and 5-byte (>=255) klen headers
+    const VarKVarV = b.map(b.str(), b.str());
+    const k254 = 'a'.repeat(254);
+    const k255 = 'b'.repeat(255);
+    const k300 = 'c'.repeat(300);
+    const enc3 = encodeValue(VarKVarV, [[k300, 'v300'], [k254, 'v254'], [k255, 'v255'], ['', 'empty']]);
+    assert.deepEqual(decodeValue(VarKVarV, enc3), [['', 'empty'], [k254, 'v254'], [k255, 'v255'], [k300, 'v300']]);
+
+    // Reject non-canonical 5-byte klen header (0xFF with klen < 255) -> InvalidBoundary
+    const nonCanon = encodeValue(VarKVarV, [['k', '12345']]);
+    // 8B outer + 2B chunk hdr -> item 0 at offset 10: [1, 'k', '1', '2', '3', '4', '5']
+    nonCanon.set([0xff, 1, 0, 0, 0, 0x6b, 0x31], 10);
+    expectErr(() => decodeValue(VarKVarV, nonCanon), 'InvalidBoundary', 10);
+
+    // Reject cross-chunk unsorted key (last key of chunk 0 >= first key of chunk 1)!
+    const crossChunkEntries: [string, number][] = Array.from({ length: 34 }, (_, i) => [`k${String(i).padStart(2, '0')}`, i]);
+    const crossBuf = encodeValue(VarKFixV, crossChunkEntries);
+    // Find chunk 1 first item key ("k32") and replace with "k31" (duplicate across chunk boundary) or "k30" (unsorted across boundary)
+    const k32Off = Buffer.from(crossBuf).indexOf(Buffer.from('k32'));
+    assert.ok(k32Off > 0);
+    const dupCross = crossBuf.slice();
+    dupCross[k32Off + 2] = '1'.charCodeAt(0); // "k31" == last key of chunk 0
+    expectErr(() => decodeValue(VarKFixV, dupCross), 'DuplicateKey', k32Off);
+    const unsortCross = crossBuf.slice();
+    unsortCross[k32Off + 2] = '0'.charCodeAt(0); // "k30" < "k31"
+    expectErr(() => decodeValue(VarKFixV, unsortCross), 'UnsortedKeys', k32Off);
+
+    // 5. Flat Set (Address) and Chunked Set (Str, byte-identical to List<Str>!)
+    const FlatS = b.set(b.address(), { as: 'set' });
+    const sDec = decodeValue(FlatS, encodeValue(FlatS, [ADDR_C, ADDR_A, ADDR_B]));
     assert.ok(sDec instanceof Set);
     assert.equal(sDec.size, 3);
     assert.equal(sDec.has(ADDR_B as any), true);
-  });
 
-  it('roundtrips PagedMap Mode 0 inline and Mode 1 multi-level B+Tree (Str & fixed keys) and PagedSet', () => {
-    // Mode 0 inline (small)
-    const PM = b.pagedMap(b.str(), b.u32(), 64);
-    const small = [['b', 2], ['a', 1]] as const;
-    const encSmall = encodeValue(PM, small);
-    assert.equal(encSmall[0], 0); // Mode 0 inline
-    assert.deepEqual(decodeValue(PM, encSmall), [['a', 1], ['b', 2]]);
+    const StrS = b.set(b.str());
+    const setVals = Array.from({ length: 40 }, (_, i) => `item-${String(i).padStart(2, '0')}`);
+    const encSet = encodeValue(StrS, setVals);
+    assert.deepEqual(encSet, encodeValue(b.list(b.str()), setVals)); // byte-identical to List<Str>!
+    assert.deepEqual(decodeValue(StrS, encSet), setVals);
 
-    // Mode 1 multi-level B+Tree (P=64, 60 string entries -> height >= 2!)
-    const entries: [string, number][] = [];
-    for (let i = 0; i < 60; i++) entries.push([`k${String(i).padStart(3, '0')}`, i * 10]);
-    const encTree = encodeValue(PM, entries);
-    assert.ok(encTree[0]! >= 2 && encTree[0]! <= 4, `expected height >= 2, got ${encTree[0]}`);
-    assert.deepEqual(decodeValue(PM, encTree), entries);
+    // Cross-chunk duplicate in Set<Str>
+    const s32Off = Buffer.from(encSet).indexOf(Buffer.from('item-32'));
+    assert.ok(s32Off > 0);
+    const dupSet = encSet.slice();
+    dupSet[s32Off + 6] = '1'.charCodeAt(0); // "item-31" == last of chunk 0
+    expectErr(() => decodeValue(StrS, dupSet), 'DuplicateKey', s32Off);
 
-    // PagedMap with Array & Newtype keys
+    // Map with Array & Newtype keys (Fixed K + Var V -> chunked!)
     const KeyNt = b.newtype('Slot', b.array(b.u8(), 4), 2);
-    const NtMap = b.pagedMap(KeyNt, b.str(), 64);
-    const ntEntries: [number[], string][] = Array.from({ length: 20 }, (_, i) => [[0, 0, 0, i], `v${i}`]);
+    const NtMap = b.map(KeyNt, b.str());
+    const ntEntries: [number[], string][] = Array.from({ length: 40 }, (_, i) => [[0, 0, 0, i], `v${i}`]);
     assert.deepEqual(decodeValue(NtMap, encodeValue(NtMap, ntEntries)), ntEntries);
-
-    // PagedSet Mode 0 + Mode 1
-    const PS = b.pagedSet(b.str(), 64);
-    const setVals = Array.from({ length: 30 }, (_, i) => `item-${String(i).padStart(2, '0')}`);
-    const encSet = encodeValue(PS, setVals);
-    assert.ok(encSet[0]! >= 1);
-    assert.deepEqual(decodeValue(PS, encSet), setVals);
-
-    // Corrupt PagedMap checks: reserved flag, count mismatch, broken leaf chain, non-zero PagedSet vlen, PageCapacity
-    const badFlag = encTree.slice();
-    badFlag[1] = 1;
-    expectErr(() => decodeValue(PM, badFlag), 'InvalidFlags', 1);
-
-    const badCount = encTree.slice();
-    badCount[4] = 99;
-    expectErr(() => decodeValue(PM, badCount), 'InvalidBoundary', 4);
-
-    // Corrupt next_leaf of leaf 0 to point to itself -> broken chain
-    const badChain = encTree.slice();
-    badChain[16 + 8] = 0; badChain[16 + 9] = 0; badChain[16 + 10] = 0; badChain[16 + 11] = 0;
-    expectErr(() => decodeValue(PM, badChain), 'InvalidBoundary');
-
-    // Nonzero vlen in Mode 0 PagedSet -> InvalidBoundary
-    const tinySet = encodeValue(PS, ['a']);
-    const badSet = new Uint8Array(tinySet.length + 1);
-    badSet.set(tinySet);
-    badSet[8] = 1; // vlen = 1
-    expectErr(() => decodeValue(PS, badSet), 'InvalidBoundary');
-
-    // Single entry exceeding page capacity -> PageCapacity
-    expectErr(() => encodeValue(PM, [['x'.repeat(60), 1]]), 'PageCapacity');
   });
 });
 
@@ -413,5 +433,74 @@ describe('Wire v2: Atomic encodeInto, assertContract, memcmpFilters, decodeFixed
     assert.equal(Reg.identify(bFrame), 'reg:B');
     const regB = Reg.tryDecode(bFrame);
     assert.equal(regB.ok, true);
+  });
+});
+
+describe('Red-Team Round 1 regressions: OOM guards, Rust↔TS parity, schema guards, and exact paths', () => {
+  it('rejects malicious count = 0x7FFF_FFFF without OOM preallocation on fixed and variable lists', () => {
+    const hugeCount = new Uint8Array([0xff, 0xff, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00]);
+    const hugeCountOverflow = new Uint8Array([0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0x3f]);
+    expectErr(() => decodeValue(b.list(b.str()), hugeCount), 'InvalidBoundary', 4);
+    expectErr(() => decodeValue(b.list(b.str()), hugeCountOverflow), 'ArithmeticOverflow', 4);
+    expectErr(() => decodeValue(b.list(b.struct({ name: b.str() })), hugeCount), 'InvalidBoundary', 4);
+    expectErr(() => decodeValue(b.list(b.u64()), hugeCount), 'ArithmeticOverflow');
+    expectErr(() => decodeValue(b.list(b.u8()), hugeCount), 'Truncated', 4);
+  });
+
+  it('matches Rust InvalidBoundary on wide Map<Str, Str> klen = 0xFFFF_FFFE and Truncated on chunk dir > cl', () => {
+    const VarKVarV = b.map(b.str(), b.str());
+    const wideOverflow = encodeValue(VarKVarV, [['k', '12345']]);
+    wideOverflow.set([0xff, 0xfe, 0xff, 0xff, 0xff, 0x6b, 0x31], 10);
+    expectErr(() => decodeValue(VarKVarV, wideOverflow), 'InvalidBoundary', 10);
+
+    // Chunk header declares n = 3 (dir = 2 + 2*2 = 6 bytes), but chunk length is only 4 bytes -> Truncated @8
+    const shortChunk = new Uint8Array([3, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0]);
+    expectErr(() => decodeValue(b.list(b.str()), shortChunk), 'Truncated', 8);
+  });
+
+  it('rejects untagged newtype-wrapped nested Option/FixedOption and duplicate wireNames', () => {
+    const WrappedFixOpt = b.newtype('WrappedFixOpt', b.fixedOption(b.u8()));
+    const DeepWrapped = b.newtype('DeepWrapped', WrappedFixOpt);
+    expectErr(() => b.option(WrappedFixOpt), 'InvalidSchema');
+    expectErr(() => b.fixedOption(WrappedFixOpt), 'InvalidSchema');
+    expectErr(() => b.option(DeepWrapped), 'InvalidSchema');
+    expectErr(() => b.fixedOption(DeepWrapped), 'InvalidSchema');
+
+    const TaggedOpt = b.option(WrappedFixOpt, { tagged: true });
+    assert.deepEqual(decodeValue(TaggedOpt, encodeValue(TaggedOpt, some(null))), some(null));
+    assert.deepEqual(decodeValue(TaggedOpt, encodeValue(TaggedOpt, some(9))), some(9));
+    assert.deepEqual(decodeValue(TaggedOpt, encodeValue(TaggedOpt, none())), none());
+
+    const TaggedFixOpt = b.fixedOption(DeepWrapped, { tagged: true });
+    assert.deepEqual(decodeValue(TaggedFixOpt, encodeValue(TaggedFixOpt, some(7))), some(7));
+
+    // Duplicate wireNames in struct & enum
+    expectErr(() => b.struct({ a: b.u8(), b: b.u8() }, { wireNames: { a: 'dup', b: 'dup' } }), 'InvalidSchema');
+    expectErr(() => b.struct({ a: b.u8(), b: b.u8() }, { wireNames: { b: 'a' } }), 'InvalidSchema');
+    expectErr(
+      () => b.enum([b.unit('A', 0), b.unit('B', 1)], { wireNames: { A: 'same', B: 'same' } }),
+      'InvalidSchema',
+    );
+    expectErr(
+      () => b.enum([b.unit('A', 0), b.unit('B', 1)], { wireNames: { B: 'A' } }),
+      'InvalidSchema',
+    );
+  });
+
+  it('reports exact offending string index in decodeChunkedStrings error path', () => {
+    const StrList = b.list(b.str());
+    const buf = encodeValue(StrList, ['ok0', 'ok1', 'bad', 'ok3']);
+    const badOff = Buffer.from(buf).indexOf(Buffer.from('bad'));
+    assert.ok(badOff > 0);
+    buf[badOff + 1] = 0xff;
+    expectErr(() => decodeValue(StrList, buf), 'InvalidUtf8', badOff + 1, '$[2]');
+
+    // Also across chunk boundary (index 34 inside chunk 1)
+    const many = Array.from({ length: 36 }, (_, i) => `s${String(i).padStart(2, '0')}`);
+    const manyBuf = encodeValue(StrList, many);
+    const s34Off = Buffer.from(manyBuf).indexOf(Buffer.from('s34'));
+    assert.ok(s34Off > 0);
+    manyBuf[s34Off] = 0xff;
+    expectErr(() => decodeValue(StrList, manyBuf), 'InvalidUtf8', s34Off, '$[34]');
   });
 });

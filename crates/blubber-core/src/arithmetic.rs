@@ -55,28 +55,4 @@ pub fn checked_u32(value: usize) -> (result: Result<u32>)
     }
 }
 
-/// Applies a signed byte delta to a wire offset.
-///
-/// Accepts every `i64`, including `i64::MIN`; underflow and results above
-/// `u32::MAX` return `ArithmeticOverflow` without an offset.
-#[inline(always)]
-pub fn checked_delta(value: u32, delta: i64) -> (result: Result<u32>)
-    ensures match result {
-        Ok(word) => word == value as int + delta && 0 <= value as int + delta <= u32::MAX,
-        Err(error) => !(0 <= value as int + delta <= u32::MAX)
-            && error == (Error::Fault {
-                kind: ErrorKind::ArithmeticOverflow, offset: u32::MAX,
-            }),
-    },
-    no_unwind
-{
-    // Compare against the representable interval before forming the sum.
-    // Both endpoints fit i64, including for an arbitrary signed input delta.
-    if delta < -(value as i64) || delta > (u32::MAX - value) as i64 {
-        Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET))
-    } else {
-        Ok((value as i64 + delta) as u32)
-    }
-}
-
 }

@@ -583,18 +583,17 @@ fn compile_check_create_and_builders(
         "world",
     )?;
 
-    // Read-only builder (all 3 validation modes)
+    // Read-only builder (2 open modes: lazy `read` and full-scan `read_verified`)
     let ro = account_readonly::<CounterAccount>(readonly, pid);
-    let v1: u64 = ro.read(Ok::<_, ProgramError>)?;
-    let v2: u64 = ro.read_path_checked(Ok::<_, ProgramError>)?;
-    let v3: u64 = ro.read_verified(Ok::<_, ProgramError>)?;
-    let _ = (v1, v2, v3);
+    let v1: u64 = ro.read(Ok)?;
+    let v2: u64 = ro.read_verified(Ok)?;
+    let _ = (v1, v2);
 
-    // Typestate Unchecked -> Authorized -> Grown -> edit (native `?` ergonomics!)
+    // Typestate Unchecked -> Authorized -> Grown -> edit (concrete ProgramError: ZERO manual `-> ProgramResult`!)
     let signer = guard::require_signer(authority)?;
     let _ = signer;
     account::<NoteAccount>(state, pid)
-        .authorize(|note| -> ProgramResult {
+        .authorize(|note| {
             if note.is_empty() {
                 return Err(ProgramError::InvalidAccountData);
             }
@@ -604,7 +603,7 @@ fn compile_check_create_and_builders(
             bytes: 64,
             payer: payer_signer,
         })?
-        .edit(|mut note| -> ProgramResult {
+        .edit(|mut note| {
             let _cur = note.get()?;
             let _ = note.rb();
             Ok(())
@@ -615,7 +614,7 @@ fn compile_check_create_and_builders(
         .authorize_pda(StateAuth::CanonicalPda {
             seeds: &[b"counter"],
         })?
-        .edit_verified(|mut c| -> ProgramResult {
+        .edit_verified(|mut c| {
             let next = c
                 .get()
                 .checked_add(1)
@@ -627,11 +626,7 @@ fn compile_check_create_and_builders(
     // Unchecked -> skip_auth -> cpi_locked with witness token
     let cpi_out: u64 = account::<CounterAccount>(state, pid)
         .skip_auth()
-        .cpi_locked(
-            |view, _token: CpiLockToken| -> core::result::Result<u64, ProgramError> {
-                Ok(view.lamports())
-            },
-        )?;
+        .cpi_locked(|view, _token: CpiLockToken| Ok(view.lamports()))?;
     let _ = cpi_out;
 
     // Trim with all 3 RefundPolicy variants
@@ -648,22 +643,16 @@ fn compile_check_create_and_builders(
     // Single-pass edit_and_trim / edit_verified_and_trim
     let _out1: u32 = account::<NoteAccount>(state, pid)
         .skip_auth()
-        .edit_and_trim(
-            RefundPolicy::Keep,
-            |mut note| -> core::result::Result<u32, ProgramError> {
-                note.set("trimmed")?;
-                Ok(note.len()?)
-            },
-        )?;
+        .edit_and_trim(RefundPolicy::Keep, |mut note| {
+            note.set("trimmed")?;
+            Ok(note.len()?)
+        })?;
     let _out2: u32 = account::<NoteAccount>(state, pid)
         .skip_auth()
-        .edit_verified_and_trim(
-            RefundPolicy::Always(recipient),
-            |mut note| -> core::result::Result<u32, ProgramError> {
-                note.set("verified")?;
-                Ok(note.len()?)
-            },
-        )?;
+        .edit_verified_and_trim(RefundPolicy::Always(recipient), |mut note| {
+            note.set("verified")?;
+            Ok(note.len()?)
+        })?;
 
     // Close with permanent tombstone
     account::<CounterAccount>(state, pid)
@@ -671,22 +660,16 @@ fn compile_check_create_and_builders(
         .close(recipient)?;
 
     // Dual-account edit_pair
-    edit_pair::<CounterAccount, NoteAccount, _, _>(
-        state,
-        other,
-        pid,
-        |mut counter, note| -> ProgramResult {
-            let len = note.get()?.len() as u64;
-            counter.set(len);
-            Ok(())
-        },
-    )?;
+    edit_pair::<CounterAccount, NoteAccount, _>(state, other, pid, |mut counter, note| {
+        let len = note.get()?.len() as u64;
+        counter.set(len);
+        Ok(())
+    })?;
 
-    // Mutable AccountOp also supports read/read_path_checked/read_verified
+    // Mutable AccountOp also supports read / read_verified
     let op = account::<CounterAccount>(state, pid);
-    let _a: u64 = op.read(Ok::<_, ProgramError>)?;
-    let _b: u64 = op.read_path_checked(Ok::<_, ProgramError>)?;
-    let _c: u64 = op.read_verified(Ok::<_, ProgramError>)?;
+    let _a: u64 = op.read(Ok)?;
+    let _b: u64 = op.read_verified(Ok)?;
     Ok(())
 }
 

@@ -13,7 +13,7 @@ describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
     assert.deepEqual(jsFiles, ['index.js', 'json.js', 'kit.js']);
 
     const indexGz = gzipSync(readFileSync(new URL('index.js', DIST_DIR)), { level: 9 }).length;
-    assert.ok(indexGz <= 12288, `dist/index.js gzipped size ${indexGz} B exceeds 12288 B budget`);
+    assert.ok(indexGz <= 10240, `dist/index.js gzipped size ${indexGz} B exceeds 10240 B budget`);
 
     const kitGz = gzipSync(readFileSync(new URL('kit.js', DIST_DIR)), { level: 9 }).length;
     assert.ok(kitGz <= 2048, `kit.js gzipped size ${kitGz} B exceeds 2048 B budget`);
@@ -52,9 +52,10 @@ describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
     assert.equal(typeof esm.b.account, 'function');
     assert.equal(typeof cjs.b.account, 'function');
     assert.equal(typeof esm.viewAccount, 'function');
-    assert.equal(typeof cjs.viewAccountUnchecked, 'function');
-    assert.equal(esm.BlubberErrorCode.UnsupportedVersion, 0xb123);
-    assert.equal(cjs.BlubberErrorCode.PageCapacity, 0xb126);
+    assert.equal(typeof cjs.viewAccountVerified, 'function');
+    assert.equal('viewAccountUnchecked' in esm, false);
+    assert.equal(esm.BlubberErrorCode.UnsupportedVersion, 0xb11f);
+    assert.equal(cjs.BlubberErrorCode.CpiLocked, 0xb121);
 
     const esmKit = await import('blubber-client/kit');
     const cjsKit = require('blubber-client/kit');
@@ -87,7 +88,7 @@ describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
   });
 
   it('decodes and views sliced Buffer with non-zero byteOffset identically to zero-offset Uint8Array', async () => {
-    const { b, viewAccount, viewAccountUnchecked } = await import('blubber-client');
+    const { b, viewAccount, viewAccountVerified } = await import('blubber-client');
     const Acct = b.account('smoke:offset', {
       a: b.u64(),
       f: b.f64(),
@@ -102,6 +103,6 @@ describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
     assert.deepEqual(Acct.decode(sliced), value);
     assert.deepEqual(Acct.decoder.decode(sliced), value);
     assert.deepEqual(viewAccount(Acct, sliced).toObject(), value);
-    assert.deepEqual(viewAccountUnchecked(Acct, sliced).toObject(), value);
+    assert.deepEqual(viewAccountVerified(Acct, sliced).toObject(), value);
   });
 });

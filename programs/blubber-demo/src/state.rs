@@ -21,7 +21,7 @@ pub struct Record {
     /// UTF-8 record name.
     pub name: Str,
     /// Numeric record tags.
-    pub tags: FlatList<u32>,
+    pub tags: List<u32>,
 }
 
 /// Variable lifecycle status exercising typed `EnumMut`.
@@ -50,18 +50,18 @@ pub struct MyAccount {
     pub limits: Limits,
     /// Fixed-width optional code.
     pub opt_code: FixedOption<u32>,
-    /// Compact flat list of variable records.
-    pub records: FlatList<Record>,
-    /// Blocked chunked list of UTF-8 log entries.
-    pub log: ChunkedList<Str, 4>,
+    /// Chunked list of variable records.
+    pub records: List<Record>,
+    /// Chunked list of UTF-8 log entries.
+    pub log: List<Str>,
     /// Compact sorted flat map of balances.
-    pub balances: FlatMap<Address, u64>,
-    /// Slotted-page B+Tree map with `Str` keys.
-    pub labels: PagedMap<Str, Str, 256>,
+    pub balances: Map<Address, u64>,
+    /// Chunked sorted map with `Str` keys and `Str` values.
+    pub labels: Map<Str, Str>,
     /// Compact sorted flat set of newtype member IDs.
-    pub members: FlatSet<MemberId>,
-    /// Slotted-page B+Tree set of `Str` tags.
-    pub tags: PagedSet<Str, 256>,
+    pub members: Set<MemberId>,
+    /// Chunked sorted set of `Str` tags.
+    pub tags: Set<Str>,
     /// Uncounted UTF-8 note.
     pub note: Str,
     /// Optional UTF-8 memo.

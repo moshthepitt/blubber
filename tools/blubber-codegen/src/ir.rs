@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Canonical schema JSON format version.
-pub const SCHEMA_IR_VERSION: u32 = 2;
+pub const SCHEMA_IR_VERSION: u32 = 3;
 /// Maximum nesting depth supported by Blubber (`blubber_core::MAX_DEPTH`).
 pub const MAX_DEPTH: u32 = 16;
 /// Byte width of the 16-byte account header.
@@ -192,29 +192,15 @@ pub enum TypeIr {
     FixedOption {
         child: Box<TypeIr>,
     },
-    FlatList {
+    List {
         elem: Box<TypeIr>,
     },
-    ChunkedList {
-        block_size: u16,
-        elem: Box<TypeIr>,
-    },
-    FlatMap {
+    Map {
         key: Box<TypeIr>,
         #[serde(alias = "value")]
         val: Box<TypeIr>,
     },
-    PagedMap {
-        page_size: u16,
-        key: Box<TypeIr>,
-        #[serde(alias = "value")]
-        val: Box<TypeIr>,
-    },
-    FlatSet {
-        key: Box<TypeIr>,
-    },
-    PagedSet {
-        page_size: u16,
+    Set {
         key: Box<TypeIr>,
     },
     Newtype {
@@ -229,33 +215,97 @@ pub enum TypeIr {
 }
 
 impl TypeIr {
-    fn check<'a>(&'a self, f: &mut impl FnMut(&'a str) -> Result<()>) -> Result<()> {
-        let (ok, c1, c2) = match self {
-            Self::Array { len, elem } => (*len >= 1, Some(elem), None),
-            Self::ChunkedList {
-                block_size: b,
-                elem,
-            } => ((1..=0x7fff).contains(b), Some(elem), None),
-            Self::PagedSet { page_size: p, key } => ((64..=4096).contains(p), Some(key), None),
-            Self::PagedMap {
-                page_size: p,
-                key,
-                val,
-            } => ((64..=4096).contains(p), Some(key), Some(val)),
+    fn is_fixed(&self, map: &BTreeMap<&str, &NamedTypeIr>) -> bool {
+        match self {
+            Self::U8
+            | Self::U16
+            | Self::U32
+            | Self::U64
+            | Self::U128
+            | Self::I8
+            | Self::I16
+            | Self::I32
+            | Self::I64
+            | Self::I128
+            | Self::Bool
+            | Self::F32
+            | Self::F64
+            | Self::Address => true,
+            Self::Array { elem, .. } => elem.is_fixed(map),
+            Self::FixedOption { child } => child.is_fixed(map),
+            Self::Newtype { repr, .. } => repr.is_fixed(map),
+            Self::Ref { name } => map.get(name.as_str()).is_some_and(|t| t.fixed),
+            Self::Str
+            | Self::Option { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. } => false,
+        }
+    }
+
+    fn is_fixed_key(&self, map: &BTreeMap<&str, &NamedTypeIr>) -> bool {
+        match self {
+            Self::U8
+            | Self::U16
+            | Self::U32
+            | Self::U64
+            | Self::U128
+            | Self::I8
+            | Self::I16
+            | Self::I32
+            | Self::I64
+            | Self::I128
+            | Self::Bool
+            | Self::Address => true,
+            Self::Newtype { repr, .. } => repr.is_fixed_key(map),
+            Self::Array { elem, .. } => elem.is_fixed_key(map),
+            Self::Ref { name } => matches!(
+                map.get(name.as_str()).map(|t| &t.kind),
+                Some(NamedTypeKindIr::Newtype { repr, .. }) if repr.is_fixed_key(map)
+            ),
+            _ => false,
+        }
+    }
+
+    fn is_key(&self, map: &BTreeMap<&str, &NamedTypeIr>) -> bool {
+        matches!(self, Self::Str) || self.is_fixed_key(map)
+    }
+
+    fn check<'a>(
+        &'a self,
+        map: &BTreeMap<&'a str, &'a NamedTypeIr>,
+        f: &mut impl FnMut(&'a str) -> Result<()>,
+    ) -> Result<()> {
+        match self {
+            Self::Array { len, elem } => {
+                req(*len >= 1, "invalid array len")?;
+                elem.check(map, f)?;
+                req(elem.is_fixed(map), "array elem must be fixed-width")
+            }
             Self::Newtype {
                 wire_name: w, repr, ..
-            } => (!w.is_empty(), Some(repr), None),
-            Self::FlatList { elem: c }
-            | Self::Option { child: c }
-            | Self::FixedOption { child: c }
-            | Self::FlatSet { key: c } => (true, Some(c), None),
-            Self::FlatMap { key, val } => (true, Some(key), Some(val)),
-            Self::Ref { name } => return f(name),
-            _ => return Ok(()),
-        };
-        req(ok, "invalid type parameters")?;
-        c1.map_or(Ok(()), |c| c.check(f))?;
-        c2.map_or(Ok(()), |c| c.check(f))
+            } => {
+                req(!w.is_empty(), "empty newtype wire_name")?;
+                repr.check(map, f)?;
+                req(repr.is_fixed(map), "newtype repr must be fixed-width")
+            }
+            Self::FixedOption { child } => {
+                child.check(map, f)?;
+                req(child.is_fixed(map), "fixedOption child must be fixed-width")
+            }
+            Self::List { elem } | Self::Option { child: elem } => elem.check(map, f),
+            Self::Set { key } => {
+                key.check(map, f)?;
+                req(key.is_key(map), "invalid set key type")
+            }
+            Self::Map { key, val } => {
+                key.check(map, f)?;
+                req(key.is_key(map), "invalid map key type")?;
+                val.check(map, f)
+            }
+            Self::Ref { name } => f(name),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -299,7 +349,9 @@ pub fn load_schema_json(json: &str) -> Result<SchemaIr> {
             && floor.is_some_and(|f| a.min_account_len >= f)
             && (1..=doc.max_depth).contains(&u32::from(a.depth));
         req(ok, "invalid account metadata or discriminator")?;
-        validate_fields(&a.fields, &mut |r| req(map.contains_key(r), "bad ref"))?;
+        validate_fields(&a.fields, &map, &mut |r| {
+            req(map.contains_key(r), "bad ref")
+        })?;
         let p =
             ",Schema,Data,Input,DataArgs,create:Kit,get:DataDecoder,get:DataEncoder,get:DataCodec";
         reserve(&mut syms, &a.name, p)?;
@@ -334,14 +386,15 @@ fn visit_type<'a>(
     match &ty.kind {
         NamedTypeKindIr::Struct { fields } => {
             req(!ty.fixed || ty.fixed_bytes != Some(0), "zero struct")?;
-            validate_fields(fields, &mut on_ref)?;
+            validate_fields(fields, map, &mut on_ref)?;
         }
         NamedTypeKindIr::Newtype {
             wire_name: w, repr, ..
         } => {
             let ok = ty.fixed && !w.is_empty() && ty.fixed_bytes != Some(0);
             req(ok, "bad newtype")?;
-            repr.check(&mut on_ref)?;
+            repr.check(map, &mut on_ref)?;
+            req(repr.is_fixed(map), "newtype repr must be fixed-width")?;
         }
         NamedTypeKindIr::Enum { rule, variants } => {
             let fx = !matches!(rule, EnumRuleIr::Variable);
@@ -357,7 +410,7 @@ fn visit_type<'a>(
                 prev = Some(v.tag);
                 v.payload
                     .as_ref()
-                    .map_or(Ok(()), |p| p.check(&mut on_ref))?;
+                    .map_or(Ok(()), |p| p.check(map, &mut on_ref))?;
             }
         }
     }
@@ -370,6 +423,7 @@ fn visit_type<'a>(
 
 fn validate_fields<'a>(
     fields: &'a [FieldIr],
+    map: &BTreeMap<&'a str, &'a NamedTypeIr>,
     f: &mut impl FnMut(&'a str) -> Result<()>,
 ) -> Result<()> {
     let ok = (1..=usize::from(u16::MAX)).contains(&fields.len());
@@ -380,7 +434,7 @@ fn validate_fields<'a>(
         req(ok, "bad or duplicate field")?;
         idx |= fld.name == "0"
             || (!fld.name.starts_with('0') && fld.name.parse::<u32>().is_ok_and(|n| n < u32::MAX));
-        fld.ty.check(f)?;
+        fld.ty.check(map, f)?;
     }
     let ok = !idx || (0..fields.len()).all(|i| fields[i].name == i.to_string());
     req(ok, "bad tuple fields")

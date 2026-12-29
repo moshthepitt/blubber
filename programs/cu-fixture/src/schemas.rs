@@ -17,19 +17,19 @@ pub struct Text {
 #[blubber::account]
 pub struct Numbers {
     /// Counted fixed-stride values.
-    pub value: FlatList<u64>,
+    pub value: List<u64>,
 }
-/// Public-key flat map fixture.
+/// Public-key sorted map fixture.
 #[blubber::account]
 pub struct PublicKeyMap {
     /// Sorted fixed-value entries.
-    pub value: FlatMap<Address, u64>,
+    pub value: Map<Address, u64>,
 }
-/// Indexed-value flat map fixture.
+/// Chunked-value map fixture.
 #[blubber::account]
 pub struct KeyWords {
-    /// Raw public keys and indexed UTF-8 values.
-    pub value: FlatMap<Address, Str>,
+    /// Raw public keys and chunked UTF-8 values.
+    pub value: Map<Address, Str>,
 }
 /// Fixed-prefix + large collection fixture (models O(1) prefix auth on N=1000 accounts).
 #[blubber::account]
@@ -39,7 +39,7 @@ pub struct PrefixedList {
     /// Leading fixed counter.
     pub counter: u64,
     /// Large trailing collection.
-    pub values: FlatList<u64>,
+    pub values: List<u64>,
 }
 /// Bounded-PDA shard account (256 entries per PDA).
 #[blubber::account]
@@ -47,5 +47,5 @@ pub struct PdaShard {
     /// Shard index.
     pub shard_id: u32,
     /// Active entries inside this bounded shard.
-    pub entries: FlatMap<Address, u64>,
+    pub entries: Map<Address, u64>,
 }

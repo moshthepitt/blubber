@@ -1,5 +1,5 @@
-//! Bounded Kani model checks of production v0.6 arithmetic, Envelope v2, codecs,
-//! monomorphized derive macros, splice kernel, disjoint indexing, `ChunkedList`, and `PagedMap`.
+//! Bounded Kani model checks of production v0.7 arithmetic, Envelope v2, codecs,
+//! monomorphized derive macros, splice kernel, disjoint indexing, and unified `List`/`Map`/`Set`.
 
 #![forbid(unsafe_code)]
 

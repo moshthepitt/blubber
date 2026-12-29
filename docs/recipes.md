@@ -12,7 +12,7 @@ use blubber::prelude::*;
 #[blubber::account]
 pub struct Treasury {
     pub authority: Address,
-    pub balances: FlatMap<Address, u64>,
+    pub balances: Map<Address, u64>,
 }
 
 pub fn transfer_in_anchor(data: &mut [u8], signer: Address, to: Address, amount: u64) -> blubber::Result<()> {
@@ -70,14 +70,14 @@ pub fn create_with_pda_payer(
 pub fn append_prepaid(program_id: &Address, state: &mut AccountView, state_seeds_with_bump: &[&[u8]], value: u64) -> ProgramResult {
     pinocchio::account::<Vault>(state, program_id)
         .authorize_pda(StateAuth::PdaWithBump { seeds_with_bump: state_seeds_with_bump })?
-        .grow(Grow::Spare { bytes: FlatList::<u64>::push_bytes(1)?, payer: Payer::Prepaid })?
-        .edit(|mut vault| vault.entries().push(value))
+        .grow(Grow::Spare { bytes: List::<u64>::push_bytes(1)?, payer: Payer::Prepaid })?
+        .edit(|mut vault| Ok(vault.entries().push(value)?))
 }
 ```
 
 ## Trim and refund rent
 
-Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Call `.trim(...)` explicitly with `RefundPolicy::Keep` (no lamport move), `RefundPolicy::IfRentExempt(recipient)` (safe for 0-lamport recipients), or `RefundPolicy::Always(recipient)` (fails with `RentShortfall` if `recipient` ends below rent exemption):
+Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Use `.edit_and_trim(...)` to edit and shrink in one pass, or call `.trim(...)` separately, with `RefundPolicy::Keep` (no lamport move), `RefundPolicy::IfRentExempt(recipient)` (safe for 0-lamport recipients), or `RefundPolicy::Always(recipient)` (fails with `RentShortfall` if `recipient` ends below rent exemption):
 
 ```rust,no_run
 use blubber::{guard, pinocchio::{self, RefundPolicy}, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
@@ -92,11 +92,7 @@ pub fn clear_and_refund(program_id: &Address, state: &mut AccountView, authority
     let signer = *guard::require_signer(authority)?;
     pinocchio::account::<Log>(state, program_id)
         .authorize(|log| guard::require_authority(log.authority(), &signer))?
-        .edit(|mut log| log.items().clear())?;
-    let _used = pinocchio::account::<Log>(state, program_id)
-        .authorize(|log| guard::require_authority(log.authority(), &signer))?
-        .trim(RefundPolicy::IfRentExempt(recipient))?;
-    Ok(())
+        .edit_and_trim(RefundPolicy::IfRentExempt(recipient), |mut log| Ok(log.items().clear()?))
 }
 ```
 
@@ -145,25 +141,25 @@ pub fn fund_from_program_treasury(
 
 ## Grow an indexed string list
 
-`FlatList<Str>` stores a 4-byte end offset for every item except the last ([byte layout](guide.md#how-the-bytes-are-laid-out)). Call `FlatList::<Str>::push_var_bytes(item_len)` to compute the exact spare bytes needed (`item_len + 4`) for `Grow::Spare`:
+`List<Str>` automatically groups items into 32-item chunks with compact 2-byte inner end offsets ([byte layout](guide.md#how-the-bytes-are-laid-out)). Call `List::<Str>::push_var_bytes(item_len)` to compute the worst-case spare bytes (including a possible chunk split) for `Grow::Spare`:
 
 ```rust
 use blubber::prelude::*;
 
 #[blubber::account]
 pub struct Notes {
-    pub messages: FlatList<Str>,
+    pub messages: List<Str>,
     pub following: Str,
 }
 
 fn main() -> blubber::Result<()> {
     let init = NotesInit { messages: &["first"], following: "keep" };
     let used = Notes::encoded_len_of(&init)? as usize;
-    let mut data = vec![0u8; used + FlatList::<Str>::push_var_bytes(6)? as usize];
+    let mut data = vec![0u8; used + List::<Str>::push_var_bytes(6)? as usize];
     Notes::init(&mut data, init)?;
 
     let final_used = Notes::edit(&mut data, |mut notes| { notes.messages().push("second")?; Ok(notes.used_len() as usize) })?;
-    assert_eq!(final_used - used, 10);
+    assert_eq!(final_used - used, 8);
     let view = Notes::open_verified(&data)?;
     assert_eq!(view.messages()?.get(1)?, Some("second"));
     assert_eq!(view.following()?, "keep");
@@ -176,10 +172,11 @@ fn main() -> blubber::Result<()> {
 
 ## Edit non-overlapping slots and batch updates
 
-- **`get_disjoint_mut([..])`** - Mutate several fixed slots on `FlatList` or `FlatMap` at once (`DuplicateIndex` on duplicates).
-- **`extend(&[..])`** / **`set_<field>(&[..])`** - Append a fixed slice or replace an entire field in a single byte shift.
-- **`Map<Str, V>`** - String-keyed paged map with `upsert`, `get`, `remove` and `O(log n)` path-checked reads.
-- **`as_<variant>_mut()`** & **`.rb()`** - Edit active variable enum variants in place; call `.rb()` before descending if you still need the parent handle.
+- **`get_disjoint_mut([..])`:** Mutate several fixed slots on `List<T>` or `Map<K, V>` at once (`DuplicateIndex` on duplicates).
+- **`extend(&[..])` / `set_<field>(&[..])`:** Append a fixed slice or replace an entire field in a single byte shift.
+- **Uniform `&key` on `Map` and `Set`:** `get(&key)`, `contains_key(&key)`, `insert(&key, val)`, `upsert(&key, val)`, `remove(&key)`, `at_mut(&key)` and `contains(&key)` work uniformly across fixed keys (`&Address`, `&u64`) and `&str`.
+- **`OptionMut::set(Some(v))` / `set_some(v)`:** Update variable `Option<T>` fields directly by value.
+- **`as_<variant>_mut()` & `.rb()`:** Edit active variable enum variants in place; call `.rb()` before descending if you still need the parent handle.
 
 ```rust
 use blubber::prelude::*;
@@ -192,6 +189,7 @@ pub enum OrderStatus { Open = 0, PartialFill { filled: u64, memo: Str } = 1 }
 pub struct OrderBook {
     pub scores: List<u64>,
     pub labels: Map<Str, u64>,
+    pub tag: Option<Str>,
     pub status: OrderStatus,
 }
 
@@ -200,6 +198,7 @@ fn main() -> blubber::Result<()> {
     OrderBook::init(&mut data, OrderBookInit {
         scores: &[10, 20, 30, 40],
         labels: &[("ask", 20), ("bid", 50)],
+        tag: None,
         status: OrderStatusInit::PartialFill { filled: 10, memo: "init" },
     })?;
 
@@ -211,6 +210,7 @@ fn main() -> blubber::Result<()> {
             a.set(a.get() + 1); b.set(b.get() + 2); c.set(c.get() + 3);
         }
         book.labels().upsert("bid", 65)?;
+        book.tag().set_some("live")?;
         if let Some(mut fill) = book.status().as_partial_fill_mut()? {
             fill.set_filled(25);
             fill.rb().memo()?.set("half")?;
@@ -220,6 +220,7 @@ fn main() -> blubber::Result<()> {
 
     let view = OrderBook::open_verified(&data)?;
     assert_eq!((view.scores()?.get(0)?, view.scores()?.get(5)?, view.labels()?.get("bid")?), (Some(11), Some(63), Some(65)));
+    assert_eq!(view.tag()?, Some("live"));
     assert!(matches!(view.status()?, OrderStatusRef::PartialFill { filled: 25, memo: "half" }));
     OrderBook::edit(&mut data, |mut book| book.set_scores(&[100, 200]))?;
     assert_eq!(OrderBook::open(&data)?.scores()?.len()?, 2);

@@ -1,6 +1,7 @@
-//! Comprehensive Schema IR v2 codegen test suite covering all 14 WireDescriptor v2
-//! tags, collections, newtypes, wire_name overrides, enums, `--kit`, `--program-id`,
-//! `--out-codama`, `--check` drift detection, and adversarial invalid IR v2 rejection.
+//! Comprehensive Schema IR v3 codegen test suite covering all 15 WireDescriptor
+//! tags, unified collections (`List`, `Map`, `Set`), newtypes, wire_name overrides,
+//! enums, `--kit`, `--program-id`, `--out-codama`, `--check` drift detection, and
+//! adversarial invalid IR v3 rejection.
 
 #![forbid(unsafe_code)]
 
@@ -13,12 +14,13 @@ use blubber_codegen::{
     SCHEMA_IR_VERSION,
 };
 
-/// Realistic Schema IR v2 JSON matching `blubber::v2::export::export_schema_json` output,
-/// exercising all 14 wire tags, every collection kind, newtypes, wire_name overrides,
-/// all 3 enum rules, multi-field tuple/struct enum payloads, and multi-account registry.
+/// Realistic Schema IR v3 JSON matching `blubber::export::export_schema_json` output,
+/// exercising all 15 wire tags, unified collections (`list`, `map`, `set`), newtypes,
+/// wire_name overrides, all 3 enum rules, multi-field tuple/struct enum payloads, and
+/// multi-account registry.
 fn kitchen_sink_schema() -> &'static str {
     r#"{
-        "version": 2,
+        "version": 3,
         "max_depth": 16,
         "types": [
             {
@@ -94,7 +96,7 @@ fn kitchen_sink_schema() -> &'static str {
                     "fields": [
                         { "name": "filled_qty", "wire_name": "filled_qty", "fixed_offset": 0, "ty": { "kind": "u64" } },
                         { "name": "memo", "wire_name": "note", "var_ordinal": 0, "ty": { "kind": "str" } },
-                        { "name": "tags", "wire_name": "tags", "var_ordinal": 1, "ty": { "kind": "flatList", "elem": { "kind": "str" } } }
+                        { "name": "tags", "wire_name": "tags", "var_ordinal": 1, "ty": { "kind": "list", "elem": { "kind": "str" } } }
                     ]
                 }
             },
@@ -135,7 +137,7 @@ fn kitchen_sink_schema() -> &'static str {
                 "fixed_prefix_len": 160,
                 "min_account_len": 220,
                 "depth": 6,
-                "docs": ["Treasury vault covering all 14 WireDescriptor v2 tags.", "Line 2 with */ escape."],
+                "docs": ["Treasury vault covering all 15 WireDescriptor tags.", "Line 2 with */ escape."],
                 "fields": [
                     { "name": "authority", "wire_name": "admin", "fixed_offset": 0, "ty": { "kind": "address" } },
                     { "name": "f_u8", "wire_name": "f_u8", "fixed_offset": 32, "ty": { "kind": "u8" } },
@@ -157,11 +159,12 @@ fn kitchen_sink_schema() -> &'static str {
                     { "name": "last_event", "wire_name": "last_event", "fixed_offset": 143, "ty": { "kind": "ref", "name": "FixedEvent" } },
                     { "name": "fee_grid", "wire_name": "fee_schedule", "fixed_offset": 152, "ty": { "kind": "fixedArray", "len": 4, "element": { "kind": "u16" } } },
                     { "name": "nested_opt", "wire_name": "nested_opt", "var_ordinal": 0, "ty": { "kind": "option", "child": { "kind": "option", "child": { "kind": "u32" } } } },
-                    { "name": "notes", "wire_name": "notes", "var_ordinal": 1, "ty": { "kind": "chunkedList", "block_size": 32, "elem": { "kind": "str" } } },
-                    { "name": "orders", "wire_name": "orders", "var_ordinal": 2, "ty": { "kind": "pagedMap", "page_size": 2048, "key": { "kind": "str" }, "val": { "kind": "ref", "name": "Order" } } },
-                    { "name": "members", "wire_name": "members", "var_ordinal": 3, "ty": { "kind": "pagedSet", "page_size": 2048, "key": { "kind": "address" } } },
-                    { "name": "order_idx", "wire_name": "order_idx", "var_ordinal": 4, "ty": { "kind": "flatMap", "key": { "kind": "ref", "name": "OrderId" }, "val": { "kind": "u64" } } },
-                    { "name": "allowlist", "wire_name": "allowlist", "var_ordinal": 5, "ty": { "kind": "flatSet", "key": { "kind": "address" } } }
+                    { "name": "notes", "wire_name": "notes", "var_ordinal": 1, "ty": { "kind": "list", "elem": { "kind": "str" } } },
+                    { "name": "prices", "wire_name": "prices", "var_ordinal": 2, "ty": { "kind": "list", "elem": { "kind": "u64" } } },
+                    { "name": "orders", "wire_name": "orders", "var_ordinal": 3, "ty": { "kind": "map", "key": { "kind": "str" }, "val": { "kind": "ref", "name": "Order" } } },
+                    { "name": "members", "wire_name": "members", "var_ordinal": 4, "ty": { "kind": "set", "key": { "kind": "str" } } },
+                    { "name": "order_idx", "wire_name": "order_idx", "var_ordinal": 5, "ty": { "kind": "map", "key": { "kind": "ref", "name": "OrderId" }, "val": { "kind": "u64" } } },
+                    { "name": "allowlist", "wire_name": "allowlist", "var_ordinal": 6, "ty": { "kind": "set", "key": { "kind": "address" } } }
                 ]
             },
             {
@@ -185,7 +188,7 @@ fn kitchen_sink_schema() -> &'static str {
 
 fn single_account_schema() -> String {
     serde_json::json!({
-        "version": 2,
+        "version": 3,
         "max_depth": 16,
         "types": [],
         "accounts": [{
@@ -206,8 +209,8 @@ fn single_account_schema() -> String {
 }
 
 #[test]
-fn emits_all_v2_wire_tags_collections_enums_wire_names_kit_and_codama() {
-    let doc = load_schema_json(kitchen_sink_schema()).expect("load valid IR v2");
+fn emits_all_v3_wire_tags_collections_enums_wire_names_kit_and_codama() {
+    let doc = load_schema_json(kitchen_sink_schema()).expect("load valid IR v3");
     assert_eq!(doc.version, SCHEMA_IR_VERSION);
     assert_eq!(doc.accounts.len(), 2);
     assert_eq!(format_hex(&[0x11, 0x22, 0xab, 0xcd]), "1122abcd");
@@ -250,19 +253,32 @@ fn emits_all_v2_wire_tags_collections_enums_wire_names_kit_and_codama() {
         assert!(ts.contains(prim), "missing primitive `{prim}` in:\n{ts}");
     }
 
-    // Newtype, array/fixedArray, options, collections
+    // Newtype, array/fixedArray, options, unified 3 collections
     assert!(ts.contains("export const OrderIdSchema = b.newtype('epoch_order_id', b.u64(), 2);"));
     assert!(ts.contains("b.fixedStruct({"));
     assert!(ts.contains("b.array(b.u16(), 4)"));
     assert!(ts.contains("b.fixedOption(b.u64())"));
     assert!(ts.contains("b.fixedOption(b.fixedOption(b.u8()), { tagged: true })"));
     assert!(ts.contains("b.option(b.option(b.u32()), { tagged: true })"));
-    assert!(ts.contains("b.flatList(b.str())"));
-    assert!(ts.contains("b.chunkedList(b.str(), 32)"));
-    assert!(ts.contains("b.pagedMap(b.str(), OrderSchema, 2048)"));
-    assert!(ts.contains("b.pagedSet(b.address(), 2048)"));
-    assert!(ts.contains("b.flatMap(OrderIdSchema, b.u64())"));
-    assert!(ts.contains("b.flatSet(b.address())"));
+    assert!(ts.contains("b.list(b.str())"));
+    assert!(ts.contains("b.list(b.u64())"));
+    assert!(ts.contains("b.map(b.str(), OrderSchema)"));
+    assert!(ts.contains("b.set(b.str())"));
+    assert!(ts.contains("b.map(OrderIdSchema, b.u64())"));
+    assert!(ts.contains("b.set(b.address())"));
+    for removed in [
+        "b.flatList",
+        "b.chunkedList",
+        "b.flatMap",
+        "b.pagedMap",
+        "b.flatSet",
+        "b.pagedSet",
+    ] {
+        assert!(
+            !ts.contains(removed),
+            "unexpected removed builder `{removed}` in:\n{ts}"
+        );
+    }
 
     // Wire name overrides on struct fields, account fields, and enum variants
     assert!(ts.contains("}, { wireNames: { ask: 'ask_px' } });"));
@@ -288,7 +304,10 @@ fn emits_all_v2_wire_tags_collections_enums_wire_names_kit_and_codama() {
     assert!(ts.contains("discriminatorHex: 'a1b2c3d4e5f60718',"));
     assert!(ts.contains("minAccountLen: 220,"));
     assert!(ts.contains("fixedPrefixLen: 160,"));
-    assert!(ts.contains("discriminator: new Uint8Array([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]), maxDepth: 10"));
+    assert!(ts.contains(
+        "discriminator: new Uint8Array([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])"
+    ));
+    assert!(!ts.contains("maxDepth:"));
 
     // Concise 1-line --kit helpers (no 10 verbose wrappers!)
     assert!(ts.contains(
@@ -317,7 +336,7 @@ fn emits_all_v2_wire_tags_collections_enums_wire_names_kit_and_codama() {
 fn single_account_kit_omits_registry_and_topologically_orders_types() {
     // Out-of-order types: Wrapper precedes Inner, plus inline newtype + value alias.
     let json = serde_json::json!({
-        "version": 2,
+        "version": 3,
         "types": [
             {
                 "name": "Wrapper",
@@ -327,7 +346,7 @@ fn single_account_kit_omits_registry_and_topologically_orders_types() {
                     "type": "struct",
                     "fields": [
                         { "name": "inner", "ty": { "kind": "ref", "name": "Inner" } },
-                        { "name": "scores", "ty": { "kind": "pagedMap", "page_size": 1024, "key": { "kind": "str" }, "value": { "kind": "u32" } } }
+                        { "name": "scores", "ty": { "kind": "map", "key": { "kind": "str" }, "value": { "kind": "u32" } } }
                     ]
                 }
             },
@@ -396,13 +415,13 @@ fn cli_generates_and_detects_drift_with_check() {
 
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
 
-    // --version prints 0.6.0
+    // --version prints 0.7.0
     let ver = Command::new(&bin)
         .arg("--version")
         .output()
         .expect("version");
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.6.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.7.0"));
 
     // Generate all outputs
     let gen = Command::new(&bin)
@@ -475,12 +494,12 @@ fn cli_generates_and_detects_drift_with_check() {
 }
 
 #[test]
-fn rejects_invalid_ir_v2_documents() {
+fn rejects_invalid_ir_v3_documents() {
     let base: serde_json::Value =
         serde_json::from_str(&single_account_schema()).expect("parse base");
 
-    // 1. Unsupported version (v1 and v99)
-    for bad_ver in [1u32, 99u32] {
+    // 1. Unsupported version (v1, v2, and v99)
+    for bad_ver in [1u32, 2u32, 99u32] {
         let mut v = base.clone();
         v["version"] = serde_json::json!(bad_ver);
         assert!(load_schema_json(&v.to_string()).is_err());
@@ -652,15 +671,128 @@ fn rejects_invalid_ir_v2_documents() {
         assert!(load_schema_json(&v.to_string()).is_err());
     }
 
-    // 13. Invalid collection / array parameter bounds
+    // 13. Invalid collection / array parameter bounds & removed v0.6 kinds
     for bad_ty in [
         serde_json::json!({ "kind": "array", "len": 0, "elem": { "kind": "u8" } }),
-        serde_json::json!({ "kind": "chunkedList", "block_size": 0, "elem": { "kind": "str" } }),
-        serde_json::json!({ "kind": "pagedMap", "page_size": 32, "key": { "kind": "str" }, "val": { "kind": "u64" } }),
-        serde_json::json!({ "kind": "pagedSet", "page_size": 8192, "key": { "kind": "address" } }),
+        serde_json::json!({ "kind": "array", "len": 2, "elem": { "kind": "str" } }),
+        serde_json::json!({ "kind": "fixedOption", "child": { "kind": "str" } }),
+        serde_json::json!({ "kind": "newtype", "wire_name": "BadNt", "repr": { "kind": "str" } }),
+        serde_json::json!({ "kind": "map", "key": { "kind": "f64" }, "val": { "kind": "u64" } }),
+        serde_json::json!({ "kind": "map", "key": { "kind": "list", "elem": { "kind": "u8" } }, "val": { "kind": "u64" } }),
+        serde_json::json!({ "kind": "set", "key": { "kind": "f32" } }),
+        serde_json::json!({ "kind": "set", "key": { "kind": "fixedOption", "child": { "kind": "u8" } } }),
+        serde_json::json!({ "kind": "set", "key": { "kind": "array", "len": 2, "elem": { "kind": "f32" } } }),
+        serde_json::json!({ "kind": "flatList", "elem": { "kind": "u64" } }),
+        serde_json::json!({ "kind": "chunkedList", "block_size": 32, "elem": { "kind": "str" } }),
+        serde_json::json!({ "kind": "flatMap", "key": { "kind": "u64" }, "val": { "kind": "u64" } }),
+        serde_json::json!({ "kind": "pagedMap", "page_size": 2048, "key": { "kind": "str" }, "val": { "kind": "u64" } }),
+        serde_json::json!({ "kind": "flatSet", "key": { "kind": "address" } }),
+        serde_json::json!({ "kind": "pagedSet", "page_size": 2048, "key": { "kind": "address" } }),
     ] {
         let mut v = base.clone();
         v["accounts"][0]["fields"][0]["ty"] = bad_ty;
         assert!(load_schema_json(&v.to_string()).is_err());
     }
+
+    // 14. Struct/Enum refs rejected as Map/Set keys, variable refs rejected as FixedOption/Array elem
+    {
+        let mut v = base.clone();
+        v["types"] = serde_json::json!([
+            {
+                "name": "Pair",
+                "fixed": true,
+                "fixed_bytes": 2,
+                "kind": {
+                    "type": "struct",
+                    "fields": [{ "name": "a", "ty": { "kind": "u16" } }]
+                }
+            },
+            {
+                "name": "VarBox",
+                "fixed": false,
+                "kind": {
+                    "type": "struct",
+                    "fields": [{ "name": "s", "ty": { "kind": "str" } }]
+                }
+            }
+        ]);
+        let mut v_map = v.clone();
+        v_map["accounts"][0]["fields"][0]["ty"] = serde_json::json!({ "kind": "map", "key": { "kind": "ref", "name": "Pair" }, "val": { "kind": "u8" } });
+        assert!(load_schema_json(&v_map.to_string()).is_err());
+
+        let mut v_fopt = v.clone();
+        v_fopt["accounts"][0]["fields"][0]["ty"] = serde_json::json!({ "kind": "fixedOption", "child": { "kind": "ref", "name": "VarBox" } });
+        assert!(load_schema_json(&v_fopt.to_string()).is_err());
+
+        let mut v_arr = v;
+        v_arr["accounts"][0]["fields"][0]["ty"] = serde_json::json!({ "kind": "array", "len": 2, "elem": { "kind": "ref", "name": "VarBox" } });
+        assert!(load_schema_json(&v_arr.to_string()).is_err());
+    }
+}
+
+#[test]
+fn emits_tagged_true_for_newtype_wrapped_nested_options() {
+    let json = serde_json::json!({
+        "version": 3,
+        "max_depth": 16,
+        "types": [
+            {
+                "name": "OptU8",
+                "fixed": true,
+                "fixed_bytes": 2,
+                "kind": {
+                    "type": "newtype",
+                    "wire_name": "OptU8",
+                    "epoch": 0,
+                    "repr": { "kind": "fixedOption", "child": { "kind": "u8" } }
+                }
+            }
+        ],
+        "accounts": [{
+            "name": "OptAcct",
+            "namespace": "app:OptAcct",
+            "discriminator_hex": "0102030405060708",
+            "fixed_prefix_len": 3,
+            "min_account_len": 21,
+            "depth": 5,
+            "fields": [
+                {
+                    "name": "ref_fix_opt",
+                    "ty": { "kind": "fixedOption", "child": { "kind": "ref", "name": "OptU8" } }
+                },
+                {
+                    "name": "ref_opt",
+                    "ty": { "kind": "option", "child": { "kind": "ref", "name": "OptU8" } }
+                },
+                {
+                    "name": "inline_nt_opt",
+                    "ty": {
+                        "kind": "option",
+                        "child": {
+                            "kind": "newtype",
+                            "wire_name": "Wrap",
+                            "epoch": 1,
+                            "repr": { "kind": "fixedOption", "child": { "kind": "u16" } }
+                        }
+                    }
+                }
+            ]
+        }]
+    })
+    .to_string();
+
+    let doc = load_schema_json(&json).expect("valid newtype-wrapped nested options");
+    let ts = emit_typescript(&doc, &TsEmitOptions::default());
+    assert!(
+        ts.contains("ref_fix_opt: b.fixedOption(OptU8Schema, { tagged: true }),"),
+        "expected tagged fixedOption for Ref(Newtype(FixedOption)):\n{ts}"
+    );
+    assert!(
+        ts.contains("ref_opt: b.option(OptU8Schema, { tagged: true }),"),
+        "expected tagged option for Ref(Newtype(FixedOption)):\n{ts}"
+    );
+    assert!(
+        ts.contains("inline_nt_opt: b.option(b.newtype('Wrap', b.fixedOption(b.u16()), 1), { tagged: true }),"),
+        "expected tagged option for inline Newtype(FixedOption):\n{ts}"
+    );
 }

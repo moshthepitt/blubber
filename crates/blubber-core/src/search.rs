@@ -263,40 +263,10 @@ proof fn block_order_at(left: Seq<u8>, right: Seq<u8>, at: int, order: Ordering)
     compare_at(left, right, at + k, order);
 }
 
-/// Compares arbitrary byte slices lexicographically with a bounded scalar loop.
-///
-/// Equal prefixes sort by length. No allocation, user callback, alignment assumption
-/// or platform memcmp is used.
-pub fn compare_keys(left: &[u8], right: &[u8]) -> (result: Ordering)
-    ensures lex_total(result, left@, right@), lex_equal_iff(result, left@, right@),
-    no_unwind
-{
-    let mut at = 0usize;
-    while at < left.len() && at < right.len()
-        invariant same_prefix(left@, right@, at as int),
-        decreases left.len() - at,
-    {
-        if left[at] < right[at] {
-            proof { compare_at(left@, right@, at as int, Ordering::Less); }
-            return Ordering::Less;
-        }
-        if left[at] > right[at] {
-            proof { compare_at(left@, right@, at as int, Ordering::Greater); }
-            return Ordering::Greater;
-        }
-        at += 1;
-    }
-    let result = if left.len() < right.len() { Ordering::Less }
-        else if left.len() > right.len() { Ordering::Greater }
-        else { Ordering::Equal };
-    proof { compare_at(left@, right@, at as int, result); }
-    result
-}
-
 /// Compares two arbitrary-length byte slices in exact lexicographic order.
 ///
 /// Designed for both fixed-width keys and variable-length keys such as UTF-8 strings
-/// (`PagedMap<Str, V>`, `Set<Str>`). Shorter prefixes sort before longer slices with the
+/// (`Map<Str, V>`, `Set<Str>`). Shorter prefixes sort before longer slices with the
 /// same prefix. Compares 8-byte blocks while at least 8 bytes remain in both slices, then
 /// finishes with a bounded scalar loop over the remaining tail.
 /// No allocation, user callback, alignment assumption or platform memcmp is used.

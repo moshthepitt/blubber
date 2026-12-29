@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "blubber"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blubber-core",
  "blubber-derive",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "blubber-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "solana-program-error",
  "vstd",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "blubber-derive"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

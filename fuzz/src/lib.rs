@@ -1,18 +1,19 @@
-//! Shared, replayable v0.6 Wire Format v2 fuzz oracles for validation and in-place edits.
+//! Shared, replayable v0.7 Wire Format v2 fuzz oracles for validation and in-place edits.
 //!
-//! `validate` exercises all Wire v2 primitives and containers (`Envelope v2`, `ChunkedList`,
-//! `PagedMap`, `FlatMap`, `FlatSet`, `PagedSet`, `Enum`, `Array`, `Newtype`, and depth up to
-//! 16/17) asserting zero panics, `validate`/`open_ref` consistency, and Theorem A on envelope
-//! mutations.
+//! `validate` exercises all Wire v2 primitives and unified containers (`Envelope v2`, `List`,
+//! `Map`, `Set`, `Enum`, `Array`, `Newtype`, and depth up to 16/17) asserting zero panics,
+//! `validate`/`open_ref` consistency, and Theorem A on envelope mutations.
 //!
 //! `edit` runs two modes:
-//! - Valid-root differential mode: drives `#[blubber::account]` / `#[blubber::record]` v0.6
-//!   handles across every collection and enum family against an independent Rust `Oracle`,
-//!   asserting exact logical parity on `Ok`, wrapping `edit_gen` increments, `open_verified` +
-//!   `open_path_checked` agreement, and **Theorem A** (zero byte writes) on `Err`.
-//! - Corrupt-root mode: feeds arbitrary fuzz bytes into `open`, `open_path_checked`,
-//!   `open_verified`, and single-op `edit` across all field families, asserting zero panics
-//!   and Theorem A (zero writes on `Err`).
+//! - Valid-root differential mode: drives `#[blubber::account]` / `#[blubber::record]` v0.7
+//!   handles across every collection (`List<u64>`, `List<Str>`, `List<FuzzItem>`, `Map<u16, u64>`,
+//!   `Map<Str, u64>`, `Map<Str, Str>`, `Map<Address, Str>`, `Set<u16>`, `Set<Str>`) and enum
+//!   family against an independent Rust `Oracle`, asserting exact logical parity on `Ok`,
+//!   wrapping `edit_gen` increments, `open_verified` + `open` agreement, and **Theorem A**
+//!   (zero byte writes) on `Err`.
+//! - Corrupt-root mode: feeds arbitrary fuzz bytes into `open`, `open_verified`, and
+//!   single-op `edit` across all field families, asserting zero panics and Theorem A (zero
+//!   writes on `Err`).
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -38,7 +39,7 @@ pub struct FuzzItem {
     /// Variable UTF-8 label.
     pub label: Str,
     /// Variable fixed-stride list.
-    pub weights: FlatList<u16>,
+    pub weights: List<u16>,
 }
 
 /// Padded fixed enum fuzzed in validation and edits.
@@ -92,15 +93,7 @@ pub type Deep16 = Option<
             Option<
                 Option<
                     Option<
-                        Option<
-                            Option<
-                                Option<
-                                    FlatList<
-                                        Option<FlatMap<u8, Option<ChunkedList<Option<Str>, 4>>>>,
-                                    >,
-                                >,
-                            >,
-                        >,
+                        Option<Option<Option<List<Option<Map<u8, Option<List<Option<Str>>>>>>>>>,
                     >,
                 >,
             >,
@@ -111,7 +104,7 @@ pub type Deep16 = Option<
 /// Over-depth (`MAX_DEPTH + 1 == 17`) nested schema exercised for depth boundary checks.
 pub type Deep17 = Option<Deep16>;
 
-/// Comprehensive v0.6 Wire Format v2 account exercised by differential edit & corrupt-root fuzzers.
+/// Comprehensive v0.7 Wire Format v2 account exercised by differential edit & corrupt-root fuzzers.
 #[blubber::account(namespace = "blubber.fuzz.account", semantic_epoch = 1)]
 pub struct FuzzAccount {
     /// Constrained bool in fixed prefix.
@@ -128,22 +121,24 @@ pub struct FuzzAccount {
     pub pad_enum: FuzzPadEnum,
     /// Root UTF-8 string.
     pub note: Str,
-    /// Fixed-stride flat list.
-    pub nums: FlatList<u64>,
-    /// Blocked chunked string list (`B = 4` exercises multi-chunk splits/merges quickly).
-    pub chunks: ChunkedList<Str, 4>,
-    /// Variable-element flat list of nested records.
-    pub items: FlatList<FuzzItem>,
-    /// Fixed-value flat sorted map.
-    pub flat_bal: FlatMap<u16, u64>,
-    /// Paged B+Tree map (`P = 128` exercises inline -> paged promotion and leaf compaction).
-    pub paged_bal: PagedMap<u16, u64, 128>,
-    /// Variable `Str`-keyed paged map (`P = 128`).
-    pub str_map: PagedMap<Str, Str, 128>,
-    /// Flat fixed-key set.
-    pub flat_set: FlatSet<u16>,
-    /// Variable `Str`-keyed paged set (`P = 128`).
-    pub paged_set: PagedSet<Str, 128>,
+    /// Fixed-stride list.
+    pub nums: List<u64>,
+    /// Chunked string list.
+    pub chunks: List<Str>,
+    /// Chunked list of nested variable records.
+    pub items: List<FuzzItem>,
+    /// Fixed-value packed sorted map.
+    pub flat_bal: Map<u16, u64>,
+    /// Chunked sorted `Str -> u64` map.
+    pub str_u64_map: Map<Str, u64>,
+    /// Chunked sorted `Str -> Str` map.
+    pub str_map: Map<Str, Str>,
+    /// Chunked sorted `Address -> Str` map.
+    pub addr_str_map: Map<Address, Str>,
+    /// Fixed-key packed sorted set.
+    pub flat_set: Set<u16>,
+    /// Chunked sorted `Str` set.
+    pub str_set: Set<Str>,
     /// Optional variable string.
     pub memo: Option<Str>,
     /// Variable enum field.
@@ -177,89 +172,67 @@ fn check_fixed<T: Fixed>(bytes: &[u8]) {
     }
 }
 
-fn probe_flat_list<T: Schema>(bytes: &[u8]) {
-    check_schema::<FlatList<T>>(bytes);
-    if let Ok(list) = <FlatList<T> as Schema>::open_ref(bytes, 0) {
+fn probe_list<T: Schema>(bytes: &[u8]) {
+    let v_ok = <List<T> as Schema>::validate(bytes).is_ok();
+    check_schema::<List<T>>(bytes);
+    if let Ok(list) = <List<T> as Schema>::open_ref(bytes, 0) {
         let len = list.len().unwrap_or(0);
-        let _ = list.get(0);
-        let _ = list.get(len.saturating_sub(1));
-        if let Ok(iter) = list.iter() {
-            for item in iter.take(MAX_ITER_PROBES) {
-                let _ = item;
-            }
-        }
-    }
-}
-
-fn probe_chunked_list<T: Schema, const B: usize>(bytes: &[u8]) {
-    check_schema::<ChunkedList<T, B>>(bytes);
-    if let Ok(list) = <ChunkedList<T, B> as Schema>::open_ref(bytes, 0) {
-        let len = list.len().unwrap_or(0);
-        let _ = list.get(0);
-        let _ = list.get(len.saturating_sub(1));
-        if let Ok(iter) = list.iter() {
-            for item in iter.take(MAX_ITER_PROBES) {
-                let _ = item;
-            }
-        }
-    }
-}
-
-fn probe_flat_map<K: FixedKey, V: Schema>(bytes: &[u8], probe_key: &K) {
-    check_schema::<FlatMap<K, V>>(bytes);
-    if let Ok(map) = <FlatMap<K, V> as Schema>::open_ref(bytes, 0) {
-        let _ = map.len();
-        let _ = map.get(probe_key);
-        let _ = map.contains_key(probe_key);
-        if let Ok(iter) = map.iter() {
-            for item in iter.take(MAX_ITER_PROBES) {
-                let _ = item;
-            }
-        }
-    }
-}
-
-fn probe_paged_map<K: Key, V: Schema, const P: usize>(bytes: &[u8], probe_key: K::KeyRef<'_>)
-where
-    for<'k> K::KeyRef<'k>: Copy,
-{
-    let v_ok = <PagedMap<K, V, P> as Schema>::validate(bytes).is_ok();
-    if let Ok(map) = <PagedMap<K, V, P> as Schema>::open_ref(bytes, 0) {
-        let full_ok = map.validate_full().is_ok();
-        assert_eq!(v_ok, full_ok, "PagedMap validate vs validate_full parity");
-        let _ = map.len();
-        let got = map.get_path_checked(probe_key);
+        let g0 = list.get(0);
+        let gl = list.get(len.saturating_sub(1));
         if v_ok {
-            assert!(got.is_ok(), "path_checked_get failed on valid PagedMap");
+            assert!(g0.is_ok(), "get(0) failed on valid List");
+            assert!(gl.is_ok(), "get(last) failed on valid List");
         }
-        if let Ok(iter) = map.iter() {
-            let mut count = 0usize;
+        if let Ok(iter) = list.iter() {
             for item in iter.take(MAX_ITER_PROBES) {
                 if v_ok {
-                    assert!(item.is_ok(), "iter yielded Err on valid PagedMap");
+                    assert!(item.is_ok(), "iter yielded Err on valid List");
                 }
-                count += 1;
             }
-            let _ = count;
         }
     }
 }
 
-fn probe_paged_set<K: Key, const P: usize>(bytes: &[u8], probe_key: K::KeyRef<'_>)
+fn probe_map<K: Key, V: Schema>(bytes: &[u8], probe_key: K::KeyRef<'_>)
 where
     for<'k> K::KeyRef<'k>: Copy,
 {
-    let v_ok = <PagedSet<K, P> as Schema>::validate(bytes).is_ok();
-    if let Ok(set) = <PagedSet<K, P> as Schema>::open_ref(bytes, 0) {
-        assert_eq!(v_ok, set.validate_full().is_ok());
-        let got = set.contains_path_checked(probe_key);
+    let v_ok = <Map<K, V> as Schema>::validate(bytes).is_ok();
+    check_schema::<Map<K, V>>(bytes);
+    if let Ok(map) = <Map<K, V> as Schema>::open_ref(bytes, 0) {
+        let _ = map.len();
+        let got = map.get(probe_key);
+        let has = map.contains_key(probe_key);
         if v_ok {
-            assert!(got.is_ok());
+            assert!(got.is_ok(), "get failed on valid Map");
+            assert!(has.is_ok(), "contains_key failed on valid Map");
+            assert_eq!(got.as_ref().unwrap().is_some(), has.unwrap());
+        }
+        if let Ok(iter) = map.iter() {
+            for item in iter.take(MAX_ITER_PROBES) {
+                if v_ok {
+                    assert!(item.is_ok(), "iter yielded Err on valid Map");
+                }
+            }
+        }
+    }
+}
+
+fn probe_set<K: Key>(bytes: &[u8], probe_key: K::KeyRef<'_>)
+where
+    for<'k> K::KeyRef<'k>: Copy,
+{
+    let v_ok = <Set<K> as Schema>::validate(bytes).is_ok();
+    check_schema::<Set<K>>(bytes);
+    if let Ok(set) = <Set<K> as Schema>::open_ref(bytes, 0) {
+        let got = set.contains(probe_key);
+        if v_ok {
+            assert!(got.is_ok(), "contains failed on valid Set");
         }
         if let Ok(iter) = set.iter() {
             for item in iter.take(MAX_ITER_PROBES) {
                 if v_ok {
-                    assert!(item.is_ok());
+                    assert!(item.is_ok(), "iter yielded Err on valid Set");
                 }
             }
         }
@@ -294,13 +267,13 @@ fn probe_header(bytes: &[u8]) {
     }
 }
 
-/// Validates arbitrary fuzz bytes across 28 Wire v2 schema & container families (depth up to 16/17)
-/// plus 16-byte Envelope v2 invariants.
+/// Validates arbitrary fuzz bytes across 27 Wire v2 schema & unified container families (depth up
+/// to 16/17) plus 16-byte Envelope v2 invariants.
 pub fn validate(data: &[u8]) {
     if data.len() < 2 || data.len() > MAX_INPUT {
         return;
     }
-    let selector = data[0] % 28;
+    let selector = data[0] % 27;
     let probe = data[1];
     let payload = &data[2..];
     match selector {
@@ -313,50 +286,32 @@ pub fn validate(data: &[u8]) {
         6 => check_fixed::<FixedOption<u32>>(payload),
         7 => check_fixed::<FixedOption<bool>>(payload),
         8 => check_schema::<Str>(payload),
-        9 => probe_flat_list::<u8>(payload),
-        10 => probe_flat_list::<u64>(payload),
-        11 => probe_flat_list::<Str>(payload),
-        12 => probe_flat_list::<FuzzItem>(payload),
-        13 => {
-            probe_chunked_list::<Str, 4>(payload);
-            let v_ok = <ChunkedList<Str, 4> as Schema>::validate(payload).is_ok();
-            if let Ok(cl) = <ChunkedList<Str, 4> as Schema>::open_ref(payload, 0) {
-                assert_eq!(
-                    v_ok,
-                    cl.validate_str_batched().is_ok(),
-                    "ChunkedList<Str> validate vs validate_str_batched parity"
-                );
-            }
+        9 => probe_list::<u8>(payload),
+        10 => probe_list::<u64>(payload),
+        11 => probe_list::<Str>(payload),
+        12 => probe_list::<FuzzItem>(payload),
+        13 => probe_list::<Option<Str>>(payload),
+        14 => probe_map::<u16, u64>(payload, &u16::from(probe)),
+        15 => probe_map::<i16, Str>(payload, &i16::from(probe as i8)),
+        16 => probe_map::<Address, u64>(payload, &Address::new_from_array([probe; 32])),
+        17 => probe_map::<Address, Str>(payload, &Address::new_from_array([probe; 32])),
+        18 => {
+            let k = ascii_str(probe, usize::from(probe % 4));
+            probe_map::<Str, u64>(payload, &k);
         }
-        14 => probe_chunked_list::<FuzzItem, 4>(payload),
-        15 => probe_flat_map::<u16, u64>(payload, &u16::from(probe)),
-        16 => probe_flat_map::<i16, Str>(payload, &i16::from(probe as i8)),
-        17 => probe_flat_map::<Address, u64>(payload, &Address::new_from_array([probe; 32])),
-        18 => probe_paged_map::<u16, u64, 128>(payload, u16::from(probe)),
         19 => {
             let k = ascii_str(probe, usize::from(probe % 4));
-            probe_paged_map::<Str, Str, 128>(payload, &k);
+            probe_map::<Str, Str>(payload, &k);
         }
-        20 => probe_paged_map::<Address, u64, 256>(payload, Address::new_from_array([probe; 32])),
-        21 => {
-            check_schema::<FlatSet<u16>>(payload);
-            if let Ok(set) = <FlatSet<u16> as Schema>::open_ref(payload, 0) {
-                let _ = set.contains(&u16::from(probe));
-                if let Ok(iter) = set.iter() {
-                    for k in iter.take(MAX_ITER_PROBES) {
-                        let _ = k;
-                    }
-                }
-            }
-        }
+        20 => probe_set::<u16>(payload, &u16::from(probe)),
+        21 => probe_set::<Address>(payload, &Address::new_from_array([probe; 32])),
         22 => {
             let k = ascii_str(probe, usize::from(probe % 4));
-            probe_paged_set::<Str, 128>(payload, &k);
-            probe_paged_set::<Address, 256>(payload, Address::new_from_array([probe; 32]));
+            probe_set::<Str>(payload, &k);
         }
         23 => {
             check_schema::<Option<Str>>(payload);
-            check_schema::<Option<FlatList<u32>>>(payload);
+            check_schema::<Option<List<u32>>>(payload);
             check_schema::<Option<FuzzPadEnum>>(payload);
         }
         24 => {
@@ -372,15 +327,13 @@ pub fn validate(data: &[u8]) {
         }
         26 => probe_header(payload),
         _ => {
-            // Full Wire v2 account open modes (Safe Lazy, Path-Checked, Full Verified).
+            // Full Wire v2 account open modes (Lazy + Full Verified).
             let verified = FuzzAccount::open_verified(payload);
             let lazy = FuzzAccount::open(payload);
-            let path_checked = FuzzAccount::open_path_checked(payload);
             if verified.is_ok() {
                 assert!(lazy.is_ok());
-                assert!(path_checked.is_ok());
             }
-            if let Ok(view) = path_checked {
+            if let Ok(view) = lazy {
                 let _ = view.flag();
                 let _ = view.order_id();
                 let _ = view.opt_val();
@@ -392,10 +345,11 @@ pub fn validate(data: &[u8]) {
                 let _ = view.chunks();
                 let _ = view.items();
                 let _ = view.flat_bal();
-                let _ = view.paged_bal();
+                let _ = view.str_u64_map();
                 let _ = view.str_map();
+                let _ = view.addr_str_map();
                 let _ = view.flat_set();
-                let _ = view.paged_set();
+                let _ = view.str_set();
                 let _ = view.memo();
                 let _ = view.status();
             }
@@ -403,7 +357,7 @@ pub fn validate(data: &[u8]) {
     }
 }
 
-/// Deterministic Wire v2 validation seeds covering all 28 families up to depth 16/17.
+/// Deterministic Wire v2 validation seeds covering all 27 unified families up to depth 16/17.
 pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
     let mut out = Vec::new();
     let enc = |sel: u8, bytes: Vec<u8>| {
@@ -423,23 +377,23 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
     out.push(("fixed_opt_none", enc(6, vec![0, 0, 0, 0, 0])));
     out.push(("fixed_opt_bool", enc(7, vec![1, 1])));
     out.push(("str", enc(8, b"hello \xc3\xa9".to_vec())));
-    out.push(("flat_list_u8", enc(9, vec![2, 0, 0, 0, 9, 10])));
+    out.push(("list_u8", enc(9, vec![2, 0, 0, 0, 9, 10])));
     out.push((
-        "flat_list_u64",
+        "list_u64",
         enc(10, vec![1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
     ));
     out.push((
-        "flat_list_str",
+        "list_str",
         encode_schema(11, || {
-            let init: &[&str] = &["a", "bc"];
-            let len = FlatList::<Str>::measure(&init).unwrap() as usize;
+            let init: &[&str] = &["a", "bc", "def"];
+            let len = List::<Str>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatList::<Str>::encode(&init, &mut b).unwrap();
+            List::<Str>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "flat_list_item",
+        "list_item",
         encode_schema(12, || {
             let init = [FuzzItemInit {
                 tag: 9,
@@ -447,117 +401,118 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
                 weights: &[3],
             }];
             let slice = init.as_slice();
-            let len = FlatList::<FuzzItem>::measure(&slice).unwrap() as usize;
+            let len = List::<FuzzItem>::measure(&slice).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatList::<FuzzItem>::encode(&slice, &mut b).unwrap();
+            List::<FuzzItem>::encode(&slice, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "chunked_list_str",
+        "list_opt_str",
         encode_schema(13, || {
-            let init: &[&str] = &["c0", "c1", "c2", "c3", "c4"];
-            let len = ChunkedList::<Str, 4>::measure(&init).unwrap() as usize;
+            let init: &[Option<&str>] = &[Some("c0"), None, Some("c2")];
+            let len = List::<Option<Str>>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            ChunkedList::<Str, 4>::encode(&init, &mut b).unwrap();
+            List::<Option<Str>>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "chunked_list_item",
+        "map_u16_u64",
         encode_schema(14, || {
-            let init = [FuzzItemInit {
-                tag: 1,
-                label: "ch",
-                weights: &[7, 8],
-            }];
-            let slice = init.as_slice();
-            let len = ChunkedList::<FuzzItem, 4>::measure(&slice).unwrap() as usize;
-            let mut b = vec![0u8; len];
-            ChunkedList::<FuzzItem, 4>::encode(&slice, &mut b).unwrap();
-            b
-        }),
-    ));
-    out.push((
-        "flat_map_fixed",
-        encode_schema(15, || {
             let init: &[(u16, u64)] = &[(1, 10), (3, 30)];
-            let len = FlatMap::<u16, u64>::measure(&init).unwrap() as usize;
+            let len = Map::<u16, u64>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatMap::<u16, u64>::encode(&init, &mut b).unwrap();
+            Map::<u16, u64>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "flat_map_var",
-        encode_schema(16, || {
+        "map_i16_str",
+        encode_schema(15, || {
             let init: &[(i16, &str)] = &[(-1, "neg"), (1, "pos")];
-            let len = FlatMap::<i16, Str>::measure(&init).unwrap() as usize;
+            let len = Map::<i16, Str>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatMap::<i16, Str>::encode(&init, &mut b).unwrap();
+            Map::<i16, Str>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "flat_map_addr",
-        encode_schema(17, || {
+        "map_addr_u64",
+        encode_schema(16, || {
             let init: &[(Address, u64)] = &[
                 (Address::new_from_array([1; 32]), 7),
                 (Address::new_from_array([2; 32]), 8),
             ];
-            let len = FlatMap::<Address, u64>::measure(&init).unwrap() as usize;
+            let len = Map::<Address, u64>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatMap::<Address, u64>::encode(&init, &mut b).unwrap();
+            Map::<Address, u64>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "paged_map_u16",
+        "map_addr_str",
+        encode_schema(17, || {
+            let init: &[(Address, &str)] = &[
+                (Address::new_from_array([1; 32]), "one"),
+                (Address::new_from_array([2; 32]), "two"),
+            ];
+            let len = Map::<Address, Str>::measure(&init).unwrap() as usize;
+            let mut b = vec![0u8; len];
+            Map::<Address, Str>::encode(&init, &mut b).unwrap();
+            b
+        }),
+    ));
+    out.push((
+        "map_str_u64",
         encode_schema(18, || {
-            let init: &[(u16, u64)] = &[(1, 100), (5, 500)];
-            let len = PagedMap::<u16, u64, 128>::measure(&init).unwrap() as usize;
+            let init: &[(&str, u64)] = &[("a", 100), ("b", 500)];
+            let len = Map::<Str, u64>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            PagedMap::<u16, u64, 128>::encode(&init, &mut b).unwrap();
+            Map::<Str, u64>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "paged_map_str",
+        "map_str_str",
         encode_schema(19, || {
             let init: &[(&str, &str)] = &[("a", "one"), ("b", "two")];
-            let len = PagedMap::<Str, Str, 128>::measure(&init).unwrap() as usize;
+            let len = Map::<Str, Str>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            PagedMap::<Str, Str, 128>::encode(&init, &mut b).unwrap();
+            Map::<Str, Str>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "paged_map_addr",
+        "set_u16",
         encode_schema(20, || {
-            let init: &[(Address, u64)] = &[(Address::new_from_array([3; 32]), 99)];
-            let len = PagedMap::<Address, u64, 256>::measure(&init).unwrap() as usize;
-            let mut b = vec![0u8; len];
-            PagedMap::<Address, u64, 256>::encode(&init, &mut b).unwrap();
-            b
-        }),
-    ));
-    out.push((
-        "flat_set_u16",
-        encode_schema(21, || {
             let init: &[u16] = &[2, 9, 14];
-            let len = FlatSet::<u16>::measure(&init).unwrap() as usize;
+            let len = Set::<u16>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            FlatSet::<u16>::encode(&init, &mut b).unwrap();
+            Set::<u16>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
     out.push((
-        "paged_set_str",
+        "set_addr",
+        encode_schema(21, || {
+            let init: &[Address] = &[
+                Address::new_from_array([1; 32]),
+                Address::new_from_array([2; 32]),
+            ];
+            let len = Set::<Address>::measure(&init).unwrap() as usize;
+            let mut b = vec![0u8; len];
+            Set::<Address>::encode(&init, &mut b).unwrap();
+            b
+        }),
+    ));
+    out.push((
+        "set_str",
         encode_schema(22, || {
             let init: &[&str] = &["alpha", "beta"];
-            let len = PagedSet::<Str, 128>::measure(&init).unwrap() as usize;
+            let len = Set::<Str>::measure(&init).unwrap() as usize;
             let mut b = vec![0u8; len];
-            PagedSet::<Str, 128>::encode(&init, &mut b).unwrap();
+            Set::<Str>::encode(&init, &mut b).unwrap();
             b
         }),
     ));
@@ -565,13 +520,16 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
     out.push(("enums", enc(24, vec![5, 1, 2, 3, 4])));
     out.push((
         "deep16",
-        enc(
-            25,
-            vec![
-                1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 7, 15, 0, 0, 0, 1, 1, 0, 0,
-                0, 1, 0, 0, 0, 1, 0, 1, b'd', b'1', b'6',
-            ],
-        ),
+        encode_schema(25, || {
+            let inner_list: &[Option<&str>] = &[Some("d16")];
+            let inner_map: &[(u8, Option<&[Option<&str>]>)] = &[(7, Some(inner_list))];
+            let outer_list: &[Option<&[(u8, Option<&[Option<&str>]>)]>] = &[Some(inner_map)];
+            let init = Some(Some(Some(Some(Some(Some(Some(Some(Some(outer_list)))))))));
+            let len = Deep16::measure(&init).unwrap() as usize;
+            let mut b = vec![0u8; len];
+            Deep16::encode(&init, &mut b).unwrap();
+            b
+        }),
     ));
     let acct = Oracle::default_seed().encode_account();
     out.push(("header", enc(26, acct.clone())));
@@ -599,10 +557,11 @@ struct Oracle {
     chunks: Vec<String>,
     items: Vec<(u32, String, Vec<u16>)>,
     flat_bal: BTreeMap<u16, u64>,
-    paged_bal: BTreeMap<u16, u64>,
+    str_u64_map: BTreeMap<String, u64>,
     str_map: BTreeMap<String, String>,
+    addr_str_map: BTreeMap<Address, String>,
     flat_set: BTreeSet<u16>,
-    paged_set: BTreeSet<String>,
+    str_set: BTreeSet<String>,
     memo: Option<String>,
     status: OracleStatus,
 }
@@ -621,10 +580,11 @@ impl Oracle {
             chunks: vec!["c0".into(), "c1".into()],
             items: vec![(1, "a".into(), vec![5, 6])],
             flat_bal: BTreeMap::from([(1, 100), (2, 200), (3, 300)]),
-            paged_bal: BTreeMap::from([(1, 10), (2, 20)]),
+            str_u64_map: BTreeMap::from([("s1".into(), 10), ("s2".into(), 20)]),
             str_map: BTreeMap::from([("k1".into(), "v1".into())]),
+            addr_str_map: BTreeMap::from([(Address::new_from_array([1; 32]), "a1".into())]),
             flat_set: BTreeSet::from([1, 3]),
-            paged_set: BTreeSet::from(["s1".into()]),
+            str_set: BTreeSet::from(["t1".into()]),
             memo: Some("m".into()),
             status: OracleStatus::Text("ok".into()),
         }
@@ -649,14 +609,23 @@ impl Oracle {
             })
             .collect();
         let flat_bal: Vec<(u16, u64)> = self.flat_bal.iter().map(|(&k, &v)| (k, v)).collect();
-        let paged_bal: Vec<(u16, u64)> = self.paged_bal.iter().map(|(&k, &v)| (k, v)).collect();
+        let str_u64_map: Vec<(&str, u64)> = self
+            .str_u64_map
+            .iter()
+            .map(|(k, &v)| (k.as_str(), v))
+            .collect();
         let str_map: Vec<(&str, &str)> = self
             .str_map
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
+        let addr_str_map: Vec<(Address, &str)> = self
+            .addr_str_map
+            .iter()
+            .map(|(&k, v)| (k, v.as_str()))
+            .collect();
         let flat_set: Vec<u16> = self.flat_set.iter().copied().collect();
-        let paged_set: Vec<&str> = self.paged_set.iter().map(String::as_str).collect();
+        let str_set: Vec<&str> = self.str_set.iter().map(String::as_str).collect();
         let status = match &self.status {
             OracleStatus::None => FuzzVarEnumInit::None,
             OracleStatus::Text(msg) => FuzzVarEnumInit::Text { msg: msg.as_str() },
@@ -676,10 +645,11 @@ impl Oracle {
                 chunks: chunks.as_slice(),
                 items: items.as_slice(),
                 flat_bal: flat_bal.as_slice(),
-                paged_bal: paged_bal.as_slice(),
+                str_u64_map: str_u64_map.as_slice(),
                 str_map: str_map.as_slice(),
+                addr_str_map: addr_str_map.as_slice(),
                 flat_set: flat_set.as_slice(),
-                paged_set: paged_set.as_slice(),
+                str_set: str_set.as_slice(),
                 memo: self.memo.as_deref(),
                 status,
             },
@@ -688,7 +658,7 @@ impl Oracle {
 
     fn assert_matches(&self, buf: &[u8]) {
         let view = FuzzAccount::open_verified(buf).expect("open_verified after edit");
-        let pc = FuzzAccount::open_path_checked(buf).expect("open_path_checked after edit");
+        let lazy = FuzzAccount::open(buf).expect("open after edit");
         assert_eq!(view.flag().unwrap(), self.flag);
         assert_eq!(view.order_id(), self.order_id);
         assert_eq!(view.opt_val().unwrap().into_inner(), self.opt_val);
@@ -706,12 +676,9 @@ impl Oracle {
             .collect();
         assert_eq!(nums, self.nums);
 
-        let chunks_ref = view.chunks().unwrap();
-        assert_eq!(
-            chunks_ref.validate_str_batched().unwrap(),
-            self.chunks.len() as u32
-        );
-        let chunks: Vec<String> = chunks_ref
+        let chunks: Vec<String> = view
+            .chunks()
+            .unwrap()
             .iter()
             .unwrap()
             .map(|r| r.unwrap().to_owned())
@@ -746,16 +713,21 @@ impl Oracle {
             .collect();
         assert_eq!(fb, self.flat_bal);
 
-        let pb_ref = pc.paged_bal().unwrap();
-        assert_eq!(pb_ref.validate_full().unwrap(), self.paged_bal.len() as u32);
-        let pb: BTreeMap<u16, u64> = pb_ref.iter().unwrap().map(|r| r.unwrap()).collect();
-        assert_eq!(pb, self.paged_bal);
-        for (&k, &v) in &self.paged_bal {
-            assert_eq!(pb_ref.get_path_checked(k).unwrap(), Some(v));
+        let su_ref = lazy.str_u64_map().unwrap();
+        let su: BTreeMap<String, u64> = su_ref
+            .iter()
+            .unwrap()
+            .map(|r| {
+                let (k, v) = r.unwrap();
+                (k.to_owned(), v)
+            })
+            .collect();
+        assert_eq!(su, self.str_u64_map);
+        for (k, &v) in &self.str_u64_map {
+            assert_eq!(su_ref.get(k).unwrap(), Some(v));
         }
 
-        let sm_ref = pc.str_map().unwrap();
-        assert_eq!(sm_ref.validate_full().unwrap(), self.str_map.len() as u32);
+        let sm_ref = lazy.str_map().unwrap();
         let sm: BTreeMap<String, String> = sm_ref
             .iter()
             .unwrap()
@@ -765,6 +737,23 @@ impl Oracle {
             })
             .collect();
         assert_eq!(sm, self.str_map);
+        for (k, v) in &self.str_map {
+            assert_eq!(sm_ref.get(k).unwrap(), Some(v.as_str()));
+        }
+
+        let am_ref = lazy.addr_str_map().unwrap();
+        let am: BTreeMap<Address, String> = am_ref
+            .iter()
+            .unwrap()
+            .map(|r| {
+                let (k, v) = r.unwrap();
+                (k, v.to_owned())
+            })
+            .collect();
+        assert_eq!(am, self.addr_str_map);
+        for (k, v) in &self.addr_str_map {
+            assert_eq!(am_ref.get(k).unwrap(), Some(v.as_str()));
+        }
 
         let fs: BTreeSet<u16> = view
             .flat_set()
@@ -775,14 +764,16 @@ impl Oracle {
             .collect();
         assert_eq!(fs, self.flat_set);
 
-        let ps_ref = pc.paged_set().unwrap();
-        assert_eq!(ps_ref.validate_full().unwrap(), self.paged_set.len() as u32);
-        let ps: BTreeSet<String> = ps_ref
+        let ss_ref = lazy.str_set().unwrap();
+        let ss: BTreeSet<String> = ss_ref
             .iter()
             .unwrap()
             .map(|r| r.unwrap().to_owned())
             .collect();
-        assert_eq!(ps, self.paged_set);
+        assert_eq!(ss, self.str_set);
+        for k in &self.str_set {
+            assert!(ss_ref.contains(k).unwrap());
+        }
 
         assert_eq!(view.memo().unwrap(), self.memo.as_deref());
         let st = match view.status().unwrap() {
@@ -803,7 +794,7 @@ fn ascii_str(seed: u8, len: usize) -> String {
 fn fuzz_corrupt_root(data: &[u8]) {
     let mut buf = data.to_vec();
     let _ = FuzzAccount::open_verified(&buf);
-    if let Ok(view) = FuzzAccount::open_path_checked(&buf) {
+    if let Ok(view) = FuzzAccount::open(&buf) {
         let _ = view.flag();
         let _ = view.order_id();
         let _ = view.opt_val();
@@ -821,23 +812,28 @@ fn fuzz_corrupt_root(data: &[u8]) {
         }
         if let Ok(ch) = view.chunks() {
             let _ = ch.get(0);
-            let _ = ch.validate_str_batched();
+            if let Ok(it) = ch.iter() {
+                for x in it.take(MAX_ITER_PROBES) {
+                    let _ = x;
+                }
+            }
         }
-        if let Ok(pm) = view.paged_bal() {
-            let _ = pm.get_path_checked(1);
-            let _ = pm.validate_full();
+        if let Ok(su) = view.str_u64_map() {
+            let _ = su.get("s1");
         }
         if let Ok(sm) = view.str_map() {
-            let _ = sm.get_path_checked("k1");
-            let _ = sm.validate_full();
+            let _ = sm.get("k1");
+        }
+        if let Ok(am) = view.addr_str_map() {
+            let _ = am.get(&Address::new_from_array([1; 32]));
         }
         let _ = view.flat_set();
-        let _ = view.paged_set();
+        let _ = view.str_set();
         let _ = view.memo();
         let _ = view.status();
     }
     // Single-op Theorem A check on corrupt bytes: any Err must leave `buf` 100% unchanged!
-    for op in 0..12u8 {
+    for op in 0..13u8 {
         let before = buf.clone();
         let res = FuzzAccount::edit(&mut buf, |mut acc| match op {
             0 => acc.note().set("z"),
@@ -849,11 +845,15 @@ fn fuzz_corrupt_root(data: &[u8]) {
                 .extend_sorted(&[(1, 10), (5, 50)])
                 .map(|_| ()),
             5 => acc.flat_bal().remove_sorted(&[1, 5]).map(|_| ()),
-            6 => acc.paged_bal().upsert(2, 99),
-            7 => acc.str_map().upsert("k2", "v2"),
-            8 => acc.flat_set().insert(9).map(|_| ()),
-            9 => acc.paged_set().insert("s9").map(|_| ()),
-            10 => match acc.memo().some_mut()? {
+            6 => acc.str_u64_map().upsert("s9", 99).map(|_| ()),
+            7 => acc.str_map().upsert("k2", "v2").map(|_| ()),
+            8 => acc
+                .addr_str_map()
+                .upsert(&Address::new_from_array([9; 32]), "a9")
+                .map(|_| ()),
+            9 => acc.flat_set().insert(&9).map(|_| ()),
+            10 => acc.str_set().insert("t9").map(|_| ()),
+            11 => match acc.memo().some_mut()? {
                 Some(mut s) => s.set("y"),
                 None => Ok(()),
             },
@@ -880,7 +880,7 @@ pub fn edit(data: &[u8]) {
     }
 
     let mut oracle = Oracle::default_seed();
-    let cap = 320 + usize::from(data[0] & 0x7f) * 16;
+    let cap = 384 + usize::from(data[0] & 0x7f) * 16;
     let mut buf = vec![0u8; cap];
     let _used = oracle.init_into(&mut buf).expect("initial capacity fits");
     oracle.assert_matches(&buf);
@@ -890,7 +890,7 @@ pub fn edit(data: &[u8]) {
     let mut steps = 0;
     while pos + 2 < data.len() && steps < 32 {
         steps += 1;
-        let op = data[pos] % 24;
+        let op = data[pos] % 25;
         let a = data[pos + 1];
         let b = data[pos + 2];
         pos += 3;
@@ -957,24 +957,21 @@ pub fn edit(data: &[u8]) {
                     }
                 }
                 8 => {
-                    // ChunkedList<Str, 4> push (rapidly crosses chunk boundaries at B=4).
                     let s = ascii_str(a, usize::from(b % 10));
                     acc.chunks().push(&s)?;
                     oracle.chunks.push(s);
                 }
                 9 => {
-                    // ChunkedList<Str, 4> replace.
                     let i = u32::from(a % 6);
                     let s = ascii_str(b, usize::from(a % 10));
                     if (i as usize) < oracle.chunks.len() {
-                        acc.chunks().replace(i, &s)?;
+                        acc.chunks().set(i, &s)?;
                         oracle.chunks[i as usize] = s;
                     } else {
-                        acc.chunks().replace(i, &s)?;
+                        acc.chunks().set(i, &s)?;
                     }
                 }
                 10 => {
-                    // ChunkedList<Str, 4> remove.
                     let i = u32::from(a % 6);
                     if (i as usize) < oracle.chunks.len() {
                         acc.chunks().remove(i)?;
@@ -1006,7 +1003,7 @@ pub fn edit(data: &[u8]) {
                 13 => {
                     let k = u16::from(a % 16);
                     let v = u64::from(b) * 5;
-                    let inserted = acc.flat_bal().upsert(k, v)?;
+                    let inserted = acc.flat_bal().upsert(&k, v)?;
                     let existed = oracle.flat_bal.insert(k, v).is_some();
                     assert_eq!(inserted, !existed);
                 }
@@ -1023,24 +1020,30 @@ pub fn edit(data: &[u8]) {
                     assert_eq!(removed, exp);
                 }
                 15 => {
-                    // PagedMap<u16, u64, 128> upsert (triggers inline -> B+Tree promotion!).
-                    let k = u16::from(a % 24);
+                    // Map<Str, u64> upsert.
+                    let k = ascii_str(a % 16, 1 + usize::from(a % 4));
                     let v = u64::from(b) * 13;
-                    acc.paged_bal().upsert(k, v)?;
-                    oracle.paged_bal.insert(k, v);
+                    let inserted = acc.str_u64_map().upsert(&k, v)?;
+                    let existed = oracle.str_u64_map.insert(k, v).is_some();
+                    assert_eq!(inserted, !existed);
                 }
                 16 => {
-                    // PagedMap<u16, u64, 128> remove.
-                    let k = u16::from(a % 24);
-                    let removed = acc.paged_bal().remove(k)?;
-                    assert_eq!(removed, oracle.paged_bal.remove(&k).is_some());
+                    // Map<Str, u64> remove.
+                    let k = ascii_str(a % 16, 1 + usize::from(a % 4));
+                    let removed = acc.str_u64_map().remove(&k)?;
+                    assert_eq!(removed, oracle.str_u64_map.remove(&k).is_some());
                 }
                 17 => {
-                    // PagedMap<Str, Str, 128> upsert or remove.
+                    // Map<Str, Str> upsert, at_mut, or remove.
                     let k = ascii_str(a % 12, 2 + usize::from(a % 3));
-                    if b & 1 == 0 {
+                    if b % 3 == 0 {
                         let v = ascii_str(b, usize::from(b % 6));
-                        acc.str_map().upsert(&k, &v)?;
+                        let inserted = acc.str_map().upsert(&k, &v)?;
+                        let existed = oracle.str_map.insert(k, v).is_some();
+                        assert_eq!(inserted, !existed);
+                    } else if b % 3 == 1 && oracle.str_map.contains_key(&k) {
+                        let v = ascii_str(b, usize::from(a % 6));
+                        acc.str_map().at_mut(&k)?.set(&v)?;
                         oracle.str_map.insert(k, v);
                     } else {
                         let removed = acc.str_map().remove(&k)?;
@@ -1048,10 +1051,10 @@ pub fn edit(data: &[u8]) {
                     }
                 }
                 18 => {
-                    // FlatSet<u16> insert or remove.
+                    // Set<u16> insert or remove.
                     let k = u16::from(a % 16);
                     if b & 1 == 0 {
-                        let ins = acc.flat_set().insert(k)?;
+                        let ins = acc.flat_set().insert(&k)?;
                         assert_eq!(ins, oracle.flat_set.insert(k));
                     } else {
                         let rem = acc.flat_set().remove(&k)?;
@@ -1059,14 +1062,14 @@ pub fn edit(data: &[u8]) {
                     }
                 }
                 19 => {
-                    // PagedSet<Str, 128> insert or remove.
+                    // Set<Str> insert or remove.
                     let k = ascii_str(a % 14, 1 + usize::from(a % 4));
                     if b & 1 == 0 {
-                        let ins = acc.paged_set().insert(&k)?;
-                        assert_eq!(ins, oracle.paged_set.insert(k));
+                        let ins = acc.str_set().insert(&k)?;
+                        assert_eq!(ins, oracle.str_set.insert(k));
                     } else {
-                        let rem = acc.paged_set().remove(&k)?;
-                        assert_eq!(rem, oracle.paged_set.remove(&k));
+                        let rem = acc.str_set().remove(&k)?;
+                        assert_eq!(rem, oracle.str_set.remove(&k));
                     }
                 }
                 20 => {
@@ -1077,7 +1080,7 @@ pub fn edit(data: &[u8]) {
                     };
                     match &next {
                         None => acc.memo().set_none()?,
-                        Some(s) => acc.memo().set_some(&s.as_str())?,
+                        Some(s) => acc.memo().set_some(s.as_str())?,
                     }
                     oracle.memo = next;
                 }
@@ -1111,15 +1114,32 @@ pub fn edit(data: &[u8]) {
                     }
                 }
                 22 => {
-                    // Typed EnumMut in-place variant mutation (zero magic numbers!).
+                    // Typed EnumMut in-place variant mutation.
                     let msg = ascii_str(b, usize::from(a % 6));
                     if let Some(mut text_mut) = acc.status().as_text_mut()? {
                         text_mut.rb().msg()?.set(&msg)?;
                         oracle.status = OracleStatus::Text(msg);
                     }
                 }
+                23 => {
+                    // Map<Address, Str> upsert, at_mut, or remove.
+                    let k = Address::new_from_array([a % 8; 32]);
+                    if b % 3 == 0 {
+                        let v = ascii_str(b, usize::from(b % 6));
+                        let inserted = acc.addr_str_map().upsert(&k, &v)?;
+                        let existed = oracle.addr_str_map.insert(k, v).is_some();
+                        assert_eq!(inserted, !existed);
+                    } else if b % 3 == 1 && oracle.addr_str_map.contains_key(&k) {
+                        let v = ascii_str(b, usize::from(a % 6));
+                        acc.addr_str_map().at_mut(&k)?.set(&v)?;
+                        oracle.addr_str_map.insert(k, v);
+                    } else {
+                        let removed = acc.addr_str_map().remove(&k)?;
+                        assert_eq!(removed, oracle.addr_str_map.remove(&k).is_some());
+                    }
+                }
                 _ => {
-                    // Nested record list weights push OR FlatMap get_disjoint_mut.
+                    // Nested record list weights push OR Map get_disjoint_mut.
                     if b & 1 == 0 {
                         if !oracle.items.is_empty() {
                             let idx = (usize::from(a) % oracle.items.len()) as u32;
@@ -1165,19 +1185,18 @@ pub fn edit(data: &[u8]) {
     }
 }
 
-/// Deterministic Wire v2 edit seeds exercising all 24 mutation paths, paged promotion, and corrupt roots.
+/// Deterministic Wire v2 edit seeds exercising all 25 mutation paths, chunked maps/sets, and corrupt roots.
 pub fn edit_seeds() -> Vec<(&'static str, Vec<u8>)> {
     let mut corrupt = vec![0x80];
     corrupt.extend_from_slice(&Oracle::default_seed().encode_account());
     if let Some(last) = corrupt.last_mut() {
         *last ^= 0xff;
     }
-    // Sequence that repeatedly inserts into PagedMap<u16, u64, 128> to force Mode 0 -> Mode 1 promotion!
-    let mut promote = vec![120u8];
+    let mut chunked_maps = vec![120u8];
     for k in 0u8..16 {
-        promote.extend_from_slice(&[15, k, k.wrapping_mul(3)]);
+        chunked_maps.extend_from_slice(&[15, k, k.wrapping_mul(3)]);
     }
-    promote.extend_from_slice(&[16, 4, 0, 17, 1, 2, 17, 2, 4, 19, 3, 0]);
+    chunked_maps.extend_from_slice(&[16, 4, 0, 17, 1, 0, 17, 1, 1, 23, 2, 0, 23, 2, 1, 19, 3, 0]);
 
     vec![
         (
@@ -1185,15 +1204,15 @@ pub fn edit_seeds() -> Vec<(&'static str, Vec<u8>)> {
             vec![
                 100, 0, 1, 2, 1, 1, 9, 2, 3, 4, 3, 1, 5, 4, 2, 3, 5, 7, 8, 6, 0, 0, 7, 0, 1, 8, 5,
                 4, 8, 6, 3, 8, 7, 2, 8, 8, 4, 9, 1, 3, 10, 0, 0, 11, 4, 9, 12, 0, 3, 13, 5, 3, 14,
-                1, 0, 15, 7, 4, 16, 1, 0, 17, 2, 4, 18, 9, 0, 19, 4, 2, 20, 1, 4, 21, 1, 1, 22, 2,
-                3, 23, 0, 1,
+                1, 0, 15, 7, 4, 16, 1, 0, 17, 2, 0, 18, 9, 0, 19, 4, 2, 20, 1, 4, 21, 1, 1, 22, 2,
+                3, 23, 1, 0, 24, 0, 1,
             ],
         ),
-        ("paged_promotion", promote),
+        ("chunked_maps", chunked_maps),
         (
             "tight_capacity",
             vec![
-                0, 3, 1, 11, 4, 2, 7, 5, 1, 2, 8, 3, 5, 13, 2, 5, 15, 2, 3, 17, 3, 4, 20, 1, 7,
+                0, 3, 1, 11, 4, 2, 7, 5, 1, 2, 8, 3, 5, 13, 2, 5, 15, 2, 3, 17, 3, 0, 20, 1, 7,
             ],
         ),
         ("corrupt_root", corrupt),

@@ -3,8 +3,9 @@
 //! `#[blubber::record]` (struct & variable `#[repr(u8)]` enum + `EnumMut`),
 //! `#[blubber::newtype]`, and `#[blubber::account]`.
 
+use blubber::codecs::{Constrained, PodFixed};
 use blubber::prelude::*;
-use blubber::{account_discriminator, Constrained, Kind, PodFixed};
+use blubber::{account_discriminator, Kind};
 
 #[blubber::newtype]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,7 +79,7 @@ enum KaniVarEnum {
 struct KaniVault {
     nonce: u32,
     flag: bool,
-    scores: FlatList<u16>,
+    scores: List<u16>,
     status: KaniVarEnum,
 }
 
@@ -443,7 +444,10 @@ fn derive_newtype_constrained_f64() {
     check_constrained::<KaniMarkPrice>();
     let raw: [u8; 8] = kani::any();
     let dec = KaniMarkPrice::decode(&raw);
-    assert_eq!(dec.is_ok(), blubber_core::is_valid_f64_bytes(&raw));
+    let bits = u64::from_le_bytes(raw);
+    let is_nan = ((bits >> 52) & 0x7ff) == 0x7ff && (bits & 0x000f_ffff_ffff_ffff) != 0;
+    let expected_ok = !is_nan || bits == blubber::codecs::CANONICAL_F64_NAN_BITS;
+    assert_eq!(dec.is_ok(), expected_ok);
     if let Ok(mp) = dec {
         let mut out = [0u8; 8];
         mp.encode_into(&mut out);
@@ -470,7 +474,7 @@ fn derive_account_init_open_edit_and_enum_mut() {
         },
     )
     .unwrap();
-    // 16 (envelope) + 5 (fixed: u32+bool) + 4 (1 var dir word) + 6 (FlatList<u16> len 1) + 3 (Msg "ab") = 34
+    // 16 (envelope) + 5 (fixed: u32+bool) + 4 (1 var dir word) + 6 (List<u16> len 1) + 3 (Msg "ab") = 34
     assert_eq!(used, 34);
     {
         let view = KaniVault::open(&buf).unwrap();

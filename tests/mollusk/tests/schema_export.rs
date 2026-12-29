@@ -12,7 +12,7 @@ fn export_demo_and_quickstart_schemas() {
     ])
     .expect("export compiler-resolved Schema IR v2 JSON");
 
-    assert!(json.contains("\"version\": 2"));
+    assert!(json.contains("\"version\": 3"));
     assert!(json.contains("\"name\": \"MyAccount\""));
     assert!(json.contains("\"name\": \"Queue\""));
 

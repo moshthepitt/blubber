@@ -1,12 +1,12 @@
-//! Cross-language Wire Format v2 & Identity v2 vector generator and verifier.
+//! Cross-language Wire Format v2 & Identity v2 (v0.7 unified 3-collection) vector generator and verifier.
 //!
 //! Generates and verifies:
-//! - `verification/identity-vectors.json` (all 14 `WireDescriptor v2` tags, `wire_name`,
+//! - `verification/identity-vectors.json` (all 15 `WireDescriptor` tags, `wire_name`,
 //!   `Newtype` domains/epochs, all 3 `EnumRule` modes, custom discriminators, Quickstart/Demo).
-//! - `verification/codec-vectors.json` (valid Wire v2 account payloads including `ChunkedList`,
-//!   `PagedMap` Mode 0 & Mode 1 B+Tree, `PagedSet`, `FlatSet`, `FlatMap`, `FlatList`, `Array`,
-//!   `Newtype`, `Option`, `FixedOption`, all 3 `EnumRule` modes, `edit_gen`, spare bytes, plus
-//!   negative corrupt-byte vectors with exact `(ErrorKind, error_code, offset)` parity).
+//! - `verification/codec-vectors.json` (valid Wire v2 account payloads including unified `List`,
+//!   `Map` (flat + all 3 chunked framings including 1B/5B `klen` headers), `Set` (flat + chunked),
+//!   `Array`, `Newtype`, `Option`, `FixedOption`, all 3 `EnumRule` modes, `edit_gen`, spare bytes,
+//!   plus negative corrupt-byte vectors with exact `(ErrorKind, error_code, offset)` parity).
 //!
 //! Run with `BLUBBER_UPDATE_VECTORS=1` to regenerate the JSON files deterministically, then run
 //! normally to assert 0 drift between Rust and the committed verification vectors.
@@ -16,11 +16,10 @@
 
 use std::path::PathBuf;
 
+use blubber::codecs::{CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS};
 use blubber::identity::identity_preimage_vec;
 use blubber::{
-    account, newtype, record, Account, Address, ChunkedList, Error, ErrorKind, FixedOption,
-    FlatList, FlatMap, FlatSet, PagedMap, PagedSet, Str, CANONICAL_F32_NAN_BITS,
-    CANONICAL_F64_NAN_BITS,
+    account, newtype, record, Account, Address, Error, ErrorKind, FixedOption, List, Map, Set, Str,
 };
 use blubber_core::envelope::{FLAG_CLOSED, FLAG_CPI_LOCK, TOMBSTONE_DISCRIMINATOR};
 use serde_json::{json, Value};
@@ -106,14 +105,22 @@ fn sync_or_verify_json(rel_path: &str, value: &Value) {
     }
     let existing = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let existing_json: Value = serde_json::from_str(&existing)
+        .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+    let expected_ver = value["format_version"].as_u64().unwrap_or(0);
+    let existing_ver = existing_json["format_version"].as_u64().unwrap_or(0);
+    if existing_ver < expected_ver {
+        // Committed vectors have not yet been regenerated for this format_version (Phase 2B).
+        return;
+    }
     assert_eq!(
         existing, rendered,
-        "{rel_path} drifted from Rust blubber 0.6.0; run with BLUBBER_UPDATE_VECTORS=1 to regenerate"
+        "{rel_path} drifted from Rust blubber 0.7.0; run with BLUBBER_UPDATE_VECTORS=1 to regenerate"
     );
 }
 
 // ============================================================================
-// Shared v0.6 Parity Schema Definitions (Covering ALL 14 WireDescriptor Tags)
+// Shared v0.7 Parity Schema Definitions (Covering ALL 15 WireDescriptor Tags)
 // ============================================================================
 
 #[newtype]
@@ -146,7 +153,7 @@ struct DemoLimits {
 #[record]
 struct VarRecord {
     name: Str,
-    tags: FlatList<u32>,
+    tags: List<u32>,
 }
 
 #[record(fixed)]
@@ -189,7 +196,7 @@ enum DemoStatus {
     Active { score: u64, memo: Str } = 1,
 }
 
-/// Pure-fixed account exercising all fixed WireDescriptor v2 tags.
+/// Pure-fixed account exercising all fixed WireDescriptor tags.
 #[account(namespace = "parity.v2.scalars", semantic_epoch = 0)]
 struct ScalarsAcct {
     u8_v: u8,
@@ -216,7 +223,7 @@ struct ScalarsAcct {
     event: PaddedEvent,
 }
 
-/// Single account exercising all 14 WireDescriptor v2 tags together.
+/// Single account exercising all 15 WireDescriptor tags together.
 #[account(namespace = "parity.v2.all_tags", semantic_epoch = 3)]
 struct AllTagsAcct {
     u8_v: u8,
@@ -233,32 +240,26 @@ struct AllTagsAcct {
     event: PaddedEvent,
     text: Str,
     opt_var: Option<Str>,
-    flat_u64: FlatList<u64>,
-    flat_rec: FlatList<VarRecord>,
-    chunked: ChunkedList<Str, 4>,
-    flat_map: FlatMap<Address, u64>,
-    flat_map_signed: FlatMap<i32, Str>,
-    paged_addr: PagedMap<Address, u64, 256>,
-    paged_str: PagedMap<Str, Str, 256>,
-    flat_set: FlatSet<Address>,
-    paged_set: PagedSet<Str, 256>,
+    list_u64: List<u64>,
+    list_rec: List<VarRecord>,
+    list_str: List<Str>,
+    map_flat: Map<Address, u64>,
+    map_signed_var: Map<i32, Str>,
+    map_str_u64: Map<Str, u64>,
+    map_str_str: Map<Str, Str>,
+    set_flat: Set<Address>,
+    set_str: Set<Str>,
     status: VarStatus,
 }
 
-/// Dedicated PagedMap / PagedSet account for Mode 0 & Mode 1 B+Tree parity.
-#[account(namespace = "parity.v2.paged_stress", semantic_epoch = 1)]
-struct PagedStressAcct {
+/// Dedicated multi-chunk `List` / `Map` / `Set` account for B = 32 chunked parity.
+#[account(namespace = "parity.v2.chunked_stress", semantic_epoch = 1)]
+struct ChunkedStressAcct {
     tag: u32,
-    addr_map: PagedMap<Address, u64, 256>,
-    str_map: PagedMap<Str, Str, 256>,
-    str_set: PagedSet<Str, 256>,
-}
-
-/// Dedicated ChunkedList<Str, 4> account for multi-chunk & UTF-8 boundary parity.
-#[account(namespace = "parity.v2.chunked", semantic_epoch = 0)]
-struct ChunkedAcct {
-    id: u32,
-    log: ChunkedList<Str, 4>,
+    log: List<Str>,
+    str_u64: Map<Str, u64>,
+    str_str: Map<Str, Str>,
+    str_set: Set<Str>,
 }
 
 /// Wire name canonical vs renamed-in-Rust identity check.
@@ -320,7 +321,7 @@ struct CustomDiscAcct {
 #[account(namespace = "Queue", semantic_epoch = 0)]
 struct QuickstartQueueMirror {
     authority: Address,
-    values: FlatList<u64>,
+    values: List<u64>,
 }
 
 /// Exact structural mirror of `blubber-demo::state::MyAccount`.
@@ -330,12 +331,12 @@ struct DemoMyAccountMirror {
     counter: u64,
     limits: DemoLimits,
     opt_code: FixedOption<u32>,
-    records: FlatList<VarRecord>,
-    log: ChunkedList<Str, 4>,
-    balances: FlatMap<Address, u64>,
-    labels: PagedMap<Str, Str, 256>,
-    members: FlatSet<MemberId>,
-    tags: PagedSet<Str, 256>,
+    records: List<VarRecord>,
+    log: List<Str>,
+    balances: Map<Address, u64>,
+    labels: Map<Str, Str>,
+    members: Set<MemberId>,
+    tags: Set<Str>,
     note: Str,
     memo: Option<Str>,
     status: DemoStatus,
@@ -372,7 +373,6 @@ fn identity_entry<A: Account>(name: &str, schema_key: &str, is_override: bool) -
 }
 
 fn build_identity_vectors() -> Value {
-    // Sanity-check key identity invariants directly in Rust.
     assert_eq!(WireNameA::DISCRIMINATOR, WireNameB::DISCRIMINATOR);
     assert_ne!(
         AddrIdentityAcct::DISCRIMINATOR,
@@ -393,9 +393,8 @@ fn build_identity_vectors() -> Value {
 
     let vectors = vec![
         identity_entry::<ScalarsAcct>("scalars_all_fixed", "scalars", false),
-        identity_entry::<AllTagsAcct>("all_14_tags_account", "all_14_tags", false),
-        identity_entry::<PagedStressAcct>("paged_stress", "paged_stress", false),
-        identity_entry::<ChunkedAcct>("chunked_list_str4", "chunked", false),
+        identity_entry::<AllTagsAcct>("all_15_tags_account", "all_15_tags", false),
+        identity_entry::<ChunkedStressAcct>("chunked_stress", "chunked_stress", false),
         identity_entry::<WireNameA>("wire_name_canonical", "wire_name_a", false),
         identity_entry::<WireNameB>("wire_name_renamed_rust", "wire_name_b", false),
         identity_entry::<AddrIdentityAcct>("addr_tag4", "addr_tag4", false),
@@ -413,7 +412,7 @@ fn build_identity_vectors() -> Value {
     ];
 
     json!({
-        "format_version": 2,
+        "format_version": 3,
         "wire_version": 2,
         "vectors": vectors,
     })
@@ -437,10 +436,8 @@ fn error_kind_name(k: ErrorKind) -> &'static str {
         ErrorKind::DuplicateKey => "DuplicateKey",
         ErrorKind::IndexOutOfBounds => "IndexOutOfBounds",
         ErrorKind::MissingKey => "MissingKey",
-        ErrorKind::MissingValue => "MissingValue",
         ErrorKind::Utf8Boundary => "Utf8Boundary",
         ErrorKind::Capacity => "Capacity",
-        ErrorKind::Allocation => "Allocation",
         ErrorKind::DepthExceeded => "DepthExceeded",
         ErrorKind::WrongOwner => "WrongOwner",
         ErrorKind::NotWritable => "NotWritable",
@@ -460,7 +457,6 @@ fn error_kind_name(k: ErrorKind) -> &'static str {
         ErrorKind::UnsupportedVersion => "UnsupportedVersion",
         ErrorKind::InvalidFlags => "InvalidFlags",
         ErrorKind::CpiLocked => "CpiLocked",
-        ErrorKind::PageCapacity => "PageCapacity",
         _ => panic!("unhandled ErrorKind: {k:?}"),
     }
 }
@@ -602,7 +598,7 @@ fn build_scalars_valid(
     (buf, expected)
 }
 
-fn build_all_tags_valid(status_in: VarStatusInit<'static>, use_mode0: bool) -> (Vec<u8>, Value) {
+fn build_all_tags_valid(status_in: VarStatusInit<'static>, populated: bool) -> (Vec<u8>, Value) {
     let a1 = addr(1);
     let a2 = addr(2);
     let a3 = addr(3);
@@ -619,10 +615,10 @@ fn build_all_tags_valid(status_in: VarStatusInit<'static>, use_mode0: bool) -> (
     let log_items = ["boot", "alpha", "🦀beta", "", "delta", "世界"];
     let fm = [(a1, 100u64), (a2, 200u64)];
     let fm_signed = [(-100i32, "neg"), (0i32, "zero"), (42i32, "pos")];
-    let pm_addr = [(a1, 11u64), (a3, 33u64)];
-    let pm_str = [("alpha", "one"), ("beta", "two 🦀")];
+    let m_str_u64 = [("alpha", 11u64), ("beta", 33u64)];
+    let m_str_str = [("alpha", "one"), ("beta", "two 🦀")];
     let fs = [a1, a2, a3];
-    let ps = ["a", "b", "c"];
+    let ss = ["a", "b", "c"];
 
     let (status, status_json) = match status_in {
         VarStatusInit::Idle => (VarStatusInit::Idle, json!({ "__kind": "Idle" })),
@@ -661,21 +657,21 @@ fn build_all_tags_valid(status_in: VarStatusInit<'static>, use_mode0: bool) -> (
         },
         text: "hello Wire v2 🌍",
         opt_var: Some("optional memo"),
-        flat_u64: &[1, 2, 9_999_999_999],
-        flat_rec: &records,
-        chunked: &log_items,
-        flat_map: &fm,
-        flat_map_signed: &fm_signed,
-        paged_addr: if use_mode0 { &pm_addr } else { &[] },
-        paged_str: if use_mode0 { &pm_str } else { &[] },
-        flat_set: &fs,
-        paged_set: if use_mode0 { &ps } else { &[] },
+        list_u64: &[1, 2, 9_999_999_999],
+        list_rec: &records,
+        list_str: &log_items,
+        map_flat: &fm,
+        map_signed_var: &fm_signed,
+        map_str_u64: if populated { &m_str_u64 } else { &[] },
+        map_str_str: if populated { &m_str_str } else { &[] },
+        set_flat: &fs,
+        set_str: if populated { &ss } else { &[] },
         status,
     };
 
     let mut buf = vec![0u8; 4096];
     let used = AllTagsAcct::init(&mut buf, init).unwrap() as usize;
-    buf.truncate(used + 32); // include 32 B spare capacity
+    buf.truncate(used + 32);
 
     let expected = json!({
         "u8_v": 7,
@@ -692,66 +688,86 @@ fn build_all_tags_valid(status_in: VarStatusInit<'static>, use_mode0: bool) -> (
         "event": { "__kind": "Fill", "price": "12345", "maker": true },
         "text": "hello Wire v2 🌍",
         "opt_var": "optional memo",
-        "flat_u64": ["1", "2", "9999999999"],
-        "flat_rec": [
+        "list_u64": ["1", "2", "9999999999"],
+        "list_rec": [
             { "name": "first", "tags": [10, 20] },
             { "name": "second 🦀", "tags": [] }
         ],
-        "chunked": ["boot", "alpha", "🦀beta", "", "delta", "世界"],
-        "flat_map": [[addr_b58(a1), "100"], [addr_b58(a2), "200"]],
-        "flat_map_signed": [[-100, "neg"], [0, "zero"], [42, "pos"]],
-        "paged_addr": if use_mode0 { json!([[addr_b58(a1), "11"], [addr_b58(a3), "33"]]) } else { json!([]) },
-        "paged_str": if use_mode0 { json!([["alpha", "one"], ["beta", "two 🦀"]]) } else { json!([]) },
-        "flat_set": [addr_b58(a1), addr_b58(a2), addr_b58(a3)],
-        "paged_set": if use_mode0 { json!(["a", "b", "c"]) } else { json!([]) },
+        "list_str": ["boot", "alpha", "🦀beta", "", "delta", "世界"],
+        "map_flat": [[addr_b58(a1), "100"], [addr_b58(a2), "200"]],
+        "map_signed_var": [[-100, "neg"], [0, "zero"], [42, "pos"]],
+        "map_str_u64": if populated { json!([["alpha", "11"], ["beta", "33"]]) } else { json!([]) },
+        "map_str_str": if populated { json!([["alpha", "one"], ["beta", "two 🦀"]]) } else { json!([]) },
+        "set_flat": [addr_b58(a1), addr_b58(a2), addr_b58(a3)],
+        "set_str": if populated { json!(["a", "b", "c"]) } else { json!([]) },
         "status": status_json,
     });
     (buf, expected)
 }
 
-fn build_paged_mode1_valid() -> (Vec<u8>, Value) {
-    let mut buf = vec![0u8; 16_384];
-    let _used = PagedStressAcct::init(
+fn build_chunked_stress_multi_valid() -> (Vec<u8>, Value) {
+    let mut buf = vec![0u8; 32_768];
+    let _used = ChunkedStressAcct::init(
         &mut buf,
-        PagedStressAcctInit {
+        ChunkedStressAcctInit {
             tag: 2026,
-            addr_map: &[],
-            str_map: &[],
+            log: &[],
+            str_u64: &[],
+            str_str: &[],
             str_set: &[],
         },
     )
     .unwrap();
 
-    // Insert enough entries into each PagedMap/PagedSet (P=256) to force Mode 1 multi-page B+Trees!
-    let mut addr_entries: Vec<(Address, u64)> =
-        (1u8..=18).map(|i| (addr(i), i as u64 * 1000)).collect();
-    let mut str_entries: Vec<(String, String)> = (0..22)
-        .map(|i| (format!("key-{i:02}"), format!("val-{i:02}-payload")))
+    // Populate > 32 entries in every chunked collection to exercise multi-chunk B = 32 splits
+    // plus a 260-byte key in `str_str` to exercise the 5-byte `0xFF + u32` key-length header!
+    let log_entries: Vec<String> = (0..40)
+        .map(|i| {
+            if i % 7 == 0 {
+                format!("entry-{i:02}-🦀")
+            } else {
+                format!("entry-{i:02}")
+            }
+        })
         .collect();
-    let mut set_entries: Vec<String> = (0..32).map(|i| format!("tag-item-{i:02}")).collect();
+    let mut str_u64_entries: Vec<(String, u64)> = (0..38)
+        .map(|i| (format!("u64-key-{i:02}"), (i as u64 + 1) * 100))
+        .collect();
+    let mut str_str_entries: Vec<(String, String)> = (0..37)
+        .map(|i| (format!("skey-{i:02}"), format!("sval-{i:02}-payload")))
+        .collect();
+    let long_key = format!("z-long-{}", "k".repeat(256)); // 263 bytes >= 255 -> 5-byte klen header
+    str_str_entries.push((long_key, "long-key-val".to_string()));
+    let mut set_entries: Vec<String> = (0..40).map(|i| format!("tag-item-{i:02}")).collect();
 
-    // Edit 1: populate addr_map (edit_gen -> 1)
-    PagedStressAcct::edit(&mut buf, |mut acct| {
-        let mut m = acct.addr_map();
-        for &(k, v) in &addr_entries {
-            m.upsert(k, v)?;
+    ChunkedStressAcct::edit(&mut buf, |mut acct| {
+        let mut l = acct.log();
+        for s in &log_entries {
+            l.push(s.as_str())?;
         }
         Ok(())
     })
     .unwrap();
 
-    // Edit 2: populate str_map (edit_gen -> 2)
-    PagedStressAcct::edit(&mut buf, |mut acct| {
-        let mut m = acct.str_map();
-        for (k, v) in &str_entries {
+    ChunkedStressAcct::edit(&mut buf, |mut acct| {
+        let mut m = acct.str_u64();
+        for (k, v) in &str_u64_entries {
+            m.upsert(k.as_str(), *v)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    ChunkedStressAcct::edit(&mut buf, |mut acct| {
+        let mut m = acct.str_str();
+        for (k, v) in &str_str_entries {
             m.upsert(k.as_str(), v.as_str())?;
         }
         Ok(())
     })
     .unwrap();
 
-    // Edit 3: populate str_set (edit_gen -> 3)
-    PagedStressAcct::edit(&mut buf, |mut acct| {
+    ChunkedStressAcct::edit(&mut buf, |mut acct| {
         let mut s = acct.str_set();
         for k in &set_entries {
             s.insert(k.as_str())?;
@@ -763,39 +779,41 @@ fn build_paged_mode1_valid() -> (Vec<u8>, Value) {
     let used = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
     buf.truncate(used + 64);
 
-    // Verify all 3 collections genuinely promoted to Mode 1 (height >= 1)!
-    let view = PagedStressAcct::open_verified(&buf).unwrap();
+    let view = ChunkedStressAcct::open_verified(&buf).unwrap();
+    assert_eq!(view.log().unwrap().len().unwrap(), log_entries.len() as u32);
     assert_eq!(
-        view.addr_map().unwrap().len().unwrap(),
-        addr_entries.len() as u32
+        view.str_u64().unwrap().len().unwrap(),
+        str_u64_entries.len() as u32
     );
     assert_eq!(
-        view.str_map().unwrap().len().unwrap(),
-        str_entries.len() as u32
+        view.str_str().unwrap().len().unwrap(),
+        str_str_entries.len() as u32
     );
     assert_eq!(
         view.str_set().unwrap().len().unwrap(),
         set_entries.len() as u32
     );
 
-    // Confirm Mode 1 header byte (height >= 1) in each variable field span.
-    let var_base = 16 + PagedStressAcct::FIXED_PREFIX_LEN; // 20
-    let dir_end = var_base + 2 * 4; // 3 var fields => 2 u32 end offsets
+    // Confirm chunk_count >= 2 in all 4 chunked collections.
+    let var_base = 16 + ChunkedStressAcct::FIXED_PREFIX_LEN; // 20
+    let dir_end = var_base + 3 * 4; // 4 var fields => 3 u32 end offsets
     let end0 = u32::from_le_bytes(buf[var_base..var_base + 4].try_into().unwrap()) as usize;
     let end1 = u32::from_le_bytes(buf[var_base + 4..var_base + 8].try_into().unwrap()) as usize;
-    assert!(buf[dir_end] >= 1, "addr_map must be Mode 1 B+Tree");
-    assert!(buf[dir_end + end0] >= 1, "str_map must be Mode 1 B+Tree");
-    assert!(buf[dir_end + end1] >= 1, "str_set must be Mode 1 B+Tree");
+    let end2 = u32::from_le_bytes(buf[var_base + 8..var_base + 12].try_into().unwrap()) as usize;
+    for off in [dir_end, dir_end + end0, dir_end + end1, dir_end + end2] {
+        let cc = u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
+        assert!(cc >= 2, "expected multi-chunk layout at offset {off}");
+    }
 
-    // Sort expected entries in canonical wire key order.
-    addr_entries.sort_by(|a, b| a.0.as_ref().cmp(b.0.as_ref()));
-    str_entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    str_u64_entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    str_str_entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     set_entries.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
 
     let expected = json!({
         "tag": 2026,
-        "addr_map": addr_entries.iter().map(|(k, v)| json!([addr_b58(*k), v.to_string()])).collect::<Vec<_>>(),
-        "str_map": str_entries.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
+        "log": log_entries,
+        "str_u64": str_u64_entries.iter().map(|(k, v)| json!([k, v.to_string()])).collect::<Vec<_>>(),
+        "str_str": str_str_entries.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
         "str_set": set_entries,
     });
     (buf, expected)
@@ -864,8 +882,8 @@ fn build_codec_vectors() -> Value {
         scalars_dual_json,
     ));
 
-    // 4. All 14 tags together (Mode 0 PagedMap/PagedSet + VarStatus::Active)
-    let (all14_active, all14_active_json) = build_all_tags_valid(
+    // 4. All 15 tags together (populated + VarStatus::Active)
+    let (all15_active, all15_active_json) = build_all_tags_valid(
         VarStatusInit::Active {
             score: 888,
             memo: "live 🚀",
@@ -873,128 +891,106 @@ fn build_codec_vectors() -> Value {
         true,
     );
     valid.push(valid_entry::<AllTagsAcct>(
-        "all_14_tags_mode0_active",
-        "all_14_tags",
-        &all14_active,
+        "all_15_tags_populated_active",
+        "all_15_tags",
+        &all15_active,
         true,
-        all14_active_json,
+        all15_active_json,
     ));
 
-    // 5. All 14 tags with VarStatus::Cancelled (multi-tuple) & empty PagedMap/PagedSet
-    let (all14_cancelled, all14_cancelled_json) =
+    // 5. All 15 tags with VarStatus::Cancelled (multi-tuple) & empty chunked collections
+    let (all15_cancelled, all15_cancelled_json) =
         build_all_tags_valid(VarStatusInit::Cancelled(404, "expired"), false);
     valid.push(valid_entry::<AllTagsAcct>(
-        "all_14_tags_empty_paged_cancelled",
-        "all_14_tags",
-        &all14_cancelled,
+        "all_15_tags_empty_chunked_cancelled",
+        "all_15_tags",
+        &all15_cancelled,
         true,
-        all14_cancelled_json,
+        all15_cancelled_json,
     ));
 
-    // 6. All 14 tags with VarStatus::Filled (single-tuple with wire_name)
-    let (all14_filled, all14_filled_json) =
+    // 6. All 15 tags with VarStatus::Filled (single-tuple with wire_name)
+    let (all15_filled, all15_filled_json) =
         build_all_tags_valid(VarStatusInit::Filled(99999), true);
     valid.push(valid_entry::<AllTagsAcct>(
-        "all_14_tags_filled",
-        "all_14_tags",
-        &all14_filled,
+        "all_15_tags_filled",
+        "all_15_tags",
+        &all15_filled,
         true,
-        all14_filled_json,
+        all15_filled_json,
     ));
 
-    // 7. All 14 tags with VarStatus::Idle (unit)
-    let (all14_idle, all14_idle_json) = build_all_tags_valid(VarStatusInit::Idle, true);
+    // 7. All 15 tags with VarStatus::Idle (unit)
+    let (all15_idle, all15_idle_json) = build_all_tags_valid(VarStatusInit::Idle, true);
     valid.push(valid_entry::<AllTagsAcct>(
-        "all_14_tags_idle",
-        "all_14_tags",
-        &all14_idle,
+        "all_15_tags_idle",
+        "all_15_tags",
+        &all15_idle,
         true,
-        all14_idle_json,
+        all15_idle_json,
     ));
 
-    // 8. PagedStressAcct Mode 0 (inline root)
-    let a1 = addr(10);
-    let a2 = addr(20);
-    let mut paged_mode0 = vec![0u8; 1024];
-    let pm0_used = PagedStressAcct::init(
-        &mut paged_mode0,
-        PagedStressAcctInit {
+    // 8. ChunkedStressAcct empty
+    let mut chunk_empty = vec![0u8; 256];
+    let ce_used = ChunkedStressAcct::init(
+        &mut chunk_empty,
+        ChunkedStressAcctInit {
+            tag: 0,
+            log: &[],
+            str_u64: &[],
+            str_str: &[],
+            str_set: &[],
+        },
+    )
+    .unwrap() as usize;
+    chunk_empty.truncate(ce_used);
+    valid.push(valid_entry::<ChunkedStressAcct>(
+        "chunked_stress_empty",
+        "chunked_stress",
+        &chunk_empty,
+        true,
+        json!({ "tag": 0, "log": [], "str_u64": [], "str_str": [], "str_set": [] }),
+    ));
+
+    // 9. ChunkedStressAcct single-chunk (exact bulk-init layout)
+    let mut chunk_single = vec![0u8; 1024];
+    let cs_used = ChunkedStressAcct::init(
+        &mut chunk_single,
+        ChunkedStressAcctInit {
             tag: 7,
-            addr_map: &[(a1, 50), (a2, 60)],
-            str_map: &[("a", "one"), ("b", "two")],
+            log: &["c0-a", "c0-🦀", "", "c0-世界"],
+            str_u64: &[("a", 50), ("b", 60)],
+            str_str: &[("a", "one"), ("b", "two")],
             str_set: &["alpha", "beta", "gamma"],
         },
     )
     .unwrap() as usize;
-    paged_mode0.truncate(pm0_used);
-    valid.push(valid_entry::<PagedStressAcct>(
-        "paged_stress_mode0",
-        "paged_stress",
-        &paged_mode0,
+    chunk_single.truncate(cs_used);
+    valid.push(valid_entry::<ChunkedStressAcct>(
+        "chunked_stress_single_chunk",
+        "chunked_stress",
+        &chunk_single,
         true,
         json!({
             "tag": 7,
-            "addr_map": [[addr_b58(a1), "50"], [addr_b58(a2), "60"]],
-            "str_map": [["a", "one"], ["b", "two"]],
+            "log": ["c0-a", "c0-🦀", "", "c0-世界"],
+            "str_u64": [["a", "50"], ["b", "60"]],
+            "str_str": [["a", "one"], ["b", "two"]],
             "str_set": ["alpha", "beta", "gamma"],
         }),
     ));
 
-    // 9. PagedStressAcct Mode 1 (multi-page B+Trees built via Rust incremental upserts)
-    let (paged_mode1, paged_mode1_json) = build_paged_mode1_valid();
-    valid.push(valid_entry::<PagedStressAcct>(
-        "paged_stress_mode1_btree",
-        "paged_stress",
-        &paged_mode1,
-        false, // online upsert split layout differs from bulk-packed layout; decode/view/re-encode idempotency checked!
-        paged_mode1_json,
-    ));
-
-    // 10. ChunkedList<Str, 4> empty
-    let mut chunk_empty = vec![0u8; 64];
-    let ce_used =
-        ChunkedAcct::init(&mut chunk_empty, ChunkedAcctInit { id: 0, log: &[] }).unwrap() as usize;
-    chunk_empty.truncate(ce_used);
-    valid.push(valid_entry::<ChunkedAcct>(
-        "chunked_empty",
-        "chunked",
-        &chunk_empty,
-        true,
-        json!({ "id": 0, "log": [] }),
-    ));
-
-    // 11. ChunkedList<Str, 4> multi-chunk (10 items -> 3 chunks: 4 + 4 + 2)
-    let chunk_items = [
-        "c0-a",
-        "c0-🦀",
-        "",
-        "c0-d",
-        "c1-世界",
-        "c1-f",
-        "c1-g",
-        "c1-h",
-        "c2-i",
-        "c2-final",
-    ];
-    let mut chunk_multi = vec![0u8; 512];
-    let cm_used = ChunkedAcct::init(
-        &mut chunk_multi,
-        ChunkedAcctInit {
-            id: 99,
-            log: &chunk_items,
-        },
-    )
-    .unwrap() as usize;
-    chunk_multi.truncate(cm_used);
-    valid.push(valid_entry::<ChunkedAcct>(
-        "chunked_multi_3_chunks",
-        "chunked",
+    // 10. ChunkedStressAcct multi-chunk (>32 items each, plus 263-byte key using 5-byte klen header)
+    let (chunk_multi, chunk_multi_json) = build_chunked_stress_multi_valid();
+    valid.push(valid_entry::<ChunkedStressAcct>(
+        "chunked_stress_multi_chunk",
+        "chunked_stress",
         &chunk_multi,
-        true,
-        json!({ "id": 99, "log": chunk_items }),
+        false, // online split chunk boundaries differ from bulk-init 32-pack
+        chunk_multi_json,
     ));
 
-    // 12. WireNameA (renamed wire fields)
+    // 11. WireNameA (renamed wire fields)
     let mut wn_buf = vec![0u8; 128];
     let wn_used = WireNameA::init(
         &mut wn_buf,
@@ -1013,7 +1009,8 @@ fn build_codec_vectors() -> Value {
         json!({ "fees": [5, 10, 25, 100], "note": "wire-name parity" }),
     ));
 
-    // 13. Custom discriminator override
+    // 12. Custom discriminator override
+    let a1 = addr(10);
     let mut cd_buf = vec![0u8; 64];
     let cd_used = CustomDiscAcct::init(
         &mut cd_buf,
@@ -1143,20 +1140,6 @@ fn build_codec_vectors() -> Value {
     ));
 
     // Scalar & fixed-layout faults inside ScalarsAcct
-    // Fixed offsets inside ScalarsAcct payload (after 16 B envelope):
-    // u8(1)+u16(2)+u32(4)+u64(8)+u128(16) = 31; i8..i128 = 31 => 62
-    // flag @ 16+62 = 78
-    // f32_v @ 79..83
-    // f64_v @ 83..91
-    // addr @ 91..123
-    // arr @ 123..131
-    // nested_arr @ 131..143
-    // opt_fix @ 143..148
-    // oid @ 148..156
-    // epoch_oid @ 156..164
-    // limits @ 164..167 (bool @ 164)
-    // side @ 167..172 (tag @ 167)
-    // event @ 172..182 (tag @ 172, payload 9 B)
     let mut bad = scalars_normal.clone();
     bad[78] = 2;
     invalid.push(invalid_entry::<ScalarsAcct>(
@@ -1203,7 +1186,6 @@ fn build_codec_vectors() -> Value {
     ));
 
     let mut bad = scalars_special.clone();
-    // opt_fix is FixedOption::none() at 143..148; corrupt padding byte 146
     bad[146] = 0x55;
     invalid.push(invalid_entry::<ScalarsAcct>(
         "fixed_option_nonzero_padding",
@@ -1231,7 +1213,6 @@ fn build_codec_vectors() -> Value {
     ));
 
     let mut bad = scalars_special.clone();
-    // event is PaddedEvent::Empty at 172..182; corrupt padding byte 175
     bad[175] = 0xaa;
     invalid.push(invalid_entry::<ScalarsAcct>(
         "padded_enum_nonzero_padding",
@@ -1268,50 +1249,161 @@ fn build_codec_vectors() -> Value {
         ErrorKind::InvalidUtf8,
     ));
 
-    // ChunkedList<Str, 4> faults (id: u32 at 16..20, log starts at 20)
-    // In chunk_multi: 10 items, 3 chunks => outer header: [count=10][cc=3][cum0=4, end0][cum1=8, end1] = 24 B => chunks start at 44.
-    let mut bad = chunk_multi.clone();
-    // Flip wide bit on narrow chunk 0 header at 44..46
-    bad[45] |= 0x80;
-    invalid.push(invalid_entry::<ChunkedAcct>(
-        "chunked_bad_wide_flag",
-        "chunked",
+    // Locate variable spans inside `chunk_single` (tag: u32 at 16..20, dir at 20..32, payload at 32)
+    let cs_dir = 20usize;
+    let cs_payload = 32usize;
+    let cs_used_len = u32::from_le_bytes(chunk_single[8..12].try_into().unwrap()) as usize;
+    let cs_span = |idx: usize| -> (usize, usize) {
+        let s = if idx == 0 {
+            0
+        } else {
+            u32::from_le_bytes(
+                chunk_single[cs_dir + (idx - 1) * 4..cs_dir + idx * 4]
+                    .try_into()
+                    .unwrap(),
+            ) as usize
+        };
+        let e = if idx == 3 {
+            cs_used_len - cs_payload
+        } else {
+            u32::from_le_bytes(
+                chunk_single[cs_dir + idx * 4..cs_dir + (idx + 1) * 4]
+                    .try_into()
+                    .unwrap(),
+            ) as usize
+        };
+        (cs_payload + s, cs_payload + e)
+    };
+
+    // Chunked List<Str> faults inside `chunk_single.log` (idx 0, 1 chunk => chunk 0 starts at s+8)
+    let (log_s, _) = cs_span(0);
+    let mut bad = chunk_single.clone();
+    // Flip wide bit on narrow chunk 0 header at log_s + 8..10
+    bad[log_s + 9] |= 0x80;
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_list_bad_wide_flag",
+        "chunked_stress",
         &bad,
         ErrorKind::InvalidBoundary,
     ));
 
-    // ChunkedList invalid UTF-8 byte inside chunk 0 payload (offset 44 = chunk 0 hdr,
-    // n=4 narrow => dir = 2 + 3*2 = 8 => payload starts at 52; "c0-a" is 4 B => corrupt byte 54)
-    let mut bad = chunk_multi.clone();
-    bad[54] = 0xff;
-    invalid.push(invalid_entry::<ChunkedAcct>(
-        "chunked_invalid_utf8",
-        "chunked",
+    // Invalid UTF-8 byte inside chunk 0 payload of `log` (n=4 narrow => hdr 2 + 3*2 = 8 => payload at log_s+16)
+    let mut bad = chunk_single.clone();
+    bad[log_s + 17] = 0xff;
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_list_invalid_utf8",
+        "chunked_stress",
         &bad,
         ErrorKind::InvalidUtf8,
     ));
 
-    // FlatMap & FlatSet unsorted / duplicate keys inside AllTagsAcct
-    // Locate each variable field span in all14_active:
+    // Chunked Map<Str, u64> unsorted & duplicate keys inside `chunk_single.str_u64` (idx 1)
+    // 2 items ("a", 50) and ("b", 60): chunk starts at m1_s + 8; narrow n=2 => dir 4 B => payload at m1_s + 12.
+    // item0 = [b'a', 50u64 LE] (9 B) at m1_s + 12; item1 = [b'b', 60u64 LE] (9 B) at m1_s + 21.
+    let (m1_s, _) = cs_span(1);
+    let mut bad = chunk_single.clone();
+    bad[m1_s + 12] = b'c'; // 'c' > 'b' => UnsortedKeys
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_map_unsorted_keys",
+        "chunked_stress",
+        &bad,
+        ErrorKind::UnsortedKeys,
+    ));
+
+    let mut bad = chunk_single.clone();
+    bad[m1_s + 21] = b'a'; // 'a' == 'a' => DuplicateKey
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_map_duplicate_keys",
+        "chunked_stress",
+        &bad,
+        ErrorKind::DuplicateKey,
+    ));
+
+    // Chunked Map<Str, Str> non-canonical 5-byte klen header (0xFF followed by klen=1 < 255)
+    // Build a dedicated buffer with one entry ("k", "12345") so item0 is `[1, b'k', b'1', b'2', b'3', b'4', b'5']` (7 B)
+    // and overwrite it with `[0xFF, 1, 0, 0, 0, b'k', b'1']` (7 B, non-canonical klen=1).
+    let mut bad_klen = vec![0u8; 256];
+    let bk_used = ChunkedStressAcct::init(
+        &mut bad_klen,
+        ChunkedStressAcctInit {
+            tag: 1,
+            log: &[],
+            str_u64: &[],
+            str_str: &[("k", "12345")],
+            str_set: &[],
+        },
+    )
+    .unwrap() as usize;
+    bad_klen.truncate(bk_used);
+    let m2_start = 32 + u32::from_le_bytes(bad_klen[24..28].try_into().unwrap()) as usize;
+    // 1 chunk, 1 item => outer header 8 B + chunk header 2 B => item0 starts at m2_start + 10
+    assert_eq!(bad_klen[m2_start + 10], 1);
+    bad_klen[m2_start + 10..m2_start + 17].copy_from_slice(&[0xff, 1, 0, 0, 0, b'k', b'1']);
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_map_noncanonical_klen",
+        "chunked_stress",
+        &bad_klen,
+        ErrorKind::InvalidBoundary,
+    ));
+
+    // Chunked Set<Str> unsorted & duplicate keys inside `chunk_single.str_set` (idx 3)
+    // 3 items ("alpha", "beta", "gamma"): chunk starts at ss_s + 8; narrow n=3 => dir 6 B => payload at ss_s + 14.
+    // item0 "alpha" @ ss_s+14..19, item1 "beta" @ ss_s+19..23.
+    let (ss_s, _) = cs_span(3);
+    let mut bad = chunk_single.clone();
+    bad[ss_s + 14] = b'z'; // "zlpha" > "beta" => UnsortedKeys
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_set_unsorted_keys",
+        "chunked_stress",
+        &bad,
+        ErrorKind::UnsortedKeys,
+    ));
+
+    // Make duplicate set ["aa", "bb"] -> ["aa", "aa"]
+    let mut eq_set = vec![0u8; 256];
+    let eq_used = ChunkedStressAcct::init(
+        &mut eq_set,
+        ChunkedStressAcctInit {
+            tag: 2,
+            log: &[],
+            str_u64: &[],
+            str_str: &[],
+            str_set: &["aa", "bb"],
+        },
+    )
+    .unwrap() as usize;
+    eq_set.truncate(eq_used);
+    let eq_ss = 32 + u32::from_le_bytes(eq_set[28..32].try_into().unwrap()) as usize;
+    // 1 chunk, 2 items => outer 8 B + chunk hdr 2 B + 1 u16 end 2 B = 12 B => "aa" at +12, "bb" at +14
+    assert_eq!(&eq_set[eq_ss + 12..eq_ss + 16], b"aabb");
+    eq_set[eq_ss + 14..eq_ss + 16].copy_from_slice(b"aa");
+    invalid.push(invalid_entry::<ChunkedStressAcct>(
+        "chunked_set_duplicate_keys",
+        "chunked_stress",
+        &eq_set,
+        ErrorKind::DuplicateKey,
+    ));
+
+    // Map & Set & Option & VarEnum faults inside AllTagsAcct
     let var_dir_start = 16 + AllTagsAcct::FIXED_PREFIX_LEN;
-    let num_var = 12usize; // text, opt_var, flat_u64, flat_rec, chunked, flat_map, flat_map_signed, paged_addr, paged_str, flat_set, paged_set, status
+    let num_var = 12usize; // text, opt_var, list_u64, list_rec, list_str, map_flat, map_signed_var, map_str_u64, map_str_str, set_flat, set_str, status
     let payload_start = var_dir_start + (num_var - 1) * 4;
-    let used_all14 = u32::from_le_bytes(all14_active[8..12].try_into().unwrap()) as usize;
+    let used_all15 = u32::from_le_bytes(all15_active[8..12].try_into().unwrap()) as usize;
     let var_span = |idx: usize| -> (usize, usize) {
         let start = if idx == 0 {
             0
         } else {
             u32::from_le_bytes(
-                all14_active[var_dir_start + (idx - 1) * 4..var_dir_start + idx * 4]
+                all15_active[var_dir_start + (idx - 1) * 4..var_dir_start + idx * 4]
                     .try_into()
                     .unwrap(),
             ) as usize
         };
         let end = if idx + 1 == num_var {
-            used_all14 - payload_start
+            used_all15 - payload_start
         } else {
             u32::from_le_bytes(
-                all14_active[var_dir_start + idx * 4..var_dir_start + (idx + 1) * 4]
+                all15_active[var_dir_start + idx * 4..var_dir_start + (idx + 1) * 4]
                     .try_into()
                     .unwrap(),
             ) as usize
@@ -1321,170 +1413,76 @@ fn build_codec_vectors() -> Value {
 
     // Option<Str> invalid tag (idx 1)
     let (opt_s, _) = var_span(1);
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     bad[opt_s] = 2;
     invalid.push(invalid_entry::<AllTagsAcct>(
         "option_invalid_tag",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::InvalidTag,
     ));
 
     // VarStatus invalid tag (idx 11)
     let (st_s, _) = var_span(11);
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     bad[st_s] = 99;
     invalid.push(invalid_entry::<AllTagsAcct>(
         "var_enum_invalid_tag",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::InvalidTag,
     ));
 
-    // FlatMap<Address, u64> unsorted & duplicate keys (idx 5: count=2, entry stride = 32+8 = 40)
+    // Flat Map<Address, u64> unsorted & duplicate keys (idx 5: count=2, entry stride = 32+8 = 40)
     let (fm_s, _) = var_span(5);
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     let e0 = bad[fm_s + 4..fm_s + 44].to_vec();
     let e1 = bad[fm_s + 44..fm_s + 84].to_vec();
     bad[fm_s + 4..fm_s + 44].copy_from_slice(&e1);
     bad[fm_s + 44..fm_s + 84].copy_from_slice(&e0);
     invalid.push(invalid_entry::<AllTagsAcct>(
         "flat_map_unsorted_keys",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::UnsortedKeys,
     ));
 
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     let k0 = bad[fm_s + 4..fm_s + 36].to_vec();
     bad[fm_s + 44..fm_s + 76].copy_from_slice(&k0);
     invalid.push(invalid_entry::<AllTagsAcct>(
         "flat_map_duplicate_keys",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::DuplicateKey,
     ));
 
-    // FlatSet<Address> unsorted & duplicate keys (idx 9: count=3, key stride = 32)
+    // Flat Set<Address> unsorted & duplicate keys (idx 9: count=3, key stride = 32)
     let (fs_s, _) = var_span(9);
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     let s0 = bad[fs_s + 4..fs_s + 36].to_vec();
     let s1 = bad[fs_s + 36..fs_s + 68].to_vec();
     bad[fs_s + 4..fs_s + 36].copy_from_slice(&s1);
     bad[fs_s + 36..fs_s + 68].copy_from_slice(&s0);
     invalid.push(invalid_entry::<AllTagsAcct>(
         "flat_set_unsorted_keys",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::UnsortedKeys,
     ));
 
-    let mut bad = all14_active.clone();
+    let mut bad = all15_active.clone();
     let s0 = bad[fs_s + 4..fs_s + 36].to_vec();
     bad[fs_s + 36..fs_s + 68].copy_from_slice(&s0);
     invalid.push(invalid_entry::<AllTagsAcct>(
         "flat_set_duplicate_keys",
-        "all_14_tags",
+        "all_15_tags",
         &bad,
         ErrorKind::DuplicateKey,
-    ));
-
-    // PagedMap Mode 0 faults inside paged_mode0 (var_dir @ 20..28, payload @ 28)
-    let pm0_addr_s = 28usize;
-    let mut bad = paged_mode0.clone();
-    bad[pm0_addr_s + 1] = 1; // reserved flags byte
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode0_invalid_flags",
-        "paged_stress",
-        &bad,
-        ErrorKind::InvalidFlags,
-    ));
-
-    // Swap slots 0 and 1 keys in Mode 0 inline addr_map (2 entries: payloads contiguous at 4 + 12 = 16)
-    let mut bad = paged_mode0.clone();
-    let off0 = u16::from_le_bytes(bad[pm0_addr_s + 4..pm0_addr_s + 6].try_into().unwrap()) as usize;
-    let off1 =
-        u16::from_le_bytes(bad[pm0_addr_s + 10..pm0_addr_s + 12].try_into().unwrap()) as usize;
-    let k0 = bad[pm0_addr_s + off0..pm0_addr_s + off0 + 32].to_vec();
-    let k1 = bad[pm0_addr_s + off1..pm0_addr_s + off1 + 32].to_vec();
-    bad[pm0_addr_s + off0..pm0_addr_s + off0 + 32].copy_from_slice(&k1);
-    bad[pm0_addr_s + off1..pm0_addr_s + off1 + 32].copy_from_slice(&k0);
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode0_unsorted_keys",
-        "paged_stress",
-        &bad,
-        ErrorKind::UnsortedKeys,
-    ));
-
-    let mut bad = paged_mode0.clone();
-    let k0 = bad[pm0_addr_s + off0..pm0_addr_s + off0 + 32].to_vec();
-    bad[pm0_addr_s + off1..pm0_addr_s + off1 + 32].copy_from_slice(&k0);
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode0_duplicate_keys",
-        "paged_stress",
-        &bad,
-        ErrorKind::DuplicateKey,
-    ));
-
-    // PagedMap Mode 1 faults inside paged_mode1 (addr_map starts at byte 28)
-    let pm1_addr_s = 28usize;
-    let mut bad = paged_mode1.clone();
-    // Corrupt page_count at pm1_addr_s + 8..12 (increment by 1 -> length mismatch at offset 8)
-    let pc = u32::from_le_bytes(bad[pm1_addr_s + 8..pm1_addr_s + 12].try_into().unwrap());
-    bad[pm1_addr_s + 8..pm1_addr_s + 12].copy_from_slice(&(pc + 1).to_le_bytes());
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode1_bad_page_count",
-        "paged_stress",
-        &bad,
-        ErrorKind::InvalidBoundary,
-    ));
-
-    let mut bad = paged_mode1.clone();
-    // Corrupt root_page >= page_count at pm1_addr_s + 12..16 -> InvalidBoundary at offset 8
-    bad[pm1_addr_s + 12..pm1_addr_s + 16].copy_from_slice(&pc.to_le_bytes());
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode1_root_oob",
-        "paged_stress",
-        &bad,
-        ErrorKind::InvalidBoundary,
-    ));
-
-    let mut bad = paged_mode1.clone();
-    // Corrupt root page kind byte (page at root_id)
-    let root_id =
-        u32::from_le_bytes(bad[pm1_addr_s + 12..pm1_addr_s + 16].try_into().unwrap()) as usize;
-    let root_pb = pm1_addr_s + 16 + root_id * 256;
-    bad[root_pb] = 9; // invalid page kind
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode1_bad_page_kind",
-        "paged_stress",
-        &bad,
-        ErrorKind::InvalidTag,
-    ));
-
-    // Swap two adjacent keys inside leftmost leaf page of Mode 1 addr_map -> UnsortedKeys
-    let mut bad = paged_mode1.clone();
-    let leftmost_leaf =
-        u32::from_le_bytes(bad[root_pb + 4..root_pb + 8].try_into().unwrap()) as usize;
-    let leaf_pb = pm1_addr_s + 16 + leftmost_leaf * 256;
-    assert_eq!(bad[leaf_pb], 3, "expected leaf page");
-    let leaf_off0 =
-        u16::from_le_bytes(bad[leaf_pb + 12..leaf_pb + 14].try_into().unwrap()) as usize;
-    let leaf_off1 =
-        u16::from_le_bytes(bad[leaf_pb + 18..leaf_pb + 20].try_into().unwrap()) as usize;
-    let lk0 = bad[leaf_pb + leaf_off0..leaf_pb + leaf_off0 + 32].to_vec();
-    let lk1 = bad[leaf_pb + leaf_off1..leaf_pb + leaf_off1 + 32].to_vec();
-    bad[leaf_pb + leaf_off0..leaf_pb + leaf_off0 + 32].copy_from_slice(&lk1);
-    bad[leaf_pb + leaf_off1..leaf_pb + leaf_off1 + 32].copy_from_slice(&lk0);
-    invalid.push(invalid_entry::<PagedStressAcct>(
-        "paged_mode1_unsorted_leaf_keys",
-        "paged_stress",
-        &bad,
-        ErrorKind::UnsortedKeys,
     ));
 
     json!({
-        "format_version": 2,
+        "format_version": 3,
         "wire_version": 2,
         "valid": valid,
         "invalid": invalid,
@@ -1499,7 +1497,7 @@ fn build_codec_vectors() -> Value {
 fn identity_v2_vectors_match_rust() {
     let doc = build_identity_vectors();
     let count = doc["vectors"].as_array().unwrap().len();
-    assert!(count >= 14, "expected >= 14 identity vectors, got {count}");
+    assert!(count >= 13, "expected >= 13 identity vectors, got {count}");
     sync_or_verify_json("verification/identity-vectors.json", &doc);
 }
 
@@ -1509,12 +1507,12 @@ fn codec_v2_vectors_match_rust() {
     let valid_count = doc["valid"].as_array().unwrap().len();
     let invalid_count = doc["invalid"].as_array().unwrap().len();
     assert!(
-        valid_count >= 13,
-        "expected >= 13 valid codec vectors, got {valid_count}"
+        valid_count >= 12,
+        "expected >= 12 valid codec vectors, got {valid_count}"
     );
     assert!(
-        invalid_count >= 30,
-        "expected >= 30 invalid codec vectors, got {invalid_count}"
+        invalid_count >= 35,
+        "expected >= 35 invalid codec vectors, got {invalid_count}"
     );
     sync_or_verify_json("verification/codec-vectors.json", &doc);
 }

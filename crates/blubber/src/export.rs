@@ -7,12 +7,10 @@ use core::fmt::Write as _;
 use blubber_core::{envelope as env, ErrorKind::InvalidSchema as Bad, Result, MAX_DEPTH};
 
 pub use crate::identity::AccountExport;
-use crate::identity::{
-    EnumRule, ListRule, MapRule, OptionRule, StructFieldDesc, WireDescriptor as W,
-};
+use crate::identity::{EnumRule, OptionRule, StructFieldDesc, WireDescriptor as W};
 
 /// Current canonical schema JSON format version.
-pub const SCHEMA_IR_VERSION: u32 = 2;
+pub const SCHEMA_IR_VERSION: u32 = 3;
 
 fn q(s: &str) -> String {
     const ESC: [&str; 7] = ["\\\"", "\\\\", "\\n", "\\r", "\\t", "\\b", "\\f"];
@@ -76,46 +74,22 @@ impl Collector {
                 let k = ["fixedOption", "option"][usize::from(matches!(r, OptionRule::Variable))];
                 format!("{{ \"kind\": \"{k}\", \"child\": {} }}", self.ty(c)?)
             }
-            W::List {
-                rule,
-                block_size,
-                elem,
-            } => {
+            W::List { elem } => {
                 let et = self.ty(elem)?;
-                if matches!(rule, ListRule::Flat) {
-                    format!("{{ \"kind\": \"flatList\", \"elem\": {et} }}")
-                } else {
-                    format!("{{ \"kind\": \"chunkedList\", \"block_size\": {block_size}, \"elem\": {et} }}")
-                }
+                format!("{{ \"kind\": \"list\", \"elem\": {et} }}")
             }
             W::Array { len, elem } if *len > 0 => {
                 let e = self.ty(elem)?;
                 format!("{{ \"kind\": \"array\", \"len\": {len}, \"elem\": {e} }}")
             }
-            W::Map {
-                rule,
-                page_size,
-                key,
-                val,
-            } => {
-                let (kind, paged) = match (rule, val) {
-                    (MapRule::FlatMap, Some(_)) => ("flatMap", false),
-                    (MapRule::PagedMap, Some(_)) => ("pagedMap", true),
-                    (MapRule::FlatSet, None) => ("flatSet", false),
-                    (MapRule::PagedSet, None) => ("pagedSet", true),
-                    _ => return Err(Bad.into()),
-                };
-                let p = if paged {
-                    format!("\"page_size\": {page_size}, ")
-                } else {
-                    String::new()
-                };
+            W::Map { key, val } => {
                 let kt = self.ty(key)?;
-                let vt = match val {
-                    Some(t) => format!(", \"val\": {}", self.ty(t)?),
-                    None => String::new(),
-                };
-                format!("{{ \"kind\": \"{kind}\", {p}\"key\": {kt}{vt} }}")
+                let vt = self.ty(val)?;
+                format!("{{ \"kind\": \"map\", \"key\": {kt}, \"val\": {vt} }}")
+            }
+            W::Set { key } => {
+                let kt = self.ty(key)?;
+                format!("{{ \"kind\": \"set\", \"key\": {kt} }}")
             }
             W::Struct { name: n, .. }
             | W::Enum { name: n, .. }

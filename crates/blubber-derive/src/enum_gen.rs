@@ -408,7 +408,7 @@ pub(crate) fn expand_fixed_enum(
             impl #v2::__private::MacroSealed for #ident {}
             impl #v2::Fixed for #ident {
                 const SIZE: u32 = #v2::handles::compute_fixed_enum_size(&[#(#ws),*], #padded);
-                type Mode = #v2::Constrained;
+                type Mode = #v2::codecs::Constrained;
                 const WIRE_DESCRIPTOR: &'static #v2::WireDescriptor = &#v2::WireDescriptor::Enum { name: #name_str, rule: #rule, variants: &[#(#desc_vs),*] };
                 #[inline] fn read_exact(__b: &[u8]) -> #v2::Result<Self> { match __b[0] { #(#dec_arms,)* _ => ::core::result::Result::Err(#v2::Error::new(#v2::ErrorKind::InvalidTag, 0)) } }
                 #[inline] fn decode(__b: &[u8]) -> #v2::Result<Self> { #v2::handles::check_exact_len(__b, <Self as #v2::Fixed>::SIZE as usize)?; Self::read_exact(__b) }

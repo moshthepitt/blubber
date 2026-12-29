@@ -73,7 +73,7 @@
     "lib": "blubber",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 483,
+    "whole_cu": 480,
     "workload": "variable_enum"
   },
   {
@@ -84,7 +84,7 @@
     "lib": "blubber",
     "op": "update",
     "status": "ok",
-    "whole_cu": 665,
+    "whole_cu": 592,
     "workload": "variable_enum"
   },
   {
@@ -95,7 +95,7 @@
     "lib": "blubber",
     "op": "switch",
     "status": "ok",
-    "whole_cu": 409,
+    "whole_cu": 486,
     "workload": "variable_enum"
   },
   {
@@ -106,7 +106,7 @@
     "lib": "blubber",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 295,
+    "whole_cu": 288,
     "workload": "fixed_enum"
   },
   {
@@ -205,7 +205,7 @@
     "lib": "zeropod",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 444,
+    "whole_cu": 445,
     "workload": "variable_enum"
   },
   {
@@ -238,7 +238,7 @@
     "lib": "zeropod",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 241,
+    "whole_cu": 242,
     "workload": "fixed_enum"
   },
   {

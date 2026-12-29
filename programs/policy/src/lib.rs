@@ -9,19 +9,19 @@ use pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 #[blubber::account]
 pub struct Numbers {
     /// Counted integers.
-    pub value: FlatList<u64>,
+    pub value: List<u64>,
 }
 /// Fixed-map workload from the comparison fixture.
 #[blubber::account]
 pub struct PublicKeyMap {
     /// Sorted raw keys and copied values.
-    pub value: FlatMap<Address, u64>,
+    pub value: Map<Address, u64>,
 }
-/// Indexed-map workload from the comparison fixture.
+/// Chunked-map workload from the comparison fixture.
 #[blubber::account]
 pub struct KeyWords {
-    /// Sorted raw keys and indexed eight-byte strings.
-    pub value: FlatMap<Address, Str>,
+    /// Sorted raw keys and chunked eight-byte strings.
+    pub value: Map<Address, Str>,
 }
 
 blubber::entrypoint!(run, 1);
@@ -35,7 +35,7 @@ fn middle_key(n: usize) -> Address {
 /// Runs first and repeated typed loads under one genuine shared guard.
 ///
 /// Instruction `[policy, workload, operation, count_lo, count_hi]` uses policies
-/// 1/2/13 for safe-lazy/full-verified/path-checked; adding 20 or 40 repeats twice or eight
+/// 1/2 for lazy/full-verified; adding 20 or 40 repeats twice or eight
 /// times. Operation zero admits only; W1 operation two reads the middle item;
 /// W2/W4 operation one looks up that key.
 pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResult {
@@ -56,7 +56,7 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     } else {
         (policy, 1)
     };
-    if !matches!(policy, 1 | 2 | 13) {
+    if !matches!(policy, 1 | 2) {
         return Err(ProgramError::InvalidInstructionData);
     }
     macro_rules! repeats {
@@ -74,7 +74,6 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
             match policy {
                 1 => repeats!(1, $workload),
                 2 => repeats!(2, $workload),
-                13 => repeats!(13, $workload),
                 _ => unreachable!(),
             }
         };
@@ -112,7 +111,6 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
         ($schema:ty) => {
             match POLICY {
                 2 => <$schema>::open_verified(bytes)?,
-                13 => <$schema>::open_path_checked(bytes)?,
                 _ => <$schema>::open(bytes)?,
             }
         };

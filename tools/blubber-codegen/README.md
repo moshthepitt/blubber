@@ -1,6 +1,6 @@
 # `blubber-codegen`
 
-Generate [`blubber-client`](https://www.npmjs.com/package/blubber-client) TypeScript schemas, `@solana/kit` helpers (`kitAccount` / `kitRegistry`), and Codama custom-account-data adapters straight from your Rust program with no manual syncing.
+Generate [`blubber-client`](https://www.npmjs.com/package/blubber-client) (`0.7.0`) TypeScript schemas, `@solana/kit` helpers (`kitAccount` / `kitRegistry`), and Codama custom-account-data adapters straight from your Rust program with no manual syncing.
 
 Every account's discriminator (8-byte account type tag), minimum length, fixed prefix (fixed fields up front), depth, and field graph come straight from `rustc` via `blubber::export_schema_json` (requires `alloc` on the host). `blubber-codegen` validates the JSON and writes matching TypeScript without duplicating layout maths.
 
@@ -31,12 +31,12 @@ std::fs::write("blubber-schema.json", json)?;
 
 ## What you get
 
-Running `blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json` emits checked schemas, TypeScript types, `@solana/kit` helpers, and (for 2+ accounts) a multi-account registry:
+Running `blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json` emits checked schemas using `b.list`, `b.map` and `b.set`, TypeScript types, `@solana/kit` helpers, and (for 2+ accounts) a multi-account registry:
 
 ```ts
 export const Queue = b.account('Queue', {
   authority: b.address(),
-  values: b.flatList(b.u64()),
+  values: b.list(b.u64()),
 }).assertContract({ discriminatorHex: '...', minAccountLen: 52, fixedPrefixLen: 32 });
 export type QueueData = Infer<typeof Queue>;
 export const createQueueKit = (programAddress: AddressLike) => kitAccount(Queue, programAddress);

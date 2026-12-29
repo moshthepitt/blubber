@@ -53,7 +53,7 @@ pub fn process_instruction(
             pinocchio::account::<Queue>(state, program_id)
                 .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
                 .grow(grow)?
-                .edit(|mut queue| queue.values().push(value))
+                .edit(|mut queue| Ok(queue.values().push(value)?))
         }
         2 => {
             cursor.finish()?;

@@ -17,39 +17,6 @@ pub struct Span {
     pub end: u32,
 }
 
-/// Exact span acceptance, including empty regions at the parent end.
-pub open spec fn span_iff(result: Result<Span>, start: u32, len: u32, limit: u32) -> bool {
-    match result {
-        Ok(span) => span.start == start && span.end == start as int + len
-            && start as int + len <= limit,
-        Err(error) => if start as int + len > u32::MAX {
-            error == (Error::Fault { kind: ErrorKind::ArithmeticOverflow, offset: start })
-        } else {
-            start as int + len > limit
-                && error == (Error::Fault { kind: ErrorKind::InvalidBoundary, offset: start })
-        },
-    }
-}
-
-/// Checks `start + len` for wire overflow, then for containment in `limit`.
-///
-/// Returns `ArithmeticOverflow` before `InvalidBoundary`; both identify
-/// `start`. Equal boundaries and an empty span at `limit` are valid.
-pub fn checked_span(start: u32, len: u32, limit: u32) -> (result: Result<Span>)
-    ensures span_iff(result, start, len, limit),
-{
-    match start.checked_add(len) {
-        None => Err(Error::new(ErrorKind::ArithmeticOverflow, start)),
-        Some(end) => {
-            if end > limit {
-                Err(Error::new(ErrorKind::InvalidBoundary, start))
-            } else {
-                Ok(Span { start, end })
-            }
-        },
-    }
-}
-
 /// Mathematical little-endian value of four bytes at `at`.
 pub open spec fn le_word(bytes: Seq<u8>, at: int) -> int
     recommends 0 <= at, at + 4 <= bytes.len(),
@@ -284,64 +251,18 @@ pub(crate) fn read_contained_word(bytes: &[u8], at: usize) -> (result: u32)
     value
 }
 
-/// Adds two prechecked `u32` coordinates without an overflow panic branch.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn add_bounded_u32(a: u32, b: u32) -> (result: u32)
-    requires a as int + b as int <= u32::MAX,
-    ensures result as int == a as int + b as int,
-    no_unwind
-{
-    proof {
-        vstd::arithmetic::div_mod::lemma_small_mod(
-            a as nat + b as nat,
-            u32::MAX as nat + 1,
-        );
-    }
-    a.wrapping_add(b)
-}
-
-/// Subtracts ordered `u32` coordinates without an underflow panic branch.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn sub_bounded_u32(a: u32, b: u32) -> (result: u32)
-    requires b <= a,
-    ensures result as int == a as int - b as int,
-    no_unwind
-{
-    proof {
-        vstd::arithmetic::div_mod::lemma_small_mod(
-            (a - b) as nat,
-            u32::MAX as nat + 1,
-        );
-    }
-    a.wrapping_sub(b)
-}
-
-/// Multiplies two prechecked `u32` values without an overflow panic branch.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn mul_bounded(a: u32, b: u32) -> (result: u32)
-    requires a as int * b as int <= u32::MAX,
-    ensures result as int == a as int * b as int,
-    no_unwind
-{
-    proof {
-        assert(0 <= a as int * b as int) by(nonlinear_arith)
-            requires a >= 0, b >= 0;
-        vstd::arithmetic::div_mod::lemma_small_mod(
-            (a as int * b as int) as nat,
-            u32::MAX as nat + 1,
-        );
-    }
-    a.wrapping_mul(b)
-}
-
 /// Mathematical little-endian value of two bytes at `at`.
 pub open spec fn le_u16(bytes: Seq<u8>, at: int) -> int
     recommends 0 <= at, at + 2 <= bytes.len(),
 {
     bytes[at] as int + bytes[at + 1] as int * 256
+}
+
+/// Restricting a slice preserves each contained two-byte word.
+pub(crate) proof fn u16_subrange(bytes: Seq<u8>, start: int, end: int, at: int)
+    requires 0 <= start <= end <= bytes.len(), 0 <= at, at + 2 <= end - start,
+    ensures le_u16(bytes.subrange(start, end), at) == le_u16(bytes, start + at),
+{
 }
 
 /// A two-byte word must fit both the wire address space and the actual slice.
@@ -365,7 +286,6 @@ pub open spec fn u16_error(at: u32) -> Error {
 ///
 /// An overflowing wire end returns `ArithmeticOverflow`; a short slice returns
 /// `Truncated`. Errors identify the start of the word. No alignment is required.
-#[allow(dead_code)]
 #[inline(always)]
 pub fn read_u16(bytes: &[u8], offset: u32) -> (result: Result<u16>)
     ensures
@@ -406,6 +326,28 @@ pub(crate) fn read_contained_u16(bytes: &[u8], at: usize) -> (result: u16)
         ) by(bit_vector);
     }
     value
+}
+
+/// Writes an exact, prechecked little-endian two-byte word through a bounded two-byte loan.
+#[inline(always)]
+pub(crate) fn write_contained_u16(bytes: &mut [u8], at: usize, value: u16)
+    requires at + 2 <= old(bytes).len(),
+    ensures
+        final(bytes).len() == old(bytes).len(),
+        le_u16(final(bytes)@, at as int) == value as int,
+        forall|p: int| 0 <= p < old(bytes).len() && !(at <= p < at + 2)
+            ==> #[trigger] final(bytes)@[p] == old(bytes)@[p],
+    no_unwind
+{
+    let (_, suffix) = bytes.split_at_mut(at);
+    let (word, _) = suffix.split_at_mut(2);
+    word[0] = (value & 0xff) as u8;
+    word[1] = (value >> 8) as u8;
+    proof {
+        assert(
+            ((value & 0xff) as u8) as int + ((value >> 8) as u8) as int * 256 == value as int
+        ) by(bit_vector);
+    }
 }
 
 /// Exact encoded bytes in the destination two-byte little-endian word.
@@ -450,78 +392,6 @@ pub fn write_u16(bytes: &mut [u8], offset: u32, value: u16) -> (result: Result<(
     bytes[index] = (value % 256) as u8;
     bytes[index + 1] = (value / 256) as u8;
     Ok(())
-}
-
-/// Mathematical big-endian `u64` value of eight bytes at `at`.
-pub open spec fn be_word64(bytes: Seq<u8>, at: int) -> u64
-    recommends 0 <= at, at + 8 <= bytes.len(),
-{
-    ((bytes[at] as u64) << 56)
-        | ((bytes[at + 1] as u64) << 48)
-        | ((bytes[at + 2] as u64) << 40)
-        | ((bytes[at + 3] as u64) << 32)
-        | ((bytes[at + 4] as u64) << 24)
-        | ((bytes[at + 5] as u64) << 16)
-        | ((bytes[at + 6] as u64) << 8)
-        | (bytes[at + 7] as u64)
-}
-
-/// Reads an unaligned eight-byte big-endian word from a prechecked slice offset.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn read_be64(bytes: &[u8], offset: usize) -> (result: u64)
-    requires offset + 8 <= bytes.len(),
-    ensures
-        result == be_word64(bytes@, offset as int),
-        ((result >> 56) & 0xff) as u8 == bytes@[offset as int],
-        ((result >> 48) & 0xff) as u8 == bytes@[offset as int + 1],
-        ((result >> 40) & 0xff) as u8 == bytes@[offset as int + 2],
-        ((result >> 32) & 0xff) as u8 == bytes@[offset as int + 3],
-        ((result >> 24) & 0xff) as u8 == bytes@[offset as int + 4],
-        ((result >> 16) & 0xff) as u8 == bytes@[offset as int + 5],
-        ((result >> 8) & 0xff) as u8 == bytes@[offset as int + 6],
-        (result & 0xff) as u8 == bytes@[offset as int + 7],
-    no_unwind
-{
-    let (_, suffix) = bytes.split_at(offset);
-    let (word, _) = suffix.split_at(8);
-    let b0 = word[0];
-    let b1 = word[1];
-    let b2 = word[2];
-    let b3 = word[3];
-    let b4 = word[4];
-    let b5 = word[5];
-    let b6 = word[6];
-    let b7 = word[7];
-    let value = ((b0 as u64) << 56)
-        | ((b1 as u64) << 48)
-        | ((b2 as u64) << 40)
-        | ((b3 as u64) << 32)
-        | ((b4 as u64) << 24)
-        | ((b5 as u64) << 16)
-        | ((b6 as u64) << 8)
-        | (b7 as u64);
-    proof {
-        assert(
-            ((value >> 56) & 0xff) as u8 == b0
-                && ((value >> 48) & 0xff) as u8 == b1
-                && ((value >> 40) & 0xff) as u8 == b2
-                && ((value >> 32) & 0xff) as u8 == b3
-                && ((value >> 24) & 0xff) as u8 == b4
-                && ((value >> 16) & 0xff) as u8 == b5
-                && ((value >> 8) & 0xff) as u8 == b6
-                && (value & 0xff) as u8 == b7
-        ) by(bit_vector)
-            requires value == (((b0 as u64) << 56)
-                | ((b1 as u64) << 48)
-                | ((b2 as u64) << 40)
-                | ((b3 as u64) << 32)
-                | ((b4 as u64) << 24)
-                | ((b5 as u64) << 16)
-                | ((b6 as u64) << 8)
-                | (b7 as u64));
-    }
-    value
 }
 
 /// Every byte in an inactive padding slice is zero.
@@ -607,45 +477,6 @@ pub open spec fn f32_bytes_valid(bytes: Seq<u8>) -> bool {
     )
 }
 
-/// Checks four little-endian bytes for IEEE 754 binary32 with canonical NaN.
-#[inline(always)]
-pub fn is_valid_f32_bytes(bytes: &[u8]) -> (result: bool)
-    ensures result == f32_bytes_valid(bytes@),
-    no_unwind
-{
-    proof { reveal(f32_bytes_valid); }
-    if bytes.len() != 4 {
-        return false;
-    }
-    let w = read_contained_word(bytes, 0);
-    let res = (w & 0x7fff_ffffu32) <= 0x7f80_0000u32 || w == 0x7fc0_0000u32;
-    proof {
-        let b0 = bytes[0];
-        let b1 = bytes[1];
-        let b2 = bytes[2];
-        let b3 = bytes[3];
-        assert(
-            w == ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24))
-        ) by {
-            assert(w as int == b0 as int + b1 as int * 256 + b2 as int * 65536 + b3 as int * 16777216);
-            assert(
-                ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24)) as int
-                    == b0 as int + b1 as int * 256 + b2 as int * 65536 + b3 as int * 16777216
-            ) by(bit_vector);
-        }
-        assert(
-            (((w & 0x7fff_ffffu32) <= 0x7f80_0000u32) || (w == 0x7fc0_0000u32)) == (
-                !((b3 == 0x7fu8 || b3 == 0xffu8)
-                    && b2 >= 0x80u8
-                    && (b2 > 0x80u8 || b1 != 0u8 || b0 != 0u8))
-                || (b3 == 0x7fu8 && b2 == 0xc0u8 && b1 == 0u8 && b0 == 0u8)
-            )
-        ) by(bit_vector)
-            requires w == ((b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24));
-    }
-    res
-}
-
 /// IEEE 754 binary64 canonical domain: rejects non-canonical NaNs (`0x7ff8000000000000` only).
 #[verifier::opaque]
 pub open spec fn f64_bytes_valid(bytes: Seq<u8>) -> bool {
@@ -659,80 +490,14 @@ pub open spec fn f64_bytes_valid(bytes: Seq<u8>) -> bool {
     )
 }
 
-/// Checks eight little-endian bytes for IEEE 754 binary64 with canonical NaN.
-#[inline(always)]
-pub fn is_valid_f64_bytes(bytes: &[u8]) -> (result: bool)
-    ensures result == f64_bytes_valid(bytes@),
-    no_unwind
-{
-    proof { reveal(f64_bytes_valid); }
-    if bytes.len() != 8 {
-        return false;
-    }
-    let w = key_word64(bytes);
-    let res = (w & 0x7fff_ffff_ffff_ffffu64) <= 0x7ff0_0000_0000_0000u64
-        || w == 0x7ff8_0000_0000_0000u64;
-    proof {
-        vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
-        vstd::bytes::spec_u64_to_le_bytes_to_open(w);
-        assert(vstd::bytes::spec_u64_to_le_bytes_open(w) == bytes@);
-        let b0 = bytes[0];
-        let b1 = bytes[1];
-        let b2 = bytes[2];
-        let b3 = bytes[3];
-        let b4 = bytes[4];
-        let b5 = bytes[5];
-        let b6 = bytes[6];
-        let b7 = bytes[7];
-        assert(
-            (((w & 0x7fff_ffff_ffff_ffffu64) <= 0x7ff0_0000_0000_0000u64)
-                || (w == 0x7ff8_0000_0000_0000u64)) == (
-                !((b7 == 0x7fu8 || b7 == 0xffu8)
-                    && b6 >= 0xf0u8
-                    && (b6 > 0xf0u8 || b5 != 0u8 || b4 != 0u8
-                        || b3 != 0u8 || b2 != 0u8 || b1 != 0u8 || b0 != 0u8))
-                || (b7 == 0x7fu8 && b6 == 0xf8u8 && b5 == 0u8 && b4 == 0u8
-                    && b3 == 0u8 && b2 == 0u8 && b1 == 0u8 && b0 == 0u8)
-            )
-        ) by(bit_vector)
-            requires
-                ((w & 0xff) as u8) == b0,
-                (((w >> 8) & 0xff) as u8) == b1,
-                (((w >> 16) & 0xff) as u8) == b2,
-                (((w >> 24) & 0xff) as u8) == b3,
-                (((w >> 32) & 0xff) as u8) == b4,
-                (((w >> 40) & 0xff) as u8) == b5,
-                (((w >> 48) & 0xff) as u8) == b6,
-                (((w >> 56) & 0xff) as u8) == b7;
-    }
-    res
-}
-
 }
 
 #[cfg(all(test, not(verus_only)))]
 mod word_tests {
     use super::{
-        add_bounded_u32, check_zero_padding, mul_bounded, read_be64, read_u16, sub_bounded_u32,
-        write_u16, write_u32,
+        check_zero_padding, read_contained_u16, read_u16, write_contained_u16, write_u16, write_u32,
     };
     use crate::{Error, ErrorKind};
-
-    #[test]
-    fn bounded_u32_arithmetic_matches_exact_values() {
-        assert_eq!(add_bounded_u32(0, 0), 0);
-        assert_eq!(add_bounded_u32(123, 456), 579);
-        assert_eq!(add_bounded_u32(u32::MAX - 5, 5), u32::MAX);
-
-        assert_eq!(sub_bounded_u32(0, 0), 0);
-        assert_eq!(sub_bounded_u32(579, 456), 123);
-        assert_eq!(sub_bounded_u32(u32::MAX, u32::MAX), 0);
-        assert_eq!(sub_bounded_u32(u32::MAX, 0), u32::MAX);
-
-        assert_eq!(mul_bounded(0, u32::MAX), 0);
-        assert_eq!(mul_bounded(65535, 65537), u32::MAX);
-        assert_eq!(mul_bounded(32, 2048), 65_536);
-    }
 
     #[test]
     fn read_and_write_u16_enforce_bounds_endianness_and_frame() {
@@ -762,17 +527,10 @@ mod word_tests {
 
         assert_eq!(write_u32(&mut buf, 1, 0x0102_0304), Ok(()));
         assert_eq!(buf, [0xaa, 0x04, 0x03, 0x02, 0x01]);
-    }
 
-    #[test]
-    fn read_be64_matches_std_big_endian() {
-        let bytes = [
-            0xfe, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x00,
-        ];
-        for offset in 0..=bytes.len() - 8 {
-            let expected = u64::from_be_bytes(bytes[offset..offset + 8].try_into().unwrap());
-            assert_eq!(read_be64(&bytes, offset), expected);
-        }
+        write_contained_u16(&mut buf, 2, 0xabcd);
+        assert_eq!(buf, [0xaa, 0x04, 0xcd, 0xab, 0x01]);
+        assert_eq!(read_contained_u16(&buf, 2), 0xabcd);
     }
 
     #[test]

@@ -1,11 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Wire words, full-width arithmetic, spans, and stable error behavior.
+//! Wire words, full-width arithmetic, and stable error behavior.
 
 use blubber_core::{
-    checked_add, checked_delta, checked_mul, checked_span, checked_u32, encode_bytes,
-    is_valid_f32_bytes, is_valid_f64_bytes, read_u32, write_u16_le, write_u32, write_u32_le,
-    write_zeroes, Error, ErrorKind, Span,
+    checked_add, checked_mul, checked_u32, encode_bytes, read_u32, write_u32, Error, ErrorKind,
 };
 
 const OVERFLOW: Error = Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET);
@@ -51,66 +49,6 @@ fn machine_sizes_match_wide_arithmetic() {
         assert_eq!(checked_add(u32::MAX as usize, 1), Ok(1usize << 32));
         assert_eq!(checked_mul(1usize << 32, 1usize << 32), Err(OVERFLOW));
     }
-}
-
-#[test]
-fn signed_deltas_cover_the_entire_i64_domain() {
-    let values = [0, 1, 2, u32::MAX / 2, u32::MAX - 1, u32::MAX];
-    let deltas = [
-        i64::MIN,
-        i64::MIN + 1,
-        -(u32::MAX as i64) - 1,
-        -(u32::MAX as i64),
-        -2,
-        -1,
-        0,
-        1,
-        2,
-        u32::MAX as i64,
-        u32::MAX as i64 + 1,
-        i64::MAX - 1,
-        i64::MAX,
-    ];
-    for value in values {
-        for delta in deltas {
-            assert_eq!(
-                checked_delta(value, delta),
-                u32::try_from(value as i128 + delta as i128).map_err(|_| OVERFLOW),
-                "value {value} delta {delta}"
-            );
-        }
-    }
-}
-
-#[test]
-fn spans_match_mathematical_containment_and_fault_precedence() {
-    let values = [0, 1, 2, 3, 4, 16, u32::MAX - 1, u32::MAX];
-    for start in values {
-        for len in values {
-            for limit in values {
-                let end = start as u64 + len as u64;
-                let expected = if end > u32::MAX as u64 {
-                    Err(Error::new(ErrorKind::ArithmeticOverflow, start))
-                } else if end > limit as u64 {
-                    Err(Error::new(ErrorKind::InvalidBoundary, start))
-                } else {
-                    Ok(Span {
-                        start,
-                        end: end as u32,
-                    })
-                };
-                assert_eq!(checked_span(start, len, limit), expected);
-            }
-        }
-    }
-    assert_eq!(checked_span(0, 0, 0), Ok(Span { start: 0, end: 0 }));
-    assert_eq!(
-        checked_span(u32::MAX, 0, u32::MAX),
-        Ok(Span {
-            start: u32::MAX,
-            end: u32::MAX
-        })
-    );
 }
 
 #[test]
@@ -174,7 +112,7 @@ fn arbitrary_short_ranges_never_panic_or_partially_write() {
 }
 
 // Explicit pairs catch accidental changes to either discriminants or codes.
-const KINDS: [(ErrorKind, u16); 32] = [
+const KINDS: [(ErrorKind, u16); 33] = [
     (ErrorKind::Truncated, 1),
     (ErrorKind::Discriminator, 2),
     (ErrorKind::UsedLength, 3),
@@ -187,26 +125,27 @@ const KINDS: [(ErrorKind, u16); 32] = [
     (ErrorKind::DuplicateKey, 10),
     (ErrorKind::IndexOutOfBounds, 11),
     (ErrorKind::MissingKey, 12),
-    (ErrorKind::MissingValue, 13),
-    (ErrorKind::Utf8Boundary, 14),
-    (ErrorKind::Capacity, 15),
-    (ErrorKind::Allocation, 16),
-    (ErrorKind::DepthExceeded, 17),
-    (ErrorKind::WrongOwner, 18),
-    (ErrorKind::NotWritable, 19),
-    (ErrorKind::BorrowConflict, 20),
-    (ErrorKind::GrowthLimit, 21),
-    (ErrorKind::RentShortfall, 22),
-    (ErrorKind::Unauthorized, 23),
-    (ErrorKind::InvalidPayer, 24),
-    (ErrorKind::DuplicateAccount, 25),
-    (ErrorKind::AlreadyInitialized, 26),
-    (ErrorKind::Closed, 27),
-    (ErrorKind::InvalidSchema, 30),
-    (ErrorKind::WrongVariant, 31),
-    (ErrorKind::InvalidFloat, 32),
-    (ErrorKind::InvalidPadding, 33),
-    (ErrorKind::DuplicateIndex, 34),
+    (ErrorKind::Utf8Boundary, 13),
+    (ErrorKind::Capacity, 14),
+    (ErrorKind::DepthExceeded, 15),
+    (ErrorKind::WrongOwner, 16),
+    (ErrorKind::NotWritable, 17),
+    (ErrorKind::BorrowConflict, 18),
+    (ErrorKind::GrowthLimit, 19),
+    (ErrorKind::RentShortfall, 20),
+    (ErrorKind::Unauthorized, 21),
+    (ErrorKind::InvalidPayer, 22),
+    (ErrorKind::DuplicateAccount, 23),
+    (ErrorKind::AlreadyInitialized, 24),
+    (ErrorKind::Closed, 25),
+    (ErrorKind::InvalidSchema, 26),
+    (ErrorKind::WrongVariant, 27),
+    (ErrorKind::InvalidFloat, 28),
+    (ErrorKind::InvalidPadding, 29),
+    (ErrorKind::DuplicateIndex, 30),
+    (ErrorKind::UnsupportedVersion, 31),
+    (ErrorKind::InvalidFlags, 32),
+    (ErrorKind::CpiLocked, 33),
 ];
 
 #[test]
@@ -250,33 +189,8 @@ fn errors_format_only_on_request() {
 }
 
 #[test]
-fn float_canonical_nan_and_encode_primitives_match_spec() {
-    assert!(is_valid_f32_bytes(&0.0f32.to_le_bytes()));
-    assert!(is_valid_f32_bytes(&(-0.0f32).to_le_bytes()));
-    assert!(is_valid_f32_bytes(&f32::INFINITY.to_le_bytes()));
-    assert!(is_valid_f32_bytes(&f32::NEG_INFINITY.to_le_bytes()));
-    assert!(is_valid_f32_bytes(&0x7fc0_0000u32.to_le_bytes()));
-    assert!(!is_valid_f32_bytes(&0x7fc0_0001u32.to_le_bytes()));
-    assert!(!is_valid_f32_bytes(&0xffc0_0000u32.to_le_bytes()));
-    assert!(!is_valid_f32_bytes(&[0u8; 3]));
-
-    assert!(is_valid_f64_bytes(&0.0f64.to_le_bytes()));
-    assert!(is_valid_f64_bytes(&(-0.0f64).to_le_bytes()));
-    assert!(is_valid_f64_bytes(&f64::INFINITY.to_le_bytes()));
-    assert!(is_valid_f64_bytes(&f64::NEG_INFINITY.to_le_bytes()));
-    assert!(is_valid_f64_bytes(&0x7ff8_0000_0000_0000u64.to_le_bytes()));
-    assert!(!is_valid_f64_bytes(&0x7ff8_0000_0000_0001u64.to_le_bytes()));
-    assert!(!is_valid_f64_bytes(&0xfff8_0000_0000_0000u64.to_le_bytes()));
-    assert!(!is_valid_f64_bytes(&[0u8; 7]));
-
+fn encode_bytes_copies_exact_slice_with_frame() {
     let mut dst = [0xAAu8; 10];
     encode_bytes(b"hello", &mut dst[2..7]);
     assert_eq!(&dst, b"\xAA\xAAhello\xAA\xAA\xAA");
-    write_zeroes(&mut dst[3..6]);
-    assert_eq!(&dst, b"\xAA\xAAh\x00\x00\x00o\xAA\xAA\xAA");
-    write_u16_le(&mut dst, 1, 0x1234);
-    assert_eq!(&dst[0..4], &[0xAA, 0x34, 0x12, 0x00]);
-    write_u32_le(&mut dst, 4, 0xdead_beef);
-    assert_eq!(&dst[4..8], &0xdead_beefu32.to_le_bytes());
-    assert_eq!(dst[8], 0xAA);
 }

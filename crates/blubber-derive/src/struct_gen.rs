@@ -92,9 +92,7 @@ pub(crate) fn expand_schema_struct(
     );
     let ctfe = quote!(#v2::handles::assert_schema_const::<#ident>(););
 
-    let (ref_xf, ref_xi, ref_xm, mut_def, mut_impl, marker_x, trait_x, ctfe_x) = if let Some(acct) =
-        account
-    {
+    let (mut_def, mut_impl, marker_x, trait_x, ctfe_x) = if let Some(acct) = account {
         let (ns, epoch, doc_lines) = (
             acct.namespace.unwrap_or_else(|| name_str.clone()),
             acct.semantic_epoch,
@@ -120,15 +118,7 @@ pub(crate) fn expand_schema_struct(
             }
         });
         (
-            quote!(__blubber_checked: bool,),
-            quote!(__blubber_checked: false,),
-            quote!(
-                #[inline(always)]
-                pub const fn is_path_checked(&self) -> bool {
-                    self.__blubber_checked
-                }
-            ),
-            quote!(__blubber_buf: #v2::handles::VarEditBuf<'a>),
+            quote!(__blubber_buf: #v2::handles::AccountEdit<'a>),
             quote! {
                 #[inline(always)] pub fn rb(&mut self) -> #mut_id<'_> { #mut_id { __blubber_buf: self.__blubber_buf.rb() } }
                 #[inline(always)] pub fn used_len(&self) -> u32 { self.__blubber_buf.used_len() }
@@ -147,7 +137,6 @@ pub(crate) fn expand_schema_struct(
                 #[inline(always)] pub fn encoded_len_of(init: &#init_id<'_>) -> #v2::Result<u32> { #v2::handles::check_add_u32(16, <Self as #v2::Schema>::measure(init)?) }
                 #[inline(always)] pub fn init(b: &mut [u8], init: #init_id<'_>) -> #v2::Result<u32> { <Self as #v2::Account>::init(b, init) }
                 #[inline(always)] pub fn open<'a>(b: &'a [u8]) -> #v2::Result<#ref_id<'a>> { <Self as #v2::Account>::open(b) }
-                #[inline(always)] pub fn open_path_checked<'a>(b: &'a [u8]) -> #v2::Result<#ref_id<'a>> { <Self as #v2::Account>::open_path_checked(b) }
                 #[inline(always)] pub fn open_verified<'a>(b: &'a [u8]) -> #v2::Result<#ref_id<'a>> { <Self as #v2::Account>::open_verified(b) }
                 #[inline(always)] pub fn edit<R>(b: &mut [u8], f: impl ::core::ops::FnOnce(#mut_id<'_>) -> #v2::Result<R>) -> #v2::Result<R> { <Self as #v2::Account>::edit(b, f) }
                 #[inline(always)] pub fn edit_verified<R>(b: &mut [u8], f: impl ::core::ops::FnOnce(#mut_id<'_>) -> #v2::Result<R>) -> #v2::Result<R> { <Self as #v2::Account>::edit_verified(b, f) }
@@ -168,12 +157,7 @@ pub(crate) fn expand_schema_struct(
                         docs: &[#(#doc_lines),*], descriptor: <Self as #v2::Schema>::WIRE_DESCRIPTOR,
                     };
                     #[inline(always)] fn open_mut<'a>(b: &'a mut [u8], used: &'a mut u32) -> #v2::Result<Self::Mut<'a>> {
-                        ::core::result::Result::Ok(#mut_id { __blubber_buf: #v2::handles::VarEditBuf::open_mut::<Self>(b, used)? })
-                    }
-                    #[inline(always)] fn open_ref_path_checked<'a>(b: &'a [u8], base: u32) -> #v2::Result<Self::Ref<'a>> {
-                        let mut __r = <Self as #v2::Schema>::open_ref(b, base)?;
-                        __r.__blubber_checked = true;
-                        ::core::result::Result::Ok(__r)
+                        ::core::result::Result::Ok(#mut_id { __blubber_buf: #v2::handles::AccountEdit::open_mut::<Self>(b, used)? })
                     }
                 }
             },
@@ -183,9 +167,6 @@ pub(crate) fn expand_schema_struct(
         let mm = emit_nested_mut_accessors(v2, &specs, ident.span(), true, &lr);
         let fa = emit_field_access_impl(v2, ident, None);
         (
-            quote!(),
-            quote!(),
-            quote!(),
             quote!(__blubber_inner: #v2::handles::RecordHandle<'a, #ident>),
             quote! {
                 #[inline(always)] pub fn rb(&mut self) -> #mut_id<'_> { #mut_id { __blubber_inner: self.__blubber_inner.rb() } }
@@ -209,12 +190,12 @@ pub(crate) fn expand_schema_struct(
     Ok(quote! {
         #(#pass)* #(#docs_attrs)* #[derive(Clone, Copy, Debug)] #vis struct #ident;
         #(#pass)* #[doc = #di] #[allow(missing_docs)] #[derive(Clone, Copy)] #vis struct #init_id<'a> { #(#init_fields,)* }
-        #(#pass)* #[doc = #dr] #[derive(Clone, Copy)] #vis struct #ref_id<'a> { __blubber_bytes: &'a [u8], __blubber_base: u32, #ref_xf }
+        #(#pass)* #[doc = #dr] #[derive(Clone, Copy)] #vis struct #ref_id<'a> { __blubber_bytes: &'a [u8], __blubber_base: u32 }
         #(#pass)* #[doc = #dm] #vis struct #mut_id<'a> { #mut_def }
         #(#pass)* #[allow(missing_docs, unexpected_cfgs)] impl #ident { #[doc(hidden)] const __BLUBBER_LAYOUT: (u32, u16, [u32; #n], u32, u32) = #layout_expr; #marker_x }
         #(#pass)* #[allow(missing_docs)] impl<'a> #ref_id<'a> {
             #[inline(always)] pub const fn as_bytes(&self) -> &'a [u8] { self.__blubber_bytes }
-            #ref_xm #(#ref_getters)*
+            #(#ref_getters)*
         }
         #(#pass)* #[allow(missing_docs)] impl<'a> #mut_id<'a> { #mut_impl }
         #(#pass)* #[forbid(unsafe_code)] #[allow(unexpected_cfgs, unused_assignments, unused_mut, unused_variables, clippy::needless_lifetimes, clippy::unused_unit)]
@@ -234,7 +215,7 @@ pub(crate) fn expand_schema_struct(
                 #[inline] fn encode(#init_arg: &Self::Init<'_>, #dst_id: &mut [u8]) -> #v2::Result<()> { #enc_body }
                 #[inline(always)] fn open_ref<'a>(b: &'a [u8], base: u32) -> #v2::Result<Self::Ref<'a>> {
                     #v2::handles::check_struct_open_len(b, base, #lr.0, #lr.1, #lr.3)?;
-                    ::core::result::Result::Ok(#ref_id { __blubber_bytes: b, __blubber_base: base, #ref_xi })
+                    ::core::result::Result::Ok(#ref_id { __blubber_bytes: b, __blubber_base: base })
                 }
             }
             #trait_x
@@ -263,17 +244,20 @@ pub(crate) fn expand_fixed_record(item: ItemStruct, v2: &TokenStream) -> syn::Re
     let self_fields: Vec<TokenStream> = fids.iter().map(|fi| quote!(self.#fi)).collect();
     let (dec_loop, enc_loop) = emit_fixed_codec_loops(v2, &ftys, &locals, &self_fields);
 
-    let (mut preds, mut acc_mode, mut step_modes) =
-        (Vec::<WherePredicate>::new(), quote!(#v2::Pod), Vec::new());
+    let (mut preds, mut acc_mode, mut step_modes) = (
+        Vec::<WherePredicate>::new(),
+        quote!(#v2::codecs::Pod),
+        Vec::new(),
+    );
     for ty in &ftys {
         if is_gen {
             preds.push(syn::parse2(quote!(#ty: #v2::Fixed))?);
             preds.push(syn::parse2(
-                quote!(#acc_mode: #v2::Combine<<#ty as #v2::Fixed>::Mode>),
+                quote!(#acc_mode: #v2::codecs::Combine<<#ty as #v2::Fixed>::Mode>),
             )?);
         }
         step_modes.push(acc_mode.clone());
-        acc_mode = quote!(#v2::CombinedMode<#acc_mode, <#ty as #v2::Fixed>::Mode>);
+        acc_mode = quote!(#v2::codecs::CombinedMode<#acc_mode, <#ty as #v2::Fixed>::Mode>);
     }
 
     let (mut pat, mut chain) = (quote!(()), quote!(|| ()));
@@ -286,9 +270,9 @@ pub(crate) fn expand_fixed_record(item: ItemStruct, v2: &TokenStream) -> syn::Re
         } else {
             (quote!(__a), quote!((__a, #loc)))
         };
-        let call = quote!(<#pm as #v2::Combine<<#ty as #v2::Fixed>::Mode>>::combine_with(#chain, || {
+        let call = quote!(<#pm as #v2::codecs::Combine<<#ty as #v2::Fixed>::Mode>>::combine_with(#chain, || {
             let (__o, __w) = (#off, <#ty as #v2::Fixed>::SIZE);
-            <<#ty as #v2::Fixed>::Mode as #v2::ReadMode>::rebase(<#ty as #v2::Fixed>::read_exact(&__b[__o as usize..(__o + __w) as usize]), __o)
+            <<#ty as #v2::Fixed>::Mode as #v2::codecs::ReadMode>::rebase(<#ty as #v2::Fixed>::read_exact(&__b[__o as usize..(__o + __w) as usize]), __o)
         }, |#fn_pat, #loc| #body));
         chain = if last { call } else { quote!(|| #call) };
         pat = quote!((#pat, #loc));
@@ -321,7 +305,7 @@ pub(crate) fn expand_fixed_record(item: ItemStruct, v2: &TokenStream) -> syn::Re
                 const SIZE: u32 = #v2::handles::sum_fixed_widths(&[#(<#ftys as #v2::Fixed>::SIZE),*]);
                 type Mode = #acc_mode;
                 const WIRE_DESCRIPTOR: &'static #v2::WireDescriptor = &#v2::WireDescriptor::Struct { name: #name_str, fixed_bytes: <Self as #v2::Fixed>::SIZE, fields: #desc_fields };
-                #[inline(always)] fn read_exact(__b: &[u8]) -> #v2::FixedOut<Self> { let _ = <Self as #v2::Fixed>::SIZE; #chain }
+                #[inline(always)] fn read_exact(__b: &[u8]) -> #v2::codecs::FixedOut<Self> { let _ = <Self as #v2::Fixed>::SIZE; #chain }
                 #[inline(always)] fn decode(__b: &[u8]) -> #v2::Result<Self> {
                     #v2::handles::check_exact_len(__b, <Self as #v2::Fixed>::SIZE as usize)?;
                     let mut __o: u32 = 0; #dec_loop

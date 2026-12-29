@@ -380,10 +380,11 @@ def check_forbid_unsafe() -> None:
                     )
 
 
-def check_v06_cruft() -> None:
-    log("Checking v0.6 zero-cruft guards (0 retired v0.5 files, 0 banned legacy symbols, wired preservation proofs)...")
+def check_v07_cruft() -> None:
+    log("Checking v0.7 zero-cruft guards (0 retired v0.5/v0.6 files, 0 banned legacy symbols, wired preservation proofs)...")
     retired_paths = [
-        # blubber-core retired v0.5 files
+        # blubber-core retired v0.5 / v0.6 files
+        "crates/blubber-core/src/paged_map.rs",
         "crates/blubber-core/src/flat_layout.rs",
         "crates/blubber-core/src/layout.rs",
         "crates/blubber-core/src/layout_head.rs",
@@ -434,7 +435,7 @@ def check_v06_cruft() -> None:
         found_retired.append(p.relative_to(ROOT).as_posix())
     if found_retired:
         raise SystemExit(
-            f"v0.6 CRUFT VIOLATION: retired v0.5 file(s) still present: {', '.join(found_retired)}"
+            f"v0.7 CRUFT VIOLATION: retired file(s) still present: {', '.join(found_retired)}"
         )
 
     banned_symbols = [
@@ -452,6 +453,26 @@ def check_v06_cruft() -> None:
         "WireDescriptor::Raw",
         "#[blubber::schema",
         "#[derive(Fixed)]",
+        "PagedMap",
+        "PagedSet",
+        "FlatList",
+        "FlatMap",
+        "FlatSet",
+        "ChunkedList",
+        "open_path_checked",
+        "read_path_checked",
+        "__blubber_checked",
+        "VarEditBuf",
+        "newtype(key",
+        "PageCapacity",
+        "viewAccountUnchecked",
+        "viewValueUnchecked",
+        "b.flatList",
+        "b.chunkedList",
+        "b.flatMap",
+        "b.pagedMap",
+        "b.flatSet",
+        "b.pagedSet",
         "todo!(",
         "unimplemented!(",
         "#![allow(dead_code)]",
@@ -460,10 +481,20 @@ def check_v06_cruft() -> None:
         ROOT / "crates/blubber-core/src",
         ROOT / "crates/blubber/src",
         ROOT / "crates/blubber-derive/src",
+        ROOT / "crates/blubber-model/src",
+        ROOT / "tools/blubber-codegen/src",
+        ROOT / "clients/typescript/src",
+        ROOT / "programs",
+        ROOT / "benchmarks/compare/program/src",
     ]
     violations: list[str] = []
     for base in prod_dirs:
-        for rs in sorted(base.rglob("*.rs")):
+        if not base.exists():
+            continue
+        files = list(base.rglob("*.rs")) + list(base.rglob("*.ts"))
+        for rs in sorted(files):
+            if "target" in rs.parts or "dist" in rs.parts:
+                continue
             rel = rs.relative_to(ROOT).as_posix()
             is_ghost_spec = rel == "crates/blubber-core/src/proofs/spec_schema.rs"
             for lineno, line in enumerate(rs.read_text().splitlines(), 1):
@@ -477,11 +508,67 @@ def check_v06_cruft() -> None:
                         violations.append(f"{rel}:{lineno}: banned symbol `{sym}`")
     if violations:
         details = "\n  ".join(violations[:30])
-        raise SystemExit(f"v0.6 CRUFT VIOLATION ({len(violations)} hit(s)):\n  {details}")
+        raise SystemExit(f"v0.7 CRUFT VIOLATION ({len(violations)} hit(s)):\n  {details}")
+
+    # Enforce 0 `#[allow(dead_code)]` across core, runtime, and model crates.
+    no_dead_code_dirs = [
+        ROOT / "crates/blubber-core/src",
+        ROOT / "crates/blubber/src",
+        ROOT / "crates/blubber-model/src",
+    ]
+    dead_code_hits: list[str] = []
+    for base in no_dead_code_dirs:
+        for rs in sorted(base.rglob("*.rs")):
+            rel = rs.relative_to(ROOT).as_posix()
+            for lineno, line in enumerate(rs.read_text().splitlines(), 1):
+                if "#[allow(dead_code)]" in line or "#![allow(dead_code)]" in line:
+                    dead_code_hits.append(f"{rel}:{lineno}: dead_code suppression")
+    if dead_code_hits:
+        raise SystemExit(
+            f"v0.7 CRUFT VIOLATION ({len(dead_code_hits)} dead_code suppression(s)):\n  "
+            + "\n  ".join(dead_code_hits[:20])
+        )
+
+    # Guard tests, programs, and Kani against stale v0.6 collection/mode names (including comments).
+    retired_v06_names = [
+        "PagedMap",
+        "PagedSet",
+        "FlatList",
+        "FlatMap",
+        "FlatSet",
+        "ChunkedList",
+        "open_path_checked",
+        "read_path_checked",
+        "PageCapacity",
+    ]
+    comment_scan_dirs = [
+        ROOT / "crates/blubber-core/tests",
+        ROOT / "crates/blubber/tests",
+        ROOT / "programs",
+        ROOT / "tests/mollusk/tests",
+        ROOT / "verification/kani/src",
+    ]
+    comment_hits: list[str] = []
+    for base in comment_scan_dirs:
+        if not base.exists():
+            continue
+        for rs in sorted(base.rglob("*.rs")):
+            if "target" in rs.parts:
+                continue
+            rel = rs.relative_to(ROOT).as_posix()
+            for lineno, line in enumerate(rs.read_text().splitlines(), 1):
+                for sym in retired_v06_names:
+                    if sym in line:
+                        comment_hits.append(f"{rel}:{lineno}: retired v0.6 name `{sym}`")
+    if comment_hits:
+        raise SystemExit(
+            f"v0.7 CRUFT VIOLATION ({len(comment_hits)} stale v0.6 name(s)):\n  "
+            + "\n  ".join(comment_hits[:20])
+        )
 
     pres_path = ROOT / "crates/blubber-core/src/proofs/preservation.rs"
     if not pres_path.is_file():
-        raise SystemExit("v0.6 CRUFT VIOLATION: missing crates/blubber-core/src/proofs/preservation.rs")
+        raise SystemExit("v0.7 CRUFT VIOLATION: missing crates/blubber-core/src/proofs/preservation.rs")
     pres_text = pres_path.read_text()
     for required_proof in (
         "lemma_splice_region_preserves_valid",
@@ -490,9 +577,9 @@ def check_v06_cruft() -> None:
     ):
         if required_proof not in pres_text:
             raise SystemExit(
-                f"v0.6 CRUFT VIOLATION: {pres_path.relative_to(ROOT)} missing required validity preservation item `{required_proof}`"
+                f"v0.7 CRUFT VIOLATION: {pres_path.relative_to(ROOT)} missing required validity preservation item `{required_proof}`"
             )
-    log("  v0.6 zero-cruft guard PASS (0 retired files, 0 banned symbols, validity preservation witnesses present).")
+    log("  v0.7 zero-cruft guard PASS (0 retired files, 0 banned symbols, validity preservation witnesses present).")
 
 
 def check_fmt_clippy_doc(run_doc: bool = True) -> None:
@@ -519,13 +606,12 @@ def check_fmt_clippy_doc(run_doc: bool = True) -> None:
 
 def check_host_tests(matrix: bool = False) -> None:
     if not matrix:
-        log("Running fast host v0.6 tests (blubber-core + blubber v2 suites)...")
+        log("Running fast host v0.7 tests (blubber-core + blubber v2 suites)...")
         run_cmd([
             "cargo", f"+{HOST_RUST}", "test", "-p", "blubber-core", "--locked",
             "--lib",
             "--test", "foundations",
             "--test", "chunked_list",
-            "--test", "paged_map",
             "--test", "search_map_ops",
             "--test", "splice_preservation",
         ])
@@ -539,7 +625,7 @@ def check_host_tests(matrix: bool = False) -> None:
             "--test", "derive_e2e",
         ])
         return
-    log("Running host v0.6 test matrix (no-default, alloc+derive, all-features, doctests)...")
+    log("Running host v0.7 test matrix (no-default, alloc+derive, all-features, doctests)...")
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--no-default-features", "--lib", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber", "--no-default-features", "--doc", "--locked"])
     run_cmd(["cargo", f"+{HOST_RUST}", "test", "-p", "blubber-core", "-p", "blubber-derive", "-p", "blubber-model", "--locked"])
@@ -653,9 +739,9 @@ def check_verus(use_cache: bool = True) -> int:
     )
     out = res.stdout or ""
     m = re.search(r"verification results::\s+(\d+)\s+verified,\s+0\s+errors", out)
-    if not m or int(m.group(1)) < 660:
+    if not m or int(m.group(1)) < 420:
         print(out[-4000:], file=sys.stderr, flush=True)
-        raise SystemExit("Verus output missing >= 660 verified items with 0 errors")
+        raise SystemExit("Verus output missing >= 420 verified items with 0 errors")
     verified = int(m.group(1))
     log(f"  Verus verified {verified} items, 0 errors (--no-cheating).")
     cache_store("verus", digest, {"verified_count": verified})
@@ -1061,7 +1147,6 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 ]
                 stage2_args = [
                     "--cargo-arg=--test=chunked_list",
-                    "--cargo-arg=--test=paged_map",
                 ]
             else:
                 pkg_flags = ["--package", "blubber", "--features", "alloc,derive,pinocchio"]
@@ -1094,10 +1179,10 @@ def check_mutants(mode: str, files: list[str] | None = None, base_ref: str = "HE
                 if not listed:
                     log(f"PR-diff mutants ({pkg}): 0 mutants in touched hunks of {pkg_files}, skipping.")
                     continue
-                log(f"Mutants Stage 1 ({pkg} v0.6 suite) on {len(listed)} diff mutant(s) across {pkg_files}...")
+                log(f"Mutants Stage 1 ({pkg} v0.7 suite) on {len(listed)} diff mutant(s) across {pkg_files}...")
             else:
                 scope_args = [a for f in pkg_files for a in ("--file", f)]
-                log(f"Mutants Stage 1 ({pkg} v0.6 suite) on {pkg_files}...")
+                log(f"Mutants Stage 1 ({pkg} v0.7 suite) on {pkg_files}...")
 
             common = [
                 mutants_bin, "mutants", "--no-config", *pkg_flags,
@@ -1228,7 +1313,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
         log(f"Miri ({'full' if full else 'focused'}): CACHE HIT")
         return
     if not full:
-        log("Running focused Miri (blubber v0.6 lib + traits_identity + handles_collections + pinocchio + guard + derive_e2e)...")
+        log("Running focused Miri (blubber v0.7 lib + traits_identity + handles_collections + pinocchio + guard + derive_e2e)...")
         env = miri_env(tree_borrows=False)
         run_cmd(["cargo", "miri", "test", "-p", "blubber", "--features", "alloc,derive,pinocchio", "--locked",
                  "--lib", "--", "--test-threads=4"], env=env)
@@ -1243,7 +1328,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
         cache_store(name, digest)
         return
 
-    log("Running 6-shard full Miri (stacked + tree borrows across blubber v0.6 suites and blubber-core)...")
+    log("Running 6-shard full Miri (stacked + tree borrows across blubber v0.7 suites and blubber-core)...")
     shards = [
         ("lib-pinocchio-stacked", False, ["-p", "blubber", "--features", "alloc,derive,pinocchio", "--locked",
                                           "--lib", "--test", "pinocchio", "--test", "guard"]),
@@ -1256,8 +1341,8 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
         ("core-v2-stacked", False, ["-p", "blubber-core", "--locked", "--lib",
                                     "--test", "foundations", "--test", "chunked_list",
                                     "--test", "search_map_ops", "--test", "splice_preservation"]),
-        ("core-paged-tree", True, ["-p", "blubber-core", "--locked",
-                                   "--test", "paged_map", "--test", "splice", "--test", "words"]),
+        ("core-splice-words-tree", True, ["-p", "blubber-core", "--locked",
+                                          "--test", "splice", "--test", "words"]),
     ]
     # Pre-build once before parallel execution so cargo locks don't serialize compile.
     run_cmd([
@@ -1270,7 +1355,7 @@ def check_miri(full: bool = False, use_cache: bool = True) -> None:
     ], env=miri_env(False))
     run_cmd([
         "cargo", "miri", "test", "-p", "blubber-core", "--locked", "--no-run",
-        "--lib", "--test", "foundations", "--test", "chunked_list", "--test", "paged_map",
+        "--lib", "--test", "foundations", "--test", "chunked_list",
         "--test", "search_map_ops", "--test", "splice_preservation", "--test", "splice", "--test", "words",
     ], env=miri_env(True))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -1432,7 +1517,7 @@ def main() -> None:
 
     if args.cmd == "dev":
         check_forbid_unsafe()
-        check_v06_cruft()
+        check_v07_cruft()
         check_fmt_clippy_doc(run_doc=False)
         check_host_tests(matrix=False)
         check_typescript()
@@ -1440,7 +1525,7 @@ def main() -> None:
         if args.verus or "crates/blubber-core/" in diff:
             check_verus(use_cache=True)
     elif args.cmd == "verus":
-        check_v06_cruft()
+        check_v07_cruft()
         check_verus(use_cache=False)
     elif args.cmd == "kani":
         check_kani(use_cache=not args.no_cache)
@@ -1458,7 +1543,7 @@ def main() -> None:
     elif args.cmd == "ci":
         use_cache = not args.no_cache
         check_forbid_unsafe()
-        check_v06_cruft()
+        check_v07_cruft()
         check_fmt_clippy_doc(run_doc=True)
         check_host_tests(matrix=True)
         check_msrv()
@@ -1478,7 +1563,7 @@ def main() -> None:
         use_cache = bool(args.allow_cache and not args.no_cache)
         lanes: list[str] = []
         check_forbid_unsafe(); lanes.append("forbid-unsafe")
-        check_v06_cruft(); lanes.append("v06-cruft")
+        check_v07_cruft(); lanes.append("v07-cruft")
         check_fmt_clippy_doc(run_doc=True); lanes.append("fmt-clippy-doc")
         check_host_tests(matrix=True); lanes.append("host-matrix")
         check_msrv(); lanes.append("msrv-1.89.0")

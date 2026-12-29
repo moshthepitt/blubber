@@ -1,6 +1,6 @@
-//! Lean 8-item `Schema` trait, single `Account` trait, and collection marker types.
+//! Lean `Schema` trait, single `Account` trait, and unified 3-collection markers (`List`, `Map`, `Set`).
 //!
-//! Zero `.expect()`, zero `__*_AUDITED` flags, zero `FlatTable`/`Layout` interpreter.
+//! Zero `.expect()`, zero `unsafe`, `#![no_std]`.
 
 use core::marker::PhantomData;
 
@@ -9,10 +9,10 @@ use blubber_core::envelope::{
 };
 use blubber_core::{Error, ErrorKind as K, Result};
 
-use crate::codecs::{__private, check_exact_len, Fixed, FixedKey, FixedOut, Key};
+use crate::codecs::{__private, check_exact_len, Fixed, FixedOut, Key};
 #[cfg(not(target_os = "solana"))]
 use crate::identity::AccountExport;
-use crate::identity::{ListRule, MapRule, OptionRule, WireDescriptor as W};
+use crate::identity::{OptionRule, WireDescriptor as W};
 
 /// Whether a [`Schema`] occupies a constant fixed width or a variable parent-delimited region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,11 +23,11 @@ pub enum Kind {
     Variable,
 }
 
-/// Lean specialized wire schema contract (8 metadata/type items + 4 operations).
+/// Lean specialized wire schema contract.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not implement `blubber::Schema`",
     label = "expected a Blubber schema type",
-    note = "use built-in primitives, `[T; N]`, `Str`, `Option<T>`, `FixedOption<T>`, collections, or annotate structs/enums with `#[blubber::account]` / `#[blubber::record]`"
+    note = "use built-in primitives, `[T; N]`, `Str`, `Option<T>`, `FixedOption<T>`, `List<T>`, `Map<K, V>`, `Set<K>`, or annotate structs/enums with `#[blubber::account]` / `#[blubber::record]`"
 )]
 pub trait Schema: __private::MacroSealed + Sized + 'static {
     /// Selects fixed-stride or variable-length storage.
@@ -42,7 +42,7 @@ pub trait Schema: __private::MacroSealed + Sized + 'static {
     const WIRE_DESCRIPTOR: &'static W;
     /// `false` only for unconstrained fixed types whose exact-length bytes need no domain check.
     const NEEDS_VALIDATION: bool = true;
-    /// `true` only for [`Str`] so string collections can batch UTF-8 checks per chunk/region.
+    /// `true` only for [`Str`] so string collections automatically batch UTF-8 checks per chunk.
     const IS_STR: bool = false;
 
     /// Borrowed initializer accepted by [`Self::measure`] and [`Self::encode`].
@@ -60,6 +60,12 @@ pub trait Schema: __private::MacroSealed + Sized + 'static {
     fn encode(init: &Self::Init<'_>, dst: &mut [u8]) -> Result<()>;
     /// Opens an immutable view over `bytes` located at account-relative byte offset `base`.
     fn open_ref<'a>(bytes: &'a [u8], base: u32) -> Result<Self::Ref<'a>>;
+    /// Opens an immutable view from an already-validated `&str` slice (for batched UTF-8 iterators).
+    #[doc(hidden)]
+    #[inline(always)]
+    fn open_str_trusted<'a>(_s: &'a str, _base: u32) -> Result<Self::Ref<'a>> {
+        Err(Error::new(K::InvalidSchema, Error::NO_OFFSET))
+    }
 }
 
 /// Top-level account trait backed by a 16-byte Blubber account header.
@@ -81,11 +87,6 @@ pub trait Account: Schema {
     /// Opens the root mutable handle over an already-parsed account buffer.
     #[doc(hidden)]
     fn open_mut<'a>(bytes: &'a mut [u8], used_len: &'a mut u32) -> Result<Self::Mut<'a>>;
-    /// Opens an immutable view configured for `O(log n)` checked map/set lookups.
-    #[doc(hidden)]
-    fn open_ref_path_checked<'a>(bytes: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
-        Self::open_ref(bytes, base)
-    }
     /// Validates preconditions, encodes `init` with a 16-byte account header, and returns `used_len`.
     fn init(bytes: &mut [u8], init: Self::Init<'_>) -> Result<u32> {
         init_account::<Self>(bytes, init)
@@ -94,11 +95,6 @@ pub trait Account: Schema {
     #[inline(always)]
     fn open<'a>(bytes: &'a [u8]) -> Result<Self::Ref<'a>> {
         Self::open_ref(parse_payload::<Self>(bytes)?, HDR)
-    }
-    /// Path-checked open: validates the 16-byte account header and checks every traversed map/set page on lookup.
-    #[inline(always)]
-    fn open_path_checked<'a>(bytes: &'a [u8]) -> Result<Self::Ref<'a>> {
-        Self::open_ref_path_checked(parse_payload::<Self>(bytes)?, HDR)
     }
     /// Checked open (`O(n)`): validates the 16-byte account header and entire payload.
     #[inline]
@@ -203,11 +199,15 @@ pub(crate) fn run_edit_parsed<A: Account, R, E: From<Error>>(
         A::validate(p).map_err(|e| E::from(e.rebase(HDR)))?;
     }
     let mut used = initial_used;
-    let out = f(A::open_mut(bytes, &mut used).map_err(E::from)?)?;
+    let res = f(A::open_mut(bytes, &mut used).map_err(E::from)?);
     if used != initial_used {
-        chk_used(used, A::MIN_ACCOUNT_LEN, bytes.len(), fx).map_err(E::from)?;
-        bytes[8..12].copy_from_slice(&used.to_le_bytes());
+        if chk_used(used, A::MIN_ACCOUNT_LEN, bytes.len(), fx).is_ok() {
+            bytes[8..12].copy_from_slice(&used.to_le_bytes());
+        } else if res.is_ok() {
+            return Err(E::from(Error::new(K::UsedLength, 8)));
+        }
     }
+    let out = res?;
     if let Some((hdr, _)) = bytes.split_first_chunk_mut::<16>() {
         let b = u16::from_le_bytes([hdr[14], hdr[15]])
             .wrapping_add(1)
@@ -272,13 +272,13 @@ impl<'a, T: Fixed> FixedMut<'a, T> {
 
 pub use crate::handles::{OptionMut, StrMut};
 
-/// Parent-delimited UTF-8 string schema (also usable as a variable [`Key`] in `PagedMap`/`PagedSet`).
+/// Parent-delimited UTF-8 string schema (also usable as a variable [`Key`] in `Map`/`Set`).
 #[derive(Clone, Copy, Debug)]
 pub struct Str;
 
 impl Str {
     /// Computes additional spare bytes required when replacing a string of `old_len` with `new_len`.
-    pub const fn delta_bytes(old_len: usize, new_len: usize) -> usize {
+    pub const fn delta_bytes(old_len: u32, new_len: u32) -> u32 {
         new_len.saturating_sub(old_len)
     }
 }
@@ -295,120 +295,335 @@ fn split_opt(b: &[u8], base: u32) -> Result<Option<&[u8]>> {
     }
 }
 
-macro_rules! impl_builtin_schemas {
-    ($([$($g:tt)*] $ty:ty: ($kind:expr, $fsz:expr, $min:expr, $dep:expr, $wd:expr, $nv:expr, $is_str:expr, $init:ty, $rf:ty, $mt:ty) {
-        |$vb:ident| $val:expr; |$mi:ident| $meas:expr; |$ei:ident, $ed:ident| $enc:expr; |$ob:ident, $obase:ident| $open:expr
-    });* $(;)?) => {$(
-        impl<$($g)*> Schema for $ty {
-            const KIND: Kind = $kind;
-            const FIXED_SIZE: Option<u32> = $fsz;
-            const MIN_SIZE: u32 = $min;
-            const DEPTH: u8 = $dep;
-            const WIRE_DESCRIPTOR: &'static W = $wd;
-            const NEEDS_VALIDATION: bool = $nv;
-            const IS_STR: bool = $is_str;
-            type Init<'a> = $init;
-            type Ref<'a> = $rf;
-            type Mut<'a> = $mt;
-            #[inline(always)] fn validate($vb: &[u8]) -> Result<()> { $val }
-            #[inline(always)] fn measure($mi: &Self::Init<'_>) -> Result<u32> { $meas }
-            #[inline(always)] fn encode($ei: &Self::Init<'_>, $ed: &mut [u8]) -> Result<()> { $enc }
-            #[inline(always)] fn open_ref<'a>($ob: &'a [u8], $obase: u32) -> Result<Self::Ref<'a>> { $open }
-        }
-    )*};
-}
-
 impl __private::MacroSealed for Str {}
 impl<T: Schema> __private::MacroSealed for Option<T> {}
-macro_rules! impl_str_key {
-    ($($ty:ty),*) => {$(
-        impl Key for $ty {
-            const FIXED_SIZE: Option<u32> = None;
-            const IS_UTF8: bool = true;
-            const WIRE_DESCRIPTOR: &'static W = &W::Str;
-            type KeyRef<'a> = &'a str;
-            type Borrow<'a> = &'a str;
-            fn encoded_key_len(k: &str) -> Result<u32> { blubber_core::checked_u32(k.len()) }
-            fn encode_key_into(k: &str, d: &mut [u8]) -> Result<()> { <Self as Schema>::encode(&k, d) }
-            #[inline(always)] fn as_wire_key_bytes<'a>(k: &'a Self::KeyRef<'_>) -> Option<&'a [u8]> { Some(k.as_bytes()) }
-            fn validate_key(b: &[u8]) -> Result<()> { blubber_core::validate_utf8(b) }
-            fn decode_key(b: &[u8]) -> Result<&str> { <Self as Schema>::open_ref(b, 0) }
-        }
-    )*};
-}
-impl_str_key!(Str);
 
-impl_builtin_schemas! {
-    [T: Fixed] T: (Kind::Fixed, Some(T::SIZE), T::SIZE, T::WIRE_DESCRIPTOR.depth(), T::WIRE_DESCRIPTOR, !<T::Mode as crate::codecs::ReadMode>::IS_POD, false, T, T, FixedMut<'a, T>) {
-        |b| T::decode(b).map(|_| ());
-        |_i| Ok(T::SIZE);
-        |i, d| { check_exact_len(d, T::SIZE as usize)?; i.encode_into(d); Ok(()) };
-        |b, base| T::decode(b).map_err(|e| e.rebase(base))
-    };
-    [] Str: (Kind::Variable, None, 0, 1, &W::Str, true, true, &'a str, &'a str, StrMut<'a>) {
-        |b| blubber_core::validate_utf8(b);
-        |i| blubber_core::checked_u32(i.len());
-        |i, d| { check_exact_len(d, i.len())?; d.copy_from_slice(i.as_bytes()); Ok(()) };
-        |b, base| core::str::from_utf8(b).map_err(|e| {
+impl Key for Str {
+    const FIXED_SIZE: Option<u32> = None;
+    const IS_UTF8: bool = true;
+    const NEEDS_VALIDATION: bool = true;
+    const WIRE_DESCRIPTOR: &'static W = &W::Str;
+    type KeyRef<'a> = &'a str;
+    type KeyInit<'a> = &'a str;
+    type Borrow<'a> = &'a str;
+    #[inline(always)]
+    fn init_as_ref<'a, 'b: 'a>(init: &'a &'b str) -> &'a str {
+        init
+    }
+    #[inline(always)]
+    fn encoded_key_len(k: &str) -> Result<u32> {
+        blubber_core::checked_u32(k.len())
+    }
+    #[inline(always)]
+    fn encode_key_into(k: &str, d: &mut [u8]) -> Result<()> {
+        <Self as Schema>::encode(&k, d)
+    }
+    #[inline(always)]
+    fn as_wire_key_bytes<'a>(k: &'a Self::KeyRef<'_>) -> Option<&'a [u8]> {
+        Some((*k).as_bytes())
+    }
+    #[inline(always)]
+    fn validate_key(b: &[u8]) -> Result<()> {
+        blubber_core::validate_utf8(b)
+    }
+    #[inline(always)]
+    fn decode_key(b: &[u8]) -> Result<&str> {
+        <Self as Schema>::open_ref(b, 0)
+    }
+    #[inline(always)]
+    fn decode_str_trusted(s: &str) -> Result<&str> {
+        Ok(s)
+    }
+}
+
+impl<T: Fixed> Schema for T {
+    const KIND: Kind = Kind::Fixed;
+    const FIXED_SIZE: Option<u32> = Some(T::SIZE);
+    const MIN_SIZE: u32 = T::SIZE;
+    const DEPTH: u8 = T::WIRE_DESCRIPTOR.depth();
+    const WIRE_DESCRIPTOR: &'static W = T::WIRE_DESCRIPTOR;
+    const NEEDS_VALIDATION: bool = !<T::Mode as crate::codecs::ReadMode>::IS_POD;
+    const IS_STR: bool = false;
+    type Init<'a> = T;
+    type Ref<'a> = T;
+    type Mut<'a> = FixedMut<'a, T>;
+    #[inline(always)]
+    fn validate(b: &[u8]) -> Result<()> {
+        T::decode(b).map(|_| ())
+    }
+    #[inline(always)]
+    fn measure(_i: &Self::Init<'_>) -> Result<u32> {
+        Ok(T::SIZE)
+    }
+    #[inline(always)]
+    fn encode(i: &Self::Init<'_>, d: &mut [u8]) -> Result<()> {
+        check_exact_len(d, T::SIZE as usize)?;
+        i.encode_into(d);
+        Ok(())
+    }
+    #[inline(always)]
+    fn open_ref<'a>(b: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
+        T::decode(b).map_err(|e| e.rebase(base))
+    }
+}
+
+impl Schema for Str {
+    const KIND: Kind = Kind::Variable;
+    const FIXED_SIZE: Option<u32> = None;
+    const MIN_SIZE: u32 = 0;
+    const DEPTH: u8 = 1;
+    const WIRE_DESCRIPTOR: &'static W = &W::Str;
+    const NEEDS_VALIDATION: bool = true;
+    const IS_STR: bool = true;
+    type Init<'a> = &'a str;
+    type Ref<'a> = &'a str;
+    type Mut<'a> = StrMut<'a>;
+    #[inline(always)]
+    fn validate(b: &[u8]) -> Result<()> {
+        blubber_core::validate_utf8(b)
+    }
+    #[inline(always)]
+    fn measure(i: &Self::Init<'_>) -> Result<u32> {
+        blubber_core::checked_u32(i.len())
+    }
+    #[inline(always)]
+    fn encode(i: &Self::Init<'_>, d: &mut [u8]) -> Result<()> {
+        check_exact_len(d, i.len())?;
+        d.copy_from_slice(i.as_bytes());
+        Ok(())
+    }
+    #[inline(always)]
+    fn open_ref<'a>(b: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
+        core::str::from_utf8(b).map_err(|e| {
             let at = u32::try_from(e.valid_up_to()).unwrap_or(Error::NO_OFFSET);
             Error::new(K::InvalidUtf8, at).rebase(base)
         })
-    };
-    [T: Schema] Option<T>: (Kind::Variable, None, 1, T::DEPTH.saturating_add(1), &W::Option { rule: OptionRule::Variable, child: T::WIRE_DESCRIPTOR }, true, false, Option<T::Init<'a>>, Option<T::Ref<'a>>, OptionMut<'a, T>) {
-        |b| match split_opt(b, 0)? { None => Ok(()), Some(r) => T::validate(r).map_err(|e| e.rebase(1)) };
-        |i| match i { None => Ok(1), Some(v) => add_u32(1, T::measure(v)?) };
-        |i, d| match i {
-            None => { check_exact_len(d, 1)?; d[0] = 0; Ok(()) }
-            Some(v) => { let (t, r) = d.split_first_mut().ok_or_else(|| Error::new(K::Truncated, 0))?; *t = 1; T::encode(v, r) }
-        };
-        |b, base| match split_opt(b, base)? { None => Ok(None), Some(r) => Ok(Some(T::open_ref(r, add_u32(base, 1)?)?)) }
-    };
+    }
+    #[inline(always)]
+    fn open_str_trusted(s: &str, _base: u32) -> Result<&str> {
+        Ok(s)
+    }
 }
 
-const fn chk_u16(val: usize, min: u16, max: u16, msg: &str) -> u16 {
-    assert!(val >= min as usize && val <= max as usize, "{}", msg);
-    val as u16
-}
-
-macro_rules! define_collections {
-    ($($(#[$doc:meta])* $name:ident [$($decl:tt)*] [$($imp:tt)*] [$($arg:tt)*] ($ph:ty) { $($extra:item)* } => $desc:expr;)*) => {$(
-        $(#[$doc])*
-        pub struct $name<$($decl)*>(PhantomData<$ph>);
-        impl<$($imp)*> __private::MacroSealed for $name<$($arg)*> {}
-        impl<$($imp)*> $name<$($arg)*> {
-            $($extra)*
-            /// Canonical account identity wire descriptor.
-            pub const WIRE_DESCRIPTOR: &'static W = &$desc;
+impl<T: Schema> Schema for Option<T> {
+    const KIND: Kind = Kind::Variable;
+    const FIXED_SIZE: Option<u32> = None;
+    const MIN_SIZE: u32 = 1;
+    const DEPTH: u8 = T::DEPTH.saturating_add(1);
+    const WIRE_DESCRIPTOR: &'static W = &W::Option {
+        rule: OptionRule::Variable,
+        child: T::WIRE_DESCRIPTOR,
+    };
+    const NEEDS_VALIDATION: bool = true;
+    const IS_STR: bool = false;
+    type Init<'a> = Option<T::Init<'a>>;
+    type Ref<'a> = Option<T::Ref<'a>>;
+    type Mut<'a> = OptionMut<'a, T>;
+    #[inline(always)]
+    fn validate(b: &[u8]) -> Result<()> {
+        match split_opt(b, 0)? {
+            None => Ok(()),
+            Some(r) => T::validate(r).map_err(|e| e.rebase(1)),
         }
-    )*};
-}
-define_collections! {
-    /// Compact flat counted list (`FlatList<T>`, 0% rent overhead).
-    FlatList [T: Schema] [T: Schema] [T] (T) {} => W::List { rule: ListRule::Flat, block_size: 0, elem: T::WIRE_DESCRIPTOR };
-    /// Blocked variable list (`ChunkedList<T, B>`, default `B = 32` items per chunk).
-    ChunkedList [T: Schema, const B: usize = 32] [T: Schema, const B: usize] [T, B] (T) {
-        /// Maximum items per chunk (`1..=32_767`).
-        pub const BLOCK_SIZE: u16 = chk_u16(B, 1, blubber_core::chunked_list::CHUNK_COUNT_MASK, "invalid block size");
-    } => W::List { rule: ListRule::Chunked, block_size: Self::BLOCK_SIZE, elem: T::WIRE_DESCRIPTOR };
-    /// Compact sorted flat map (`FlatMap<K, V>`, fixed-width `K: FixedKey`, 0% rent overhead).
-    FlatMap [K: FixedKey, V: Schema] [K: FixedKey, V: Schema] [K, V] ((K, V)) {} => W::Map { rule: MapRule::FlatMap, page_size: 0, key: <K as Key>::WIRE_DESCRIPTOR, val: Some(V::WIRE_DESCRIPTOR) };
-    /// Paged B+tree map (`PagedMap<K, V, P>`, default `P = 2048 B`, fixed or `Str` keys).
-    PagedMap [K: Key, V: Schema, const P: usize = 2048] [K: Key, V: Schema, const P: usize] [K, V, P] ((K, V)) {
-        /// Page size in bytes (`64..=4096`).
-        pub const PAGE_SIZE: u16 = chk_u16(P, blubber_core::paged_map::MIN_PAGE_SIZE, blubber_core::paged_map::MAX_PAGE_SIZE, "invalid page size");
-    } => W::Map { rule: MapRule::PagedMap, page_size: Self::PAGE_SIZE, key: K::WIRE_DESCRIPTOR, val: Some(V::WIRE_DESCRIPTOR) };
-    /// Compact sorted flat set (`FlatSet<K>`, fixed-width `K: FixedKey`, 0-byte values).
-    FlatSet [K: FixedKey] [K: FixedKey] [K] (K) {} => W::Map { rule: MapRule::FlatSet, page_size: 0, key: <K as Key>::WIRE_DESCRIPTOR, val: None };
-    /// Paged B+tree set (`PagedSet<K, P>`, default `P = 2048 B`, fixed or `Str` keys, 0-byte values).
-    PagedSet [K: Key, const P: usize = 2048] [K: Key, const P: usize] [K, P] (K) {
-        /// Page size in bytes (`64..=4096`).
-        pub const PAGE_SIZE: u16 = chk_u16(P, blubber_core::paged_map::MIN_PAGE_SIZE, blubber_core::paged_map::MAX_PAGE_SIZE, "invalid page size");
-    } => W::Map { rule: MapRule::PagedSet, page_size: Self::PAGE_SIZE, key: K::WIRE_DESCRIPTOR, val: None };
+    }
+    #[inline(always)]
+    fn measure(i: &Self::Init<'_>) -> Result<u32> {
+        match i {
+            None => Ok(1),
+            Some(v) => add_u32(1, T::measure(v)?),
+        }
+    }
+    #[inline(always)]
+    fn encode(i: &Self::Init<'_>, d: &mut [u8]) -> Result<()> {
+        match i {
+            None => {
+                check_exact_len(d, 1)?;
+                d[0] = 0;
+                Ok(())
+            }
+            Some(v) => {
+                let (t, r) = d
+                    .split_first_mut()
+                    .ok_or_else(|| Error::new(K::Truncated, 0))?;
+                *t = 1;
+                T::encode(v, r)
+            }
+        }
+    }
+    #[inline(always)]
+    fn open_ref<'a>(b: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
+        match split_opt(b, base)? {
+            None => Ok(None),
+            Some(r) => Ok(Some(T::open_ref(r, add_u32(base, 1)?)?)),
+        }
+    }
 }
 
-/// Default list alias (`FlatList<T>`; use [`ChunkedList<T, 32>`] for large variable-element lists).
-pub type List<T> = FlatList<T>;
-/// Default map alias (`PagedMap<K, V, 2048>`, supporting fixed and `Str` keys with 0%-waste inline root).
-pub type Map<K, V> = PagedMap<K, V, 2048>;
-/// Default set alias (`PagedSet<K, 2048>`, supporting fixed and `Str` keys with 0%-waste inline root).
-pub type Set<K> = PagedSet<K, 2048>;
+/// Auto-specialising growable list (`List<T>`).
+///
+/// - When `T::FIXED_SIZE.is_some()`: packed flat layout (`[count: u32 LE] + count * T::SIZE`, 0% rent overhead).
+/// - When `T::FIXED_SIZE.is_none()`: chunked variable layout (`B = 32` items per chunk) with batched UTF-8 for `List<Str>`.
+pub struct List<T: Schema>(PhantomData<T>);
+impl<T: Schema> __private::MacroSealed for List<T> {}
+impl<T: Schema> List<T> {
+    /// Maximum items per chunk for variable-element lists (`B = 32`).
+    pub const BLOCK_SIZE: u16 = blubber_core::chunked_list::DEFAULT_CHUNK_SIZE;
+    /// `true` when elements are fixed-width and stored in the packed flat layout.
+    pub const IS_FLAT: bool = T::FIXED_SIZE.is_some();
+    /// Canonical account identity wire descriptor.
+    pub const WIRE_DESCRIPTOR: &'static W = &W::List {
+        elem: T::WIRE_DESCRIPTOR,
+    };
+}
+
+/// Auto-specialising sorted key-value map (`Map<K, V>`).
+///
+/// - When `K` and `V` are both fixed-width: packed sorted flat layout (`[count: u32 LE] + count * (K::SIZE + V::SIZE)`).
+/// - Otherwise: chunked sorted layout (`B = 32` items per chunk, zero separator keys, `O(log M + log B)` lookup).
+pub struct Map<K: Key, V: Schema>(PhantomData<(K, V)>);
+impl<K: Key, V: Schema> __private::MacroSealed for Map<K, V> {}
+impl<K: Key, V: Schema> Map<K, V> {
+    /// Maximum entries per chunk for variable-width maps (`B = 32`).
+    pub const BLOCK_SIZE: u16 = blubber_core::chunked_list::DEFAULT_CHUNK_SIZE;
+    /// `true` when both `K` and `V` are fixed-width and stored in the packed flat layout.
+    pub const IS_FLAT: bool = K::FIXED_SIZE.is_some() && V::FIXED_SIZE.is_some();
+    /// Canonical account identity wire descriptor.
+    pub const WIRE_DESCRIPTOR: &'static W = &W::Map {
+        key: K::WIRE_DESCRIPTOR,
+        val: V::WIRE_DESCRIPTOR,
+    };
+}
+
+/// Auto-specialising sorted unique key set (`Set<K>`).
+///
+/// - When `K` is fixed-width: packed sorted flat layout (`[count: u32 LE] + count * K::SIZE`).
+/// - When `K` is `Str`: chunked sorted layout (`B = 32` items per chunk, byte-identical to `List<Str>` with sorted uniqueness).
+pub struct Set<K: Key>(PhantomData<K>);
+impl<K: Key> __private::MacroSealed for Set<K> {}
+impl<K: Key> Set<K> {
+    /// Maximum keys per chunk for `Set<Str>` (`B = 32`).
+    pub const BLOCK_SIZE: u16 = blubber_core::chunked_list::DEFAULT_CHUNK_SIZE;
+    /// `true` when `K` is fixed-width and stored in the packed flat layout.
+    pub const IS_FLAT: bool = K::FIXED_SIZE.is_some();
+    /// Canonical account identity wire descriptor.
+    pub const WIRE_DESCRIPTOR: &'static W = &W::Set {
+        key: K::WIRE_DESCRIPTOR,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_hdr<const N: usize>(disc: [u8; 8], used_len: u32, ver: u8) -> [u8; N] {
+        let mut buf = [0u8; N];
+        buf[0..8].copy_from_slice(&disc);
+        buf[8..12].copy_from_slice(&used_len.to_le_bytes());
+        buf[12] = ver;
+        buf
+    }
+
+    macro_rules! synth_acct {
+        ($name:ident, $kind:expr, $disc:expr, $min_acct:expr, $measure:expr) => {
+            struct $name;
+            impl __private::MacroSealed for $name {}
+            impl Schema for $name {
+                const KIND: Kind = $kind;
+                const FIXED_SIZE: Option<u32> = None;
+                const MIN_SIZE: u32 = 0;
+                const DEPTH: u8 = 1;
+                const WIRE_DESCRIPTOR: &'static W = &W::Unsigned(1);
+                const NEEDS_VALIDATION: bool = false;
+                type Init<'a> = ();
+                type Ref<'a> = ();
+                type Mut<'a> = ();
+                fn validate(_: &[u8]) -> Result<()> {
+                    Ok(())
+                }
+                fn measure(_: &()) -> Result<u32> {
+                    Ok($measure)
+                }
+                fn encode(_: &(), _: &mut [u8]) -> Result<()> {
+                    Ok(())
+                }
+                fn open_ref(_: &[u8], _: u32) -> Result<()> {
+                    Ok(())
+                }
+            }
+            impl Account for $name {
+                const DISCRIMINATOR: [u8; 8] = $disc;
+                const NAMESPACE: &'static str = stringify!($name);
+                const SEMANTIC_EPOCH: u32 = 0;
+                const FIXED_PREFIX_LEN: usize = 0;
+                const MIN_ACCOUNT_LEN: u32 = $min_acct;
+                #[cfg(not(target_os = "solana"))]
+                const EXPORT: AccountExport = AccountExport {
+                    name: stringify!($name),
+                    namespace: stringify!($name),
+                    semantic_epoch: 0,
+                    discriminator_override: None,
+                    discriminator: $disc,
+                    fixed_prefix_len: 0,
+                    min_account_len: $min_acct,
+                    depth: 1,
+                    docs: &[],
+                    descriptor: &W::Unsigned(1),
+                };
+                fn open_mut(_: &mut [u8], _: &mut u32) -> Result<()> {
+                    Ok(())
+                }
+            }
+        };
+    }
+
+    synth_acct!(BadDiscZero, Kind::Variable, [0u8; 8], 16, 0);
+    synth_acct!(BadDiscTomb, Kind::Variable, [0xFFu8; 8], 16, 0);
+    synth_acct!(BadMinLen, Kind::Variable, [1u8; 8], 8, 0);
+    synth_acct!(Fixed24, Kind::Fixed, [2u8; 8], 24, 8);
+    synth_acct!(VarMin24Short, Kind::Variable, [3u8; 8], 24, 0);
+    synth_acct!(FixedBadMeasure, Kind::Fixed, [4u8; 8], 20, 8);
+
+    #[test]
+    fn fast_header_and_init_reject_bad_schema_and_used_len() {
+        let inv_schema = Error::new(K::InvalidSchema, Error::NO_OFFSET);
+        let bad_used = Error::new(K::UsedLength, 8);
+
+        // init_account checks schema validity before buffer length (empty slice -> InvalidSchema, not Truncated).
+        assert_eq!(BadDiscZero::init(&mut [], ()), Err(inv_schema));
+        assert_eq!(BadDiscTomb::init(&mut [], ()), Err(inv_schema));
+        assert_eq!(BadMinLen::init(&mut [], ()), Err(inv_schema));
+
+        // parse_header_fast rejects invalid schemas even when header bytes otherwise match.
+        assert_eq!(
+            BadDiscZero::open(&mk_hdr::<16>([0u8; 8], 16, env::WIRE_VERSION)),
+            Err(inv_schema)
+        );
+        assert_eq!(
+            BadDiscTomb::open(&mk_hdr::<16>([0xFFu8; 8], 16, env::WIRE_VERSION)),
+            Err(inv_schema)
+        );
+        assert_eq!(
+            BadMinLen::open(&mk_hdr::<16>([1u8; 8], 8, env::WIRE_VERSION)),
+            Err(inv_schema)
+        );
+
+        // chk_used rejects used > cap, used < min, and fixed accounts with used != min.
+        assert_eq!(Fixed24::init(&mut [0u8; 16], ()), Err(bad_used));
+        assert_eq!(VarMin24Short::init(&mut [0u8; 32], ()), Err(bad_used));
+        assert_eq!(FixedBadMeasure::init(&mut [0u8; 32], ()), Err(bad_used));
+
+        // parse_header_fast rejects fixed used != min, fixed used > len, and var used > len.
+        assert_eq!(
+            Fixed24::open(&mk_hdr::<32>([2u8; 8], 28, env::WIRE_VERSION)),
+            Err(bad_used)
+        );
+        assert_eq!(
+            Fixed24::open(&mk_hdr::<16>([2u8; 8], 24, env::WIRE_VERSION)),
+            Err(bad_used)
+        );
+        assert_eq!(
+            VarMin24Short::open(&mk_hdr::<16>([3u8; 8], 24, env::WIRE_VERSION)),
+            Err(bad_used)
+        );
+    }
+}

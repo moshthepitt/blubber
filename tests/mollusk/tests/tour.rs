@@ -38,28 +38,21 @@ fn schema() -> Schema {
         Schema::Unsigned(W8),
         Schema::Struct(vec![Schema::Bool, Schema::Unsigned(W2)]),
         Schema::FixedOption(Box::new(Schema::Unsigned(W4))),
-        Schema::FlatList(Box::new(Schema::Struct(vec![
+        Schema::List(Box::new(Schema::Struct(vec![
             Schema::Str,
-            Schema::FlatList(Box::new(Schema::Unsigned(W4))),
+            Schema::List(Box::new(Schema::Unsigned(W4))),
         ]))),
-        Schema::ChunkedList {
-            elem: Box::new(Schema::Str),
-            block_size: 4,
-        },
-        Schema::FlatMap {
+        Schema::List(Box::new(Schema::Str)),
+        Schema::Map {
             key: KeySchema::Address,
             val: Box::new(Schema::Unsigned(W8)),
         },
-        Schema::PagedMap {
+        Schema::Map {
             key: KeySchema::Str,
             val: Box::new(Schema::Str),
-            page_size: 256,
         },
-        Schema::FlatSet(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W2)))),
-        Schema::PagedSet {
-            key: KeySchema::Str,
-            page_size: 256,
-        },
+        Schema::Set(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W2)))),
+        Schema::Set(KeySchema::Str),
         Schema::Str,
         Schema::Option(Box::new(Schema::Str)),
         Schema::Enum {

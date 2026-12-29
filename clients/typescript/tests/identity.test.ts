@@ -20,8 +20,8 @@ function refIdentity(ns: string, epoch: number, desc: number[]): Uint8Array {
   return new Uint8Array(createHash('sha256').update(preimage).digest().subarray(0, 8));
 }
 
-describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=14 parity with Rust', () => {
-  it('matches exact reference preimage & SHA-256 for all 14 WireDescriptor tags', () => {
+describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=15 parity with Rust', () => {
+  it('matches exact reference preimage & SHA-256 for all 15 WireDescriptor tags', () => {
     const OrderId = b.newtype('OrderId', b.u64(), 7);
     const StateEnum = b.fixedEnum([b.unit('Idle', 0), b.tuple('Active', 2, b.u16())], { padded: true });
     const Acct = b.account(
@@ -39,12 +39,12 @@ describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=14 parit
         st: StateEnum,
         txt: b.str(),
         vopt: b.option(b.str()),
-        fl: b.flatList(b.u16()),
-        cl: b.chunkedList(b.str(), 32),
-        fm: b.flatMap(b.u32(), b.u64()),
-        pm: b.pagedMap(b.str(), b.u8(), 2048),
-        fs: b.flatSet(b.address()),
-        ps: b.pagedSet(b.str(), 1024),
+        lu16: b.list(b.u16()),
+        lstr: b.list(b.str()),
+        mflat: b.map(b.u32(), b.u64()),
+        mvar: b.map(b.str(), b.u8()),
+        sflat: b.set(b.address()),
+        sstr: b.set(b.str()),
       },
       { epoch: 3 },
     );
@@ -62,12 +62,12 @@ describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=14 parit
     const dEnum = [11, 3, ...u16le(2), 0, ...lpStr('Idle'), 0, 2, ...lpStr('Active'), 1, ...lp([1, 2])];
     const dStr = [5];
     const dVopt = [6, 1, ...lp(dStr)];
-    const dFl = [7, 1, ...lp([1, 2])];
-    const dCl = [7, 2, ...u16le(32), ...lp(dStr)];
-    const dFm = [8, 1, ...lp(dU32), ...lp([1, 8])];
-    const dPm = [8, 2, ...u16le(2048), ...lp(dStr), ...lp([1, 1])];
-    const dFs = [8, 3, ...lp(dAddr)];
-    const dPs = [8, 4, ...u16le(1024), ...lp(dStr)];
+    const dLu16 = [7, ...lp([1, 2])];
+    const dLstr = [7, ...lp(dStr)];
+    const dMflat = [8, ...lp(dU32), ...lp([1, 8])];
+    const dMvar = [8, ...lp(dStr), ...lp([1, 1])];
+    const dSflat = [15, ...lp(dAddr)];
+    const dSstr = [15, ...lp(dStr)];
 
     const fixedBytes = 4 + 2 + 1 + 32 + 4 + 8 + 4 + 8 + 2 + 3; // 68
     const expectedDesc = [
@@ -84,12 +84,12 @@ describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=14 parit
       0, ...u32le(65), ...lpStr('st'), ...lp(dEnum),
       1, ...u32le(0), ...lpStr('txt'), ...lp(dStr),
       1, ...u32le(1), ...lpStr('vopt'), ...lp(dVopt),
-      1, ...u32le(2), ...lpStr('fl'), ...lp(dFl),
-      1, ...u32le(3), ...lpStr('cl'), ...lp(dCl),
-      1, ...u32le(4), ...lpStr('fm'), ...lp(dFm),
-      1, ...u32le(5), ...lpStr('pm'), ...lp(dPm),
-      1, ...u32le(6), ...lpStr('fs'), ...lp(dFs),
-      1, ...u32le(7), ...lpStr('ps'), ...lp(dPs),
+      1, ...u32le(2), ...lpStr('lu16'), ...lp(dLu16),
+      1, ...u32le(3), ...lpStr('lstr'), ...lp(dLstr),
+      1, ...u32le(4), ...lpStr('mflat'), ...lp(dMflat),
+      1, ...u32le(5), ...lpStr('mvar'), ...lp(dMvar),
+      1, ...u32le(6), ...lpStr('sflat'), ...lp(dSflat),
+      1, ...u32le(7), ...lpStr('sstr'), ...lp(dSstr),
     ];
 
     assert.equal(toHex(Acct.wireDescriptorBytes), toHex(new Uint8Array(expectedDesc)));
@@ -99,13 +99,18 @@ describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=14 parit
     assert.equal(Buffer.from(pre.subarray(0, 18)).toString('utf8'), 'blubber\0schema\0v2\0');
   });
 
-  it('distinguishes Address vs [u8; 32] vs [u64; 4], Newtype domains, wireNames, and named vs tuple enum variants', () => {
+  it('distinguishes Address vs [u8; 32] vs [u64; 4], List<Str> (Tag 7) vs Set<Str> (Tag 15), Newtype domains, wireNames, and named vs tuple enum variants', () => {
     const aAddr = b.account('id:cmp', { x: b.address() });
     const aU8x32 = b.account('id:cmp', { x: b.array(b.u8(), 32) });
     const aU64x4 = b.account('id:cmp', { x: b.array(b.u64(), 4) });
     assert.notEqual(aAddr.discriminatorHex, aU8x32.discriminatorHex);
     assert.notEqual(aAddr.discriminatorHex, aU64x4.discriminatorHex);
     assert.notEqual(aU8x32.discriminatorHex, aU64x4.discriminatorHex);
+
+    // List<Str> (Tag 7) and Set<Str> (Tag 15) are wire-identical for sorted strings but have distinct identities!
+    const aListStr = b.account('id:coll', { x: b.list(b.str()) });
+    const aSetStr = b.account('id:coll', { x: b.set(b.str()) });
+    assert.notEqual(aListStr.discriminatorHex, aSetStr.discriminatorHex);
 
     // Newtype domain separation & epoch
     const aRaw = b.account('id:nt', { id: b.u64() });

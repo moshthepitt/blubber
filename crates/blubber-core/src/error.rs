@@ -55,55 +55,48 @@ pub enum ErrorKind {
     IndexOutOfBounds = 11,
     /// A requested map key is absent.
     MissingKey = 12,
-    /// A requested value or variant payload is absent.
-    MissingValue = 13,
     /// A string edit splits a UTF-8 code point.
-    Utf8Boundary = 14,
+    Utf8Boundary = 13,
     /// The backing storage has insufficient capacity.
-    Capacity = 15,
-    /// A storage allocation failed.
-    Allocation = 16,
+    Capacity = 14,
     /// The schema or selected path exceeds the depth budget.
-    DepthExceeded = 17,
+    DepthExceeded = 15,
     /// The account belongs to another program.
-    WrongOwner = 18,
+    WrongOwner = 16,
     /// An account required for mutation is read-only.
-    NotWritable = 19,
+    NotWritable = 17,
     /// An outstanding runtime borrow conflicts with this operation.
-    BorrowConflict = 20,
+    BorrowConflict = 18,
     /// Account growth exceeds the permitted window.
-    GrowthLimit = 21,
+    GrowthLimit = 19,
     /// Available lamports cannot cover rent.
-    RentShortfall = 22,
+    RentShortfall = 20,
     /// The program has not authorized the requested action.
-    Unauthorized = 23,
+    Unauthorized = 21,
     /// A top-up payer fails its preflight checks.
-    InvalidPayer = 24,
+    InvalidPayer = 22,
     /// Accounts that must be distinct share an address.
-    DuplicateAccount = 25,
+    DuplicateAccount = 23,
     /// Initialization was requested for an initialized account.
-    AlreadyInitialized = 26,
+    AlreadyInitialized = 24,
     /// The root or account is closed.
-    Closed = 27,
-    // Discriminants 28 and 29 are intentionally retired (formerly Poisoned / InvalidPlan in 0.4.x).
+    Closed = 25,
     /// A descriptor violates the schema construction rules.
-    InvalidSchema = 30,
+    InvalidSchema = 26,
     /// A mutable projection requested a different admitted enum variant.
-    WrongVariant = 31,
+    WrongVariant = 27,
     /// A floating-point encoding uses a non-canonical NaN payload.
-    InvalidFloat = 32,
+    InvalidFloat = 28,
     /// Inactive zero-padding bytes in a fixed-width tagged value contain a nonzero byte.
-    InvalidPadding = 33,
+    InvalidPadding = 29,
     /// Two or more requested indices or keys in a disjoint mutable borrow refer to the same element.
-    DuplicateIndex = 34,
+    DuplicateIndex = 30,
     /// The account header wire format version is not supported.
-    UnsupportedVersion = 35,
+    UnsupportedVersion = 31,
     /// The account header flags byte contains reserved or invalid bits.
-    InvalidFlags = 36,
+    InvalidFlags = 32,
     /// The account is currently locked by an in-flight CPI reentrancy guard.
-    CpiLocked = 37,
-    /// A single entry exceeds the maximum payload capacity of a paged map page.
-    PageCapacity = 38,
+    CpiLocked = 33,
 }
 
 /// The result of a checked Blubber operation.

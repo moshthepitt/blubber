@@ -1,11 +1,11 @@
 //! `blubber-core` is the Verus-verified, allocation-free byte engine under
-//! [`blubber`](https://docs.rs/blubber/0.6.0/blubber/).
+//! [`blubber`](https://docs.rs/blubber/0.7.0/blubber/).
 //!
 //! It provides formally verified primitives for Blubber binary format envelopes ([`envelope`]),
 //! panic-free overlapping byte moves ([`move_bytes`]), strided directory splicing ([`splice`]),
-//! chunked lists ([`chunked_list`]), paged B+tree maps ([`paged_map`]), sorted-map batch
-//! operations ([`map_ops`]), pairwise-disjoint index checks ([`disjoint`]), UTF-8 validation
-//! ([`validate_utf8`]), and low-level word/byte encoding ([`encode`]).
+//! chunked lists ([`chunked_list`]), sorted-map batch operations ([`map_ops`]),
+//! pairwise-disjoint index checks ([`disjoint`]), UTF-8 validation ([`validate_utf8`]),
+//! and low-level word/byte encoding ([`encode`]).
 //!
 //! ## Validate UTF-8 bytes
 //!
@@ -31,7 +31,6 @@ pub mod envelope;
 mod error;
 pub mod map_ops;
 mod moves;
-pub mod paged_map;
 #[cfg(verus_only)]
 #[path = "proofs/preservation.rs"]
 mod preservation;
@@ -45,16 +44,13 @@ pub mod splice;
 mod utf8;
 mod words;
 
-pub use arithmetic::{checked_add, checked_delta, checked_mul, checked_u32};
-pub use encode::{encode_bytes, write_u16_le, write_u32_le, write_zeroes};
+pub use arithmetic::{checked_add, checked_mul, checked_u32};
+pub use encode::encode_bytes;
 pub use error::{Error, ErrorKind, Result};
 pub use moves::move_bytes;
-pub use search::{compare_keys, compare_lex_bytes, Search};
+pub use search::{compare_lex_bytes, Search};
 pub use utf8::validate_utf8;
-pub use words::{
-    add_bounded_u32, check_zero_padding, checked_span, is_valid_f32_bytes, is_valid_f64_bytes,
-    mul_bounded, read_be64, read_u16, read_u32, sub_bounded_u32, write_u16, write_u32, Span,
-};
+pub use words::{check_zero_padding, read_u16, read_u32, write_u16, write_u32, Span};
 
 vstd::prelude::verus! {
 /// Maximum number of descriptor nodes on a root-to-leaf path.

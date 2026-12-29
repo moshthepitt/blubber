@@ -14,9 +14,9 @@ cargo add blubber --features pinocchio
 
 `blubber` is `no_std` by default with heap allocation off. Pick the feature flags your target needs:
 
-- **`derive` (default)** - Re-exports `#[blubber::account]`, `#[blubber::record]` (including `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`.
-- **`pinocchio`** - Adds `blubber::pinocchio` (`create`, `account`, `account_readonly`, `edit_pair`, `Grow`, `Payer`, `StateAuth`, `RefundPolicy`), `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
-- **`alloc` (host)** - Enables host-side JSON schema export (`blubber::export_schema_json`).
+- **`derive` (default):** Re-exports `#[blubber::account]`, `#[blubber::record]` (including `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`.
+- **`pinocchio`:** Adds `blubber::pinocchio` (`create`, `account`, `account_readonly`, `edit_pair`, `Grow`, `Payer`, `StateAuth`, `RefundPolicy`), `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
+- **`alloc` (host):** Enables host-side JSON schema export (`blubber::export_schema_json`).
 
 Mark an account root with `#[blubber::account]` and nested fields or items with `#[blubber::record]`. `#[blubber::account]` generates `Queue` (constants and byte-slice entry points), `QueueInit<'a>` (borrowed creation input), `QueueRef<'a>` (`Copy` reader), and `QueueMut<'a>` (in-place editor):
 
@@ -97,15 +97,15 @@ pub fn push(
                 system_program,
             },
         })?
-        .edit(|mut queue| queue.values().push(value))
+        .edit(|mut queue| Ok(queue.values().push(value)?))
 }
 ```
 
-`pinocchio::account` enforces authorise-before-grow at compile time: `.grow(...)` and `.edit(...)` won't compile until `.authorize(...)`, `.authorize_pda(...)` or `.skip_auth()` succeeds. Blubber checks that `program_id` owns `state`, while `.authorize` checks that `authority` signed and matches `queue.authority()`.
+`pinocchio::account` enforces authorise-before-grow at compile time: `.grow(...)` and `.edit(...)` will not compile until `.authorize(...)`, `.authorize_pda(...)` or `.skip_auth()` succeeds. All Pinocchio builder closures (`authorize`, `read`, `edit`, `edit_and_trim`, `cpi_locked`) use concrete `Result<R, ProgramError>` return types, so you never need manual `-> ProgramResult` annotations on closures. Blubber checks that `program_id` owns `state`, while `.authorize` checks that `authority` signed and matches `queue.authority()`.
 
 Fixed-width fields where every bit pattern is valid (integers, `Address`, `[u16; 4]`) return their value directly (`queue.authority()`). Types that reject some bit patterns (`bool`, `f32`, `f64`, `FixedOption`, fixed enums, `[bool; N]`) and all variable-width fields return `Result` so bad bytes return an error instead of panicking.
 
-`.edit` uses a lazy open (16-byte header check plus checked field access). Use `.edit_verified` to scan all used bytes up front; see [Choose an open mode](trust-model.md#choose-an-open-mode).
+`.edit` uses a lazy open (16-byte header check plus on-demand field validation). Use `.edit_verified` to scan all used bytes up front; see [Choose an open mode](trust-model.md#choose-an-open-mode).
 
 `Grow::Spare { bytes: 8, payer }` checks `data_len - used_len`. When 8 spare bytes are already free, Blubber skips both `resize` and `Rent::get()`. Otherwise it resizes to `used_len + 8`, transfers the net rent deficit from `payer` and runs the closure on the account bytes.
 
@@ -115,7 +115,7 @@ Build the quickstart for Solana and run the Mollusk smoke tests (verifying exact
 bash scripts/reproduce.sh sbf smoke
 ```
 
-Run `bash scripts/reproduce.sh sbf` to check every SBF program in the repository. See [errors and offsets](../SPEC.md#errors-and-offsets) for the runtime error mapping.
+Run `bash scripts/reproduce.sh sbf` to check every SBF program in the repository. See [errors and offsets](../SPEC.md#errors-and-offsets) for the 33 contiguous error codes (`0xB101`..`0xB121`).
 
 ## Define a schema
 
@@ -128,9 +128,8 @@ Fixed-width fields pack at the front of the struct at compile-time byte offsets 
 | Fixed-width leaves | `u8`..`u128`, `i8`..`i128`, `bool`, `f32`, `f64`, `Address` | `Address` is 32 bytes; `f32`/`f64` write one standard `NaN` and reject others. |
 | Fixed-width arrays | `[T; N]` (`N >= 1`) for any `T: Fixed` | Works for any fixed element; returns `Result` only when some bytes are invalid. |
 | Fixed composites & newtypes | `FixedOption<T>`, `#[blubber::record(fixed[, padded])]` structs/enums (<= 128 B), `#[blubber::newtype]` | `FixedOption` zero-pads `None` and checks padding; unequal fixed enums require `padded`. |
-| Flat collections | `List<T>` (`FlatList<T>`), `FlatMap<K: FixedKey, V>`, `FlatSet<K: FixedKey>` | Zero extra overhead; supports `get_disjoint_mut`, `extend_sorted` and `remove_sorted`. |
-| Blocked & paged collections | `ChunkedList<T, B = 32>`, `Map<K: Key, V>` (`PagedMap`), `Set<K: Key>` (`PagedSet`) | `ChunkedList` trims string rent ~14%; `Map`/`Set` add `Str` keys and local edits. |
-| Variable records & enums | `Str`, `Option<T>`, `#[blubber::record]` structs and `#[repr(u8)]` enums | `Option<T>` uses 1 byte for `None`; enums generate `as_<variant>_mut()` for edits. |
+| Unified collections | `List<T>`, `Map<K: Key, V>`, `Set<K: Key>` | Packed flat layout automatically for fixed types (`get_disjoint_mut`, `extend_sorted`, `remove_sorted`); 32-item chunked layout with compact 2-byte inner offsets automatically for variable types (`Str`, variable records). Uniform `&key` lookup/mutation across fixed keys and `&str`. |
+| Variable records & enums | `Str`, `Option<T>`, `#[blubber::record]` structs and `#[repr(u8)]` enums | `Option<T>` uses 1 byte for `None` and edits by value via `set(Some(v))` / `set_some(v)`; enums generate `as_<variant>_mut()` for edits. |
 | Not built in | Enum account roots, generic variable structs/enums, float map keys | Wrap fixed enums inside an account struct instead. |
 
 Schema nesting depth is capped at `MAX_DEPTH = 16`. Two account structs in different modules with the same name and layout produce the same discriminator (8-byte account type tag) unless you set `namespace = "my_program:module:Name"`. Field and variant names are hashed by default; add `#[blubber(wire_name = "old_name")]` to keep stored identity across pure Rust renames. See [Account identity](trust-model.md#account-identity).
@@ -148,33 +147,33 @@ Every account starts with a **16-byte header**, followed by the payload (`used_l
 
 When an edit opens, Blubber splits the slice into the 16-byte header, the fixed prefix, and the variable fields. Fixed fields read and write directly at compile-time offsets; variable edits run through Verus-proved `blubber-core` primitives.
 
-`List<u64>` packs items right after a 4-byte count. `FlatList<Str>` stores a 4-byte relative end offset for every item except the last:
+`List<u64>` (and every fixed-width `List<T>`, `Map<K, V>`, `Set<K>`) packs entries directly after a 4-byte count with zero extra per-item overhead.
+
+Variable collections (`List<Str>`, `Map<Address, Str>`, `Map<Str, u64>`, `Set<Str>`) automatically group up to 32 items per chunk with compact 2-byte inner end offsets (widening to 4-byte offsets if a chunk exceeds 32,767 B):
 
 ```text
-Empty:               [ count = 0 (4B) ]
-After push("first"): [ count = 1 (4B) ][ "first" (5B) ]
-After push("next"):  [ count = 2 (4B) ][ end_0 = 5 (4B) ][ "first" (5B) ][ "next" (4B) ]
+Empty:                [ count = 0 (4B) ]
+After push("first"):  [ count = 1 (4B) ][ chunks = 1 (4B) ][ hdr (2B) ][ "first" (5B) ]
+After push("second"): [ count = 2 (4B) ][ chunks = 1 (4B) ][ hdr (2B) ][ end_0 = 5 (2B) ][ "first" (5B) ][ "second" (6B) ]
 ```
 
-Appending `"next"` after `"first"` adds 8 bytes: 4 bytes for `"next"` plus 4 bytes for `"first"`'s end offset. Use `ChunkedList<Str>` for larger string lists (2-byte offsets in 32-item chunks) and `Map<K, V>` (`PagedMap`) for maps past ~50 entries or with `Str` keys.
+Appending `"second"` (6 bytes) after `"first"` adds 8 bytes: 6 bytes for `"second"` plus 2 bytes for `"first"`'s inner end offset. At 1,000 x 8-byte strings, `List<Str>` uses 10,272 bytes (14% less rent than Borsh and 36% less than Star Frame).
 
 ## Size and fund an edit
 
 Use Blubber's typed spare-byte helpers instead of hand-calculating growth:
 
-- `FlatList::<u64>::push_bytes(count)` / `FlatList::<Str>::push_var_bytes(item_len)`
-- `ChunkedList::<Str>::push_bytes(item_len)`
-- `FlatMap::<Address, u64>::insert_bytes(count)` / `FlatMap::<Address, Str>::insert_var_bytes(val_len)`
-- `FlatSet::<Address>::insert_bytes(count)`
-- `PagedMap::<Str, u64>::insert_bytes(max_entry_len)` / `PagedMap::<Str, u64>::promote_bytes()`
+- `List::<u64>::push_bytes(count)` / `List::<Str>::push_var_bytes(item_len)`
+- `Map::<Address, u64>::insert_bytes(count)` / `Map::<Address, Str>::insert_var_bytes(key_len, val_len)` / `Map::<Str, u64>::insert_var_bytes(key_len, val_len)`
+- `Set::<Address>::insert_bytes(count)` / `Set::<Str>::insert_var_bytes(key_len)`
 - `Str::delta_bytes(old_len, new_len)`
 
 `Grow` has two modes:
 
-- **`Grow::None`** - Never resizes and never calls `Rent::get()`. Edits must fit in existing spare bytes.
-- **`Grow::Spare { bytes, payer }`** - Ensures at least `bytes` spare bytes after `used_len`, skipping `resize` and `Rent::get()` whenever existing spare bytes are enough.
+- **`Grow::None`:** Never resizes and never calls `Rent::get()`. Edits must fit in existing spare bytes.
+- **`Grow::Spare { bytes, payer }`:** Ensures at least `bytes` spare bytes after `used_len`, skipping `resize` and `Rent::get()` whenever existing spare bytes are enough.
 
-Solana caps accounts at 10 MiB and growth at 10,240 bytes per instruction. Before creation, `Queue::space(reserve)` (`const fn`) and `Queue::encoded_len_of(&init)` compute exact sizes. Dropping a handle or shrinking a collection never resizes the account or moves rent; call `.trim(RefundPolicy::IfRentExempt(recipient))` or `.close(recipient)` explicitly ([recipes](recipes.md#trim-and-refund-rent)).
+Solana caps accounts at 10 MiB and growth at 10,240 bytes per instruction. Before creation, `Queue::space(reserve)` (`const fn`) and `Queue::encoded_len_of(&init)` compute exact sizes. Dropping a handle or shrinking a collection never resizes the account or moves rent; call `.edit_and_trim(RefundPolicy::IfRentExempt(recipient), ...)`, `.trim(RefundPolicy::IfRentExempt(recipient))`, or `.close(recipient)` explicitly ([recipes](recipes.md#trim-and-refund-rent)).
 
 To decode accounts off-chain in Rust clients, Carbon/Vixen indexers, or TypeScript, see [Read and index accounts in Rust or TypeScript](recipes.md#read-and-index-accounts-in-rust-or-typescript).
 

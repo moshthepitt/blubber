@@ -37,10 +37,10 @@ describe('blubber-client/kit: fail-closed kitAccount & kitRegistry', () => {
     assert.deepEqual(dec.data, { id: 7n, owner: PROG_A, body: 'hello' });
     assert.deepEqual(dec.blubber, { usedLen: 16 + 40 + 5, storageLen: 128, spareLen: 128 - 61, editGen: 4 });
 
-    // Private owned buffer copy: mutating original encoded.data after view/viewUnchecked must not corrupt view
+    // Private owned buffer copy: mutating original encoded.data after view/viewVerified must not corrupt view
     const rawMut = raw.slice();
     const encMut = mkEncoded(rawMut);
-    const viewed = noteKit.viewUnchecked(encMut);
+    const viewed = noteKit.view(encMut);
     rawMut.fill(0);
     assert.equal(viewed.data.get('id'), 7n);
     assert.equal(viewed.data.get('body'), 'hello');
@@ -69,12 +69,18 @@ describe('blubber-client/kit: fail-closed kitAccount & kitRegistry', () => {
     assert.deepEqual(noteKit.decode(missing), { address: ACCT_1, exists: false });
     assert.deepEqual(regKit.decode(missing), { address: ACCT_1, exists: false });
 
-    // Checked-by-default view rejects corrupt trailing field; viewUnchecked defers
+    // Lazy-by-default view defers corrupt trailing field; viewVerified rejects upfront
     const badBody = raw.slice(); badBody[60] = 0xff;
-    assert.throws(() => noteKit.view(mkEncoded(badBody)), (e) => isBlubberError(e, 'InvalidUtf8'));
-    const unchk = noteKit.viewUnchecked(mkEncoded(badBody));
-    assert.equal(unchk.data.get('id'), 7n);
-    assert.throws(() => unchk.data.validate(), (e) => isBlubberError(e, 'InvalidUtf8'));
+    assert.throws(() => noteKit.viewVerified(mkEncoded(badBody)), (e) => isBlubberError(e, 'InvalidUtf8'));
+    const lazy = noteKit.view(mkEncoded(badBody));
+    assert.equal(lazy.data.get('id'), 7n);
+    assert.throws(() => lazy.data.validate(), (e) => isBlubberError(e, 'InvalidUtf8'));
+
+    // kitRegistry view (lazy) vs viewVerified (full-scan)
+    assert.throws(() => regKit.viewVerified(mkEncoded(badBody)), (e) => isBlubberError(e, 'InvalidUtf8'));
+    const regLazy = regKit.view(mkEncoded(badBody));
+    assert.equal(regLazy.namespace, 'kit:Note');
+    assert.throws(() => regLazy.data.validate(), (e) => isBlubberError(e, 'InvalidUtf8'));
   });
 
   it('fetches via mock @solana/kit RPC: fetch, fetchMaybe, fetchAll, fetchFixedPrefix, fetchProgram, and kitRegistry', async () => {
@@ -168,10 +174,10 @@ describe('blubber-client/json: lossless Wire v2 JSON roundtrips', () => {
       arr: b.array(b.u8(), 3),
       addr: b.address(),
       opt: b.option(b.str()),
-      topt: b.taggedOption(b.u64()),
-      cl: b.chunkedList(b.str(), 4),
-      pm: b.pagedMap(b.str(), b.u64(), { pageSize: 128, as: 'map' }),
-      ps: b.pagedSet(b.u32(), { pageSize: 128, as: 'set' }),
+      topt: b.option(b.u64(), { tagged: true }),
+      cl: b.list(b.str()),
+      pm: b.map(b.str(), b.u64(), { as: 'map' }),
+      ps: b.set(b.u32(), { as: 'set' }),
       en: E,
     });
 
@@ -211,10 +217,13 @@ describe('blubber-client/json: lossless Wire v2 JSON roundtrips', () => {
     assert.ok(back.pm instanceof Map && back.pm.get('k2') === 2n);
     assert.ok(back.ps instanceof Set && back.ps.has(20));
     assert.deepEqual(back.topt, some(100n));
-    assert.deepEqual(toJsonValue(b.taggedOption(b.u8()), none()), none());
+    assert.deepEqual(toJsonValue(b.option(b.u8(), { tagged: true }), none()), none());
 
-    // Duplicate map key rejected in fromJsonValue
-    assert.throws(() => fromJsonValue(b.pagedMap(b.str(), b.u8()), [['a', 1], ['a', 2]]), (e) => isBlubberError(e, 'DuplicateKey'));
+    // Duplicate map/set keys rejected in both fromJsonValue and toJsonValue
+    assert.throws(() => fromJsonValue(b.map(b.str(), b.u8()), [['a', 1], ['a', 2]]), (e) => isBlubberError(e, 'DuplicateKey'));
+    assert.throws(() => toJsonValue(b.map(b.str(), b.u8()), [['a', 1], ['a', 2]]), (e) => isBlubberError(e, 'DuplicateKey'));
+    assert.throws(() => toJsonValue(b.set(b.str()), ['x', 'x']), (e) => isBlubberError(e, 'DuplicateKey'));
+    assert.throws(() => toJsonValue(b.set(b.u64()), [7n, 7n]), (e) => isBlubberError(e, 'DuplicateKey'));
     // Bad bigint string rejected
     assert.throws(() => fromJsonValue(b.u64(), 'not-a-number'), (e) => isBlubberError(e, 'InvalidSchema'));
     // Uint8Array address accepted in toJsonValue and encoded as base58 string

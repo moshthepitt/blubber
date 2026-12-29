@@ -8,7 +8,7 @@ use solana_program_error::ProgramError;
 
 #[test]
 fn custom_and_native_sdk_errors_roundtrip() {
-    for custom in [0, 1, 0xB101, 0xB11E, u32::MAX] {
+    for custom in [0, 1, 0xB101, 0xB11A, 0xB121, u32::MAX] {
         let sdk = ProgramError::Custom(custom);
         let error = Error::from(sdk.clone());
         assert_eq!(error.custom_code(), None);
@@ -28,7 +28,8 @@ fn faults_use_reserved_custom_codes() {
     for (kind, code) in [
         (ErrorKind::Truncated, 0xB101),
         (ErrorKind::ArithmeticOverflow, 0xB104),
-        (ErrorKind::InvalidSchema, 0xB11E),
+        (ErrorKind::InvalidSchema, 0xB11A),
+        (ErrorKind::CpiLocked, 0xB121),
     ] {
         for offset in [0, 12, u32::MAX] {
             assert_eq!(

@@ -23,9 +23,9 @@ export type InferJson<S> =
   S extends { readonly kind: 'bool' } ? boolean :
   S extends { readonly kind: 'f32' | 'f64' } ? number | NonFiniteFloatJson :
   S extends { readonly kind: 'address' | 'str' } ? string :
-  S extends { readonly kind: 'array' | 'flatList' | 'chunkedList'; readonly elem: infer T } ? readonly InferJson<T>[] :
-  S extends { readonly kind: 'flatSet' | 'pagedSet'; readonly key: infer K } ? readonly InferJson<K>[] :
-  S extends { readonly kind: 'flatMap' | 'pagedMap'; readonly key: infer K; readonly value: infer V } ? readonly (readonly [InferJson<K>, InferJson<V>])[] :
+  S extends { readonly kind: 'array' | 'list'; readonly elem: infer T } ? readonly InferJson<T>[] :
+  S extends { readonly kind: 'set'; readonly key: infer K } ? readonly InferJson<K>[] :
+  S extends { readonly kind: 'map'; readonly key: infer K; readonly value: infer V } ? readonly (readonly [InferJson<K>, InferJson<V>])[] :
   S extends { readonly kind: 'option' | 'fixedOption'; readonly child: infer T; readonly tagged: true } ? TaggedOption<InferJson<T>> :
   S extends { readonly kind: 'option' | 'fixedOption'; readonly child: infer T; readonly tagged: false } ? InferJson<T> | null :
   S extends { readonly kind: 'struct'; readonly fields: infer F extends FieldMap } ? Simplify<{ readonly [K in keyof F]: InferJson<F[K]> }> :
@@ -69,8 +69,8 @@ function walk(schema: AnySchema, val: unknown, depth: number, toJson: boolean): 
     return typeof val === 'string' ? (encodeAddress(val), val as Address) : (encodeBase58(encodeAddress(val)) as unknown as Address);
   }
   if (k === 'str') return req(typeof val === 'string' && val.isWellFormed(), 'InvalidUtf8'), val;
-  if (k === 'array' || k === 'flatList' || k === 'chunkedList') {
-    const ok = Array.isArray(val) || (toJson && k !== 'chunkedList' && schema.elem.kind === 'unsigned' && schema.elem.width === 1 && val instanceof Uint8Array);
+  if (k === 'array' || k === 'list') {
+    const ok = Array.isArray(val) || (toJson && schema.elem.kind === 'unsigned' && schema.elem.width === 1 && val instanceof Uint8Array);
     req(ok);
     const arr = val as ArrayLike<unknown>;
     if (k === 'array') req(arr.length === schema.len, 'InvalidBoundary');
@@ -80,8 +80,8 @@ function walk(schema: AnySchema, val: unknown, depth: number, toJson: boolean): 
     }
     return out;
   }
-  if (k === 'flatSet' || k === 'pagedSet' || k === 'flatMap' || k === 'pagedMap') {
-    const isSet = k === 'flatSet' || k === 'pagedSet';
+  if (k === 'set' || k === 'map') {
+    const isSet = k === 'set';
     req(toJson ? isObj(val) && Symbol.iterator in val : Array.isArray(val));
     const out: unknown[] = [], seen = new Set<string>();
     let i = 0, col: number | undefined;
@@ -91,7 +91,7 @@ function walk(schema: AnySchema, val: unknown, depth: number, toJson: boolean): 
         if (!isSet) req(Array.isArray(item) && item.length === 2);
         col = isSet ? undefined : 0;
         const kv = walk(schema.key, isSet ? item : (item as unknown[])[0], sub, toJson);
-        if (!toJson) { const id = dedupId(kv); req(!seen.has(id), 'DuplicateKey'); seen.add(id); }
+        const id = dedupId(kv); req(!seen.has(id), 'DuplicateKey'); seen.add(id);
         if (isSet) out.push(kv);
         else { col = 1; out.push([kv, walk((schema as any).value, (item as unknown[])[1], sub, toJson)]); }
         i++;

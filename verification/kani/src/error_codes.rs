@@ -1,9 +1,9 @@
-//! Stable v0.6 faults (all 36 variants) and lossless SDK error conversions.
+//! Stable v0.7 faults (all 33 contiguous variants) and lossless SDK error conversions.
 
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
 
-const KINDS: [(ErrorKind, u16); 36] = [
+const KINDS: [(ErrorKind, u16); 33] = [
     (ErrorKind::Truncated, 1),
     (ErrorKind::Discriminator, 2),
     (ErrorKind::UsedLength, 3),
@@ -16,30 +16,27 @@ const KINDS: [(ErrorKind, u16); 36] = [
     (ErrorKind::DuplicateKey, 10),
     (ErrorKind::IndexOutOfBounds, 11),
     (ErrorKind::MissingKey, 12),
-    (ErrorKind::MissingValue, 13),
-    (ErrorKind::Utf8Boundary, 14),
-    (ErrorKind::Capacity, 15),
-    (ErrorKind::Allocation, 16),
-    (ErrorKind::DepthExceeded, 17),
-    (ErrorKind::WrongOwner, 18),
-    (ErrorKind::NotWritable, 19),
-    (ErrorKind::BorrowConflict, 20),
-    (ErrorKind::GrowthLimit, 21),
-    (ErrorKind::RentShortfall, 22),
-    (ErrorKind::Unauthorized, 23),
-    (ErrorKind::InvalidPayer, 24),
-    (ErrorKind::DuplicateAccount, 25),
-    (ErrorKind::AlreadyInitialized, 26),
-    (ErrorKind::Closed, 27),
-    (ErrorKind::InvalidSchema, 30),
-    (ErrorKind::WrongVariant, 31),
-    (ErrorKind::InvalidFloat, 32),
-    (ErrorKind::InvalidPadding, 33),
-    (ErrorKind::DuplicateIndex, 34),
-    (ErrorKind::UnsupportedVersion, 35),
-    (ErrorKind::InvalidFlags, 36),
-    (ErrorKind::CpiLocked, 37),
-    (ErrorKind::PageCapacity, 38),
+    (ErrorKind::Utf8Boundary, 13),
+    (ErrorKind::Capacity, 14),
+    (ErrorKind::DepthExceeded, 15),
+    (ErrorKind::WrongOwner, 16),
+    (ErrorKind::NotWritable, 17),
+    (ErrorKind::BorrowConflict, 18),
+    (ErrorKind::GrowthLimit, 19),
+    (ErrorKind::RentShortfall, 20),
+    (ErrorKind::Unauthorized, 21),
+    (ErrorKind::InvalidPayer, 22),
+    (ErrorKind::DuplicateAccount, 23),
+    (ErrorKind::AlreadyInitialized, 24),
+    (ErrorKind::Closed, 25),
+    (ErrorKind::InvalidSchema, 26),
+    (ErrorKind::WrongVariant, 27),
+    (ErrorKind::InvalidFloat, 28),
+    (ErrorKind::InvalidPadding, 29),
+    (ErrorKind::DuplicateIndex, 30),
+    (ErrorKind::UnsupportedVersion, 31),
+    (ErrorKind::InvalidFlags, 32),
+    (ErrorKind::CpiLocked, 33),
 ];
 
 #[kani::proof]
@@ -53,22 +50,23 @@ fn error_codes_faults() {
     let (kind_b, _) = KINDS[b];
     let error = Error::new(kind_a, offset);
     assert_eq!(kind_a as u16, disc_a);
+    assert_eq!(disc_a, (a + 1) as u16);
     assert_eq!(error.custom_code(), Some(0xB100 + u32::from(disc_a)));
     assert_eq!(
         error.custom_code() == Error::from(kind_b).custom_code(),
         a == b
     );
     let expected = match (offset, disc_a) {
-        (Error::NO_OFFSET, 18) => ProgramError::InvalidAccountOwner,
-        (Error::NO_OFFSET, 20) => ProgramError::AccountBorrowFailed,
-        (Error::NO_OFFSET, 21) => ProgramError::InvalidRealloc,
-        (Error::NO_OFFSET, 22) => ProgramError::AccountNotRentExempt,
-        (Error::NO_OFFSET, 26) => ProgramError::AccountAlreadyInitialized,
+        (Error::NO_OFFSET, 16) => ProgramError::InvalidAccountOwner,
+        (Error::NO_OFFSET, 18) => ProgramError::AccountBorrowFailed,
+        (Error::NO_OFFSET, 19) => ProgramError::InvalidRealloc,
+        (Error::NO_OFFSET, 20) => ProgramError::AccountNotRentExempt,
+        (Error::NO_OFFSET, 24) => ProgramError::AccountAlreadyInitialized,
         _ => ProgramError::Custom(0xB100 + u32::from(disc_a)),
     };
     assert_eq!(ProgramError::from(error), expected);
     assert_eq!(Error::from(kind_a), Error::new(kind_a, Error::NO_OFFSET));
-    kani::cover!(a == 35, "last v0.6 fault (PageCapacity=38) included");
+    kani::cover!(a == 32, "last v0.7 fault (CpiLocked=33) included");
 }
 
 #[kani::proof]

@@ -1,10 +1,9 @@
-//! Replayable Wire Format v2 differential validation and edit oracles for Blubber v0.6.
+//! Replayable Wire Format v2 differential validation and edit oracles for Blubber v0.7.
 //!
 //! - [`validate`] checks exact accept/reject parity between `blubber::Schema::validate` /
 //!   `Account::open_verified` and the independent `blubber-model` oracle across representative
-//!   Wire Format v2 schemas (scalars, arrays, newtypes, `FixedOption`, `Option`, `FlatList`,
-//!   `ChunkedList`, `FlatMap`, `FlatSet`, `PagedMap`, `PagedSet`, fixed/padded/variable enums,
-//!   and full 16-byte Envelope v2 accounts).
+//!   Wire Format v2 schemas (scalars, arrays, newtypes, `FixedOption`, `Option`, unified
+//!   `List`, `Map`, `Set`, fixed/padded/variable enums, and full 16-byte Envelope v2 accounts).
 //! - [`edit`] runs both valid-root differential editing (checking byte-for-byte agreement with
 //!   `blubber-model` on `Ok` and Theorem A zero-write rollback on `Err`) and corrupt-root fuzzing.
 
@@ -35,7 +34,7 @@ pub struct FuzzItem {
     /// Variable UTF-8 label.
     pub label: Str,
     /// Variable fixed-stride list.
-    pub weights: FlatList<u16>,
+    pub weights: List<u16>,
 }
 
 /// Padded fixed enum fuzzed in validation and edits.
@@ -82,7 +81,7 @@ pub enum FuzzVarEnum {
     } = 7,
 }
 
-/// Comprehensive v0.6 account exercising all Wire Format v2 collection families.
+/// Comprehensive v0.7 account exercising all unified Wire Format v2 collection families.
 #[blubber::account]
 pub struct FuzzAccount {
     /// Constrained bool in fixed prefix.
@@ -97,20 +96,20 @@ pub struct FuzzAccount {
     pub pad_enum: FuzzPadEnum,
     /// Root UTF-8 string.
     pub note: Str,
-    /// Fixed-stride flat list.
-    pub nums: FlatList<u64>,
-    /// Blocked chunked list of UTF-8 strings.
-    pub chunks: ChunkedList<Str, 4>,
-    /// Variable-element flat list of nested records.
-    pub items: FlatList<FuzzItem>,
-    /// Fixed-value flat map.
-    pub balances: FlatMap<u16, u64>,
-    /// Paged map with variable `Str` keys and `Str` values.
-    pub labels: PagedMap<Str, Str, 256>,
-    /// Flat set of newtype IDs.
-    pub id_set: FlatSet<FuzzId>,
-    /// Paged set of `Str` keys.
-    pub tag_set: PagedSet<Str, 256>,
+    /// Fixed-stride list.
+    pub nums: List<u64>,
+    /// Chunked list of UTF-8 strings.
+    pub chunks: List<Str>,
+    /// Chunked list of nested variable records.
+    pub items: List<FuzzItem>,
+    /// Fixed-value sorted map.
+    pub balances: Map<u16, u64>,
+    /// Chunked sorted map with `Str` keys and `Str` values.
+    pub labels: Map<Str, Str>,
+    /// Fixed-key sorted set of newtype IDs.
+    pub id_set: Set<FuzzId>,
+    /// Chunked sorted set of `Str` keys.
+    pub tag_set: Set<Str>,
     /// Optional variable string.
     pub memo: Option<Str>,
     /// Variable enum field.
@@ -121,7 +120,7 @@ fn item_model_schema() -> MSchema {
     MSchema::Struct(vec![
         MSchema::Newtype(Box::new(MSchema::Unsigned(W4))),
         MSchema::Str,
-        MSchema::FlatList(Box::new(MSchema::Unsigned(W2))),
+        MSchema::List(Box::new(MSchema::Unsigned(W2))),
     ])
 }
 
@@ -192,26 +191,19 @@ fn account_model_schema() -> MSchema {
         },
         pad_enum_model_schema(),
         MSchema::Str,
-        MSchema::FlatList(Box::new(MSchema::Unsigned(W8))),
-        MSchema::ChunkedList {
-            elem: Box::new(MSchema::Str),
-            block_size: 4,
-        },
-        MSchema::FlatList(Box::new(item_model_schema())),
-        MSchema::FlatMap {
+        MSchema::List(Box::new(MSchema::Unsigned(W8))),
+        MSchema::List(Box::new(MSchema::Str)),
+        MSchema::List(Box::new(item_model_schema())),
+        MSchema::Map {
             key: KeySchema::Unsigned(W2),
             val: Box::new(MSchema::Unsigned(W8)),
         },
-        MSchema::PagedMap {
+        MSchema::Map {
             key: KeySchema::Str,
             val: Box::new(MSchema::Str),
-            page_size: 256,
         },
-        MSchema::FlatSet(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4)))),
-        MSchema::PagedSet {
-            key: KeySchema::Str,
-            page_size: 256,
-        },
+        MSchema::Set(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4)))),
+        MSchema::Set(KeySchema::Str),
         MSchema::Option(Box::new(MSchema::Str)),
         var_enum_model_schema(),
     ])
@@ -261,55 +253,41 @@ pub fn validate(data: &[u8]) {
             payload,
         ),
         6 => check_schema::<Str>(&MSchema::Str, payload),
-        7 => check_schema::<FlatList<u64>>(
-            &MSchema::FlatList(Box::new(MSchema::Unsigned(W8))),
+        7 => check_schema::<List<u64>>(&MSchema::List(Box::new(MSchema::Unsigned(W8))), payload),
+        8 => check_schema::<List<Str>>(&MSchema::List(Box::new(MSchema::Str)), payload),
+        9 => check_schema::<List<Option<Str>>>(
+            &MSchema::List(Box::new(MSchema::Option(Box::new(MSchema::Str)))),
             payload,
         ),
-        8 => check_schema::<FlatList<Str>>(&MSchema::FlatList(Box::new(MSchema::Str)), payload),
-        9 => check_schema::<ChunkedList<Str, 4>>(
-            &MSchema::ChunkedList {
-                elem: Box::new(MSchema::Str),
-                block_size: 4,
-            },
-            payload,
-        ),
-        10 => check_schema::<FlatList<FuzzItem>>(
-            &MSchema::FlatList(Box::new(item_model_schema())),
-            payload,
-        ),
-        11 => check_schema::<FlatMap<u16, u64>>(
-            &MSchema::FlatMap {
+        10 => {
+            check_schema::<List<FuzzItem>>(&MSchema::List(Box::new(item_model_schema())), payload)
+        }
+        11 => check_schema::<Map<u16, u64>>(
+            &MSchema::Map {
                 key: KeySchema::Unsigned(W2),
                 val: Box::new(MSchema::Unsigned(W8)),
             },
             payload,
         ),
-        12 => check_schema::<FlatMap<i16, Str>>(
-            &MSchema::FlatMap {
+        12 => check_schema::<Map<i16, Str>>(
+            &MSchema::Map {
                 key: KeySchema::Signed(W2),
                 val: Box::new(MSchema::Str),
             },
             payload,
         ),
-        13 => check_schema::<PagedMap<Str, u64, 256>>(
-            &MSchema::PagedMap {
+        13 => check_schema::<Map<Str, u64>>(
+            &MSchema::Map {
                 key: KeySchema::Str,
                 val: Box::new(MSchema::Unsigned(W8)),
-                page_size: 256,
             },
             payload,
         ),
-        14 => check_schema::<FlatSet<FuzzId>>(
-            &MSchema::FlatSet(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4)))),
+        14 => check_schema::<Set<FuzzId>>(
+            &MSchema::Set(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4)))),
             payload,
         ),
-        15 => check_schema::<PagedSet<Str, 256>>(
-            &MSchema::PagedSet {
-                key: KeySchema::Str,
-                page_size: 256,
-            },
-            payload,
-        ),
+        15 => check_schema::<Set<Str>>(&MSchema::Set(KeySchema::Str), payload),
         16 => check_schema::<Option<Str>>(&MSchema::Option(Box::new(MSchema::Str)), payload),
         17 => check_schema::<FuzzPadEnum>(&pad_enum_model_schema(), payload),
         18 => check_schema::<FuzzEqFixed>(&eq_enum_model_schema(), payload),
@@ -524,13 +502,17 @@ fn fuzz_corrupt_root(data: &[u8]) {
         }
         if let Ok(ch) = view.chunks() {
             let _ = ch.get(0);
-            let _ = ch.validate_str_batched();
+            if let Ok(it) = ch.iter() {
+                for x in it.take(MAX_ITER_PROBES) {
+                    let _ = x;
+                }
+            }
         }
         if let Ok(bal) = view.balances() {
             let _ = bal.get(&1);
         }
         if let Ok(lbl) = view.labels() {
-            let _ = lbl.get_path_checked("k1");
+            let _ = lbl.get("k1");
         }
         let _ = view.memo();
         let _ = view.status();
@@ -547,7 +529,7 @@ fn fuzz_corrupt_root(data: &[u8]) {
                 .extend_sorted(&[(1, 10), (5, 50)])
                 .map(|_| ()),
             4 => acc.balances().remove_sorted(&[1, 5]).map(|_| ()),
-            5 => acc.labels().upsert("k2", "v2"),
+            5 => acc.labels().upsert("k2", "v2").map(|_| ()),
             6 => match acc.memo().some_mut()? {
                 Some(mut s) => s.set("y"),
                 None => Ok(()),
@@ -670,7 +652,7 @@ pub fn edit(data: &[u8]) {
                 9 => {
                     let k = u16::from(a % 8);
                     let v = u64::from(b) * 10;
-                    let _ = acc.balances().upsert(k, v)?;
+                    let _ = acc.balances().upsert(&k, v)?;
                     oracle.balances.insert(k, v);
                 }
                 10 => {
@@ -682,7 +664,7 @@ pub fn edit(data: &[u8]) {
                 11 => {
                     let k = ascii_str(a % 6, 2);
                     let v = ascii_str(b, usize::from(b % 6));
-                    acc.labels().upsert(&k, &v)?;
+                    let _ = acc.labels().upsert(&k, &v)?;
                     oracle.labels.insert(k, v);
                 }
                 12 => {
@@ -693,7 +675,7 @@ pub fn edit(data: &[u8]) {
                 }
                 13 => {
                     let id = u32::from(a % 8);
-                    let got = acc.id_set().insert(FuzzId(id))?;
+                    let got = acc.id_set().insert(&FuzzId(id))?;
                     let exp = oracle.id_set.insert(id);
                     assert_eq!(got, exp);
                 }
@@ -758,36 +740,30 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
     out.push(("fixed_opt_some", enc(5, vec![1, 7, 0, 0, 0])));
     out.push(("fixed_opt_none", enc(5, vec![0, 0, 0, 0, 0])));
     out.push(("str", enc(6, b"hello \xc3\xa9".to_vec())));
-    out.push((
-        "flat_list_u64",
-        enc(7, vec![1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
-    ));
-    let flat_str = MSchema::FlatList(Box::new(MSchema::Str))
+    out.push(("list_u64", enc(7, vec![1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])));
+    let list_str = MSchema::List(Box::new(MSchema::Str))
         .encode(&MVal::List(vec![
             MVal::Str("a".into()),
             MVal::Str("bc".into()),
         ]))
         .unwrap();
-    out.push(("flat_list_str", enc(8, flat_str)));
-    let chunked_str = MSchema::ChunkedList {
-        elem: Box::new(MSchema::Str),
-        block_size: 4,
-    }
-    .encode(&MVal::List(vec![
-        MVal::Str("c0".into()),
-        MVal::Str("c1".into()),
-    ]))
-    .unwrap();
-    out.push(("chunked_list_str", enc(9, chunked_str)));
-    let items = MSchema::FlatList(Box::new(item_model_schema()))
+    out.push(("list_str", enc(8, list_str)));
+    let list_opt_str = MSchema::List(Box::new(MSchema::Option(Box::new(MSchema::Str))))
+        .encode(&MVal::List(vec![
+            MVal::Option(Some(Box::new(MVal::Str("c0".into())))),
+            MVal::Option(None),
+        ]))
+        .unwrap();
+    out.push(("list_opt_str", enc(9, list_opt_str)));
+    let items = MSchema::List(Box::new(item_model_schema()))
         .encode(&MVal::List(vec![MVal::Struct(vec![
             MVal::Newtype(Box::new(MVal::Unsigned(9))),
             MVal::Str("it".into()),
             MVal::List(vec![MVal::Unsigned(3)]),
         ])]))
         .unwrap();
-    out.push(("flat_list_item", enc(10, items)));
-    let fm_fixed = MSchema::FlatMap {
+    out.push(("list_item", enc(10, items)));
+    let map_fixed = MSchema::Map {
         key: KeySchema::Unsigned(W2),
         val: Box::new(MSchema::Unsigned(W8)),
     }
@@ -796,8 +772,8 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
         (MKey::Unsigned(3), MVal::Unsigned(30)),
     ])))
     .unwrap();
-    out.push(("flat_map_fixed", enc(11, fm_fixed)));
-    let fm_var = MSchema::FlatMap {
+    out.push(("map_fixed", enc(11, map_fixed)));
+    let map_var = MSchema::Map {
         key: KeySchema::Signed(W2),
         val: Box::new(MSchema::Str),
     }
@@ -806,35 +782,31 @@ pub fn validation_seeds() -> Vec<(&'static str, Vec<u8>)> {
         (MKey::Signed(1), MVal::Str("pos".into())),
     ])))
     .unwrap();
-    out.push(("flat_map_var", enc(12, fm_var)));
-    let pm = MSchema::PagedMap {
+    out.push(("map_var", enc(12, map_var)));
+    let map_str = MSchema::Map {
         key: KeySchema::Str,
         val: Box::new(MSchema::Unsigned(W8)),
-        page_size: 256,
     }
     .encode(&MVal::Map(BTreeMap::from([
         (MKey::Str("a".into()), MVal::Unsigned(1)),
         (MKey::Str("b".into()), MVal::Unsigned(2)),
     ])))
     .unwrap();
-    out.push(("paged_map_str", enc(13, pm)));
-    let fs = MSchema::FlatSet(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4))))
+    out.push(("map_str_u64", enc(13, map_str)));
+    let set_fixed = MSchema::Set(KeySchema::Newtype(Box::new(KeySchema::Unsigned(W4))))
         .encode(&MVal::Set(BTreeSet::from([
             MKey::Newtype(Box::new(MKey::Unsigned(1))),
             MKey::Newtype(Box::new(MKey::Unsigned(2))),
         ])))
         .unwrap();
-    out.push(("flat_set", enc(14, fs)));
-    let ps = MSchema::PagedSet {
-        key: KeySchema::Str,
-        page_size: 256,
-    }
-    .encode(&MVal::Set(BTreeSet::from([
-        MKey::Str("x".into()),
-        MKey::Str("y".into()),
-    ])))
-    .unwrap();
-    out.push(("paged_set", enc(15, ps)));
+    out.push(("set_fixed", enc(14, set_fixed)));
+    let set_str = MSchema::Set(KeySchema::Str)
+        .encode(&MVal::Set(BTreeSet::from([
+            MKey::Str("x".into()),
+            MKey::Str("y".into()),
+        ])))
+        .unwrap();
+    out.push(("set_str", enc(15, set_str)));
     out.push(("opt_some", enc(16, b"\x01ok".to_vec())));
     out.push(("pad_enum", enc(17, vec![5, 1, 2, 3, 4])));
     out.push(("eq_enum", enc(18, vec![1, 9, 0])));

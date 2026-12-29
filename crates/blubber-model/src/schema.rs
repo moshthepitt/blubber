@@ -41,9 +41,7 @@ pub enum Error {
     UnsortedKeys,
     /// Map or set contains duplicate keys.
     DuplicateKey,
-    /// Paged map/set cannot fit an entry or inline root in `page_size`.
-    PageCapacity,
-    /// Nesting depth or B+Tree height exceeds Blubber binary format limits.
+    /// Nesting depth exceeds Blubber binary format limits.
     DepthExceeded,
     /// Integer arithmetic overflowed `u32`.
     Overflow,
@@ -102,7 +100,7 @@ pub enum KeySchema {
     Bool,
     /// 32-byte Solana address key.
     Address,
-    /// Variable-length UTF-8 string key (`PagedMap` / `PagedSet` only).
+    /// Variable-length UTF-8 string key.
     Str,
     /// Fixed-length homogeneous array of fixed keys (`len >= 1`).
     Array {
@@ -305,40 +303,17 @@ pub enum Schema {
     Option(Box<Schema>),
     /// Fixed zero-padded optional (`[0][0; W]` or `[1][val]`).
     FixedOption(Box<Schema>),
-    /// Compact flat list (`FlatList<T>`).
-    FlatList(Box<Schema>),
-    /// Blocked variable list (`ChunkedList<T, block_size>`).
-    ChunkedList {
-        /// Element schema.
-        elem: Box<Schema>,
-        /// Maximum items per chunk (`1..=32_767`).
-        block_size: u16,
-    },
-    /// Compact sorted flat map (`FlatMap<K, V>`, fixed `K`).
-    FlatMap {
-        /// Fixed key schema.
-        key: KeySchema,
-        /// Value schema.
-        val: Box<Schema>,
-    },
-    /// Compact sorted flat set (`FlatSet<K>`, fixed `K`).
-    FlatSet(KeySchema),
-    /// Paged B+tree map (`PagedMap<K, V, page_size>`, fixed or `Str` `K`).
-    PagedMap {
+    /// Unified list (`List<T>`: flat for fixed `T`, chunked `B = 32` for variable `T`).
+    List(Box<Schema>),
+    /// Unified sorted map (`Map<K, V>`: flat for fixed `K` and `V`, chunked `B = 32` otherwise).
+    Map {
         /// Key schema (`FixedKey` or `Str`).
         key: KeySchema,
         /// Value schema.
         val: Box<Schema>,
-        /// Page size in bytes (`64..=4096`).
-        page_size: u16,
     },
-    /// Paged B+tree set (`PagedSet<K, page_size>`, fixed or `Str` `K`).
-    PagedSet {
-        /// Key schema (`FixedKey` or `Str`).
-        key: KeySchema,
-        /// Page size in bytes (`64..=4096`).
-        page_size: u16,
-    },
+    /// Unified sorted set (`Set<K>`: flat for fixed `K`, chunked `B = 32` for `Str`).
+    Set(KeySchema),
     /// Declaration-ordered struct (fixed fields packed first, then variable tail).
     Struct(Vec<Schema>),
     /// Explicitly tagged `#[repr(u8)]` enum (variants in ascending tag order).
@@ -375,11 +350,11 @@ pub enum Value {
     Option(Option<Box<Value>>),
     /// Fixed `FixedOption<T>` value.
     FixedOption(Option<Box<Value>>),
-    /// List value (`FlatList` or `ChunkedList`).
+    /// List value (`List<T>`).
     List(Vec<Value>),
-    /// Sorted map value (`FlatMap` or `PagedMap`).
+    /// Sorted map value (`Map<K, V>`).
     Map(BTreeMap<Key, Value>),
-    /// Sorted set value (`FlatSet` or `PagedSet`).
+    /// Sorted set value (`Set<K>`).
     Set(BTreeSet<Key>),
     /// Struct fields in declaration order.
     Struct(Vec<Value>),

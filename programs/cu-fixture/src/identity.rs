@@ -1,6 +1,5 @@
 //! Identity v2 vectors shared by host and SBF fixtures.
 #![forbid(unsafe_code)]
-#![allow(dead_code)]
 
 use blubber::prelude::*;
 use blubber::WireDescriptor;
@@ -64,11 +63,11 @@ state!(byte, value: u8);
 state!(raw, value: [u8; 8]);
 state!(first, text: Str, value: u64, flag: bool);
 state!(second, value: u64, text: Str, flag: bool);
-state!(unsigned_key, values: FlatMap<u16, Str>);
-state!(signed_key, values: FlatMap<i16, Str>);
-state!(bool_key, values: FlatMap<bool, u8>);
-state!(raw_key, values: FlatMap<[u8; 2], Str>);
-state!(nested, values: FlatList<Option<Str>>);
+state!(unsigned_key, values: Map<u16, Str>);
+state!(signed_key, values: Map<i16, Str>);
+state!(bool_key, values: Map<bool, u8>);
+state!(raw_key, values: Map<[u8; 2], Str>);
+state!(nested, values: List<Option<Str>>);
 
 /// Same wire name and namespace after a Rust field rename.
 #[blubber::account(namespace = "test:state")]
@@ -130,10 +129,11 @@ state!(alias, value: Count);
 state!(padded, value: Padded);
 state!(packed, value: Packed);
 state!(generic, value: Generic<u64>);
-state!(bytes, value: FlatList<u8>);
-state!(chunked, value: ChunkedList<Str, 32>);
-state!(paged_map, value: PagedMap<Str, u64, 2048>);
-state!(paged_set, value: PagedSet<Address, 2048>);
+state!(bytes, value: List<u8>);
+state!(list_str, value: List<Str>);
+state!(map_str, value: Map<Str, u64>);
+state!(set_addr, value: Set<Address>);
+state!(set_str, value: Set<Str>);
 state!(newtype_id, value: DomainId);
 state!(pubkey, value: Address);
 state!(array, value: [u8; 32]);
@@ -141,7 +141,7 @@ state!(f32_scalar, value: f32);
 state!(f64_scalar, value: f64);
 
 /// Number of pinned Identity v2 vectors.
-pub const COUNT: usize = 30;
+pub const COUNT: usize = 31;
 
 fn of<T: Account>(name: &'static str) -> Vector {
     Vector {
@@ -182,14 +182,15 @@ pub fn vector(index: usize) -> Option<Vector> {
         19 => of::<packed::State>("packed"),
         20 => of::<generic::State>("generic"),
         21 => of::<bytes::State>("bytes"),
-        22 => of::<chunked::State>("chunked"),
-        23 => of::<paged_map::State>("paged_map"),
-        24 => of::<paged_set::State>("paged_set"),
-        25 => of::<newtype_id::State>("newtype_id"),
-        26 => of::<pubkey::State>("pubkey"),
-        27 => of::<array::State>("array"),
-        28 => of::<f32_scalar::State>("f32"),
-        29 => of::<f64_scalar::State>("f64"),
+        22 => of::<list_str::State>("list_str"),
+        23 => of::<map_str::State>("map_str"),
+        24 => of::<set_addr::State>("set_addr"),
+        25 => of::<set_str::State>("set_str"),
+        26 => of::<newtype_id::State>("newtype_id"),
+        27 => of::<pubkey::State>("pubkey"),
+        28 => of::<array::State>("array"),
+        29 => of::<f32_scalar::State>("f32"),
+        30 => of::<f64_scalar::State>("f64"),
         _ => return None,
     })
 }

@@ -1,4 +1,4 @@
-//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.6.0/blubber/):
+//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.7.0/blubber/):
 //! [`#[account]`][macro@account], [`#[record]`][macro@record], and [`#[newtype]`][macro@newtype].
 //!
 //! ```
@@ -232,8 +232,7 @@ fn parse_account_attrs(tokens: TokenStream) -> syn::Result<AccountAttrs> {
 }
 
 fn parse_newtype_attrs(tokens: TokenStream) -> syn::Result<NewtypeAttrs> {
-    let (mut repr, mut epoch, mut wire_name, mut key_f, mut no_key) =
-        (None, None, None, false, false);
+    let (mut repr, mut epoch, mut wire_name, mut no_key) = (None, None, None, false);
     (|inp: syn::parse::ParseStream<'_>| -> syn::Result<()> {
         while !inp.is_empty() {
             let k: Ident = inp.parse()?;
@@ -246,15 +245,10 @@ fn parse_newtype_attrs(tokens: TokenStream) -> syn::Result<NewtypeAttrs> {
             } else if k == "wire_name" && wire_name.is_none() {
                 inp.parse::<Token![=]>()?;
                 wire_name = Some(parse_str(&inp.parse()?, "wire_name")?);
-            } else if k == "key" && !key_f && !no_key {
-                key_f = true;
-            } else if k == "no_key" && !no_key && !key_f {
+            } else if k == "no_key" && !no_key {
                 no_key = true;
             } else {
-                return Err(err(
-                    k,
-                    "expected `repr`, `epoch`, `wire_name`, `key`, or `no_key`",
-                ));
+                return Err(err(k, "expected `repr`, `epoch`, `wire_name`, or `no_key`"));
             }
             if !inp.is_empty() {
                 inp.parse::<Token![,]>()?;

@@ -2,7 +2,7 @@
 
 use blubber_core::envelope::{
     bump_edit_gen, clear_cpi_lock, init_header, parse_header, set_cpi_lock, write_tombstone,
-    EnvelopeHeader, HEADER_LEN, FLAG_CLOSED, FLAG_CPI_LOCK, KNOWN_FLAGS_MASK,
+    EnvelopeHeader, FLAG_CLOSED, FLAG_CPI_LOCK, HEADER_LEN, KNOWN_FLAGS_MASK,
     TOMBSTONE_DISCRIMINATOR, UNINIT_DISCRIMINATOR, WIRE_VERSION,
 };
 use blubber_core::{Error, ErrorKind};

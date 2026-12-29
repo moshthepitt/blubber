@@ -4,7 +4,11 @@
 
 use blubber::prelude::*;
 use blubber_borrow_resize::{seed, LifecycleVault, LifecycleVaultInit};
-use mollusk_svm::{result::Check, Mollusk};
+use mollusk_svm::{
+    result::{Check, ProgramResult},
+    Mollusk,
+};
+use pinocchio::error::ProgramError;
 use solana_account::Account;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
@@ -208,19 +212,28 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
     );
     assert_eq!(rollback.resulting_accounts, vec![(STATE, st.clone())]);
 
-    // 4. Grow::Spare with Payer::Prepaid fails on RentShortfall when underfunded
-    vm.process_and_validate_instruction(
+    // 4. Grow::Spare with Payer::Prepaid skips Rent::get(), so underfunded prepaid resizes
+    //    are caught at runtime commit (InsufficientFundsForRent / AccountNotRentExempt).
+    let mut rent_vm = mollusk();
+    rent_vm.config.panic = false;
+    let prepaid_underfunded = rent_vm.process_instruction(
         &Instruction {
             program_id: OWNER,
             accounts: vec![AccountMeta::new(STATE, false)],
             data: vec![7, 128, 0],
         },
         &[(STATE, tight)],
-        &[
-            Check::err(Error::from(ErrorKind::RentShortfall).into()),
-            Check::inner_instruction_count(0),
-        ],
     );
+    assert!(
+        prepaid_underfunded.raw_result.is_ok(),
+        "Payer::Prepaid skips Rent::get() in-program"
+    );
+    assert_eq!(
+        prepaid_underfunded.program_result,
+        ProgramResult::Failure(ProgramError::AccountNotRentExempt),
+        "runtime rent check rejects underfunded prepaid resize"
+    );
+    assert!(prepaid_underfunded.inner_instructions.is_empty());
 
     // 5. Grow::Spare with Payer::Pda grows and pays rent via invoke_signed
     let (pda_payer, pbump) = Pubkey::find_program_address(&[b"treasury"], &OWNER);
@@ -415,7 +428,7 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
         &[Check::err(Error::from(ErrorKind::DuplicateAccount).into())],
     );
 
-    // 4. 3-way get_disjoint_mut transfer on FlatMap<Address, u64>
+    // 4. 3-way get_disjoint_mut transfer on Map<Address, u64>
     let a = Pubkey::new_from_array([1; 32]);
     let b = Pubkey::new_from_array([2; 32]);
     let c = Pubkey::new_from_array([3; 32]);

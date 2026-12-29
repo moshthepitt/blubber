@@ -2,43 +2,65 @@
 #![forbid(unsafe_code)]
 
 use blubber_cu_fixture::schemas::{KeyWords, Numbers, PublicKeyMap};
+use blubber_model::{
+    IntWidth, Key as MKey, KeySchema, Schema as MSchema, Value as MVal, HEADER_LEN,
+};
 use mollusk_svm::{result::ProgramResult, Mollusk};
 use solana_account::Account;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
-    let identity = match workload {
-        1 => Numbers::DISCRIMINATOR,
-        2 => PublicKeyMap::DISCRIMINATOR,
-        4 => KeyWords::DISCRIMINATOR,
+    let (identity, schema, value) = match workload {
+        1 => (
+            Numbers::DISCRIMINATOR,
+            MSchema::Struct(vec![MSchema::List(Box::new(MSchema::Unsigned(
+                IntWidth::W8,
+            )))]),
+            MVal::Struct(vec![MVal::List(
+                (0..n).map(|i| MVal::Unsigned(i as u128 + 1)).collect(),
+            )]),
+        ),
+        2 => (
+            PublicKeyMap::DISCRIMINATOR,
+            MSchema::Struct(vec![MSchema::Map {
+                key: KeySchema::Address,
+                val: Box::new(MSchema::Unsigned(IntWidth::W8)),
+            }]),
+            MVal::Struct(vec![MVal::Map(
+                (0..n)
+                    .map(|i| {
+                        let mut key = [42; 32];
+                        key[..4].copy_from_slice(&(2 * (i + 1) as u32).to_be_bytes());
+                        (MKey::Address(key), MVal::Unsigned(i as u128 + 1))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            )]),
+        ),
+        4 => (
+            KeyWords::DISCRIMINATOR,
+            MSchema::Struct(vec![MSchema::Map {
+                key: KeySchema::Address,
+                val: Box::new(MSchema::Str),
+            }]),
+            MVal::Struct(vec![MVal::Map(
+                (0..n)
+                    .map(|i| {
+                        let mut key = [42; 32];
+                        key[..4].copy_from_slice(&(2 * (i + 1) as u32).to_be_bytes());
+                        (MKey::Address(key), MVal::Str(format!("{i:08x}")))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            )]),
+        ),
         _ => unreachable!(),
     };
-    // 16-byte Wire Format v2 envelope: [disc:8][used_len:4][ver=2:1][flags=0:1][edit_gen=0:2]
-    let mut bytes = identity.to_vec();
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[2, 0, 0, 0]);
-    bytes.extend_from_slice(&(n as u32).to_le_bytes());
-    for i in 0..n {
-        if workload != 1 {
-            let mut key = [42; 32];
-            key[..4].copy_from_slice(&(2 * (i + 1) as u32).to_be_bytes());
-            bytes.extend_from_slice(&key);
-        }
-        if workload == 4 {
-            bytes.extend_from_slice(&((8 * (i + 1)) as u32).to_le_bytes());
-        } else {
-            bytes.extend_from_slice(&(i as u64 + 1).to_le_bytes());
-        }
-    }
-    if workload == 4 {
-        for i in 0..n {
-            bytes.extend_from_slice(format!("{i:08x}").as_bytes());
-        }
-    }
-    let len = bytes.len() as u32;
-    bytes[8..12].copy_from_slice(&len.to_le_bytes());
+    let body_len = schema.encode(&value).unwrap().len();
+    let bytes = schema
+        .encode_account(identity, &value, HEADER_LEN + body_len, 0)
+        .unwrap();
     let checksum = if n == 0 {
         0
     } else if workload == 4 {
@@ -93,7 +115,7 @@ fn point_access_and_repeated_loads_match_full_byte_oracles() {
                         ..Account::default()
                     },
                 )];
-                for (policy, name) in [(1, "lazy"), (2, "verified"), (13, "path_checked")] {
+                for (policy, name) in [(1, "lazy"), (2, "verified")] {
                     for (offset, repeat) in [(0, 1), (20, 2), (40, 8)] {
                         for op in [0, if workload == 1 { 2 } else { 1 }] {
                             let instruction = Instruction {
@@ -131,7 +153,7 @@ fn point_access_and_repeated_loads_match_full_byte_oracles() {
             }
         }
     }
-    assert_eq!(rows, 810);
+    assert_eq!(rows, 540);
     if let Some(out) = std::env::var_os("BLUBBER_D21_POINT_OUT") {
         std::fs::write(out, csv).unwrap();
     }

@@ -31,16 +31,10 @@ pub const CANONICAL_F32_NAN_BITS: u32 = 0x7fc0_0000;
 /// Canonical IEEE-754 binary64 quiet NaN bit pattern.
 pub const CANONICAL_F64_NAN_BITS: u64 = 0x7ff8_0000_0000_0000;
 
+const BLOCK_SIZE: u16 = 32;
 const MAX_CHUNK_ITEMS: u16 = 0x7FFF;
 const WIDE_CHUNK_FLAG: u16 = 0x8000;
 const NARROW_PAYLOAD_LIMIT: usize = 32_767;
-
-const MIN_PAGE_SIZE: u16 = 64;
-const MAX_PAGE_SIZE: u16 = 4096;
-const MAX_TREE_HEIGHT: u8 = 4;
-const NO_PAGE: u32 = u32::MAX;
-const PAGE_KIND_INTERNAL: u8 = 1;
-const PAGE_KIND_LEAF: u8 = 3;
 
 /// Decoded Blubber binary format account envelope and logical payload value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,14 +130,9 @@ impl Schema {
             Self::F32 => Ok(Some(4)),
             Self::F64 => Ok(Some(8)),
             Self::Address => Ok(Some(32)),
-            Self::Str
-            | Self::Option(_)
-            | Self::FlatList(_)
-            | Self::ChunkedList { .. }
-            | Self::FlatMap { .. }
-            | Self::FlatSet(_)
-            | Self::PagedMap { .. }
-            | Self::PagedSet { .. } => Ok(None),
+            Self::Str | Self::Option(_) | Self::List(_) | Self::Map { .. } | Self::Set(_) => {
+                Ok(None)
+            }
             Self::Array { len, elem } => {
                 if *len == 0 {
                     return Err(Error::InvalidSchema);
@@ -200,12 +189,7 @@ impl Schema {
         match self {
             Self::Str => Ok(0),
             Self::Option(_) => Ok(1),
-            Self::FlatList(_)
-            | Self::ChunkedList { .. }
-            | Self::FlatMap { .. }
-            | Self::FlatSet(_)
-            | Self::PagedMap { .. }
-            | Self::PagedSet { .. } => Ok(4),
+            Self::List(_) | Self::Map { .. } | Self::Set(_) => Ok(4),
             Self::Struct(fields) => {
                 let mut fixed = 0usize;
                 let mut var_count = 0usize;
@@ -325,28 +309,9 @@ impl Schema {
                 }
                 Ok(out)
             }
-            (Self::FlatList(elem), Value::List(items)) => encode_flat_list(elem, items),
-            (Self::ChunkedList { elem, block_size }, Value::List(items)) => {
-                encode_chunked_list(elem, *block_size, items)
-            }
-            (Self::FlatMap { key, val }, Value::Map(entries)) => encode_flat_map(key, val, entries),
-            (Self::FlatSet(key), Value::Set(keys)) => encode_flat_set(key, keys),
-            (
-                Self::PagedMap {
-                    key,
-                    val,
-                    page_size,
-                },
-                Value::Map(entries),
-            ) => encode_paged_map(key, Some(val), *page_size, entries),
-            (Self::PagedSet { key, page_size }, Value::Set(keys)) => {
-                let dummy: BTreeMap<Key, Value> = keys
-                    .iter()
-                    .cloned()
-                    .map(|k| (k, Value::Bool(false)))
-                    .collect();
-                encode_paged_map(key, None, *page_size, &dummy)
-            }
+            (Self::List(elem), Value::List(items)) => encode_list(elem, items),
+            (Self::Map { key, val }, Value::Map(entries)) => encode_map(key, val, entries),
+            (Self::Set(key), Value::Set(keys)) => encode_set(key, keys),
             (Self::Struct(fields), Value::Struct(values)) => encode_struct(fields, values),
             (Self::Enum { kind, variants }, Value::Enum { tag, payload }) => {
                 encode_enum(*kind, variants, *tag, payload.as_deref())
@@ -453,19 +418,9 @@ impl Schema {
                     _ => Err(Error::InvalidTag),
                 }
             }
-            Self::FlatList(elem) => decode_flat_list(elem, bytes),
-            Self::ChunkedList { elem, block_size } => decode_chunked_list(elem, *block_size, bytes),
-            Self::FlatMap { key, val } => decode_flat_map(key, val, bytes),
-            Self::FlatSet(key) => decode_flat_set(key, bytes),
-            Self::PagedMap {
-                key,
-                val,
-                page_size,
-            } => decode_paged_map(key, Some(val), *page_size, bytes).map(Value::Map),
-            Self::PagedSet { key, page_size } => {
-                let map = decode_paged_map(key, None, *page_size, bytes)?;
-                Ok(Value::Set(map.into_keys().collect()))
-            }
+            Self::List(elem) => decode_list(elem, bytes),
+            Self::Map { key, val } => decode_map(key, val, bytes),
+            Self::Set(key) => decode_set(key, bytes),
             Self::Struct(fields) => decode_struct(fields, bytes),
             Self::Enum { kind, variants } => decode_enum(*kind, variants, bytes),
         }
@@ -690,99 +645,27 @@ fn decode_enum(kind: EnumKind, variants: &[EnumVariant], bytes: &[u8]) -> Result
     }
 }
 
-fn encode_flat_list(elem: &Schema, items: &[Value]) -> Result<Vec<u8>, Error> {
-    let count = u32::try_from(items.len()).map_err(|_| Error::Overflow)?;
-    let mut out = count.to_le_bytes().to_vec();
-    if elem.fixed_width()?.is_some() {
-        for item in items {
-            out.extend_from_slice(&elem.encode(item)?);
-        }
-        return Ok(out);
-    }
-    if items.is_empty() {
-        return Ok(out);
-    }
-    let mut encoded = Vec::with_capacity(items.len());
-    for item in items {
-        encoded.push(elem.encode(item)?);
-    }
-    let mut cursor = 0u32;
-    for enc in &encoded[..encoded.len() - 1] {
-        let len = u32::try_from(enc.len()).map_err(|_| Error::Overflow)?;
-        cursor = cursor.checked_add(len).ok_or(Error::Overflow)?;
-        out.extend_from_slice(&cursor.to_le_bytes());
-    }
-    for enc in encoded {
-        out.extend_from_slice(&enc);
-    }
-    Ok(out)
-}
+// ============================================================================
+// Shared Chunked (`B = 32`) Container Codec
+// ============================================================================
 
-fn decode_flat_list(elem: &Schema, bytes: &[u8]) -> Result<Value, Error> {
-    let count = read_u32(bytes, 0)? as usize;
-    if let Some(w) = elem.fixed_width()? {
-        let expected = count
-            .checked_mul(w)
-            .and_then(|v| v.checked_add(4))
-            .ok_or(Error::Overflow)?;
-        check_exact(bytes, expected)?;
-        let mut out = Vec::with_capacity(count.min(bytes.len()));
-        for chunk in bytes[4..].chunks_exact(w) {
-            out.push(elem.decode(chunk)?);
-        }
-        return Ok(Value::List(out));
-    }
-    if count == 0 {
-        check_exact(bytes, 4)?;
-        return Ok(Value::List(Vec::new()));
-    }
-    let pstart = 4usize
-        .checked_add((count - 1).checked_mul(4).ok_or(Error::Overflow)?)
-        .ok_or(Error::Overflow)?;
-    if bytes.len() < pstart {
-        return Err(Error::Truncated);
-    }
-    let plen = bytes.len() - pstart;
-    let mut prev = 0usize;
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let end = if i + 1 == count {
-            plen
-        } else {
-            read_u32(bytes, 4 + i * 4)? as usize
-        };
-        if end < prev || end > plen {
-            return Err(Error::InvalidBoundary);
-        }
-        out.push(elem.decode(&bytes[pstart + prev..pstart + end])?);
-        prev = end;
-    }
-    Ok(Value::List(out))
-}
-
-fn encode_chunked_list(elem: &Schema, block_size: u16, items: &[Value]) -> Result<Vec<u8>, Error> {
-    if block_size == 0 || block_size > MAX_CHUNK_ITEMS {
-        return Err(Error::InvalidSchema);
-    }
+fn encode_chunked_raw(items: &[Vec<u8>]) -> Result<Vec<u8>, Error> {
     let count = u32::try_from(items.len()).map_err(|_| Error::Overflow)?;
     if count == 0 {
         return Ok(vec![0u8; 4]);
     }
     let mut chunks = Vec::new();
     let mut chunk_counts = Vec::new();
-    for ch in items.chunks(block_size as usize) {
-        let mut encoded = Vec::with_capacity(ch.len());
+    for ch in items.chunks(BLOCK_SIZE as usize) {
         let mut plen = 0usize;
-        for item in ch {
-            let b = elem.encode(item)?;
+        for b in ch {
             plen = plen.checked_add(b.len()).ok_or(Error::Overflow)?;
-            encoded.push(b);
         }
         let wide = plen > NARROW_PAYLOAD_LIMIT;
         let hdr = (ch.len() as u16) | if wide { WIDE_CHUNK_FLAG } else { 0 };
         let mut cbuf = hdr.to_le_bytes().to_vec();
         let mut cur = 0u32;
-        for enc in &encoded[..encoded.len() - 1] {
+        for enc in &ch[..ch.len() - 1] {
             let len = u32::try_from(enc.len()).map_err(|_| Error::Overflow)?;
             cur = cur.checked_add(len).ok_or(Error::Overflow)?;
             if wide {
@@ -791,8 +674,8 @@ fn encode_chunked_list(elem: &Schema, block_size: u16, items: &[Value]) -> Resul
                 cbuf.extend_from_slice(&(cur as u16).to_le_bytes());
             }
         }
-        for enc in encoded {
-            cbuf.extend_from_slice(&enc);
+        for enc in ch {
+            cbuf.extend_from_slice(enc);
         }
         chunk_counts.push(ch.len() as u32);
         chunks.push(cbuf);
@@ -817,14 +700,11 @@ fn encode_chunked_list(elem: &Schema, block_size: u16, items: &[Value]) -> Resul
     Ok(out)
 }
 
-fn decode_chunked_list(elem: &Schema, block_size: u16, bytes: &[u8]) -> Result<Value, Error> {
-    if block_size == 0 || block_size > MAX_CHUNK_ITEMS {
-        return Err(Error::InvalidSchema);
-    }
+fn decode_chunked_raw(bytes: &[u8]) -> Result<Vec<&[u8]>, Error> {
     let count = read_u32(bytes, 0)?;
     if count == 0 {
         check_exact(bytes, 4)?;
-        return Ok(Value::List(Vec::new()));
+        return Ok(Vec::new());
     }
     let chunk_count = read_u32(bytes, 4)?;
     if chunk_count == 0 {
@@ -843,7 +723,7 @@ fn decode_chunked_list(elem: &Schema, block_size: u16, bytes: &[u8]) -> Result<V
     let total_chunks_len = bytes.len() - chunks_base;
     let mut prev_cum = 0u32;
     let mut prev_end = 0usize;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((count as usize).min(bytes.len()));
     for c in 0..chunk_count as usize {
         let (cum, rel_end) = if c + 1 < chunk_count as usize {
             let cum = read_u32(bytes, 8 + c * 8)?;
@@ -860,10 +740,13 @@ fn decode_chunked_list(elem: &Schema, block_size: u16, bytes: &[u8]) -> Result<V
         }
         let expected_n = cum - prev_cum;
         let chunk = &bytes[chunks_base + prev_end..chunks_base + rel_end];
+        if chunk.len() < 2 {
+            return Err(Error::InvalidBoundary);
+        }
         let hdr = read_u16(chunk, 0)?;
         let n = hdr & MAX_CHUNK_ITEMS;
         let wide = (hdr & WIDE_CHUNK_FLAG) != 0;
-        if n == 0 || n > block_size || u32::from(n) != expected_n {
+        if n == 0 || n > BLOCK_SIZE || u32::from(n) != expected_n {
             return Err(Error::InvalidBoundary);
         }
         let dir_bytes = 2 + (n as usize - 1) * if wide { 4 } else { 2 };
@@ -887,59 +770,109 @@ fn decode_chunked_list(elem: &Schema, block_size: u16, bytes: &[u8]) -> Result<V
             if iend < iprev || iend > plen {
                 return Err(Error::InvalidBoundary);
             }
-            out.push(elem.decode(&payload[iprev..iend])?);
+            out.push(&payload[iprev..iend]);
             iprev = iend;
         }
         prev_cum = cum;
         prev_end = rel_end;
     }
+    Ok(out)
+}
+
+// ============================================================================
+// Unified List, Map, Set
+// ============================================================================
+
+fn encode_list(elem: &Schema, items: &[Value]) -> Result<Vec<u8>, Error> {
+    if elem.fixed_width()?.is_some() {
+        let count = u32::try_from(items.len()).map_err(|_| Error::Overflow)?;
+        let mut out = count.to_le_bytes().to_vec();
+        for item in items {
+            out.extend_from_slice(&elem.encode(item)?);
+        }
+        return Ok(out);
+    }
+    let mut encoded = Vec::with_capacity(items.len());
+    for item in items {
+        encoded.push(elem.encode(item)?);
+    }
+    encode_chunked_raw(&encoded)
+}
+
+fn decode_list(elem: &Schema, bytes: &[u8]) -> Result<Value, Error> {
+    if let Some(w) = elem.fixed_width()? {
+        let count = read_u32(bytes, 0)? as usize;
+        let expected = count
+            .checked_mul(w)
+            .and_then(|v| v.checked_add(4))
+            .ok_or(Error::Overflow)?;
+        check_exact(bytes, expected)?;
+        let mut out = Vec::with_capacity(count.min(bytes.len()));
+        for chunk in bytes[4..].chunks_exact(w) {
+            out.push(elem.decode(chunk)?);
+        }
+        return Ok(Value::List(out));
+    }
+    let raw = decode_chunked_raw(bytes)?;
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        out.push(elem.decode(item)?);
+    }
     Ok(Value::List(out))
 }
 
-fn encode_flat_map(
+fn encode_map(
     key: &KeySchema,
     val: &Schema,
     entries: &BTreeMap<Key, Value>,
 ) -> Result<Vec<u8>, Error> {
-    let _kw = key.fixed_width()?.ok_or(Error::InvalidSchema)?;
-    let count = u32::try_from(entries.len()).map_err(|_| Error::Overflow)?;
-    let mut out = count.to_le_bytes().to_vec();
-    let mut wire_entries: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(entries.len());
+    let kw_opt = key.fixed_width()?;
+    let vw_opt = val.fixed_width()?;
+    let mut wire: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(entries.len());
     for (k, v) in entries {
-        wire_entries.push((key.encode_key(k)?, val.encode(v)?));
+        wire.push((key.encode_key(k)?, val.encode(v)?));
     }
-    for i in 1..wire_entries.len() {
-        if wire_entries[i - 1].0 >= wire_entries[i].0 {
+    for i in 1..wire.len() {
+        if wire[i - 1].0 >= wire[i].0 {
             return Err(Error::UnsortedKeys);
         }
     }
-    if val.fixed_width()?.is_some() {
-        for (kb, vb) in wire_entries {
+    if kw_opt.is_some() && vw_opt.is_some() {
+        let count = u32::try_from(entries.len()).map_err(|_| Error::Overflow)?;
+        let mut out = count.to_le_bytes().to_vec();
+        for (kb, vb) in wire {
             out.extend_from_slice(&kb);
             out.extend_from_slice(&vb);
         }
         return Ok(out);
     }
-    let mut cursor = 0u32;
-    for (kb, vb) in &wire_entries {
-        cursor = cursor
-            .checked_add(u32::try_from(vb.len()).map_err(|_| Error::Overflow)?)
-            .ok_or(Error::Overflow)?;
-        out.extend_from_slice(kb);
-        out.extend_from_slice(&cursor.to_le_bytes());
+    let mut items = Vec::with_capacity(wire.len());
+    for (kb, vb) in wire {
+        let mut item = Vec::new();
+        if kw_opt.is_none() && vw_opt.is_none() {
+            let kl = u32::try_from(kb.len()).map_err(|_| Error::Overflow)?;
+            if kl <= 254 {
+                item.push(kl as u8);
+            } else {
+                item.push(0xFF);
+                item.extend_from_slice(&kl.to_le_bytes());
+            }
+        }
+        item.extend_from_slice(&kb);
+        item.extend_from_slice(&vb);
+        items.push(item);
     }
-    for (_, vb) in wire_entries {
-        out.extend_from_slice(&vb);
-    }
-    Ok(out)
+    encode_chunked_raw(&items)
 }
 
-fn decode_flat_map(key: &KeySchema, val: &Schema, bytes: &[u8]) -> Result<Value, Error> {
-    let kw = key.fixed_width()?.ok_or(Error::InvalidSchema)?;
-    let count = read_u32(bytes, 0)? as usize;
+fn decode_map(key: &KeySchema, val: &Schema, bytes: &[u8]) -> Result<Value, Error> {
+    let kw_opt = key.fixed_width()?;
+    let vw_opt = val.fixed_width()?;
     let mut out = BTreeMap::new();
     let mut prev_key: Option<&[u8]> = None;
-    if let Some(vw) = val.fixed_width()? {
+
+    if let (Some(kw), Some(vw)) = (kw_opt, vw_opt) {
+        let count = read_u32(bytes, 0)? as usize;
         let stride = kw.checked_add(vw).ok_or(Error::Overflow)?;
         let expected = 4usize
             .checked_add(count.checked_mul(stride).ok_or(Error::Overflow)?)
@@ -956,28 +889,52 @@ fn decode_flat_map(key: &KeySchema, val: &Schema, bytes: &[u8]) -> Result<Value,
                 }
             }
             prev_key = Some(kb);
-            let k = key.decode_key(kb)?;
-            let v = val.decode(&bytes[off + kw..off + stride])?;
-            out.insert(k, v);
+            out.insert(
+                key.decode_key(kb)?,
+                val.decode(&bytes[off + kw..off + stride])?,
+            );
         }
         return Ok(Value::Map(out));
     }
-    if count == 0 {
-        check_exact(bytes, 4)?;
-        return Ok(Value::Map(out));
-    }
-    let stride = kw.checked_add(4).ok_or(Error::Overflow)?;
-    let pstart = 4usize
-        .checked_add(count.checked_mul(stride).ok_or(Error::Overflow)?)
-        .ok_or(Error::Overflow)?;
-    if bytes.len() < pstart {
-        return Err(Error::Truncated);
-    }
-    let plen = bytes.len() - pstart;
-    let mut prev_end = 0usize;
-    for i in 0..count {
-        let off = 4 + i * stride;
-        let kb = &bytes[off..off + kw];
+
+    let raw = decode_chunked_raw(bytes)?;
+    for item in raw {
+        let (kb, vb) = match (kw_opt, vw_opt) {
+            (Some(kw), None) => {
+                if item.len() < kw {
+                    return Err(Error::Truncated);
+                }
+                (&item[..kw], &item[kw..])
+            }
+            (None, Some(vw)) => {
+                if item.len() < vw {
+                    return Err(Error::Truncated);
+                }
+                let kl = item.len() - vw;
+                (&item[..kl], &item[kl..])
+            }
+            (None, None) => {
+                let &b0 = item.first().ok_or(Error::Truncated)?;
+                let (hdr, kl) = if b0 < 0xFF {
+                    (1usize, b0 as usize)
+                } else {
+                    if item.len() < 5 {
+                        return Err(Error::Truncated);
+                    }
+                    let k = read_u32(item, 1)? as usize;
+                    if k < 255 {
+                        return Err(Error::InvalidBoundary);
+                    }
+                    (5usize, k)
+                };
+                let vs = hdr.checked_add(kl).ok_or(Error::Overflow)?;
+                if vs > item.len() {
+                    return Err(Error::InvalidBoundary);
+                }
+                (&item[hdr..vs], &item[vs..])
+            }
+            (Some(_), Some(_)) => unreachable!(),
+        };
         if let Some(prev) = prev_key {
             match prev.cmp(kb) {
                 std::cmp::Ordering::Less => {}
@@ -986,50 +943,57 @@ fn decode_flat_map(key: &KeySchema, val: &Schema, bytes: &[u8]) -> Result<Value,
             }
         }
         prev_key = Some(kb);
-        let end = read_u32(bytes, off + kw)? as usize;
-        if end < prev_end || end > plen {
-            return Err(Error::InvalidBoundary);
-        }
-        let k = key.decode_key(kb)?;
-        let v = val.decode(&bytes[pstart + prev_end..pstart + end])?;
-        out.insert(k, v);
-        prev_end = end;
-    }
-    if prev_end != plen {
-        return Err(Error::InvalidBoundary);
+        out.insert(key.decode_key(kb)?, val.decode(vb)?);
     }
     Ok(Value::Map(out))
 }
 
-fn encode_flat_set(key: &KeySchema, keys: &BTreeSet<Key>) -> Result<Vec<u8>, Error> {
-    let _kw = key.fixed_width()?.ok_or(Error::InvalidSchema)?;
-    let count = u32::try_from(keys.len()).map_err(|_| Error::Overflow)?;
-    let mut out = count.to_le_bytes().to_vec();
-    let mut prev: Option<Vec<u8>> = None;
+fn encode_set(key: &KeySchema, keys: &BTreeSet<Key>) -> Result<Vec<u8>, Error> {
+    let mut wire = Vec::with_capacity(keys.len());
     for k in keys {
-        let kb = key.encode_key(k)?;
-        if let Some(p) = &prev {
-            if *p >= kb {
-                return Err(Error::UnsortedKeys);
-            }
-        }
-        out.extend_from_slice(&kb);
-        prev = Some(kb);
+        wire.push(key.encode_key(k)?);
     }
-    Ok(out)
+    for i in 1..wire.len() {
+        if wire[i - 1] >= wire[i] {
+            return Err(Error::UnsortedKeys);
+        }
+    }
+    if key.fixed_width()?.is_some() {
+        let count = u32::try_from(keys.len()).map_err(|_| Error::Overflow)?;
+        let mut out = count.to_le_bytes().to_vec();
+        for kb in wire {
+            out.extend_from_slice(&kb);
+        }
+        return Ok(out);
+    }
+    encode_chunked_raw(&wire)
 }
 
-fn decode_flat_set(key: &KeySchema, bytes: &[u8]) -> Result<Value, Error> {
-    let kw = key.fixed_width()?.ok_or(Error::InvalidSchema)?;
-    let count = read_u32(bytes, 0)? as usize;
-    let expected = 4usize
-        .checked_add(count.checked_mul(kw).ok_or(Error::Overflow)?)
-        .ok_or(Error::Overflow)?;
-    check_exact(bytes, expected)?;
+fn decode_set(key: &KeySchema, bytes: &[u8]) -> Result<Value, Error> {
     let mut out = BTreeSet::new();
     let mut prev: Option<&[u8]> = None;
-    for i in 0..count {
-        let kb = &bytes[4 + i * kw..4 + (i + 1) * kw];
+    if let Some(kw) = key.fixed_width()? {
+        let count = read_u32(bytes, 0)? as usize;
+        let expected = 4usize
+            .checked_add(count.checked_mul(kw).ok_or(Error::Overflow)?)
+            .ok_or(Error::Overflow)?;
+        check_exact(bytes, expected)?;
+        for i in 0..count {
+            let kb = &bytes[4 + i * kw..4 + (i + 1) * kw];
+            if let Some(p) = prev {
+                match p.cmp(kb) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => return Err(Error::DuplicateKey),
+                    std::cmp::Ordering::Greater => return Err(Error::UnsortedKeys),
+                }
+            }
+            prev = Some(kb);
+            out.insert(key.decode_key(kb)?);
+        }
+        return Ok(Value::Set(out));
+    }
+    let raw = decode_chunked_raw(bytes)?;
+    for kb in raw {
         if let Some(p) = prev {
             match p.cmp(kb) {
                 std::cmp::Ordering::Less => {}
@@ -1041,357 +1005,4 @@ fn decode_flat_set(key: &KeySchema, bytes: &[u8]) -> Result<Value, Error> {
         out.insert(key.decode_key(kb)?);
     }
     Ok(Value::Set(out))
-}
-
-fn encode_paged_map(
-    key: &KeySchema,
-    val: Option<&Schema>,
-    page_size: u16,
-    entries: &BTreeMap<Key, Value>,
-) -> Result<Vec<u8>, Error> {
-    if !(MIN_PAGE_SIZE..=MAX_PAGE_SIZE).contains(&page_size) {
-        return Err(Error::InvalidSchema);
-    }
-    if entries.is_empty() {
-        return Ok(vec![0u8; 4]);
-    }
-    let n = u16::try_from(entries.len()).map_err(|_| Error::PageCapacity)?;
-    let mut wire = Vec::with_capacity(entries.len());
-    for (k, v) in entries {
-        let kb = key.encode_key(k)?;
-        let vb = match val {
-            Some(vs) => vs.encode(v)?,
-            None => Vec::new(),
-        };
-        wire.push((kb, vb));
-    }
-    for i in 1..wire.len() {
-        if wire[i - 1].0 >= wire[i].0 {
-            return Err(Error::UnsortedKeys);
-        }
-    }
-    let dir_end = 4usize + (n as usize) * 6;
-    let mut total = dir_end;
-    for (kb, vb) in &wire {
-        total = total
-            .checked_add(kb.len())
-            .and_then(|t| t.checked_add(vb.len()))
-            .ok_or(Error::Overflow)?;
-    }
-    if total > (page_size as usize) - 8 {
-        return Err(Error::PageCapacity);
-    }
-    let mut out = vec![0u8; total];
-    out[2..4].copy_from_slice(&n.to_le_bytes());
-    let mut cur = dir_end;
-    for (i, (kb, vb)) in wire.iter().enumerate() {
-        let s = 4 + i * 6;
-        out[s..s + 2].copy_from_slice(&(cur as u16).to_le_bytes());
-        out[s + 2..s + 4].copy_from_slice(&(kb.len() as u16).to_le_bytes());
-        out[s + 4..s + 6].copy_from_slice(&(vb.len() as u16).to_le_bytes());
-        out[cur..cur + kb.len()].copy_from_slice(kb);
-        out[cur + kb.len()..cur + kb.len() + vb.len()].copy_from_slice(vb);
-        cur += kb.len() + vb.len();
-    }
-    Ok(out)
-}
-
-fn check_non_overlapping(spans: &mut [(usize, usize)]) -> Result<(), Error> {
-    spans.sort_unstable();
-    for pair in spans.windows(2) {
-        if pair[0].1 > pair[1].0 {
-            return Err(Error::InvalidBoundary);
-        }
-    }
-    Ok(())
-}
-
-fn decode_paged_map(
-    key: &KeySchema,
-    val: Option<&Schema>,
-    page_size: u16,
-    bytes: &[u8],
-) -> Result<BTreeMap<Key, Value>, Error> {
-    if !(MIN_PAGE_SIZE..=MAX_PAGE_SIZE).contains(&page_size) {
-        return Err(Error::InvalidSchema);
-    }
-    if bytes.len() < 4 {
-        return Err(Error::Truncated);
-    }
-    let height = bytes[0];
-    if bytes[1] != 0 {
-        return Err(Error::InvalidFlags);
-    }
-    let mut out = BTreeMap::new();
-    if height == 0 {
-        if bytes.len() > page_size as usize {
-            return Err(Error::InvalidBoundary);
-        }
-        let n = read_u16(bytes, 2)? as usize;
-        let dir_end = 4 + n * 6;
-        if dir_end > bytes.len() {
-            return Err(Error::Truncated);
-        }
-        let mut cursor = dir_end;
-        let mut prev_key: Option<&[u8]> = None;
-        for i in 0..n {
-            let off = read_u16(bytes, 4 + i * 6)? as usize;
-            let klen = read_u16(bytes, 6 + i * 6)? as usize;
-            let vlen = read_u16(bytes, 8 + i * 6)? as usize;
-            if off != cursor {
-                return Err(Error::InvalidBoundary);
-            }
-            if klen + vlen > bytes.len() - cursor {
-                return Err(Error::Truncated);
-            }
-            let kb = &bytes[cursor..cursor + klen];
-            let vb = &bytes[cursor + klen..cursor + klen + vlen];
-            if let Some(prev) = prev_key {
-                match prev.cmp(kb) {
-                    std::cmp::Ordering::Less => {}
-                    std::cmp::Ordering::Equal => return Err(Error::DuplicateKey),
-                    std::cmp::Ordering::Greater => return Err(Error::UnsortedKeys),
-                }
-            }
-            prev_key = Some(kb);
-            let k = key.decode_key(kb)?;
-            let v = match val {
-                Some(vs) => vs.decode(vb)?,
-                None => {
-                    if vlen != 0 {
-                        return Err(Error::InvalidBoundary);
-                    }
-                    Value::Bool(false)
-                }
-            };
-            out.insert(k, v);
-            cursor += klen + vlen;
-        }
-        if cursor != bytes.len() {
-            return Err(Error::InvalidBoundary);
-        }
-        return Ok(out);
-    }
-
-    if height > MAX_TREE_HEIGHT {
-        return Err(Error::DepthExceeded);
-    }
-    if bytes.len() < 16 {
-        return Err(Error::Truncated);
-    }
-    let hdr_ps = read_u16(bytes, 2)?;
-    if hdr_ps != page_size {
-        return Err(Error::InvalidBoundary);
-    }
-    let hdr_count = read_u32(bytes, 4)?;
-    let page_count = read_u32(bytes, 8)?;
-    let root_page = read_u32(bytes, 12)?;
-    let ps = page_size as usize;
-    let expected_len = 16usize
-        .checked_add(
-            (page_count as usize)
-                .checked_mul(ps)
-                .ok_or(Error::Overflow)?,
-        )
-        .ok_or(Error::Overflow)?;
-    if page_count == 0 || root_page >= page_count || bytes.len() != expected_len {
-        return Err(Error::InvalidBoundary);
-    }
-
-    struct WalkCtx<'a> {
-        bytes: &'a [u8],
-        ps: usize,
-        page_count: u32,
-        key: &'a KeySchema,
-        val: Option<&'a Schema>,
-        visited: Vec<bool>,
-        expected_next_leaf: Option<u32>,
-        out: BTreeMap<Key, Value>,
-    }
-
-    fn walk(
-        ctx: &mut WalkCtx<'_>,
-        pid: u32,
-        level: u8,
-        lo: Option<&[u8]>,
-        hi: Option<&[u8]>,
-    ) -> Result<(), Error> {
-        if pid >= ctx.page_count {
-            return Err(Error::InvalidBoundary);
-        }
-        if ctx.visited[pid as usize] {
-            return Err(Error::InvalidBoundary);
-        }
-        ctx.visited[pid as usize] = true;
-        let base = 16 + (pid as usize) * ctx.ps;
-        let page = &ctx.bytes[base..base + ctx.ps];
-
-        if level == 0 {
-            if page[0] != PAGE_KIND_LEAF || page[1] != 0 {
-                return Err(Error::InvalidTag);
-            }
-            let n = read_u16(page, 2)? as usize;
-            let free_lo = read_u16(page, 4)? as usize;
-            let free_hi = read_u16(page, 6)? as usize;
-            let next_leaf = read_u32(page, 8)?;
-            if free_lo != 12 + n * 6 || free_lo > free_hi || free_hi > ctx.ps {
-                return Err(Error::InvalidBoundary);
-            }
-            if next_leaf != NO_PAGE && next_leaf >= ctx.page_count {
-                return Err(Error::InvalidBoundary);
-            }
-            match ctx.expected_next_leaf {
-                None => {}
-                Some(exp) if exp == pid => {}
-                Some(_) => return Err(Error::InvalidBoundary),
-            }
-            ctx.expected_next_leaf = Some(next_leaf);
-
-            let mut spans = Vec::with_capacity(n);
-            let mut prev_key: Option<&[u8]> = None;
-            for i in 0..n {
-                let s = 12 + i * 6;
-                let off = read_u16(page, s)? as usize;
-                let klen = read_u16(page, s + 2)? as usize;
-                let vlen = read_u16(page, s + 4)? as usize;
-                let total = klen + vlen;
-                if total > 0 {
-                    if off < free_hi || off + total > ctx.ps {
-                        return Err(Error::InvalidBoundary);
-                    }
-                    spans.push((off, off + total));
-                } else if off > ctx.ps {
-                    return Err(Error::InvalidBoundary);
-                }
-                let kb = &page[off..off + klen];
-                let vb = &page[off + klen..off + total];
-                if let Some(prev) = prev_key {
-                    match prev.cmp(kb) {
-                        std::cmp::Ordering::Less => {}
-                        std::cmp::Ordering::Equal => return Err(Error::DuplicateKey),
-                        std::cmp::Ordering::Greater => return Err(Error::UnsortedKeys),
-                    }
-                }
-                if let Some(lo_b) = lo {
-                    if kb < lo_b {
-                        return Err(Error::UnsortedKeys);
-                    }
-                }
-                if let Some(hi_b) = hi {
-                    if kb >= hi_b {
-                        return Err(Error::UnsortedKeys);
-                    }
-                }
-                prev_key = Some(kb);
-                let k = ctx.key.decode_key(kb)?;
-                let v = match ctx.val {
-                    Some(vs) => vs.decode(vb)?,
-                    None => {
-                        if vlen != 0 {
-                            return Err(Error::InvalidBoundary);
-                        }
-                        Value::Bool(false)
-                    }
-                };
-                ctx.out.insert(k, v);
-            }
-            check_non_overlapping(&mut spans)?;
-            return Ok(());
-        }
-
-        if page[0] != PAGE_KIND_INTERNAL || page[1] != level {
-            return Err(Error::InvalidTag);
-        }
-        let n_keys = read_u16(page, 2)? as usize;
-        if n_keys == 0 {
-            return Err(Error::InvalidBoundary);
-        }
-        let dir_end = 8 + n_keys * 8;
-        if dir_end > ctx.ps {
-            return Err(Error::Truncated);
-        }
-        let leftmost = read_u32(page, 4)?;
-        if leftmost >= ctx.page_count {
-            return Err(Error::InvalidBoundary);
-        }
-        let mut spans = Vec::with_capacity(n_keys);
-        let mut keys_meta: Vec<(usize, usize, u32)> = Vec::with_capacity(n_keys);
-        let mut prev_key: Option<&[u8]> = None;
-        for i in 0..n_keys {
-            let s = 8 + i * 8;
-            let koff = read_u16(page, s)? as usize;
-            let klen = read_u16(page, s + 2)? as usize;
-            let rchild = read_u32(page, s + 4)?;
-            if rchild >= ctx.page_count {
-                return Err(Error::InvalidBoundary);
-            }
-            if klen > 0 {
-                if koff < dir_end || koff + klen > ctx.ps {
-                    return Err(Error::InvalidBoundary);
-                }
-                spans.push((koff, koff + klen));
-            } else if koff > ctx.ps {
-                return Err(Error::InvalidBoundary);
-            }
-            let kb = &page[koff..koff + klen];
-            let _ = ctx.key.decode_key(kb)?;
-            if let Some(prev) = prev_key {
-                match prev.cmp(kb) {
-                    std::cmp::Ordering::Less => {}
-                    std::cmp::Ordering::Equal => return Err(Error::DuplicateKey),
-                    std::cmp::Ordering::Greater => return Err(Error::UnsortedKeys),
-                }
-            }
-            if let Some(lo_b) = lo {
-                if kb <= lo_b {
-                    return Err(Error::UnsortedKeys);
-                }
-            }
-            if let Some(hi_b) = hi {
-                if kb >= hi_b {
-                    return Err(Error::UnsortedKeys);
-                }
-            }
-            prev_key = Some(kb);
-            keys_meta.push((base + koff, base + koff + klen, rchild));
-        }
-        check_non_overlapping(&mut spans)?;
-
-        for child_idx in 0..=n_keys {
-            let (child_pid, clo, chi) = if child_idx == 0 {
-                let (ks, ke, _) = keys_meta[0];
-                (leftmost, lo, Some(&ctx.bytes[ks..ke]))
-            } else {
-                let (lks, lke, rchild) = keys_meta[child_idx - 1];
-                let chi = if child_idx < n_keys {
-                    let (rks, rke, _) = keys_meta[child_idx];
-                    Some(&ctx.bytes[rks..rke])
-                } else {
-                    hi
-                };
-                (rchild, Some(&ctx.bytes[lks..lke]), chi)
-            };
-            walk(ctx, child_pid, level - 1, clo, chi)?;
-        }
-        Ok(())
-    }
-
-    let mut ctx = WalkCtx {
-        bytes,
-        ps,
-        page_count,
-        key,
-        val,
-        visited: vec![false; page_count as usize],
-        expected_next_leaf: None,
-        out: BTreeMap::new(),
-    };
-    walk(&mut ctx, root_page, height, None, None)?;
-    if ctx.expected_next_leaf != Some(NO_PAGE)
-        || !ctx.visited.iter().all(|&v| v)
-        || ctx.out.len() != hdr_count as usize
-    {
-        return Err(Error::InvalidBoundary);
-    }
-    Ok(ctx.out)
 }

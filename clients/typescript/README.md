@@ -2,9 +2,9 @@
 
 Read, encode and lazily view [Blubber](https://github.com/moshthepitt/blubber) Solana accounts in TypeScript, and fetch them safely with `@solana/kit`.
 
-- **Tiny single JS/TS bundle:** `< 12 KiB` gzipped for browser, Node, Bun and Deno (zero `node:*` built-ins or `Buffer`). Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB each.
+- **Tiny single JS/TS bundle:** `~9.9 KiB` gzipped (`10,197 B`, no `node:*` built-ins or `Buffer`; 2 audited pure-JS deps: `@noble/hashes` and `@scure/base`) for browser, Node, Bun and Deno. Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB gzipped each.
 - **Zero-drift codegen:** Generate `schema.ts` and `@solana/kit` helpers straight from Rust with `blubber-codegen`, with discriminator (8-byte account type tag) and layout checks baked in.
-- **Lazy views:** Read one field or map entry directly from raw account bytes without decoding the whole account.
+- **Lazy views by default:** Read one field or map entry directly from raw account bytes in `O(1)` header time, validating each touched path on demand, or run a full upfront scan with `viewVerified`.
 
 ## Install
 
@@ -45,17 +45,18 @@ const all = await registry.fetchProgram(rpc, { onUnknown: 'skip' });
 ### 2. Decode, encode and lazy-view raw account bytes
 
 ```ts
-import { encodeAccountInto, viewAccount, viewAccountUnchecked } from 'blubber-client';
+import { encodeAccountInto, viewAccount, viewAccountVerified } from 'blubber-client';
 import { Queue } from './schema.js';
 
 const data = Queue.decode(rawAccountBytes);                          // ignores spare tail bytes
 const bytes = Queue.encode(data, { storageLen: 512, editGen: 1 });   // reserves spare capacity
 const end = encodeAccountInto(Queue, data, targetBuffer, 0);         // validates before writing byte 0
 
-const checked = viewAccount(Queue, bytes);                           // snapshots + full validation
-const lazy = viewAccountUnchecked(Queue, bytes);                     // O(1) lazy view
+const lazy = viewAccount(Queue, bytes);                              // O(1) header check + on-demand field validation (also Queue.view(bytes))
 const first = lazy.get('values').get(0);
-lazy.validate();
+lazy.validate();                                                     // optional full scan later
+
+const verified = viewAccountVerified(Queue, bytes);                  // snapshots + full upfront validation (also Queue.viewVerified(bytes))
 ```
 
 ### 3. Hand-written schemas (without codegen)
@@ -65,9 +66,9 @@ import { b, type Infer } from 'blubber-client';
 
 export const Queue = b.account('Queue', {
   authority: b.address(),
-  values: b.flatList(b.u64()),
-  notes: b.chunkedList(b.str(), 32),
-  book: b.pagedMap(b.str(), b.u64(), 2048),
+  values: b.list(b.u64()),
+  notes: b.list(b.str()),
+  book: b.map(b.str(), b.u64()),
 }).assertContract({ discriminatorHex: '<Queue::DISCRIMINATOR hex>', minAccountLen: 68, fixedPrefixLen: 32 });
 
 export type QueueData = Infer<typeof Queue>;
@@ -84,10 +85,10 @@ export type QueueData = Infer<typeof Queue>;
 | `[T; N]` (`N >= 1`) | `b.array(T, N)` | `readonly T[]` (accepts `Uint8Array` for `[u8; N]`) |
 | `#[blubber::newtype(repr = T)]` | `b.newtype(wireName, T, epoch?)` | same as `T` (distinct account identity) |
 | `Str` | `b.str()` | `string` (native `fatal: true` UTF-8) |
-| `Option<T>`, `FixedOption<T>` | `b.option(T)`, `b.taggedOption(T)`, `b.fixedOption(T)` | `T \| null` or `TaggedOption<T>` |
-| `FlatList<T>`, `ChunkedList<T, B>` | `b.flatList(T)` (`b.list`), `b.chunkedList(T, B = 32)` | `readonly T[]` |
-| `FlatMap<K, V>`, `PagedMap<K, V, P>` | `b.flatMap(K, V)`, `b.pagedMap(K, V, P = 2048)` (`b.map`) | `readonly [K, V][]` or `ReadonlyMap<K, V>` (`{ as: 'map' }`) |
-| `FlatSet<K>`, `PagedSet<K, P>` | `b.flatSet(K)`, `b.pagedSet(K, P = 2048)` (`b.set`) | `readonly K[]` or `ReadonlySet<K>` (`{ as: 'set' }`) |
+| `Option<T>`, `FixedOption<T>` | `b.option(T, { tagged? })`, `b.fixedOption(T, { tagged? })` | `T \| null` or `TaggedOption<T>` |
+| `List<T>` | `b.list(T)` | `readonly T[]` |
+| `Map<K, V>` | `b.map(K, V, { as? })` | `readonly [K, V][]` or `ReadonlyMap<K, V>` (`{ as: 'map' }`) |
+| `Set<K>` | `b.set(K, { as? })` | `readonly K[]` or `ReadonlySet<K>` (`{ as: 'set' }`) |
 | `#[blubber::record]` / `#[blubber::record(fixed)]` | `b.struct({...}, { wireNames? })`, `b.fixedStruct({...})` | plain object |
 | `#[blubber::record]` enum | `b.enum([...])`, `b.fixedEnum([...], { padded? })` | `{ __kind, ... }` (`blubber-codegen` wraps payload variants under `{ __kind, value }`) |
 
@@ -105,6 +106,6 @@ Round-trips 64/128-bit integers as decimal strings, non-finite floats and `-0` a
 
 ## Errors & Licence
 
-`BlubberErrorCode` mirrors `blubber_core::ErrorKind` (`0xB101`..`0xB126`). Every `BlubberError` exposes `kind`, `code`, `offset`, `path`, and optional `detail`.
+`BlubberErrorCode` mirrors `blubber_core::ErrorKind` (33 contiguous variants `1..=33`, codes `0xB101`..`0xB121`). Every `BlubberError` exposes `kind`, `code`, `offset`, `path`, and optional `detail`.
 
 Apache-2.0. See `LICENSE`.

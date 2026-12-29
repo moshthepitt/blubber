@@ -42,7 +42,7 @@ impl private::Sealed for Constrained {}
 /// Sealed type-level dispatch selecting `T` (`Pod`) or `Result<T>` (`Constrained`).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a valid Blubber fixed read mode",
-    label = "expected `blubber::Pod` or `blubber::Constrained`"
+    label = "expected `blubber::codecs::Pod` or `blubber::codecs::Constrained`"
 )]
 pub trait ReadMode: private::Sealed + 'static {
     /// `true` for [`Pod`] (every bit pattern is valid), `false` for [`Constrained`].
@@ -166,7 +166,6 @@ impl<T: Fixed<Mode = Pod>> PodFixed for T {
 }
 
 /// Sealed trait for canonical map/set keys (both fixed-width keys and variable `Str` keys).
-#[doc(alias = "MapKey")]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a valid Blubber map/set key (`Key`)",
     label = "supported keys are integers, `bool`, `Address`, `[T; N]` of `FixedKey`, `Str`, and `#[blubber::newtype]` wrappers"
@@ -176,13 +175,19 @@ pub trait Key: __private::MacroSealed + 'static {
     const FIXED_SIZE: Option<u32>;
     /// Whether canonical key bytes are UTF-8 (`true` for `Str`, `false` otherwise).
     const IS_UTF8: bool;
+    /// `false` only for unconstrained fixed keys whose exact-length bytes need no domain check.
+    const NEEDS_VALIDATION: bool = true;
     /// Canonical account identity wire descriptor for this key type.
     const WIRE_DESCRIPTOR: &'static W;
-    /// Borrowed input representation used for lookup/insert (`Self` for fixed keys, `&'a str` for `Str`).
-    type KeyRef<'a>;
+    /// Borrowed input representation used for lookup/mutation (`&'a Self` for fixed keys, `&'a str` for `Str`).
+    type KeyRef<'a>: Copy;
+    /// Initializer key representation used in `Init` slices (`Self` for fixed keys, `&'a str` for `Str`).
+    type KeyInit<'a>: Copy;
     /// Borrowed decoded key returned by map/set readers (`Self` for fixed keys, `&'a str` for `Str`).
     type Borrow<'a>: Copy;
 
+    /// Converts an initializer key reference into [`Self::KeyRef`].
+    fn init_as_ref<'a, 'b: 'a>(init: &'a Self::KeyInit<'b>) -> Self::KeyRef<'a>;
     /// Returns the exact canonical byte length required to encode `key`.
     fn encoded_key_len(key: Self::KeyRef<'_>) -> Result<u32>;
     /// Encodes `key` in canonical wire order into `dst`.
@@ -196,15 +201,18 @@ pub trait Key: __private::MacroSealed + 'static {
     fn validate_key(bytes: &[u8]) -> Result<()>;
     /// Decodes canonical key bytes into `Self::Borrow<'a>`.
     fn decode_key<'a>(bytes: &'a [u8]) -> Result<Self::Borrow<'a>>;
+    /// Decodes an already-validated `&str` slice (used by batched UTF-8 iterators on `Set<Str>`).
+    #[doc(hidden)]
+    #[inline(always)]
+    fn decode_str_trusted<'a>(_s: &'a str) -> Result<Self::Borrow<'a>> {
+        Err(Error::new(K::InvalidSchema, Error::NO_OFFSET))
+    }
 }
 
-/// Alias for [`Key`] (sealed map/set key trait supporting fixed keys and `Str`).
-pub use self::Key as MapKey;
-
-/// Sealed trait for fixed-width canonical map/set keys (`FlatMap`, `FlatSet`, and fixed `PagedMap`/`PagedSet`).
+/// Sealed trait for fixed-width canonical map/set keys (`Map` and `Set` batch operations).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a fixed-width Blubber map/set key (`FixedKey`)",
-    label = "`FlatMap` and `FlatSet` require a fixed-width key; use `PagedMap`/`PagedSet` for `Str` keys"
+    label = "this operation requires a fixed-width key (`FixedKey`)"
 )]
 pub trait FixedKey: Key + Fixed + Ord {
     /// Encodes `self` in canonical order into an exact-length destination slice (`dst.len() == Self::SIZE as usize`).
@@ -239,16 +247,19 @@ pub(crate) fn check_exact_len(bytes: &[u8], expected: usize) -> Result<()> {
 }
 
 macro_rules! impl_key_bridge {
-    ([$($gen:tt)*] $ty:ty, $size:expr, $val:expr) => {
+    ([$($gen:tt)*] $ty:ty, $size:expr, $nv:expr, $val:expr) => {
         impl<$($gen)*> Key for $ty {
             const FIXED_SIZE: Option<u32> = Some($size);
             const IS_UTF8: bool = false;
+            const NEEDS_VALIDATION: bool = $nv;
             const WIRE_DESCRIPTOR: &'static W = <$ty as Fixed>::WIRE_DESCRIPTOR;
-            type KeyRef<'a> = $ty;
+            type KeyRef<'a> = &'a $ty;
+            type KeyInit<'a> = $ty;
             type Borrow<'a> = $ty;
-            #[inline(always)] fn encoded_key_len(_: $ty) -> Result<u32> { Ok($size) }
-            #[inline(always)] fn encode_key_into(k: $ty, d: &mut [u8]) -> Result<()> { check_exact_len(d, $size as usize)?; k.encode_key(d); Ok(()) }
-            #[inline(always)] fn as_wire_key_bytes<'a>(k: &'a Self::KeyRef<'_>) -> Option<&'a [u8]> { k.as_key_bytes() }
+            #[inline(always)] fn init_as_ref<'a, 'b: 'a>(init: &'a $ty) -> &'a $ty { init }
+            #[inline(always)] fn encoded_key_len(_: &$ty) -> Result<u32> { Ok($size) }
+            #[inline(always)] fn encode_key_into(k: &$ty, d: &mut [u8]) -> Result<()> { check_exact_len(d, $size as usize)?; (*k).encode_key(d); Ok(()) }
+            #[inline(always)] fn as_wire_key_bytes<'a>(k: &'a Self::KeyRef<'_>) -> Option<&'a [u8]> { (*k).as_key_bytes() }
             #[inline(always)] fn validate_key(b: &[u8]) -> Result<()> { ($val)(b) }
             #[inline(always)] fn decode_key(b: &[u8]) -> Result<$ty> { Self::decode_fixed_key(b) }
         }
@@ -286,7 +297,7 @@ fn read_arr<const N: usize>(b: &[u8]) -> [u8; N] {
 macro_rules! impl_int {
     ($($ty:ty => ($sz:literal, $desc:expr, $m:literal)),* $(,)?) => {$(
         impl_fixed_leaf!($ty, $sz, Pod, $desc, |b: &[u8]| <$ty>::from_le_bytes(read_arr::<$sz>(b)), |v: $ty, d: &mut [u8]| d[..$sz].copy_from_slice(&v.to_le_bytes()));
-        impl_key_bridge!([] $ty, $sz, |b: &[u8]| check_exact_len(b, $sz));
+        impl_key_bridge!([] $ty, $sz, false, |b: &[u8]| check_exact_len(b, $sz));
         impl FixedKey for $ty {
             #[inline(always)] fn encode_key(self, d: &mut [u8]) { let mut be = self.to_be_bytes(); be[0] ^= $m; d[..$sz].copy_from_slice(&be); }
             #[inline(always)] fn decode_fixed_key(b: &[u8]) -> Result<$ty> {
@@ -306,9 +317,9 @@ impl_int!(
 );
 
 macro_rules! impl_scalar_key {
-    ($($ty:ty, $sz:literal, $mode:ty, $desc:expr, $rd:expr, $en:expr, $vl:expr, |$ks:ident| $kb:expr;)*) => {$(
+    ($($ty:ty, $sz:literal, $mode:ty, $nv:expr, $desc:expr, $rd:expr, $en:expr, $vl:expr, |$ks:ident| $kb:expr;)*) => {$(
         impl_fixed_leaf!($ty, $sz, $mode, $desc, $rd, $en);
-        impl_key_bridge!([] $ty, $sz, $vl);
+        impl_key_bridge!([] $ty, $sz, $nv, $vl);
         impl FixedKey for $ty {
             #[inline(always)] fn encode_key(self, d: &mut [u8]) { ($en)(self, d); }
             #[inline(always)] fn as_key_bytes(&self) -> Option<&[u8]> { let $ks = self; $kb }
@@ -317,10 +328,10 @@ macro_rules! impl_scalar_key {
     )*};
 }
 impl_scalar_key! {
-    bool, 1, Constrained, W::Bool,
+    bool, 1, Constrained, true, W::Bool,
         |b: &[u8]| match b[0] { 0 => Ok(false), 1 => Ok(true), _ => Err(Error::new(K::InvalidBool, 0)) },
         |v: bool, d: &mut [u8]| { d[0] = u8::from(v); }, |b: &[u8]| bool::decode(b).map(|_| ()), |_v| None;
-    Address, 32, Pod, W::Address,
+    Address, 32, Pod, false, W::Address,
         |b: &[u8]| Address::new_from_array(read_arr::<32>(b)),
         |v: Address, d: &mut [u8]| d[..32].copy_from_slice(v.as_array()), |b: &[u8]| check_exact_len(b, 32), |v| Some(v.as_array().as_slice());
 }
@@ -427,7 +438,7 @@ impl<T: Fixed, const N: usize> Fixed for [T; N] {
     }
 }
 
-impl_key_bridge!([T: FixedKey, const N: usize] [T; N], <Self as Fixed>::SIZE, |b: &[u8]| {
+impl_key_bridge!([T: FixedKey, const N: usize] [T; N], <Self as Fixed>::SIZE, <T as Key>::NEEDS_VALIDATION, |b: &[u8]| {
     check_exact_len(b, Self::SIZE as usize)?;
     let s = T::SIZE as usize;
     for i in 0..N { T::validate_key(&b[i * s..(i + 1) * s]).map_err(|e| e.rebase((i * s) as u32))?; }
@@ -449,31 +460,5 @@ impl<T: FixedKey, const N: usize> FixedKey for [T; N] {
         Constrained::try_array_from_fn(|i| {
             T::decode_fixed_key(&bytes[i * s..][..s]).map_err(|e| e.rebase((i * s) as u32))
         })
-    }
-}
-
-/// Zero-overhead borrowed reader over a pre-bounded fixed prefix slice.
-#[derive(Copy, Clone, Debug)]
-pub struct FixedBuf<'a> {
-    bytes: &'a [u8],
-    base: usize,
-}
-
-impl<'a> FixedBuf<'a> {
-    /// Creates a fixed prefix reader anchored at byte offset `base` inside `bytes`.
-    #[inline(always)]
-    pub const fn new(bytes: &'a [u8], base: usize) -> Self {
-        Self { bytes, base }
-    }
-    /// Reads a [`Fixed`] field at relative byte offset `offset`.
-    #[inline(always)]
-    pub fn read_fixed<T: Fixed>(&self, offset: u32) -> FixedOut<T> {
-        let start = self.base + offset as usize;
-        T::read_exact(&self.bytes[start..start + T::SIZE as usize])
-    }
-    /// Reads a [`Fixed`] field at compile-time constant relative byte offset `OFFSET`.
-    #[inline(always)]
-    pub fn read_fixed_at<T: Fixed, const OFFSET: u32>(&self) -> FixedOut<T> {
-        self.read_fixed::<T>(OFFSET)
     }
 }

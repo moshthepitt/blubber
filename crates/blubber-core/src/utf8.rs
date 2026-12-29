@@ -301,138 +301,6 @@ pub proof fn utf8_boundary_split(bytes: Seq<u8>, at: int, pos: int)
     }
 }
 
-/// Returns `true` iff `pos` is a UTF-8 character boundary within a valid UTF-8 slice.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn is_char_boundary(bytes: &[u8], pos: usize) -> (result: bool)
-    ensures result == boundary_in_payload(bytes@, pos as int),
-    no_unwind
-{
-    if pos > bytes.len() {
-        false
-    } else if pos == bytes.len() {
-        true
-    } else {
-        (bytes[pos] & 0xC0) != 0x80
-    }
-}
-
-/// Start offset of segment `seg` (`0 <= seg <= boundaries.len()`) in a chunk payload.
-pub open spec fn chunk_segment_start(boundaries: Seq<u32>, seg: int) -> int
-    recommends 0 <= seg <= boundaries.len(),
-{
-    if seg == 0 { 0 } else { boundaries[seg - 1] as int }
-}
-
-/// Exclusive end offset of segment `seg` (`0 <= seg <= boundaries.len()`) in a chunk payload.
-pub open spec fn chunk_segment_end(payload_len: int, boundaries: Seq<u32>, seg: int) -> int
-    recommends 0 <= seg <= boundaries.len(),
-{
-    if seg == boundaries.len() { payload_len } else { boundaries[seg] as int }
-}
-
-/// Exact acceptance predicate for [`validate_utf8_chunk_batched`].
-pub open spec fn chunk_boundaries_valid(payload: Seq<u8>, boundaries: Seq<u32>) -> bool {
-    &&& payload.len() <= u32::MAX
-    &&& utf8_valid(payload, 0)
-    &&& forall|i: int| 0 <= i < boundaries.len() ==> {
-        let end = #[trigger] boundaries[i] as int;
-        let prev = if i == 0 { 0int } else { boundaries[i - 1] as int };
-        prev <= end && boundary_in_payload(payload, end)
-    }
-}
-
-/// Validates a contiguous UTF-8 chunk payload once and checks every inner boundary.
-///
-/// Runs [`validate_utf8`] once on `payload`, then verifies that `boundaries` are
-/// monotone within `0..=payload.len()` and that each inner boundary lands on a
-/// UTF-8 character boundary (`end == payload.len() || (payload[end] & 0xC0) != 0x80`).
-/// Proves every resulting sub-slice `payload[prev..end]` (including the trailing
-/// segment) is valid UTF-8.
-#[allow(dead_code)]
-pub fn validate_utf8_chunk_batched(payload: &[u8], boundaries: &[u32]) -> (result: Result<()>)
-    ensures
-        result.is_ok() == chunk_boundaries_valid(payload@, boundaries@),
-        result.is_ok() ==> forall|seg: int| 0 <= seg <= boundaries@.len() ==> {
-            let start = #[trigger] chunk_segment_start(boundaries@, seg);
-            let end = chunk_segment_end(payload@.len() as int, boundaries@, seg);
-            0 <= start <= end <= payload@.len()
-                && utf8_valid(payload@.subrange(start, end), 0)
-        },
-        result.is_err() ==> crate::error::fault_within(result.unwrap_err(), payload@.len()),
-    no_unwind
-{
-    match validate_utf8(payload) {
-        Ok(()) => {},
-        Err(error) => return Err(error),
-    }
-    let mut prev: u32 = 0;
-    let mut i: usize = 0;
-    while i < boundaries.len()
-        invariant
-            0 <= i <= boundaries.len(),
-            payload.len() <= u32::MAX,
-            utf8_valid(payload@, 0),
-            prev as int == if i == 0 { 0int } else { boundaries@[i - 1] as int },
-            0 <= prev as int <= payload.len(),
-            utf8_valid(payload@, prev as int),
-            forall|k: int| 0 <= k < i ==> {
-                let end = #[trigger] boundaries@[k] as int;
-                let p = if k == 0 { 0int } else { boundaries@[k - 1] as int };
-                p <= end && boundary_in_payload(payload@, end)
-            },
-            forall|seg: int| 0 <= seg < i ==> {
-                let start = #[trigger] chunk_segment_start(boundaries@, seg);
-                let end = chunk_segment_end(payload@.len() as int, boundaries@, seg);
-                0 <= start <= end <= payload@.len()
-                    && utf8_valid(payload@.subrange(start, end), 0)
-            },
-        decreases boundaries.len() - i,
-    {
-        let end = boundaries[i];
-        if end < prev || (end as usize) > payload.len() {
-            let off = if (end as usize) <= payload.len() { end } else { Error::NO_OFFSET };
-            proof {
-                assert(!chunk_boundaries_valid(payload@, boundaries@)) by {
-                    if chunk_boundaries_valid(payload@, boundaries@) {
-                        let b = boundaries@[i as int] as int;
-                        assert(prev as int <= b && boundary_in_payload(payload@, b));
-                    }
-                }
-            }
-            return Err(Error::new(ErrorKind::InvalidBoundary, off));
-        }
-        let end_idx = end as usize;
-        if end_idx < payload.len() && (payload[end_idx] & 0xC0) == 0x80 {
-            proof {
-                assert(!boundary_in_payload(payload@, end as int));
-                assert(!chunk_boundaries_valid(payload@, boundaries@)) by {
-                    if chunk_boundaries_valid(payload@, boundaries@) {
-                        let b = boundaries@[i as int] as int;
-                        assert(boundary_in_payload(payload@, b));
-                    }
-                }
-            }
-            return Err(Error::new(ErrorKind::InvalidUtf8, end));
-        }
-        proof {
-            utf8_boundary_split(payload@, prev as int, end as int);
-            let seg = i as int;
-            assert(chunk_segment_start(boundaries@, seg) == prev as int);
-            assert(chunk_segment_end(payload@.len() as int, boundaries@, seg) == end as int);
-        }
-        prev = end;
-        i += 1;
-    }
-    proof {
-        utf8_boundary_split(payload@, prev as int, payload@.len() as int);
-        let last_seg = boundaries@.len() as int;
-        assert(chunk_segment_start(boundaries@, last_seg) == prev as int);
-        assert(chunk_segment_end(payload@.len() as int, boundaries@, last_seg) == payload@.len() as int);
-    }
-    Ok(())
-}
-
 /// Decoded little-endian boundary word `i` from a packed `u16` or `u32` directory slice.
 pub open spec fn encoded_boundary_at(end_words_le: Seq<u8>, i: int, wide_u32: bool) -> int
     recommends
@@ -487,7 +355,7 @@ pub open spec fn encoded_boundaries_valid(
 
 /// Validates a contiguous UTF-8 chunk payload once against packed `u16` or `u32` LE inner ends.
 ///
-/// Designed for `ChunkedList<Str, B>` chunks: reads `count` inner boundary words
+/// Designed for chunked variable `List`/`Map`/`Set` chunks: reads `count` inner boundary words
 /// from `end_words_le` (`u16` LE when `wide_u32 == false`, `u32` LE when `wide_u32 == true`),
 /// runs [`validate_utf8`] once on `payload`, and verifies monotonicity and UTF-8
 /// character boundaries for every sub-slice.
@@ -624,70 +492,8 @@ pub fn validate_utf8_u16_boundaries(
 
 #[cfg(all(test, not(verus_only)))]
 mod utf8_tests {
-    use super::{is_char_boundary, validate_utf8_chunk_batched, validate_utf8_u16_boundaries};
+    use super::validate_utf8_u16_boundaries;
     use crate::{Error, ErrorKind};
-
-    #[test]
-    fn chunk_batched_accepts_valid_multibyte_boundaries_and_empty_segments() {
-        // "a" (1) + "¢" (2) + "€" (3) + "🦀" (4) = 10 bytes
-        let payload = "a¢€🦀".as_bytes();
-        assert_eq!(payload.len(), 10);
-        assert!(is_char_boundary(payload, 0));
-        assert!(is_char_boundary(payload, 1));
-        assert!(!is_char_boundary(payload, 2));
-        assert!(is_char_boundary(payload, 3));
-        assert!(!is_char_boundary(payload, 4));
-        assert!(!is_char_boundary(payload, 5));
-        assert!(is_char_boundary(payload, 6));
-        assert!(!is_char_boundary(payload, 7));
-        assert!(!is_char_boundary(payload, 8));
-        assert!(!is_char_boundary(payload, 9));
-        assert!(is_char_boundary(payload, 10));
-        assert!(!is_char_boundary(payload, 11));
-
-        assert_eq!(validate_utf8_chunk_batched(payload, &[]), Ok(()));
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[0, 1, 1, 3, 6, 10, 10]),
-            Ok(())
-        );
-        assert_eq!(validate_utf8_chunk_batched(b"", &[0, 0]), Ok(()));
-    }
-
-    #[test]
-    fn chunk_batched_rejects_mid_scalar_and_out_of_order_and_invalid_payload() {
-        let payload = "a¢€🦀".as_bytes();
-        // Splits "¢" at offset 2
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[1, 2, 6]),
-            Err(Error::new(ErrorKind::InvalidUtf8, 2))
-        );
-        // Splits "€" at offset 4
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[3, 4]),
-            Err(Error::new(ErrorKind::InvalidUtf8, 4))
-        );
-        // Splits "🦀" at offset 9
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[6, 9]),
-            Err(Error::new(ErrorKind::InvalidUtf8, 9))
-        );
-        // Out of order boundaries
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[6, 3]),
-            Err(Error::new(ErrorKind::InvalidBoundary, 3))
-        );
-        // Out of range boundary
-        assert_eq!(
-            validate_utf8_chunk_batched(payload, &[1, 11]),
-            Err(Error::new(ErrorKind::InvalidBoundary, Error::NO_OFFSET))
-        );
-        // Invalid payload itself fails before boundary check
-        let bad = [b'a', 0xff, b'b'];
-        assert_eq!(
-            validate_utf8_chunk_batched(&bad, &[1, 2]),
-            Err(Error::new(ErrorKind::InvalidUtf8, 1))
-        );
-    }
 
     #[test]
     fn u16_and_u32_packed_boundaries_validate_and_reject_identically() {

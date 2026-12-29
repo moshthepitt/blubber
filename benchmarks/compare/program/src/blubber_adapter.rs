@@ -1,36 +1,36 @@
-//! Unified Blubber v0.6.0 public Pinocchio API adapter sharing operations and oracles
+//! Unified Blubber v0.7.0 public Pinocchio API adapter sharing operations and oracles
 //! across lazy (`lib 13`), checked (`lib 14`), and mixed (`lib 1`) policies.
 
 use super::*;
 use blubber::pinocchio::{self, Grow, Payer, RefundPolicy};
-use blubber::{Address, ChunkedList, FlatList, FlatMap, Str};
+use blubber::{Address, List, Map, Str};
 
 /// Workload 1 (`List<u64>`): flat packed fixed-width list.
 #[blubber::account]
 pub struct Numbers {
     /// Complete collection measured by this workload.
-    pub value: FlatList<u64>,
+    pub value: List<u64>,
 }
 
-/// Workload 2 (`Map<Address, u64>`): compact sorted `FlatMap<Address, u64>`.
+/// Workload 2 (`Map<Address, u64>`): compact sorted flat `Map<Address, u64>`.
 #[blubber::account]
 pub struct PublicKeyMap {
     /// Complete collection measured by this workload.
-    pub value: FlatMap<Address, u64>,
+    pub value: Map<Address, u64>,
 }
 
-/// Workload 3 (`List<Str>`): v0.6 `ChunkedList<Str>` (32-item chunks, 2-byte inner offsets).
+/// Workload 3 (`List<Str>`): unified chunked `List<Str>` (32-item chunks, 2-byte inner offsets).
 #[blubber::account]
 pub struct Words {
     /// Complete collection measured by this workload.
-    pub value: ChunkedList<Str>,
+    pub value: List<Str>,
 }
 
-/// Workload 4 (`Map<Address, Str>`): compact sorted `FlatMap<Address, Str>`.
+/// Workload 4 (`Map<Address, Str>`): unified chunked sorted `Map<Address, Str>`.
 #[blubber::account]
 pub struct KeyWords {
     /// Complete collection measured by this workload.
-    pub value: FlatMap<Address, Str>,
+    pub value: Map<Address, Str>,
 }
 
 #[inline(always)]
@@ -38,12 +38,14 @@ pub(super) fn grow_policy(w: u8, op: u8, n: usize) -> Grow<'static> {
     let bytes: u32 = match (w, op) {
         (1, 4) => 8,
         (2, 2) => 40,
-        (3, 3) if n > 0 => ChunkedList::<Str>::push_bytes(GROWN.len() as u32)
+        (3, 3) if n > 0 => List::<Str>::push_var_bytes(GROWN.len() as u32)
             .unwrap_or(128)
             .max(128),
         (3, 4) | (3, 5) if n > 0 => (n * (GROWN.len() - 8) + 256).min(10_240) as u32,
-        (4, 2) => (32 + 4 + EQUAL.len()) as u32,
-        (4, 3) => (n * 9) as u32,
+        (4, 2) => Map::<Address, Str>::insert_var_bytes(32, EQUAL.len() as u32)
+            .unwrap_or(128)
+            .max(128),
+        (4, 3) if n > 0 => (n * 9 + 256).min(10_240) as u32,
         _ => 0,
     };
     if bytes == 0 {
@@ -92,7 +94,7 @@ fn run_map_read(root: PublicKeyMapRef<'_>, op: u8, n: usize) -> blubber::Result<
 fn run_words_read(root: WordsRef<'_>, op: u8) -> blubber::Result<u64> {
     let mut out = 0;
     if op == 1 {
-        for x in root.value()?.iter_str()? {
+        for x in root.value()?.iter()? {
             out += text_sum(x?);
         }
     }
@@ -133,7 +135,7 @@ fn run_map_edit(mut root: PublicKeyMapMut<'_>, op: u8, n: usize) -> blubber::Res
         10 => {}
         2 => {
             root.value()
-                .insert(Address::new_from_array(insert_key(n)), SET)?;
+                .insert(&Address::new_from_array(insert_key(n)), SET)?;
         }
         3 => {
             let _ = root
@@ -153,7 +155,7 @@ fn run_words_edit(mut root: WordsMut<'_>, op: u8, n: usize) -> blubber::Result<(
         2 | 3 => {
             if n > 0 {
                 root.value()
-                    .replace((n / 2) as u32, if op == 2 { EQUAL } else { GROWN })?;
+                    .set((n / 2) as u32, if op == 2 { EQUAL } else { GROWN })?;
             }
         }
         4 => {
@@ -172,7 +174,7 @@ fn run_keywords_edit(mut root: KeyWordsMut<'_>, op: u8, n: usize) -> blubber::Re
         10 => {}
         2 => {
             root.value()
-                .insert(Address::new_from_array(insert_key(n)), EQUAL)?;
+                .insert(&Address::new_from_array(insert_key(n)), EQUAL)?;
         }
         3 => rewrite_keywords(&mut root, n)?,
         _ => unreachable!(),
@@ -183,7 +185,7 @@ fn run_keywords_edit(mut root: KeyWordsMut<'_>, op: u8, n: usize) -> blubber::Re
 #[inline(never)]
 fn rewrite_words(root: &mut WordsMut<'_>, n: usize) -> blubber::Result<()> {
     let mut staged = Vec::<[u8; 17]>::with_capacity(n);
-    for old in root.value().as_ref()?.iter_str()? {
+    for old in root.value().as_ref()?.iter()? {
         let old = old?;
         if old.len() != 8 {
             return Err(blubber::ErrorKind::InvalidBoundary.into());
@@ -201,7 +203,7 @@ fn rewrite_words(root: &mut WordsMut<'_>, n: usize) -> blubber::Result<()> {
 fn rewrite_keywords(root: &mut KeyWordsMut<'_>, n: usize) -> blubber::Result<()> {
     let mut keys = Vec::<Address>::with_capacity(n);
     let mut staged = Vec::<[u8; 17]>::with_capacity(n);
-    for entry in root.value().as_ref()?.iter_str()? {
+    for entry in root.value().as_ref()?.iter()? {
         let (k, old) = entry?;
         if old.len() != 8 {
             return Err(blubber::ErrorKind::InvalidBoundary.into());
@@ -221,7 +223,7 @@ fn rewrite_keywords(root: &mut KeyWordsMut<'_>, n: usize) -> blubber::Result<()>
 fn do_read<A: blubber::Account, const CHECKED: bool>(
     state: &mut AccountView,
     id: &Address,
-    f: impl FnOnce(A::Ref<'_>) -> blubber::Result<u64>,
+    f: impl FnOnce(A::Ref<'_>) -> Result<u64, ProgramError>,
 ) -> Result<u64, ProgramError> {
     let op = pinocchio::account::<A>(state, id);
     if CHECKED {
@@ -237,7 +239,7 @@ fn do_edit<A: blubber::Account, const CHECKED: bool>(
     id: &Address,
     grow: Grow<'_>,
     trim: bool,
-    f: impl FnOnce(A::Mut<'_>) -> blubber::Result<()>,
+    f: impl FnOnce(A::Mut<'_>) -> Result<(), ProgramError>,
 ) -> Result<(), ProgramError> {
     let grown = pinocchio::account::<A>(state, id).skip_auth().grow(grow)?;
     match (CHECKED, trim) {
@@ -248,7 +250,7 @@ fn do_edit<A: blubber::Account, const CHECKED: bool>(
     }
 }
 
-/// Executes a comparison operation using Blubber v0.6's public Pinocchio API.
+/// Executes a comparison operation using Blubber v0.7's public Pinocchio API.
 ///
 /// - `<false, false>`: lazy (`blubber_trusted`, ID 13)
 /// - `<true, true>`: full verified (`blubber_checked`, ID 14)
@@ -262,10 +264,10 @@ pub fn run<const CHECKED_READ: bool, const CHECKED_EDIT: bool>(
 ) -> Result<u64, ProgramError> {
     if op == 0 || matches!((w, op), (1, 1 | 2) | (2, 1 | 5) | (3, 1) | (4, 1)) {
         return match w {
-            1 => do_read::<Numbers, CHECKED_READ>(state, id, |r| run_numbers_read(r, op, n)),
-            2 => do_read::<PublicKeyMap, CHECKED_READ>(state, id, |r| run_map_read(r, op, n)),
-            3 => do_read::<Words, CHECKED_READ>(state, id, |r| run_words_read(r, op)),
-            4 => do_read::<KeyWords, CHECKED_READ>(state, id, |r| run_keywords_read(r, op, n)),
+            1 => do_read::<Numbers, CHECKED_READ>(state, id, |r| Ok(run_numbers_read(r, op, n)?)),
+            2 => do_read::<PublicKeyMap, CHECKED_READ>(state, id, |r| Ok(run_map_read(r, op, n)?)),
+            3 => do_read::<Words, CHECKED_READ>(state, id, |r| Ok(run_words_read(r, op)?)),
+            4 => do_read::<KeyWords, CHECKED_READ>(state, id, |r| Ok(run_keywords_read(r, op, n)?)),
             _ => Err(ProgramError::InvalidInstructionData),
         };
     }
@@ -273,16 +275,16 @@ pub fn run<const CHECKED_READ: bool, const CHECKED_EDIT: bool>(
     let grow = grow_policy(w, op, n);
     match w {
         1 => do_edit::<Numbers, CHECKED_EDIT>(state, id, grow, op == 5 && n > 0, |r| {
-            run_numbers_edit(r, op, n)
+            Ok(run_numbers_edit(r, op, n)?)
         })?,
         2 => do_edit::<PublicKeyMap, CHECKED_EDIT>(state, id, grow, op == 3 && n > 0, |r| {
-            run_map_edit(r, op, n)
+            Ok(run_map_edit(r, op, n)?)
         })?,
         3 => do_edit::<Words, CHECKED_EDIT>(state, id, grow, matches!(op, 3..=5) && n > 0, |r| {
-            run_words_edit(r, op, n)
+            Ok(run_words_edit(r, op, n)?)
         })?,
-        4 => do_edit::<KeyWords, CHECKED_EDIT>(state, id, grow, false, |r| {
-            run_keywords_edit(r, op, n)
+        4 => do_edit::<KeyWords, CHECKED_EDIT>(state, id, grow, op == 2 || (op == 3 && n > 0), |r| {
+            Ok(run_keywords_edit(r, op, n)?)
         })?,
         _ => return Err(ProgramError::InvalidInstructionData),
     }

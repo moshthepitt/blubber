@@ -117,21 +117,21 @@ fn blubber(
     switch: bool,
 ) -> Result<u64, ProgramError> {
     if op == READ {
-        return Ok(if shape == VARIABLE {
+        return if shape == VARIABLE {
             blubber_pinocchio::account::<BlubberVariableRoot>(state, id).read(|root| {
-                Ok::<u64, blubber::Error>(match root.value()? {
+                Ok(match root.value()? {
                     BlubberVariableRef::Empty => 0,
                     BlubberVariableRef::Label(text) => text_sum(text),
                 })
-            })?
+            })
         } else {
             blubber_pinocchio::account::<BlubberFixedRoot>(state, id).read(|root| {
-                Ok::<u64, blubber::Error>(match root.value()? {
+                Ok(match root.value()? {
                     BlubberFixed::Bid(n) => n,
                     BlubberFixed::Ask(n) => n ^ 1,
                 })
-            })?
-        });
+            })
+        };
     }
     if shape == VARIABLE {
         let grow = if switch {
@@ -147,10 +147,10 @@ fn blubber(
             .grow(grow)?;
         if switch {
             grown.edit_and_trim(RefundPolicy::Keep, |mut root| {
-                root.set_value(BlubberVariableInit::Empty)
+                Ok(root.set_value(BlubberVariableInit::Empty)?)
             })?;
         } else {
-            grown.edit(|mut root| root.set_value(BlubberVariableInit::Label(GROWN_LABEL)))?;
+            grown.edit(|mut root| Ok(root.set_value(BlubberVariableInit::Label(GROWN_LABEL))?))?;
         }
     } else {
         blubber_pinocchio::account::<BlubberFixedRoot>(state, id)
@@ -161,7 +161,7 @@ fn blubber(
                 } else {
                     BlubberFixed::Bid(NEXT_AMOUNT)
                 });
-                Ok::<(), blubber::Error>(())
+                Ok(())
             })?;
     }
     Ok(0)

@@ -3,7 +3,7 @@
 //! Exercises `create` (`Signer`, `CanonicalPda`, `PdaWithBump`, `Payer::{Prepaid, Signer, Pda}`,
 //! reserve), `read`, `read_verified`, `authorize` -> `grow` -> `edit` / `edit_verified`,
 //! `RefundPolicy::{Keep, Always, IfRentExempt}`, `close` tombstone, `cpi_locked`,
-//! `edit_pair`, `write_migrated_slice`, and 3-way `FlatMapMut::get_disjoint_mut`.
+//! `edit_pair`, `write_migrated_slice`, and 3-way `MapMut::get_disjoint_mut`.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
@@ -32,12 +32,12 @@ pub struct LifecycleVault {
     pub fees_bps: [u16; 4],
     /// Monotonic counter.
     pub counter: u64,
-    /// Flat balances map for `upsert` & `get_disjoint_mut<3>`.
-    pub balances: FlatMap<Address, u64>,
+    /// Sorted map of balances for `upsert` & `get_disjoint_mut<3>`.
+    pub balances: Map<Address, u64>,
     /// Variable string notes.
-    pub notes: FlatList<Str>,
+    pub notes: List<Str>,
     /// Fixed list for atomic batch `extend`.
-    pub scores: FlatList<u64>,
+    pub scores: List<u64>,
 }
 
 /// Seed helper for tests.
@@ -277,10 +277,8 @@ pub fn process_instruction(
             let [state, ..] = accounts else {
                 return Err(ProgramError::NotEnoughAccountKeys);
             };
-            let out =
-                bp::account_readonly::<LifecycleVault>(state, program_id).read_verified(|v| {
-                    Ok::<u64, Error>(v.counter().wrapping_add(u64::from(v.notes()?.len()?)))
-                })?;
+            let out = bp::account_readonly::<LifecycleVault>(state, program_id)
+                .read_verified(|v| Ok(v.counter().wrapping_add(u64::from(v.notes()?.len()?))))?;
             set_return_data(&out.to_le_bytes());
             Ok(())
         }
@@ -291,7 +289,7 @@ pub fn process_instruction(
                 return Err(ProgramError::NotEnoughAccountKeys);
             };
             let out = bp::account_readonly::<LifecycleVault>(state, program_id)
-                .read(|v| Ok::<u64, Error>(v.counter()))?;
+                .read(|v| Ok(v.counter()))?;
             set_return_data(&out.to_le_bytes());
             Ok(())
         }
@@ -316,8 +314,9 @@ pub fn process_instruction(
                     let next = v.counter() + 1;
                     v.set_counter(next);
                     let cur = v.balances().get(&actor)?.unwrap_or(0);
-                    let _ = v.balances().upsert(actor, cur + 100)?;
-                    v.notes().push("ok")
+                    let _ = v.balances().upsert(&actor, cur + 100)?;
+                    v.notes().push("ok")?;
+                    Ok(())
                 })
         }
         // 6: Grow::None edit (0 Rent::get, 0 CPIs)
@@ -332,7 +331,8 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     let next = v.counter() + 1;
                     v.set_counter(next);
-                    v.scores().extend(&[10, 20])
+                    v.scores().extend(&[10, 20])?;
+                    Ok(())
                 })
         }
         // 7: Grow::Spare with Payer::Prepaid: [7, spare_lo, spare_hi]
@@ -351,7 +351,8 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     let next = v.counter() + 1;
                     v.set_counter(next);
-                    v.notes().push("prepaid")
+                    v.notes().push("prepaid")?;
+                    Ok(())
                 })
         }
         // 8: Grow::Spare with Payer::Pda: [8, spare_lo, spare_hi, bump]
@@ -377,7 +378,8 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     let next = v.counter() + 1;
                     v.set_counter(next);
-                    v.notes().push("pda")
+                    v.notes().push("pda")?;
+                    Ok(())
                 })
         }
         // 9: Failure-after-write inside edit closure -> atomic rollback
@@ -391,7 +393,7 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     v.set_counter(999);
                     v.set_fees_bps([1, 2, 3, 4]);
-                    Err::<(), Error>(ErrorKind::Unauthorized.into())
+                    Err(Error::from(ErrorKind::Unauthorized).into())
                 })
         }
         // 10: explicit trim with RefundPolicy::Always(recipient)
@@ -444,7 +446,8 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     let next = v.counter() + 1;
                     v.set_counter(next);
-                    v.notes().push("before-cpi")
+                    v.notes().push("before-cpi")?;
+                    Ok(())
                 })?;
             {
                 let state_ref: &AccountView = &*state;
@@ -461,10 +464,11 @@ pub fn process_instruction(
                 .edit(|mut v| {
                     let next = v.counter() + 10;
                     v.set_counter(next);
-                    v.notes().push("after-cpi")
+                    v.notes().push("after-cpi")?;
+                    Ok(())
                 })
         }
-        // 14: 3-way get_disjoint_mut transfer on FlatMap<Address, u64>
+        // 14: 3-way get_disjoint_mut transfer on Map<Address, u64>
         14 => {
             ix.finish()?;
             let [state, ..] = accounts else {
@@ -481,7 +485,7 @@ pub fn process_instruction(
                     src.set(src.get() - 100);
                     dst.set(dst.get() + 99);
                     fee.set(fee.get() + 1);
-                    Ok::<(), Error>(())
+                    Ok(())
                 })
         }
         // 15: dual-PDA create (PDA state funded by Payer::Pda): [15, state_bump, payer_bump]
@@ -523,14 +527,14 @@ pub fn process_instruction(
                 .edit_verified(|mut v| {
                     let next = v.counter().wrapping_add(3);
                     v.set_counter(next);
-                    Ok::<u64, Error>(next)
+                    Ok(next)
                 })?;
             let lazy = bp::account::<LifecycleVault>(state, program_id)
                 .skip_auth()
                 .edit(|mut v| {
                     let next = v.counter().wrapping_add(4);
                     v.set_counter(next);
-                    Ok::<u64, Error>(next)
+                    Ok(next)
                 })?;
             let mut ret = [0u8; 16];
             ret[..8].copy_from_slice(&checked.to_le_bytes());
@@ -573,7 +577,7 @@ pub fn process_instruction(
             let [a, b, ..] = accounts else {
                 return Err(ProgramError::NotEnoughAccountKeys);
             };
-            bp::edit_pair::<LifecycleVault, LifecycleVault, (), Error>(
+            bp::edit_pair::<LifecycleVault, LifecycleVault, ()>(
                 a,
                 b,
                 program_id,
@@ -581,11 +585,11 @@ pub fn process_instruction(
                     let na = va
                         .counter()
                         .checked_sub(delta)
-                        .ok_or(ErrorKind::ArithmeticOverflow)?;
+                        .ok_or(Error::from(ErrorKind::ArithmeticOverflow))?;
                     let nb = vb
                         .counter()
                         .checked_add(delta)
-                        .ok_or(ErrorKind::ArithmeticOverflow)?;
+                        .ok_or(Error::from(ErrorKind::ArithmeticOverflow))?;
                     va.set_counter(na);
                     vb.set_counter(nb);
                     Ok(())

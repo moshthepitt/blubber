@@ -29,7 +29,7 @@ const ERROR_KINDS = errorNamesMatch[1].split(' ');
 const KIND_INDEX = new Map(ERROR_KINDS.map((k, i) => [k, i + 1]).filter(([k]) => k));
 const KIND_RE = new RegExp(`'(${ERROR_KINDS.filter(Boolean).join('|')})'`, 'g');
 
-// Fold internal BlubberErrorKind string literals in core modules to their 1..38 ErrorKind
+// Fold internal BlubberErrorKind string literals in core modules to their 1..33 ErrorKind
 // discriminant while keeping full symbolic BlubberErrorKind names in source and runtime errors.
 const foldErrorKinds = {
   name: 'fold-error-kinds',
@@ -41,7 +41,7 @@ const foldErrorKinds = {
   },
 };
 
-// Bundle core modules into dist/index.js (<= 8,192 B gzipped, zero dual-BlubberError risk).
+// Bundle core modules into dist/index.js (<= 10 KiB gzipped, zero dual-BlubberError risk).
 await build({
   ...shared,
   entryPoints: ['src/index.ts'],

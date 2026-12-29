@@ -9,6 +9,7 @@ import {
   identityPreimage,
   isBlubberError,
   viewAccount,
+  viewAccountVerified,
   type AnyAccountSchema,
   type BlubberErrorKind,
 } from 'blubber-client';
@@ -78,7 +79,7 @@ const FixedLimits = b.fixedStruct(
   { wireNames: { limit: 'max_limit' } },
 );
 const DemoLimits = b.fixedStruct({ enabled: b.bool(), limit: b.u16() });
-const VarRecord = b.struct({ name: b.str(), tags: b.flatList(b.u32()) });
+const VarRecord = b.struct({ name: b.str(), tags: b.list(b.u32()) });
 
 const EqualSide = b.fixedEnum(
   [b.tuple('Bid', 0, b.u32()), b.tuple('Ask', 1, b.f32())],
@@ -152,35 +153,31 @@ const AllTagsAcct = b.account(
     event: PaddedEvent,
     text: b.str(),
     opt_var: b.option(b.str()),
-    flat_u64: b.flatList(b.u64()),
-    flat_rec: b.flatList(VarRecord),
-    chunked: b.chunkedList(b.str(), 4),
-    flat_map: b.flatMap(b.address(), b.u64()),
-    flat_map_signed: b.flatMap(b.i32(), b.str()),
-    paged_addr: b.pagedMap(b.address(), b.u64(), 256),
-    paged_str: b.pagedMap(b.str(), b.str(), 256),
-    flat_set: b.flatSet(b.address()),
-    paged_set: b.pagedSet(b.str(), 256),
+    list_u64: b.list(b.u64()),
+    list_rec: b.list(VarRecord),
+    list_str: b.list(b.str()),
+    map_flat: b.map(b.address(), b.u64()),
+    map_signed_var: b.map(b.i32(), b.str()),
+    map_str_u64: b.map(b.str(), b.u64()),
+    map_str_str: b.map(b.str(), b.str()),
+    set_flat: b.set(b.address()),
+    set_str: b.set(b.str()),
     status: VarStatus,
   },
   { epoch: 3 },
 );
 
-const PagedStressAcct = b.account(
-  'parity.v2.paged_stress',
+const ChunkedStressAcct = b.account(
+  'parity.v2.chunked_stress',
   {
     tag: b.u32(),
-    addr_map: b.pagedMap(b.address(), b.u64(), 256),
-    str_map: b.pagedMap(b.str(), b.str(), 256),
-    str_set: b.pagedSet(b.str(), 256),
+    log: b.list(b.str()),
+    str_u64: b.map(b.str(), b.u64()),
+    str_str: b.map(b.str(), b.str()),
+    str_set: b.set(b.str()),
   },
   { epoch: 1 },
 );
-
-const ChunkedAcct = b.account('parity.v2.chunked', {
-  id: b.u32(),
-  log: b.chunkedList(b.str(), 4),
-});
 
 const WireNameA = b.account(
   'parity.v2.wire_name',
@@ -209,7 +206,7 @@ const CustomDiscAcct = b.account(
 
 const QuickstartQueueMirror = b.account('Queue', {
   authority: b.address(),
-  values: b.flatList(b.u64()),
+  values: b.list(b.u64()),
 });
 
 const DemoMyAccountMirror = b.account('MyAccount', {
@@ -217,12 +214,12 @@ const DemoMyAccountMirror = b.account('MyAccount', {
   counter: b.u64(),
   limits: DemoLimits,
   opt_code: b.fixedOption(b.u32()),
-  records: b.flatList(VarRecord),
-  log: b.chunkedList(b.str(), 4),
-  balances: b.flatMap(b.address(), b.u64()),
-  labels: b.pagedMap(b.str(), b.str(), 256),
-  members: b.flatSet(MemberId),
-  tags: b.pagedSet(b.str(), 256),
+  records: b.list(VarRecord),
+  log: b.list(b.str()),
+  balances: b.map(b.address(), b.u64()),
+  labels: b.map(b.str(), b.str()),
+  members: b.set(MemberId),
+  tags: b.set(b.str()),
   note: b.str(),
   memo: b.option(b.str()),
   status: DemoStatus,
@@ -230,9 +227,8 @@ const DemoMyAccountMirror = b.account('MyAccount', {
 
 const SCHEMAS: Readonly<Record<string, AnyAccountSchema>> = {
   scalars: ScalarsAcct,
-  all_14_tags: AllTagsAcct,
-  paged_stress: PagedStressAcct,
-  chunked: ChunkedAcct,
+  all_15_tags: AllTagsAcct,
+  chunked_stress: ChunkedStressAcct,
   wire_name_a: WireNameA,
   wire_name_b: WireNameB,
   addr_tag4: AddrIdentityAcct,
@@ -254,14 +250,14 @@ const CODEC_VECTORS: CodecVectorsFile = JSON.parse(
 );
 
 // ============================================================================
-// 1. Identity v2 Bit-for-Bit Parity
+// 1. Identity v2 Bit-for-Bit Parity (All 15 WireDescriptor Tags)
 // ============================================================================
 
-describe('Rust↔TS Parity: Identity v2 vectors (verification/identity-vectors.json)', () => {
-  it('matches every Rust WireDescriptor v2, SHA-256 preimage, discriminator, and layout metadata bit-for-bit', () => {
-    assert.equal(IDENTITY_VECTORS.format_version, 2);
+describe('Rust↔TS Parity: Identity vectors (verification/identity-vectors.json)', () => {
+  it('matches every Rust WireDescriptor (tags 1..=15), SHA-256 preimage, discriminator, and layout metadata bit-for-bit', () => {
+    assert.equal(IDENTITY_VECTORS.format_version, 3);
     assert.equal(IDENTITY_VECTORS.wire_version, 2);
-    assert.ok(IDENTITY_VECTORS.vectors.length >= 14);
+    assert.ok(IDENTITY_VECTORS.vectors.length >= 13);
 
     for (const v of IDENTITY_VECTORS.vectors) {
       const acct = SCHEMAS[v.schema_key];
@@ -288,14 +284,14 @@ describe('Rust↔TS Parity: Identity v2 vectors (verification/identity-vectors.j
 });
 
 // ============================================================================
-// 2. Wire v2 Valid Codec Parity (core.ts + viewAccount + json.ts)
+// 2. Wire v2 Valid Codec Parity (core.ts + viewAccountVerified + viewAccount + json.ts)
 // ============================================================================
 
 describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vectors.json)', () => {
-  it('decodes, views, JSON-roundtrips, and re-encodes every Rust v0.6 vector bit-for-bit', () => {
-    assert.equal(CODEC_VECTORS.format_version, 2);
+  it('decodes, views, JSON-roundtrips, and re-encodes every Rust v0.7 vector bit-for-bit', () => {
+    assert.equal(CODEC_VECTORS.format_version, 3);
     assert.equal(CODEC_VECTORS.wire_version, 2);
-    assert.ok(CODEC_VECTORS.valid.length >= 13);
+    assert.ok(CODEC_VECTORS.valid.length >= 12);
 
     for (const v of CODEC_VECTORS.valid) {
       const acct = SCHEMAS[v.schema];
@@ -323,55 +319,52 @@ describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vect
         `${v.name}: json roundtrip mismatch`,
       );
 
-      // 3. Checked-by-default viewAccount parity + lazy collection accessors
-      const view = viewAccount(acct, rustBytes);
+      // 3. viewAccountVerified + lazy viewAccount parity + lazy collection accessors
+      const view = viewAccountVerified(acct, rustBytes);
       assert.equal(view.usedLen, v.used_len, `${v.name}: view.usedLen`);
       assert.equal(view.storageLen, v.storage_len, `${v.name}: view.storageLen`);
       assert.equal(view.editGen, v.edit_gen, `${v.name}: view.editGen`);
       assert.deepEqual(
         JSON.parse(JSON.stringify(toJsonValue(acct, view.toObject()))),
         v.expected_json,
-        `${v.name}: viewAccount.toObject mismatch`,
+        `${v.name}: viewAccountVerified.toObject mismatch`,
       );
 
-      if (v.schema === 'paged_stress') {
-        const pv = viewAccount(PagedStressAcct, rustBytes);
-        const addrEntries = v.expected_json.addr_map as [string, string][];
-        const strEntries = v.expected_json.str_map as [string, string][];
+      if (v.schema === 'chunked_stress') {
+        const cv = viewAccount(ChunkedStressAcct, rustBytes);
+        const expectedLog = v.expected_json.log as string[];
+        const strU64Entries = v.expected_json.str_u64 as [string, string][];
+        const strStrEntries = v.expected_json.str_str as [string, string][];
         const setEntries = v.expected_json.str_set as string[];
 
-        const addrView = pv.get('addr_map');
-        assert.equal(addrView.len, addrEntries.length, `${v.name}: addr_map.len`);
-        for (const [k, val] of addrEntries) {
-          assert.equal(addrView.has(k), true, `${v.name}: addr_map.has(${k})`);
-          assert.equal(addrView.get(k), BigInt(val), `${v.name}: addr_map.get(${k})`);
-        }
-        assert.equal(addrView.get('11111111111111111111111111111111'), undefined);
-
-        const strView = pv.get('str_map');
-        assert.equal(strView.len, strEntries.length, `${v.name}: str_map.len`);
-        for (const [k, val] of strEntries) {
-          assert.equal(strView.has(k), true, `${v.name}: str_map.has(${k})`);
-          assert.equal(strView.get(k), val, `${v.name}: str_map.get(${k})`);
-        }
-        assert.equal(strView.get('__absent__'), undefined);
-
-        const setView = pv.get('str_set');
-        assert.equal(setView.len, setEntries.length, `${v.name}: str_set.len`);
-        for (const k of setEntries) {
-          assert.equal(setView.has(k), true, `${v.name}: str_set.has(${k})`);
-        }
-        assert.equal(setView.has('__absent__'), false);
-      }
-
-      if (v.schema === 'chunked') {
-        const cv = viewAccount(ChunkedAcct, rustBytes);
-        const expectedLog = v.expected_json.log as string[];
         const logView = cv.get('log');
         assert.equal(logView.len, expectedLog.length, `${v.name}: log.len`);
         for (let i = 0; i < expectedLog.length; i++) {
           assert.equal(logView.get(i), expectedLog[i], `${v.name}: log.get(${i})`);
         }
+
+        const u64View = cv.get('str_u64');
+        assert.equal(u64View.len, strU64Entries.length, `${v.name}: str_u64.len`);
+        for (const [k, val] of strU64Entries) {
+          assert.equal(u64View.has(k), true, `${v.name}: str_u64.has(${k})`);
+          assert.equal(u64View.get(k), BigInt(val), `${v.name}: str_u64.get(${k})`);
+        }
+        assert.equal(u64View.get('__absent__'), undefined);
+
+        const strView = cv.get('str_str');
+        assert.equal(strView.len, strStrEntries.length, `${v.name}: str_str.len`);
+        for (const [k, val] of strStrEntries) {
+          assert.equal(strView.has(k), true, `${v.name}: str_str.has(${k})`);
+          assert.equal(strView.get(k), val, `${v.name}: str_str.get(${k})`);
+        }
+        assert.equal(strView.get('__absent__'), undefined);
+
+        const setView = cv.get('str_set');
+        assert.equal(setView.len, setEntries.length, `${v.name}: str_set.len`);
+        for (const k of setEntries) {
+          assert.equal(setView.has(k), true, `${v.name}: str_set.has(${k})`);
+        }
+        assert.equal(setView.has('__absent__'), false);
       }
 
       // 4. Re-encode parity
@@ -388,7 +381,7 @@ describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vect
         });
         assert.equal(toHex(reencodedFromJson), v.bytes_hex, `${v.name}: JSON->encode bit-for-bit mismatch`);
       } else {
-        // Mode 1 B+Tree built via Rust online splits: TS encodes canonical packed Mode 1 B+Tree,
+        // Multi-chunk collections built via online splits: TS encodes canonical 32-packed chunks,
         // which must decode & view identically and re-encode bit-for-bit idempotently.
         const tsEncoded = acct.encode(env.data, { editGen: v.edit_gen });
         const tsEnv = acct.decodeEnvelope(tsEncoded);
@@ -396,16 +389,16 @@ describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vect
         assert.deepEqual(
           JSON.parse(JSON.stringify(toJsonValue(acct, tsEnv.data))),
           v.expected_json,
-          `${v.name}: TS Mode 1 decode mismatch`,
+          `${v.name}: TS multi-chunk decode mismatch`,
         );
-        const tsView = viewAccount(acct, tsEncoded);
+        const tsView = viewAccountVerified(acct, tsEncoded);
         assert.deepEqual(
           JSON.parse(JSON.stringify(toJsonValue(acct, tsView.toObject()))),
           v.expected_json,
-          `${v.name}: TS Mode 1 viewAccount mismatch`,
+          `${v.name}: TS multi-chunk viewAccountVerified mismatch`,
         );
         const tsReencoded = acct.encode(tsEnv.data, { editGen: v.edit_gen });
-        assert.equal(toHex(tsReencoded), toHex(tsEncoded), `${v.name}: TS Mode 1 re-encode idempotency`);
+        assert.equal(toHex(tsReencoded), toHex(tsEncoded), `${v.name}: TS multi-chunk re-encode idempotency`);
       }
     }
   });
@@ -417,7 +410,7 @@ describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vect
 
 describe('Rust↔TS Parity: Corrupt-byte negative vectors (exact ErrorKind & offset)', () => {
   it('matches Rust ErrorKind, custom code, and exact byte offset on every corrupt vector', () => {
-    assert.ok(CODEC_VECTORS.invalid.length >= 30);
+    assert.ok(CODEC_VECTORS.invalid.length >= 35);
 
     for (const v of CODEC_VECTORS.invalid) {
       const acct = SCHEMAS[v.schema];
@@ -446,25 +439,25 @@ describe('Rust↔TS Parity: Corrupt-byte negative vectors (exact ErrorKind & off
       assert.equal(tried.error.code, v.error_code, `${v.name} (tryDecode): code`);
       assert.equal(tried.error.offset, v.offset, `${v.name} (tryDecode): offset`);
 
-      // viewAccount() (checked-by-default)
+      // viewAccountVerified() (full-scan)
       let viewErr: unknown;
       try {
-        viewAccount(acct, bad);
+        viewAccountVerified(acct, bad);
       } catch (e) {
         viewErr = e;
       }
       assert.ok(
         isBlubberError(viewErr, v.error_kind),
-        `${v.name} (viewAccount): expected ${v.error_kind}, got ${String(viewErr)}`,
+        `${v.name} (viewAccountVerified): expected ${v.error_kind}, got ${String(viewErr)}`,
       );
-      assert.equal(viewErr.code, v.error_code, `${v.name} (viewAccount): code`);
-      assert.equal(viewErr.offset, v.offset, `${v.name} (viewAccount): offset`);
+      assert.equal(viewErr.code, v.error_code, `${v.name} (viewAccountVerified): code`);
+      assert.equal(viewErr.offset, v.offset, `${v.name} (viewAccountVerified): offset`);
     }
   });
 });
 
 // ============================================================================
-// 4. Deterministic Pseudo-Random Cross-Language Fuzz Roundtrip (>= 200 cases)
+// 4. Deterministic Pseudo-Random Cross-Language Fuzz Roundtrip (250 cases)
 // ============================================================================
 
 function mulberry32(seed: number): () => number {
@@ -478,8 +471,8 @@ function mulberry32(seed: number): () => number {
 }
 
 describe('Deterministic Wire v2 fuzz roundtrip (250 randomized complex accounts)', () => {
-  it('verifies decode(encode(v)) == v, viewAccount parity, and lossless JSON parity across 250 cases', () => {
-    const rng = mulberry32(0x2026_0600);
+  it('verifies decode(encode(v)) == v, viewAccount/viewAccountVerified parity, and lossless JSON parity across 250 cases', () => {
+    const rng = mulberry32(0x2026_0700);
     const randInt = (lo: number, hi: number): number => lo + Math.floor(rng() * (hi - lo + 1));
     const randU64 = (): bigint => (BigInt(randInt(0, 0xffff_ffff)) << 32n) | BigInt(randInt(0, 0xffff_ffff));
     const randAddr = (seed: number): string => {
@@ -536,43 +529,43 @@ describe('Deterministic Wire v2 fuzz roundtrip (250 randomized complex accounts)
             ? ({ __kind: 'Cancelled' as const, 0: randInt(0, 0xffff_ffff), 1: randStr() })
             : ({ __kind: 'Active' as const, score: randU64(), memo: randStr() });
 
-      // Generate unique keys for maps/sets, crossing Mode 0 <-> Mode 1 thresholds on PagedMap/PagedSet!
-      const flatMapLen = randInt(0, 6);
-      const flatMapKeys = new Set<string>();
-      while (flatMapKeys.size < flatMapLen) flatMapKeys.add(randAddr(iter * 10 + flatMapKeys.size));
-      const flat_map: [string, bigint][] = [...flatMapKeys].map((k) => [k, randU64()]);
+      const mapFlatLen = randInt(0, 6);
+      const mapFlatKeys = new Set<string>();
+      while (mapFlatKeys.size < mapFlatLen) mapFlatKeys.add(randAddr(iter * 10 + mapFlatKeys.size));
+      const map_flat: [string, bigint][] = [...mapFlatKeys].map((k) => [k, randU64()]);
 
       const signedLen = randInt(0, 6);
       const signedKeys = new Set<number>();
       while (signedKeys.size < signedLen) signedKeys.add(randInt(-5000, 5000));
-      const flat_map_signed: [number, string][] = [...signedKeys].map((k) => [k, randStr()]);
+      const map_signed_var: [number, string][] = [...signedKeys].map((k) => [k, randStr()]);
 
-      // Every 5th iteration pushes >= 12 entries into paged_addr/paged_str/paged_set to hit Mode 1 B+Tree!
-      const stressMode1 = iter % 5 === 0;
-      const pagedAddrLen = stressMode1 ? randInt(10, 18) : randInt(0, 4);
-      const pagedAddrKeys = new Set<string>();
-      while (pagedAddrKeys.size < pagedAddrLen) pagedAddrKeys.add(randAddr(iter * 31 + pagedAddrKeys.size));
-      const paged_addr: [string, bigint][] = [...pagedAddrKeys].map((k) => [k, randU64()]);
+      // Every 5th iteration pushes > 32 entries into chunked collections to exercise multi-chunk B = 32!
+      const multiChunk = iter % 5 === 0;
+      const strU64Len = multiChunk ? randInt(33, 42) : randInt(0, 5);
+      const map_str_u64: [string, bigint][] = Array.from({ length: strU64Len }, (_, j) => [
+        `u${iter}_${j.toString().padStart(2, '0')}`,
+        randU64(),
+      ]);
 
-      const pagedStrLen = stressMode1 ? randInt(14, 24) : randInt(0, 5);
-      const paged_str: [string, string][] = Array.from({ length: pagedStrLen }, (_, j) => [
-        `k${iter}_${j}_${WORDS[j % WORDS.length]!}`,
+      const strStrLen = multiChunk ? randInt(33, 42) : randInt(0, 5);
+      const map_str_str: [string, string][] = Array.from({ length: strStrLen }, (_, j) => [
+        j === 0 && multiChunk ? `long_${'k'.repeat(255)}_${iter}` : `k${iter}_${j}_${WORDS[j % WORDS.length]!}`,
         randStr(),
       ]);
 
-      const flatSetLen = randInt(0, 5);
-      const flatSetKeys = new Set<string>();
-      while (flatSetKeys.size < flatSetLen) flatSetKeys.add(randAddr(iter * 53 + flatSetKeys.size));
-      const flat_set = [...flatSetKeys];
+      const setFlatLen = randInt(0, 5);
+      const setFlatKeys = new Set<string>();
+      while (setFlatKeys.size < setFlatLen) setFlatKeys.add(randAddr(iter * 53 + setFlatKeys.size));
+      const set_flat = [...setFlatKeys];
 
-      const pagedSetLen = stressMode1 ? randInt(18, 30) : randInt(0, 5);
-      const paged_set = Array.from({ length: pagedSetLen }, (_, j) => `s${iter}_${j.toString().padStart(2, '0')}`);
+      const setStrLen = multiChunk ? randInt(33, 42) : randInt(0, 5);
+      const set_str = Array.from({ length: setStrLen }, (_, j) => `s${iter}_${j.toString().padStart(2, '0')}`);
 
-      const chunkedLen = randInt(0, 14);
-      const chunked = Array.from({ length: chunkedLen }, () => randStr());
+      const listStrLen = multiChunk ? randInt(33, 45) : randInt(0, 8);
+      const list_str = Array.from({ length: listStrLen }, () => randStr());
 
-      const flatRecLen = randInt(0, 4);
-      const flat_rec = Array.from({ length: flatRecLen }, () => ({
+      const listRecLen = randInt(0, 4);
+      const list_rec = Array.from({ length: listRecLen }, () => ({
         name: randStr(),
         tags: Array.from({ length: randInt(0, 4) }, () => randInt(0, 0xffff_ffff)),
       }));
@@ -592,15 +585,15 @@ describe('Deterministic Wire v2 fuzz roundtrip (250 randomized complex accounts)
         event,
         text: randStr(),
         opt_var: randInt(0, 1) === 1 ? randStr() : null,
-        flat_u64: Array.from({ length: randInt(0, 6) }, () => randU64()),
-        flat_rec,
-        chunked,
-        flat_map,
-        flat_map_signed,
-        paged_addr,
-        paged_str,
-        flat_set,
-        paged_set,
+        list_u64: Array.from({ length: randInt(0, 6) }, () => randU64()),
+        list_rec,
+        list_str,
+        map_flat,
+        map_signed_var,
+        map_str_u64,
+        map_str_str,
+        set_flat,
+        set_str,
         status,
       };
 
@@ -619,28 +612,28 @@ describe('Deterministic Wire v2 fuzz roundtrip (250 randomized complex accounts)
       const reencoded = AllTagsAcct.encode(env.data, { editGen, storageLen: padded.length });
       assert.equal(toHex(reencoded), toHex(padded), `iter ${iter}: re-encode mismatch`);
 
-      // 2. Checked viewAccount parity + spot-check collection views
-      const view = viewAccount(AllTagsAcct, padded);
+      // 2. Verified & lazy view parity + spot-check chunked collection views
+      const view = viewAccountVerified(AllTagsAcct, padded);
       const canonicalJson = JSON.parse(JSON.stringify(toJsonValue(AllTagsAcct, env.data)));
       assert.deepEqual(
         JSON.parse(JSON.stringify(toJsonValue(AllTagsAcct, view.toObject()))),
         canonicalJson,
-        `iter ${iter}: viewAccount mismatch`,
+        `iter ${iter}: viewAccountVerified mismatch`,
       );
-      if (paged_addr.length > 0) {
-        const [k, v0] = paged_addr[0]!;
-        assert.equal(view.get('paged_addr').get(k), v0, `iter ${iter}: paged_addr view.get`);
+      if (map_str_u64.length > 0) {
+        const [k, v0] = map_str_u64[map_str_u64.length - 1]!;
+        assert.equal(view.get('map_str_u64').get(k), v0, `iter ${iter}: map_str_u64 view.get`);
       }
-      if (paged_str.length > 0) {
-        const [k, v0] = paged_str[0]!;
-        assert.equal(view.get('paged_str').get(k), v0, `iter ${iter}: paged_str view.get`);
+      if (map_str_str.length > 0) {
+        const [k, v0] = map_str_str[0]!;
+        assert.equal(view.get('map_str_str').get(k), v0, `iter ${iter}: map_str_str view.get`);
       }
-      if (paged_set.length > 0) {
-        assert.equal(view.get('paged_set').has(paged_set[0]!), true, `iter ${iter}: paged_set view.has`);
+      if (set_str.length > 0) {
+        assert.equal(view.get('set_str').has(set_str[set_str.length - 1]!), true, `iter ${iter}: set_str view.has`);
       }
-      if (chunked.length > 0) {
-        const idx = Math.floor(chunked.length / 2);
-        assert.equal(view.get('chunked').get(idx), chunked[idx], `iter ${iter}: chunked view.get`);
+      if (list_str.length > 0) {
+        const idx = Math.floor(list_str.length / 2);
+        assert.equal(view.get('list_str').get(idx), list_str[idx], `iter ${iter}: list_str view.get`);
       }
 
       // 3. Lossless JSON roundtrip -> bit-for-bit identical bytes

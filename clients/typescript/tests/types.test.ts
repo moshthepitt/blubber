@@ -30,8 +30,8 @@ import type { InferJson, NonFiniteFloatJson } from 'blubber-client/json';
 type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <_T extends true>() => {};
 
-describe('TypeScript v0.6 type inference & @solana/kit compatibility', () => {
-  it('infers exact output, input, view, JSON, and Kit types across all Wire v2 combinators', () => {
+describe('TypeScript v0.7 type inference & @solana/kit compatibility', () => {
+  it('infers exact output, input, view, JSON, and Kit types across all unified Wire v2 combinators', () => {
     const OrderId = b.newtype('OrderId', b.u64(), 0);
     const Status = b.enum([
       b.unit('Open', 0),
@@ -44,11 +44,11 @@ describe('TypeScript v0.6 type inference & @solana/kit compatibility', () => {
       tag: b.array(b.u8(), 4),
       score: b.f64(),
       opt: b.option(b.str()),
-      topt: b.taggedOption(b.u32()),
-      notes: b.chunkedList(b.str(), 32),
-      prices: b.flatList(b.u64()),
-      book: b.pagedMap(b.str(), b.u64(), 2048),
-      members: b.pagedSet(b.address(), 2048),
+      topt: b.option(b.u32(), { tagged: true }),
+      notes: b.list(b.str()),
+      prices: b.list(b.u64()),
+      book: b.map(b.str(), b.u64()),
+      members: b.set(b.address()),
       status: Status,
     });
 
@@ -84,8 +84,10 @@ describe('TypeScript v0.6 type inference & @solana/kit compatibility', () => {
       const a = _kit.decode(e);
       const b1 = _kit.decode(m);
       const v: View = _kit.view(e).data;
+      const vv: View = _kit.viewVerified(e).data;
       const r = _reg.decode(e);
-      return [a, b1, v, r];
+      const rv = _reg.viewVerified(e);
+      return [a, b1, v, vv, r, rv];
     };
 
     assert.ok(_dec && _enc && _codec && _slice && _filters);

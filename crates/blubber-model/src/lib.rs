@@ -2,19 +2,18 @@
 //!
 //! Shares zero codecs, validators, offsets, or byte-moving code with `blubber-core`
 //! or `blubber`. Models the 16-byte account header and every Blubber schema type:
-//! scalars, `Address`, `Str`, `Array`, `Newtype`, `Option`, `FixedOption`, `FlatList`,
-//! `ChunkedList`, `FlatMap`, `PagedMap` (inline root + paged B+tree), `FlatSet`, `PagedSet`,
-//! `Struct`, and `Enum` (`Variable`, `EqualFixed`, `PaddedFixed`).
+//! scalars, `Address`, `Str`, `Array`, `Newtype`, `Option`, `FixedOption`, unified
+//! `List`, `Map`, `Set` (auto-specialising flat vs chunked `B = 32`), `Struct`, and
+//! `Enum` (`Variable`, `EqualFixed`, `PaddedFixed`).
 //!
 //! ```
-//! use blubber_model::{IntWidth, Schema, Value};
+//! use blubber_model::{Schema, Value};
 //!
-//! let schema = Schema::FlatList(Box::new(Schema::Str));
+//! let schema = Schema::List(Box::new(Schema::Str));
 //! let bytes = schema.encode(&Value::List(vec![
 //!     Value::Str("a".into()),
 //!     Value::Str("".into()),
 //! ]))?;
-//! assert_eq!(bytes, [2, 0, 0, 0, 1, 0, 0, 0, b'a']);
 //! assert_eq!(schema.decode(&bytes)?, Value::List(vec![
 //!     Value::Str("a".into()),
 //!     Value::Str("".into()),

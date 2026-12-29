@@ -25,7 +25,7 @@ pub struct Record {
     /// Borrowed UTF-8 name.
     pub name: Text,
     /// Fixed numeric tags.
-    pub tags: wire::FlatList<u32>,
+    pub tags: wire::List<u32>,
 }
 
 /// Account whose fields resolve through aliases in another module.

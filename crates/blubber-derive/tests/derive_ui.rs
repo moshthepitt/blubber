@@ -99,6 +99,11 @@ fn v06_macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
             Some("`#[blubber::newtype]` cannot be generic"),
         ),
         (
+            "newtype_removed_key_attr",
+            "#[wire::newtype(key)]\npub struct Bad(pub u64);",
+            Some("expected `repr`, `epoch`, `wire_name`, or `no_key`"),
+        ),
+        (
             "reserved_disc",
             "#[wire::account(discriminator = [0, 0, 0, 0, 0, 0, 0, 0])]\npub struct Bad { pub x: u8 }",
             Some("[0;8]/[0xFF;8] reserved"),

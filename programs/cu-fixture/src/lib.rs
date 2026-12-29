@@ -12,7 +12,6 @@ pub mod schemas;
 
 use ::pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 use blubber::pinocchio::{self as bp, Grow, Payer, RefundPolicy};
-use blubber::prelude::*;
 use schemas::{Number, Numbers, PdaShard, PrefixedList, PublicKeyMap, Text};
 
 blubber::entrypoint!(process_instruction, 3);
@@ -101,7 +100,7 @@ pub fn process_instruction(
             .skip_auth()
             .edit(|mut n| {
                 n.set_value(123);
-                Ok::<(), Error>(())
+                Ok(())
             })?,
         // 1..=3: string same8 / grow32 / shrink1 (lazy)
         1..=3 => {
@@ -116,7 +115,7 @@ pub fn process_instruction(
             bp::account::<Text>(state, program_id)
                 .skip_auth()
                 .grow(grow)?
-                .edit(|mut t| t.value().set(text(op)))?;
+                .edit(|mut t| Ok(t.value().set(text(op))?))?;
         }
         // 4: list100_push
         4 => {
@@ -126,7 +125,7 @@ pub fn process_instruction(
                     bytes: 8,
                     payer: Payer::Prepaid,
                 })?
-                .edit(|mut l| l.value().push(100))?;
+                .edit(|mut l| Ok(l.value().push(100)?))?;
         }
         // 5..=8: pubkey100 append/middle/front/common_prefix
         5..=8 => {
@@ -137,19 +136,19 @@ pub fn process_instruction(
                     bytes: 40,
                     payer: Payer::Prepaid,
                 })?
-                .edit(|mut m| m.value().insert(k, 123))?;
+                .edit(|mut m| Ok(m.value().insert(&k, 123)?))?;
         }
         // 9: validated_scalar (full verified edit)
         9 => bp::account::<Number>(state, program_id)
             .skip_auth()
             .edit_verified(|mut n| {
                 n.set_value(123);
-                Ok::<(), Error>(())
+                Ok(())
             })?,
         // 10: validated_string_same8 (full verified edit)
         10 => bp::account::<Text>(state, program_id)
             .skip_auth()
-            .edit_verified(|mut t| t.value().set(text(1)))?,
+            .edit_verified(|mut t| Ok(t.value().set(text(1))?))?,
         // 11: map1000_fixed_mut_get_set
         11 => {
             let mut target = [0u8; 32];
@@ -160,7 +159,7 @@ pub fn process_instruction(
                 .edit(|mut m| {
                     let mut slot = m.value().at_mut(&k)?;
                     slot.set(slot.get() + 1);
-                    Ok::<(), Error>(())
+                    Ok(())
                 })?;
         }
         // 12: map1000_disjoint3 (3-way get_disjoint_mut on N=1000 map)
@@ -179,7 +178,7 @@ pub fn process_instruction(
                     a.set(a.get() - 10);
                     b.set(b.get() + 9);
                     c.set(c.get() + 1);
-                    Ok::<(), Error>(())
+                    Ok(())
                 })?;
         }
         // 13: list1000_swap_remove_mid
@@ -187,12 +186,12 @@ pub fn process_instruction(
             .skip_auth()
             .edit(|mut l| {
                 let _ = l.value().swap_remove(500)?;
-                Ok::<(), Error>(())
+                Ok(())
             })?,
         // 14: list1000_fixed_mut_set
         14 => bp::account::<Numbers>(state, program_id)
             .skip_auth()
-            .edit(|mut l| l.value().set(500, 999))?,
+            .edit(|mut l| Ok(l.value().set(500, 999)?))?,
         // 15: list1000_extend16 (atomic 16-item batch splice)
         15 => bp::account::<Numbers>(state, program_id)
             .skip_auth()
@@ -200,11 +199,11 @@ pub fn process_instruction(
                 bytes: 128,
                 payer: Payer::Prepaid,
             })?
-            .edit(|mut l| l.value().extend(&EXTEND_16))?,
+            .edit(|mut l| Ok(l.value().extend(&EXTEND_16)?))?,
         // 16: prefix1000_read_unchecked (O(1) fixed-prefix read on N=1000 account)
         16 => {
             let out = bp::account_readonly::<PrefixedList>(state, program_id)
-                .read(|p| Ok::<u64, Error>(p.counter() + u64::from(p.authority().as_ref()[0])))?;
+                .read(|p| Ok(p.counter() + u64::from(p.authority().as_ref()[0])))?;
             pinocchio::cpi::set_return_data(&out.to_le_bytes());
         }
         // 17: pda_shard_insert_256
@@ -218,7 +217,7 @@ pub fn process_instruction(
                     bytes: 40,
                     payer: Payer::Prepaid,
                 })?
-                .edit(|mut s| s.entries().insert(addr, 777))?;
+                .edit(|mut s| Ok(s.entries().insert(&addr, 777)?))?;
         }
         // 18: grow_spare_prepaid_same (0 Rent::get, 0 CPIs when spare already covers)
         18 => bp::account::<Numbers>(state, program_id)
@@ -227,7 +226,7 @@ pub fn process_instruction(
                 bytes: 8,
                 payer: Payer::Prepaid,
             })?
-            .edit(|mut l| l.value().push(42))?,
+            .edit(|mut l| Ok(l.value().push(42)?))?,
         // 19: grow_spare_topup_200 (1 System transfer CPI + resize)
         19 => {
             let [payer, system_program] = extra else {
@@ -242,7 +241,7 @@ pub fn process_instruction(
                         system_program,
                     },
                 })?
-                .edit(|mut l| l.value().push(42))?;
+                .edit(|mut l| Ok(l.value().push(42)?))?;
         }
         // 21: trim_refund_64 (explicit shrink + surplus refund)
         21 => {

@@ -1,6 +1,6 @@
 //! Canonical Identity v2 WireDescriptor digests, read dynamically on host and SBF.
 use blubber::prelude::*;
-use blubber::{ListRule, MapRule, WireDescriptor};
+use blubber::WireDescriptor;
 
 #[allow(dead_code)]
 #[path = "../../blubber-demo/src/state.rs"]
@@ -37,42 +37,25 @@ pub fn table(index: usize) -> Option<(&'static str, &'static WireDescriptor)> {
     Some(match index {
         0 => ("demo", <demo::MyAccount as Schema>::WIRE_DESCRIPTOR),
         1 => ("sentinels", <Sentinels as Schema>::WIRE_DESCRIPTOR),
-        2 => ("flat_list_fixed", <FlatList<Packed> as Schema>::WIRE_DESCRIPTOR),
-        3 => ("chunked_list_str", <ChunkedList<Str, 32> as Schema>::WIRE_DESCRIPTOR),
-        4 => ("flat_map_addr", <FlatMap<Address, u64> as Schema>::WIRE_DESCRIPTOR),
-        5 => ("paged_map_str", <PagedMap<Str, Str, 2048> as Schema>::WIRE_DESCRIPTOR),
-        6 => ("flat_set_newtype", <FlatSet<DigestId> as Schema>::WIRE_DESCRIPTOR),
-        7 => ("paged_set_addr", <PagedSet<Address, 2048> as Schema>::WIRE_DESCRIPTOR),
+        2 => ("list_fixed", <List<Packed> as Schema>::WIRE_DESCRIPTOR),
+        3 => ("list_str", <List<Str> as Schema>::WIRE_DESCRIPTOR),
+        4 => (
+            "map_addr_u64",
+            <Map<Address, u64> as Schema>::WIRE_DESCRIPTOR,
+        ),
+        5 => ("map_str_str", <Map<Str, Str> as Schema>::WIRE_DESCRIPTOR),
+        6 => ("set_newtype", <Set<DigestId> as Schema>::WIRE_DESCRIPTOR),
+        7 => ("set_str", <Set<Str> as Schema>::WIRE_DESCRIPTOR),
         8 => (
             "depth8",
-            <FlatList<FlatList<FlatList<FlatList<FlatList<FlatList<FlatList<u64>>>>>>> as Schema>::WIRE_DESCRIPTOR,
+            <List<List<List<List<List<List<List<u64>>>>>>> as Schema>::WIRE_DESCRIPTOR,
         ),
         9 => (
             "depth16",
-            <FlatList<
-                FlatList<
-                    FlatList<
-                        FlatList<
-                            FlatList<
-                                FlatList<
-                                    FlatList<
-                                        FlatList<
-                                            FlatList<
-                                                FlatList<
-                                                    FlatList<
-                                                        FlatList<
-                                                            FlatList<
-                                                                FlatList<FlatList<u64>>,
-                                                            >,
-                                                        >,
-                                                    >,
-                                                >,
-                                            >,
-                                        >,
-                                    >,
-                                >,
-                            >,
-                        >,
+            <List<
+                List<
+                    List<
+                        List<List<List<List<List<List<List<List<List<List<List<List<u64>>>>>>>>>>>>,
                     >,
                 >,
             > as Schema>::WIRE_DESCRIPTOR,
@@ -103,31 +86,14 @@ fn hash_desc(hash: &mut u64, desc: &WireDescriptor) {
             mix(hash, &[6, *rule as u8]);
             hash_desc(hash, child);
         }
-        WireDescriptor::List {
-            rule,
-            block_size,
-            elem,
-        } => {
-            mix(hash, &[7, *rule as u8]);
-            if matches!(rule, ListRule::Chunked) {
-                mix(hash, &block_size.to_le_bytes());
-            }
+        WireDescriptor::List { elem } => {
+            mix(hash, &[7]);
             hash_desc(hash, elem);
         }
-        WireDescriptor::Map {
-            rule,
-            page_size,
-            key,
-            val,
-        } => {
-            mix(hash, &[8, *rule as u8]);
-            if matches!(rule, MapRule::PagedMap | MapRule::PagedSet) {
-                mix(hash, &page_size.to_le_bytes());
-            }
+        WireDescriptor::Map { key, val } => {
+            mix(hash, &[8]);
             hash_desc(hash, key);
-            if let Some(v) = val {
-                hash_desc(hash, v);
-            }
+            hash_desc(hash, val);
         }
         WireDescriptor::Struct {
             fixed_bytes,
@@ -171,6 +137,10 @@ fn hash_desc(hash: &mut u64, desc: &WireDescriptor) {
         }
         WireDescriptor::F32 => mix(hash, &[13]),
         WireDescriptor::F64 => mix(hash, &[14]),
+        WireDescriptor::Set { key } => {
+            mix(hash, &[15]);
+            hash_desc(hash, key);
+        }
     }
 }
 

@@ -209,9 +209,9 @@ pub(crate) fn emit_field_access_impl(
             type SetVal<'v> = Self::Init<'v>;
             type SetOut = #v2::Result<()>;
             #[inline(always)] fn read_struct_field<'a>(b: &'a [u8], base: u32, fl: u32, vc: u16, slot: u32) -> #v2::Result<Self::Ref<'a>> { #v2::handles::read_record_field::<Self>(b, base, fl, vc, slot) }
-            #[inline(always)] fn read_root_field<'a>(buf: &'a #v2::handles::VarEditBuf<'_>, vc: u16, slot: u32) -> #v2::Result<Self::Ref<'a>> { #v2::handles::read_root_record_field::<Self>(buf, vc, slot) }
-            #[inline(always)] fn root_field_mut<'a>(buf: &'a mut #v2::handles::VarEditBuf<'_>, vc: u16, slot: u32) -> #rty { #rbody }
-            #[inline(always)] fn set_root_field(buf: &mut #v2::handles::VarEditBuf<'_>, vc: u16, slot: u32, val: Self::Init<'_>) -> #v2::Result<()> { #v2::handles::set_root_record_field::<Self>(buf, vc, slot, val) }
+            #[inline(always)] fn read_root_field<'a>(buf: &'a #v2::handles::AccountEdit<'_>, vc: u16, slot: u32) -> #v2::Result<Self::Ref<'a>> { #v2::handles::read_root_record_field::<Self>(buf, vc, slot) }
+            #[inline(always)] fn root_field_mut<'a>(buf: &'a mut #v2::handles::AccountEdit<'_>, vc: u16, slot: u32) -> #rty { #rbody }
+            #[inline(always)] fn set_root_field(buf: &mut #v2::handles::AccountEdit<'_>, vc: u16, slot: u32, val: Self::Init<'_>) -> #v2::Result<()> { #v2::handles::set_root_record_field::<Self>(buf, vc, slot, val) }
             #[inline(always)] fn nested_field_mut<'a>(rec: #v2::handles::RecordRegion<'a>, slot: u32) -> #v2::Result<Self::Mut<'a>> { #v2::handles::nested_record_mut::<Self>(rec, slot) }
             #[inline(always)] fn set_record_field(rec: &mut #v2::handles::RecordRegion<'_>, slot: u32, val: Self::Init<'_>) -> #v2::Result<()> { #v2::handles::set_nested_record_field::<Self>(rec, slot, val) }
         }

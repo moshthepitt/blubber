@@ -8,9 +8,7 @@ use blubber_core::envelope::{
     EnvelopeHeader, FLAG_CLOSED, FLAG_CPI_LOCK, HEADER_LEN, KNOWN_FLAGS_MASK,
     TOMBSTONE_DISCRIMINATOR, UNINIT_DISCRIMINATOR, WIRE_VERSION,
 };
-use blubber_core::{
-    checked_span, move_bytes, read_u32, validate_utf8, write_u32, Error, ErrorKind, Span,
-};
+use blubber_core::{move_bytes, read_u32, validate_utf8, write_u32, Error, ErrorKind, Span};
 
 const SAMPLE_DISC: [u8; 8] = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
 const OTHER_DISC: [u8; 8] = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01, 0x02, 0x03];
@@ -532,11 +530,9 @@ fn move_bytes_compact_256_covers_disjoint_strip_and_overlap_paths() {
 
 #[test]
 fn public_words_and_utf8_smoke() {
-    assert_eq!(checked_span(16, 32, 64), Ok(Span { start: 16, end: 48 }));
-    assert_eq!(
-        checked_span(u32::MAX, 1, u32::MAX),
-        Err(Error::new(ErrorKind::ArithmeticOverflow, u32::MAX))
-    );
+    let mut buf = [0u8; 8];
+    assert_eq!(write_u32(&mut buf, 2, 0x1234_5678), Ok(()));
+    assert_eq!(read_u32(&buf, 2), Ok(0x1234_5678));
     assert_eq!(validate_utf8("blubber v2 λ€🦀".as_bytes()), Ok(()));
     assert_eq!(
         validate_utf8(&[b'x', 0x80]),

@@ -7,10 +7,11 @@
 #![cfg(feature = "derive")]
 #![forbid(unsafe_code)]
 
+use blubber::codecs::{Constrained, PodFixed};
 use blubber::{account, newtype, record};
 use blubber::{
-    account_discriminator, Address, ChunkedList, Constrained, Error, ErrorKind, Fixed, FixedKey,
-    FlatList, FlatMap, Kind, PagedMap, PagedSet, PodFixed, Result, Schema, Str,
+    account_discriminator, Address, Error, ErrorKind, Fixed, FixedKey, Kind, List, Map, Result,
+    Schema, Set, Str,
 };
 
 fn assert_pod_fixed<T: PodFixed>() {}
@@ -31,9 +32,9 @@ fn addr(n: u8) -> Address {
 type Lamports = u64;
 type Active = bool;
 type FeeBps = [u16; 4];
-type Notes = ChunkedList<Str>;
-type BalanceMap = PagedMap<Address, u64>;
-type MemberSet = PagedSet<Address>;
+type Notes = List<Str>;
+type BalanceMap = Map<Address, u64>;
+type MemberSet = Set<Address>;
 
 // ============================================================================
 // 2. `#[newtype]` Definitions
@@ -48,7 +49,7 @@ pub struct OrderId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct EpochOrderId(pub u64);
 
-#[newtype(repr = Address, key)]
+#[newtype(repr = Address)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct PoolId(pub Address);
 
@@ -145,7 +146,7 @@ pub enum OrderStatus {
         filled_qty: Lamports,
         #[blubber(wire_name = "note")]
         memo: Str,
-        tags: FlatList<Str>,
+        tags: List<Str>,
     } = 3,
 }
 
@@ -173,9 +174,9 @@ pub struct Vault {
     #[blubber(wire_name = "fee_schedule")]
     pub fees: FeeBps,
     pub balances: BalanceMap,
-    pub orders: PagedMap<Str, Order>,
+    pub orders: Map<Str, Order>,
     pub members: MemberSet,
-    pub order_idx: FlatMap<OrderId, u64>,
+    pub order_idx: Map<OrderId, u64>,
     pub quote: PodQuote,
     pub last_event: FixedEvent,
 }
@@ -185,8 +186,8 @@ struct Desk {
     owner: Address,
     seq: Lamports,
     active: Active,
-    orders: FlatList<Order>,
-    index: PagedMap<Str, u64>,
+    orders: List<Order>,
+    index: Map<Str, u64>,
     footer: Str,
 }
 
@@ -245,10 +246,10 @@ fn newtype_pod_fixed_key_and_tag10_identity_distinct_from_u64() {
     assert_ne!(d_oid, d_oid2);
     assert_ne!(d_u64, d_oid2);
 
-    // PagedMap<OrderId, u64> vs PagedMap<u64, u64> also have distinct descriptors!
+    // Map<OrderId, u64> vs Map<u64, u64> also have distinct descriptors!
     assert_ne!(
-        account_discriminator("ns", 1, PagedMap::<OrderId, u64>::WIRE_DESCRIPTOR),
-        account_discriminator("ns", 1, PagedMap::<u64, u64>::WIRE_DESCRIPTOR),
+        account_discriminator("ns", 1, Map::<OrderId, u64>::WIRE_DESCRIPTOR),
+        account_discriminator("ns", 1, Map::<u64, u64>::WIRE_DESCRIPTOR),
     );
 
     // Infallible PodFixed decode + FixedKey canonical order.
@@ -460,8 +461,8 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
         assert_eq!(ev, Ok(FixedEvent::Tick(99)));
         assert_eq!(v.notes().unwrap().len(), Ok(2));
         assert_eq!(v.notes().unwrap().get(1), Ok(Some("v2")));
-        assert_eq!(v.balances().unwrap().get(addr(2)), Ok(Some(500)));
-        assert_eq!(v.members().unwrap().contains(addr(3)), Ok(true));
+        assert_eq!(v.balances().unwrap().get(&addr(2)), Ok(Some(500)));
+        assert_eq!(v.members().unwrap().contains(&addr(3)), Ok(true));
         assert_eq!(v.order_idx().unwrap().get(&OrderId(1)), Ok(Some(42_000)));
         let ord = v.orders().unwrap().get("ord-1").unwrap().unwrap();
         assert_eq!(ord.id(), OrderId(1));
@@ -485,9 +486,9 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
             maker: true,
         });
         v.notes().push("appended-note")?;
-        v.balances().upsert(addr(4), 9_999)?;
-        v.members().insert(addr(4))?;
-        v.order_idx().insert(OrderId(2), 43_000)?;
+        v.balances().upsert(&addr(4), 9_999)?;
+        v.members().insert(&addr(4))?;
+        v.order_idx().insert(&OrderId(2), 43_000)?;
         v.orders().upsert(
             "ord-2",
             OrderInit {
@@ -502,15 +503,14 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
     })
     .unwrap();
 
-    // Path-checked open + full verified open.
-    let vpc = Vault::open_path_checked(&buf).unwrap();
-    assert!(vpc.is_path_checked());
-    assert_eq!(vpc.lamports(), 2_500_000);
-    assert_eq!(vpc.active(), Ok(false));
-    assert_eq!(vpc.balances().unwrap().get(addr(4)), Ok(Some(9_999)));
-    assert_eq!(vpc.members().unwrap().contains(addr(4)), Ok(true));
-    assert_eq!(vpc.notes().unwrap().get(2), Ok(Some("appended-note")));
-    let ord2 = vpc.orders().unwrap().get("ord-2").unwrap().unwrap();
+    // Lazy open + full verified open (and verify FooRef shrunk to 24 -> 16 B?Wait: (&[u8], u32) = 24 B on 64-bit, check <= 24 B!).
+    let v_open = Vault::open(&buf).unwrap();
+    assert_eq!(v_open.lamports(), 2_500_000);
+    assert_eq!(v_open.active(), Ok(false));
+    assert_eq!(v_open.balances().unwrap().get(&addr(4)), Ok(Some(9_999)));
+    assert_eq!(v_open.members().unwrap().contains(&addr(4)), Ok(true));
+    assert_eq!(v_open.notes().unwrap().get(2), Ok(Some("appended-note")));
+    let ord2 = v_open.orders().unwrap().get("ord-2").unwrap().unwrap();
     assert!(matches!(
         ord2.status().unwrap(),
         Some(OrderStatusRef::Cancelled(404, "expired"))
@@ -548,12 +548,12 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
     assert_eq!(cref.count(), 8);
     assert_eq!(cref.paused(), Ok(true));
 
-    // Schema IR v2 JSON export verifies all descriptors, wire_names, docs, and Tag 10 newtype!
+    // Schema IR v3 JSON export verifies all descriptors, wire_names, docs, and Tag 10 newtype!
     #[cfg(all(feature = "alloc", not(target_os = "solana")))]
     {
         let json =
             blubber::export_schema_json(&[Vault::EXPORT, Desk::EXPORT, Counter::EXPORT]).unwrap();
-        assert!(json.contains("\"version\": 2"));
+        assert!(json.contains("\"version\": 3"));
         assert!(json.contains("\"namespace\": \"blubber.e2e.vault\""));
         assert!(json.contains("\"wire_name\": \"fee_schedule\""));
         assert!(json.contains("\"wire_name\": \"note\""));
@@ -616,7 +616,7 @@ fn four_hop_chained_rb_and_typed_enum_mut_zero_magic_numbers() {
         assert_eq!(acct.seq(), 42);
         assert_eq!(acct.active(), Ok(true));
 
-        // Hop 1: root `acct.orders()` -> FlatListMut<'_, Order>
+        // Hop 1: root `acct.orders()` -> ListMut<'_, Order>
         let mut orders = acct.orders();
 
         // Hop 2: `orders.rb().at_mut(0)?` -> OrderMut<'_>
@@ -651,7 +651,7 @@ fn four_hop_chained_rb_and_typed_enum_mut_zero_magic_numbers() {
         {
             let mut ord1 = orders.rb().at_mut(1)?;
             let mut st1 = ord1.rb().status()?;
-            st1.set_some(&OrderStatusInit::Open)?;
+            st1.set_some(OrderStatusInit::Open)?;
             let mut em1 = st1.rb().some_mut()?.unwrap();
             assert_eq!(em1.tag(), Ok(0));
             assert_eq!(em1.rb().as_open_mut()?, Some(()));
@@ -682,7 +682,7 @@ fn four_hop_chained_rb_and_typed_enum_mut_zero_magic_numbers() {
             cancel.rb().f1()?.set("user-cancelled")?;
         }
 
-        // Grow middle PagedMap and edit trailing Str sibling.
+        // Grow middle Map and edit trailing Str sibling.
         acct.index().upsert("sym-1", 123)?;
         acct.footer().set("tail-SENTINEL")?;
         Ok(())

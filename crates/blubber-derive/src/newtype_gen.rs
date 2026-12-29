@@ -53,15 +53,19 @@ pub(crate) fn expand(
         impl #v2::Key for #ident {
             const FIXED_SIZE: ::core::option::Option<u32> = ::core::option::Option::Some(<Self as #v2::Fixed>::SIZE);
             const IS_UTF8: bool = false;
+            const NEEDS_VALIDATION: bool = <#repr_ty as #v2::Key>::NEEDS_VALIDATION;
             const WIRE_DESCRIPTOR: &'static #v2::WireDescriptor = <Self as #v2::Fixed>::WIRE_DESCRIPTOR;
-            type KeyRef<'a> = Self;
+            type KeyRef<'a> = &'a Self;
+            type KeyInit<'a> = Self;
             type Borrow<'a> = Self;
-            #[inline(always)] fn encoded_key_len(_: Self) -> #v2::Result<u32> { ::core::result::Result::Ok(<Self as #v2::Fixed>::SIZE) }
-            #[inline(always)] fn encode_key_into(k: Self, d: &mut [u8]) -> #v2::Result<()> {
+            #[inline(always)] fn init_as_ref<'a, 'b: 'a>(init: &'a Self) -> &'a Self { init }
+            #[inline(always)] fn encoded_key_len(_: &Self) -> #v2::Result<u32> { ::core::result::Result::Ok(<Self as #v2::Fixed>::SIZE) }
+            #[inline(always)] fn encode_key_into(k: &Self, d: &mut [u8]) -> #v2::Result<()> {
                 #v2::handles::check_exact_len(d, <Self as #v2::Fixed>::SIZE as usize)?;
-                <Self as #v2::FixedKey>::encode_key(k, d);
+                <Self as #v2::FixedKey>::encode_key(*k, d);
                 ::core::result::Result::Ok(())
             }
+            #[inline(always)] fn as_wire_key_bytes<'a>(k: &'a Self::KeyRef<'_>) -> ::core::option::Option<&'a [u8]> { <#repr_ty as #v2::FixedKey>::as_key_bytes(&(*k).0) }
             #[inline(always)] fn validate_key(b: &[u8]) -> #v2::Result<()> { <#repr_ty as #v2::Key>::validate_key(b) }
             #[inline(always)] fn decode_key(b: &[u8]) -> #v2::Result<Self> { <Self as #v2::FixedKey>::decode_fixed_key(b) }
         }
@@ -80,12 +84,12 @@ pub(crate) fn expand(
             impl #v2::__private::MacroSealed for #ident {}
             impl #v2::Fixed for #ident {
                 const SIZE: u32 = <#repr_ty as #v2::Fixed>::SIZE;
-                type Mode = #v2::CombinedMode<#v2::Pod, <#repr_ty as #v2::Fixed>::Mode>;
+                type Mode = #v2::codecs::CombinedMode<#v2::codecs::Pod, <#repr_ty as #v2::Fixed>::Mode>;
                 const WIRE_DESCRIPTOR: &'static #v2::WireDescriptor = &#v2::WireDescriptor::Newtype {
                     wire_name: #wire_name, epoch: #epoch, repr: <#repr_ty as #v2::Fixed>::WIRE_DESCRIPTOR,
                 };
-                #[inline(always)] fn read_exact(__b: &[u8]) -> #v2::FixedOut<Self> {
-                    <#v2::Pod as #v2::Combine<<#repr_ty as #v2::Fixed>::Mode>>::combine_with(
+                #[inline(always)] fn read_exact(__b: &[u8]) -> #v2::codecs::FixedOut<Self> {
+                    <#v2::codecs::Pod as #v2::codecs::Combine<<#repr_ty as #v2::Fixed>::Mode>>::combine_with(
                         || (), || <#repr_ty as #v2::Fixed>::read_exact(__b), |(), __v| Self(__v),
                     )
                 }

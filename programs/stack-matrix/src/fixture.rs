@@ -14,17 +14,17 @@ const VALUE: Wide = [7; core::mem::size_of::<Wide>()];
 const RUN: &[Wide] = &[VALUE, VALUE];
 
 // Note: `Wide = [u8; N]` has WireDescriptor::Array depth 2, so `Option<Wide>` /
-// `FlatList<Wide>` / `FlatMap<u16, Wide>` have depth 3, `Body` has depth 4,
+// `List<Wide>` / `Map<u16, Wide>` have depth 3, `Body` has depth 4,
 // `N1..N11` reach depth 15, and `Root` reaches exact `MAX_DEPTH == 16`.
 #[blubber::record]
 struct Body {
     scalar: u64,
     text: Str,
     optional: Option<Wide>,
-    fixed: FlatList<Wide>,
-    indexed: FlatList<Str>,
-    fixed_map: FlatMap<u16, Wide>,
-    indexed_map: FlatMap<u16, Str>,
+    fixed: List<Wide>,
+    indexed: List<Str>,
+    fixed_map: Map<u16, Wide>,
+    indexed_map: Map<u16, Str>,
 }
 
 macro_rules! node {
@@ -132,9 +132,9 @@ fn family_1(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
         2 => body.rb().text()?.append("-tail"),
         3 => body.rb().text()?.truncate(2),
         4 => body.rb().text()?.clear(),
-        5 => body.rb().optional()?.set_some(&VALUE),
+        5 => body.rb().optional()?.set_some(VALUE),
         6 => body.rb().optional()?.set_none(),
-        7 => body.rb().optional()?.set(&Some(VALUE)),
+        7 => body.rb().optional()?.set(Some(VALUE)),
         _ => Err(ErrorKind::InvalidBoundary.into()),
     }
 }
@@ -185,13 +185,13 @@ fn family_3(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 #[inline(never)]
 fn family_4(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => body.rb().fixed_map()?.insert(3, VALUE),
+        0 => body.rb().fixed_map()?.insert(&3, VALUE),
         1 => {
-            let _ = body.rb().fixed_map()?.upsert(1, VALUE)?;
+            let _ = body.rb().fixed_map()?.upsert(&1, VALUE)?;
             Ok(())
         }
         2 => {
-            let _ = body.rb().fixed_map()?.upsert(4, VALUE)?;
+            let _ = body.rb().fixed_map()?.upsert(&4, VALUE)?;
             Ok(())
         }
         3 => {
@@ -217,9 +217,9 @@ fn family_4(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 #[inline(never)]
 fn family_5(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
-        0 => body.rb().indexed_map()?.insert(3, "three"),
+        0 => body.rb().indexed_map()?.insert(&3, "three"),
         1 => {
-            let _ = body.rb().indexed_map()?.upsert(1, "ONE-UPDATED")?;
+            let _ = body.rb().indexed_map()?.upsert(&1, "ONE-UPDATED")?;
             Ok(())
         }
         2 => body.rb().indexed_map()?.at_mut(&1)?.set("mutated"),
@@ -244,9 +244,7 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     };
     match *ix {
         [0] => initialize(state, id).map_err(Into::into),
-        [6, 0] => {
-            pinocchio::account_readonly::<Root>(state, id).read_verified(|_| Ok::<(), Error>(()))
-        }
+        [6, 0] => pinocchio::account_readonly::<Root>(state, id).read_verified(|_| Ok(())),
         [family, op] => pinocchio::account::<Root>(state, id)
             .skip_auth()
             .grow(Grow::None)?
@@ -258,7 +256,8 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
                     4 => family_4(body, op),
                     5 => family_5(body, op),
                     _ => Err(ErrorKind::InvalidBoundary.into()),
-                })
+                })?;
+                Ok(())
             }),
         _ => Err(ProgramError::InvalidInstructionData),
     }

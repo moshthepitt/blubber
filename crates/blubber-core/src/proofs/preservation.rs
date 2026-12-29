@@ -20,7 +20,7 @@ use crate::splice::{
     lemma_dir_run_word_bounds, shifted_dir_run, splice_indexed_post, splice_region_post,
     CountPatch, DirRun,
 };
-use crate::words::{le_word, word_subrange, zero_bytes_valid};
+use crate::words::{le_u16, le_word, word_subrange, zero_bytes_valid};
 use crate::{Span, MAX_DEPTH};
 use vstd::prelude::*;
 
@@ -981,7 +981,7 @@ pub(crate) open spec fn ancestor_splice_effect(
             ==> #[trigger] after[p] == before[p]
     &&& dir_runs_non_overlapping(runs, edit_start)
     &&& forall|r: int, j: int|
-            0 <= r < runs.len() && 0 <= j < runs[r].count ==>
+            0 <= r < runs.len() && !runs[r].is_u16 && 0 <= j < runs[r].count ==>
                 #[trigger] le_word(after, runs[r].offset as int + j * runs[r].stride as int)
                     == le_word(before, runs[r].offset as int + j * runs[r].stride as int) + delta
 }
@@ -1014,12 +1014,14 @@ pub(crate) open spec fn ancestor_node_run_matches(
     match layout.head() {
         LayoutHead::Struct { fixed_bytes, fixed, variable } => {
             let v = selected - fixed.len();
+            &&& !run.is_u16
             &&& run.offset as int == base + fixed_bytes as int + 4 * v
             &&& run.count as int == variable.len() - 1 - v
             &&& run.stride == 4
         },
         LayoutHead::List { .. } => {
             let count = le_word(node_bytes, 0);
+            &&& !run.is_u16
             &&& run.offset as int == base + 4 + 4 * selected
             &&& run.count as int == count - 1 - selected
             &&& run.stride == 4
@@ -1027,6 +1029,7 @@ pub(crate) open spec fn ancestor_node_run_matches(
         LayoutHead::Map { key, .. } => {
             let count = le_word(node_bytes, 0);
             let stride = key.width as int + 4;
+            &&& !run.is_u16
             &&& run.offset as int == base + 4 + selected * stride + key.width as int
             &&& run.count as int == count - selected
             &&& run.stride as int == stride
@@ -2304,6 +2307,14 @@ proof fn lemma_ancestor_step_map_var_siblings(
         ),
 {
     hide(le_word);
+    hide(ancestor_splice_effect);
+    hide(dir_run_end);
+    hide(keys_ordered);
+    hide(keys_canonical);
+    hide(map_layout::map_shape);
+    assert(old_used <= before.len() && new_used <= after.len()) by {
+        reveal(ancestor_splice_effect);
+    }
     let node_b = before.subrange(base, base + len);
     let node_a = after.subrange(base, base + len + delta);
     lemma_le_word_bounds(node_b, 0);
@@ -2311,22 +2322,28 @@ proof fn lemma_ancestor_step_map_var_siblings(
     let kw = map_layout::key_width(layout) as int;
     let stride = map_layout::entry_stride(layout);
     let p = map_layout::payload_start(node_b, layout);
+    assert(map_layout::payload_start(node_a, layout) == p);
     let old_c = child_span(node_b, layout, selected);
+    assert(map_layout::map_shape(node_b, layout) && map_layout::map_shape(node_a, layout));
     assert forall|k: int| 0 < k < count implies
         #[trigger] le_word(node_b, (4 + kw) + (k - 1) * stride)
             <= le_word(node_b, (4 + kw) + k * stride)
     by {
+        reveal(map_layout::map_shape);
         assert((4 + kw) + (k - 1) * stride == 4 + (k - 1) * stride + kw);
         assert((4 + kw) + k * stride == 4 + k * stride + kw);
     }
-    assert((4 + kw) + 0 * stride == 4 + 0 * stride + kw);
-    assert(0 <= le_word(node_b, (4 + kw) + 0 * stride));
+    assert(0 <= le_word(node_b, (4 + kw) + 0 * stride)) by {
+        reveal(map_layout::map_shape);
+        assert((4 + kw) + 0 * stride == 4 + 0 * stride + kw);
+    }
     if selected > 0 {
         strided_directory_order(node_b, 4 + kw, stride, count, 0, selected - 1);
         assert((4 + kw) + (selected - 1) * stride == 4 + (selected - 1) * stride + kw);
     }
     strided_directory_order(node_b, 4 + kw, stride, count, 0, selected);
     assert((4 + kw) + selected * stride == 4 + selected * stride + kw);
+    lemma_var_map_span_exact(node_b, layout, selected);
     assert forall|i: int| #![trigger child_span(node_b, layout, i)]
         0 <= i < count && (i < selected || selected < i) implies {
         let old_s = child_span(node_b, layout, i);
@@ -2340,6 +2357,8 @@ proof fn lemma_ancestor_step_map_var_siblings(
                 && new_s.start as int == old_s.start as int + delta
                 && new_s.end as int == old_s.end as int + delta)
     } by {
+        lemma_var_map_span_exact(node_b, layout, i);
+        lemma_var_map_span_exact(node_a, layout, i);
         let old_s = map_layout::value_span(node_b, layout, i as u32);
         let new_s = map_layout::value_span(node_a, layout, i as u32);
         if i > 0 {
@@ -2351,16 +2370,25 @@ proof fn lemma_ancestor_step_map_var_siblings(
         if i < selected {
             if i < selected - 1 {
                 strided_directory_order(node_b, 4 + kw, stride, count, i, selected - 1);
+                assert((4 + kw) + (selected - 1) * stride == 4 + (selected - 1) * stride + kw);
             }
-            assert(old_s.end <= old_c.start && new_s == old_s);
+            assert(old_s.start <= old_s.end <= old_c.start <= len);
+            assert(new_s == old_s);
             assert(dir_run_end(runs[run_idx]) == base + p <= base + old_s.start as int);
+            assert forall|q: int| base + old_s.start as int <= q < base + old_s.end as int
+                implies !#[trigger] in_dir_run(q, runs[run_idx])
+            by {
+                assert(dir_run_end(runs[run_idx]) <= q);
+            };
         } else {
             if selected < i - 1 {
                 strided_directory_order(node_b, 4 + kw, stride, count, selected, i - 1);
+                assert((4 + kw) + (i - 1) * stride == 4 + (i - 1) * stride + kw);
             }
-            assert(old_c.end <= old_s.start);
+            assert(old_c.end <= old_s.start <= old_s.end <= len);
             assert(new_s.start as int == old_s.start as int + delta);
             assert(new_s.end as int == old_s.end as int + delta);
+            assert(new_s.start <= new_s.end <= len + delta);
         }
     }
     lemma_var_container_siblings_same(
@@ -2900,6 +2928,7 @@ pub(crate) proof fn lemma_splice_region_preserves_valid(
         schema_valid(after.subrange(0, new_var_used), root_layout, budget, semantic),
 {
     hide(le_word);
+    hide(le_u16);
     let delta = replacement.len() - (target.end as int - target.start as int);
     let leaf_layout = path_leaf_layout(before, 0, old_var_used, root_layout, path);
     let leaf_budget = (budget - path.len()) as nat;
@@ -2948,6 +2977,19 @@ pub(crate) proof fn lemma_splice_region_preserves_valid(
             assert(le_word(node_a, 0) == cp.new_count as int);
             match leaf_layout.head() {
                 LayoutHead::List { .. } => {
+                    assert forall|i: int| 0 <= i < source.len() implies ({
+                        let new = #[trigger] child_span(node_a, leaf_layout, i);
+                        &&& new.start <= new.end <= node_a.len()
+                        &&& if inserted == Some(i) {
+                            node_a.subrange(new.start as int, new.end as int) == input_val
+                        } else {
+                            let old = child_span(node_b, leaf_layout, source[i]);
+                            &&& 0 <= source[i] < child_count(node_b, leaf_layout)
+                            &&& old.start <= old.end <= node_b.len()
+                            &&& node_a.subrange(new.start as int, new.end as int)
+                                == node_b.subrange(old.start as int, old.end as int)
+                        }
+                    }) by {};
                     fixed_list_parent(node_b, node_a, leaf_layout, source, inserted, input_val, leaf_budget, semantic);
                 },
                 LayoutHead::Map { .. } => {
@@ -2966,6 +3008,7 @@ pub(crate) proof fn lemma_splice_region_preserves_valid(
 }
 
 /// Extracts `schema_valid` of the target leaf node from the root's `schema_valid` along `path`.
+#[verifier::spinoff_prover]
 proof fn lemma_path_leaf_valid(
     before: Seq<u8>,
     base: int,
@@ -3062,6 +3105,7 @@ pub(crate) open spec fn var_map_indexed_plan(
                     lex_less(dir_repl.subrange(0, kw), encoded_key(node_b, layout, op_idx)))
             &&& if op_idx < old_count {
                     &&& self_dir_run.is_some()
+                    &&& !self_dir_run.unwrap().is_u16
                     &&& self_dir_run.unwrap().offset as int == dir_target.end as int + kw
                     &&& self_dir_run.unwrap().count as int == old_count - op_idx
                     &&& self_dir_run.unwrap().stride as int == stride
@@ -3080,6 +3124,7 @@ pub(crate) open spec fn var_map_indexed_plan(
             &&& val_repl.len() == 0
             &&& if op_idx + 1 < old_count {
                     &&& self_dir_run.is_some()
+                    &&& !self_dir_run.unwrap().is_u16
                     &&& self_dir_run.unwrap().offset as int == dir_target.end as int + kw
                     &&& self_dir_run.unwrap().count as int == old_count - 1 - op_idx
                     &&& self_dir_run.unwrap().stride as int == stride
@@ -3091,6 +3136,7 @@ pub(crate) open spec fn var_map_indexed_plan(
 
 /// Step 1 of [`lemma_var_map_indexed_from_post`]: proves every key and stored end in `node_a`
 /// directly from [`splice_indexed_post`] using [`lemma_splice_indexed_self_run_preserves_middle_keys`].
+#[verifier::spinoff_prover]
 proof fn lemma_var_map_indexed_keys_and_ends(
     before: Seq<u8>,
     after: Seq<u8>,
@@ -3170,6 +3216,7 @@ proof fn lemma_var_map_indexed_keys_and_ends(
     }),
 {
     hide(le_word);
+    hide(map_layout::map_shape);
     let dir_delta = dir_repl.len() - (dir_target.end as int - dir_target.start as int);
     let val_delta = val_repl.len() - (val_target.end as int - val_target.start as int);
     let total_delta = dir_delta + val_delta;
@@ -3185,6 +3232,9 @@ proof fn lemma_var_map_indexed_keys_and_ends(
     let inserted: Option<int> = if is_insert { Some(op_idx) } else { None };
 
     assert(node_end + total_delta <= new_var_used <= after.len());
+    assert(map_layout::payload_start(node_b, layout) <= node_b.len()) by {
+        reveal(map_layout::map_shape);
+    };
     assert forall|i: int| 0 <= i < new_count implies {
         let rel_end = 4 + i * stride + kw;
         &&& (inserted != Some(i) ==>
@@ -3203,6 +3253,10 @@ proof fn lemma_var_map_indexed_keys_and_ends(
                 rel_end == 4 + i * stride + kw;
         word_subrange(after, node_start, node_end + total_delta, rel_end);
         if i < op_idx {
+            assert(rel_end + 4 <= map_layout::payload_start(node_b, layout)) by(nonlinear_arith)
+                requires 0 <= i < op_idx, op_idx <= old_count, stride == kw + 4, kw >= 1,
+                    rel_end == 4 + i * stride + kw,
+                    map_layout::payload_start(node_b, layout) == 4 + old_count * stride;
             assert(node_start + rel_end + 4 <= dir_target.start as int) by(nonlinear_arith)
                 requires 0 <= i < op_idx, stride == kw + 4, kw >= 1,
                     rel_end == 4 + i * stride + kw,
@@ -3235,6 +3289,7 @@ proof fn lemma_var_map_indexed_keys_and_ends(
             assert(self_dir_run.is_some());
             let sr = self_dir_run.unwrap();
             assert(node_start + 4 + old_count * stride <= val_target.start as int) by {
+                reveal(map_layout::map_shape);
                 if op_idx > 0 {
                     assert forall|k: int| 0 < k < old_count implies
                         #[trigger] le_word(node_b, (4 + kw) + (k - 1) * stride)
@@ -3969,6 +4024,7 @@ proof fn lemma_var_map_indexed_value_before(
         }
         && match self_dir_run {
             Some(sr) => sr.count > 0
+                && !sr.is_u16
                 && sr.offset as int == node_start + 4 + first_shifted * stride + kw
                 && sr.count as int == old_count - first_shifted
                 && sr.stride as int == stride,
@@ -4781,7 +4837,7 @@ proof fn lemma_splice_region_preserves_valid_witness()
     let after = seq![2u8, 0, 0, 0, 2, 0, 0, 0, 120, 121, 98];
     let target = Span { start: 8, end: 9 };
     let replacement = seq![120u8, 121];
-    let run = DirRun { offset: 4, count: 1, stride: 4, payload_len: 2, check_monotone: true };
+    let run = DirRun { offset: 4, count: 1, stride: 4, payload_len: 2, check_monotone: true, is_u16: false };
     let runs = seq![run];
     let path = seq![0int];
     reveal(head_spec);
@@ -4848,7 +4904,7 @@ proof fn lemma_splice_indexed_preserves_valid_witness()
     let val_target = Span { start: 9, end: 9 };
     let val_repl = seq![120u8];
     let cp = CountPatch { offset: 0, new_count: 2 };
-    let sr = DirRun { offset: 5, count: 1, stride: 5, payload_len: 1, check_monotone: true };
+    let sr = DirRun { offset: 5, count: 1, stride: 5, payload_len: 1, check_monotone: true, is_u16: false };
     let ancestor_runs = Seq::<DirRun>::empty();
     let path = Seq::<int>::empty();
     reveal(head_spec);

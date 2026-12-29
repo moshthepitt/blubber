@@ -37,9 +37,11 @@ fn exercise_lists(acct: &mut MyAccountMut<'_>) -> Result<()> {
         let mut log = acct.log();
         log.push("step1")?;
         log.push("step2")?;
-        log.replace(0, "genesis")?;
+        log.set(0, "genesis")?;
         log.remove(1)?;
-        let _ = log.validate_str_batched()?;
+        for entry in log.iter()? {
+            let _ = entry?;
+        }
         log.clear()?;
     }
     Ok(())
@@ -49,8 +51,8 @@ fn exercise_lists(acct: &mut MyAccountMut<'_>) -> Result<()> {
 fn exercise_maps_sets(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()> {
     {
         let mut bal = acct.balances();
-        bal.insert(actor, 10)?;
-        let _ = bal.upsert(actor, 12)?;
+        bal.insert(&actor, 10)?;
+        let _ = bal.upsert(&actor, 12)?;
         {
             let mut entry = bal.rb().at_mut(&actor)?;
             let next = entry
@@ -68,7 +70,8 @@ fn exercise_maps_sets(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()>
     {
         let mut labels = acct.labels();
         labels.upsert("k2", "two")?;
-        if labels.get_path_checked("k2")? != Some("two") {
+        labels.rb().at_mut("k2")?.set("two-edited")?;
+        if labels.get("k2")? != Some("two-edited") {
             return Err(ErrorKind::MissingKey.into());
         }
         let _ = labels.remove("k1")?;
@@ -76,7 +79,7 @@ fn exercise_maps_sets(acct: &mut MyAccountMut<'_>, actor: Address) -> Result<()>
     }
     {
         let mut members = acct.members();
-        let _ = members.insert(MemberId(2))?;
+        let _ = members.insert(&MemberId(2))?;
         if !members.contains(&MemberId(2))? {
             return Err(ErrorKind::MissingKey.into());
         }
@@ -106,7 +109,7 @@ fn exercise_text_and_enum(acct: &mut MyAccountMut<'_>) -> Result<()> {
     }
     {
         let mut memo = acct.memo();
-        memo.set_some(&"remember")?;
+        memo.set_some("remember")?;
         if let Some(mut inner) = memo.rb().some_mut()? {
             inner.set("remember this")?;
         }

@@ -1,11 +1,9 @@
 //! Bounded checks of v0.6 sealed codecs: scalars, canonical NaN floats, `FixedOption`,
 //! `[T; N]`, zero padding, UTF-8, `FixedKey` order, and `Str` keys.
 
-use blubber::{
-    Address, Error, ErrorKind, Fixed, FixedKey, FixedOption, Key, PodFixed, Schema, Str,
-    CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS,
-};
-use blubber_core::{check_zero_padding, is_valid_f32_bytes, is_valid_f64_bytes, validate_utf8};
+use blubber::codecs::{PodFixed, CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS};
+use blubber::{Address, Error, ErrorKind, Fixed, FixedKey, FixedOption, Key, Schema, Str};
+use blubber_core::{check_zero_padding, validate_utf8};
 use core::fmt::Debug;
 
 macro_rules! integer_fixed {
@@ -134,15 +132,12 @@ fn codec_f32_canonical_nan() {
     let region = &bytes[..len as usize];
     let result = f32::decode(region);
     if len < 4 {
-        assert!(!is_valid_f32_bytes(region));
         assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
     } else if len > 4 {
-        assert!(!is_valid_f32_bytes(region));
         assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 4)));
     } else {
         let exact: [u8; 4] = bytes[..4].try_into().unwrap();
         let (bits, exp, frac, is_nan_bits, expected_valid) = ieee754_f32_canonical(exact);
-        assert_eq!(is_valid_f32_bytes(&exact), expected_valid);
         assert_eq!(<f32 as Schema>::validate(&exact).is_ok(), expected_valid);
         match result {
             Ok(decoded) => {
@@ -190,15 +185,12 @@ fn codec_f64_canonical_nan() {
     let region = &bytes[..len as usize];
     let result = f64::decode(region);
     if len < 8 {
-        assert!(!is_valid_f64_bytes(region));
         assert_eq!(result, Err(Error::new(ErrorKind::Truncated, len as u32)));
     } else if len > 8 {
-        assert!(!is_valid_f64_bytes(region));
         assert_eq!(result, Err(Error::new(ErrorKind::InvalidBoundary, 8)));
     } else {
         let exact: [u8; 8] = bytes[..8].try_into().unwrap();
         let (bits, exp, frac, is_nan_bits, expected_valid) = ieee754_f64_canonical(exact);
-        assert_eq!(is_valid_f64_bytes(&exact), expected_valid);
         assert_eq!(<f64 as Schema>::validate(&exact).is_ok(), expected_valid);
         match result {
             Ok(decoded) => {
@@ -313,7 +305,8 @@ fn codec_fixed_option_f32() {
             assert_eq!(decoded.is_ok(), pad_ok);
         }
         1 => {
-            let f_ok = is_valid_f32_bytes(&bytes[1..5]);
+            let exact: [u8; 4] = bytes[1..5].try_into().unwrap();
+            let (_, _, _, _, f_ok) = ieee754_f32_canonical(exact);
             assert_eq!(decoded.is_ok(), f_ok);
             if !f_ok {
                 assert_eq!(decoded.err(), Some(Error::new(ErrorKind::InvalidFloat, 1)));

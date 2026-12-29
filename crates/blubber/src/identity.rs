@@ -1,8 +1,6 @@
-//! Account identity wire descriptors (`WireDescriptor` tags 1..=14) and
+//! Account identity wire descriptors (`WireDescriptor` tags 1..=15) and
 //! compile-time SHA-256 account discriminator derivation.
 
-use blubber_core::chunked_list::CHUNK_COUNT_MASK;
-use blubber_core::paged_map::{MAX_PAGE_SIZE, MIN_PAGE_SIZE};
 use sha2_const_stable::Sha256;
 
 /// Blubber wire format version word included in identity derivation.
@@ -19,30 +17,6 @@ pub enum OptionRule {
     Variable = 1,
     /// Fixed-width zero-padded optional (`FixedOption<T>`).
     Fixed = 2,
-}
-
-/// List encoding rule (Tag 7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ListRule {
-    /// Compact flat list (`FlatList<T>`).
-    Flat = 1,
-    /// Blocked variable list (`ChunkedList<T, B>`).
-    Chunked = 2,
-}
-
-/// Map / set encoding rule (Tag 8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum MapRule {
-    /// Compact flat map (`FlatMap<K, V>`, fixed `K`).
-    FlatMap = 1,
-    /// Paged B+tree map (`PagedMap<K, V, P>`, fixed or `Str` `K`).
-    PagedMap = 2,
-    /// Compact flat set (`FlatSet<K>`, fixed `K`, 0-byte values).
-    FlatSet = 3,
-    /// Paged B+tree set (`PagedSet<K, P>`, fixed or `Str` `K`, 0-byte values).
-    PagedSet = 4,
 }
 
 /// Enum encoding rule (Tag 11).
@@ -101,7 +75,7 @@ macro_rules! impl_desc_ctors {
 }
 impl_desc_ctors!(WireDescriptor);
 
-/// Canonical account identity wire descriptor tree (tags `1..=14`, zero gaps, no `Raw(N)`).
+/// Canonical account identity wire descriptor tree (tags `1..=15`, zero gaps, no `Raw(N)`).
 #[derive(Clone, Copy, Debug)]
 pub enum WireDescriptor {
     /// Tag 1: little-endian unsigned integer (`1 | 2 | 4 | 8 | 16` bytes).
@@ -121,25 +95,17 @@ pub enum WireDescriptor {
         /// Inner value descriptor.
         child: &'static WireDescriptor,
     },
-    /// Tag 7: counted list (`FlatList<T>` or `ChunkedList<T, B>`).
+    /// Tag 7: unified list (`List<T>`: flat when `elem` is fixed, chunked `B = 32` when variable).
     List {
-        /// Selects flat vs chunked list rule.
-        rule: ListRule,
-        /// Maximum items per chunk for `ListRule::Chunked` (ignored for `Flat`).
-        block_size: u16,
         /// Element wire descriptor.
         elem: &'static WireDescriptor,
     },
-    /// Tag 8: sorted map or set (`FlatMap`, `PagedMap`, `FlatSet`, `PagedSet`).
+    /// Tag 8: unified sorted map (`Map<K, V>`: flat when both `key` and `val` are fixed, chunked `B = 32` otherwise).
     Map {
-        /// Selects flat/paged and map/set wire rule.
-        rule: MapRule,
-        /// Page size in bytes for `PagedMap`/`PagedSet` (ignored for flat rules).
-        page_size: u16,
         /// Recursive key wire descriptor (fixed keys or `Str`).
         key: &'static WireDescriptor,
-        /// Value wire descriptor (`Some` for maps, `None` for sets).
-        val: Option<&'static WireDescriptor>,
+        /// Value wire descriptor.
+        val: &'static WireDescriptor,
     },
     /// Tag 9: declaration-ordered struct with packed fixed prefix and optional variable tail.
     Struct {
@@ -179,6 +145,11 @@ pub enum WireDescriptor {
     F32,
     /// Tag 14: 8-byte IEEE-754 binary64 little-endian float with canonical NaN `0x7ff8_0000_0000_0000`.
     F64,
+    /// Tag 15: unified sorted set (`Set<K>`: flat when `key` is fixed, chunked `B = 32` when `Str`).
+    Set {
+        /// Recursive key wire descriptor (fixed keys or `Str`).
+        key: &'static WireDescriptor,
+    },
 }
 
 /// Compile-time metadata for off-chain schema JSON export (stripped on Solana SBF).
@@ -229,27 +200,7 @@ const fn req_pos(d: &WireDescriptor) -> u32 {
     }
 }
 
-const fn check_map(rule: MapRule, ps: u16, key: &WireDescriptor, has_val: bool) -> bool {
-    assert!(
-        has_val == matches!(rule, MapRule::FlatMap | MapRule::PagedMap),
-        "MapRule val mismatch"
-    );
-    let paged = matches!(rule, MapRule::PagedMap | MapRule::PagedSet);
-    if paged {
-        assert!(
-            ps >= MIN_PAGE_SIZE && ps <= MAX_PAGE_SIZE,
-            "page_size out of range"
-        );
-    } else {
-        assert!(
-            key.fixed_width().is_some(),
-            "FlatMap/FlatSet requires fixed key"
-        );
-    }
-    paged
-}
-
-/// Single canonical Tag 1..=14 wire encoder shared by `encoded_len`, `hash_into`, and `encode_vec`.
+/// Single canonical Tag 1..=15 wire encoder shared by `encoded_len`, `hash_into`, and `encode_vec`.
 macro_rules! emit_wire_node {
     ($desc:expr, $b:ident => $e:expr, $s:ident => $lp:expr, $c:ident => $ch:expr) => {{
         use WireDescriptor as W;
@@ -263,21 +214,8 @@ macro_rules! emit_wire_node {
             W::Address => e!(&[4]),
             W::Str => e!(&[5]),
             W::Option { rule, child } => { e!(&[6, *rule as u8]); ch!(child); }
-            W::List { rule, block_size, elem } => {
-                e!(&[7, *rule as u8]);
-                if matches!(rule, ListRule::Chunked) {
-                    assert!(*block_size >= 1 && *block_size <= CHUNK_COUNT_MASK, "block_size out of range");
-                    e!(&block_size.to_le_bytes());
-                }
-                ch!(elem);
-            }
-            W::Map { rule, page_size, key, val } => {
-                let paged = check_map(*rule, *page_size, key, val.is_some());
-                e!(&[8, *rule as u8]);
-                if paged { e!(&page_size.to_le_bytes()); }
-                ch!(key);
-                if let Some(v) = val { ch!(v); }
-            }
+            W::List { elem } => { e!(&[7]); ch!(elem); }
+            W::Map { key, val } => { e!(&[8]); ch!(key); ch!(val); }
             W::Struct { fixed_bytes, fields, .. } => {
                 e!(&[9]); e!(&fixed_bytes.to_le_bytes()); e!(&(fields.len() as u16).to_le_bytes());
                 let (mut off, mut ord, mut i) = (0u32, 0u32, 0usize);
@@ -303,6 +241,7 @@ macro_rules! emit_wire_node {
             W::Array { len, elem } => { e!(&[12]); e!(&len.to_le_bytes()); ch!(elem); }
             W::F32 => e!(&[13]),
             W::F64 => e!(&[14]),
+            W::Set { key } => { e!(&[15]); ch!(key); }
         }
     }};
 }
@@ -374,6 +313,7 @@ impl WireDescriptor {
             Self::Str
             | Self::List { .. }
             | Self::Map { .. }
+            | Self::Set { .. }
             | Self::Option {
                 rule: OptionRule::Variable,
                 ..

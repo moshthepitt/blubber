@@ -202,6 +202,7 @@ fn splice_region_stride4_list_str_grow_and_shrink_validates() {
         stride: 4,
         payload_len,
         check_monotone: true,
+        is_u16: false,
     }];
     let new_used = splice_region(
         &mut used,
@@ -239,6 +240,7 @@ fn splice_region_stride4_list_str_grow_and_shrink_validates() {
         stride: 4,
         payload_len: (var_used - 16) as u32,
         check_monotone: true,
+        is_u16: false,
     }];
     let new_used2 = splice_region(
         &mut used,
@@ -289,6 +291,7 @@ fn splice_region_stride36_map_address_str_keys_untouched_and_validates() {
         stride: 36,
         payload_len,
         check_monotone: true,
+        is_u16: false,
     }];
     let new_used = splice_region(
         &mut used,
@@ -321,6 +324,7 @@ fn splice_region_stride36_map_address_str_keys_untouched_and_validates() {
         stride: 36,
         payload_len: (var_used - dir_end) as u32,
         check_monotone: true,
+        is_u16: false,
     }];
     let new_used2 =
         splice_region(&mut used, fixed_base, &mut var, vspan2, b"x", None, &runs2).unwrap();
@@ -364,6 +368,7 @@ fn splice_region_generic_stride12_map_u64_str_keys_untouched_and_validates() {
             stride: 12,
             payload_len: (cur_used - dir_end) as u32,
             check_monotone: check_mono,
+            is_u16: false,
         }];
         let new_used =
             splice_region(&mut used, fixed_base, &mut var, vspan, repl, None, &runs).unwrap();
@@ -413,6 +418,7 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
             stride: 4,
             payload_len: (initial.len() - 4) as u32,
             check_monotone: true,
+            is_u16: false,
         }],
         Some(DirRun {
             offset: 12,
@@ -420,6 +426,7 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
             stride: 4,
             payload_len: 9, // "aa"+"bbb"+"cccc"
             check_monotone: true,
+            is_u16: false,
         }),
     )
     .unwrap();
@@ -454,6 +461,7 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
             stride: 4,
             payload_len: (var_used - 4) as u32,
             check_monotone: true,
+            is_u16: false,
         }],
         Some(DirRun {
             offset: 16,
@@ -461,6 +469,7 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
             stride: 4,
             payload_len: 13,
             check_monotone: true,
+            is_u16: false,
         }),
     )
     .unwrap();
@@ -517,6 +526,7 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
             stride: 4,
             payload_len: (initial.len() - 4) as u32,
             check_monotone: true,
+            is_u16: false,
         }],
         Some(DirRun {
             offset: dir_ins_at + key_width as u32, // end word of k2 (and k3) in middle region
@@ -524,6 +534,7 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
             stride: stride as u32,
             payload_len: 10, // len("v0") + len("val2") + len("v333")
             check_monotone: true,
+            is_u16: false,
         }),
     )
     .unwrap();
@@ -576,6 +587,7 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
             stride: 4,
             payload_len: (var_used - 4) as u32,
             check_monotone: true,
+            is_u16: false,
         }],
         Some(DirRun {
             offset: dir_ins_at + stride as u32 + key_width as u32, // k2 & k3 end words
@@ -583,6 +595,7 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
             stride: stride as u32,
             payload_len: 20,
             check_monotone: true,
+            is_u16: false,
         }),
     )
     .unwrap();
@@ -637,6 +650,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                     stride,
                     payload_len: 16,
                     check_monotone: mono,
+                    is_u16: false,
                 }],
             )
             .unwrap_err();
@@ -671,6 +685,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                     stride,
                     payload_len: 12,
                     check_monotone: mono,
+                    is_u16: false,
                 }],
             )
             .unwrap_err();
@@ -705,6 +720,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                 stride,
                 payload_len: 16,
                 check_monotone: true,
+                is_u16: false,
             }],
         )
         .unwrap_err();
@@ -739,6 +755,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                     stride,
                     payload_len: u32::MAX,
                     check_monotone: mono,
+                    is_u16: false,
                 }],
             )
             .unwrap_err();
@@ -776,6 +793,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                 stride,
                 payload_len: 16,
                 check_monotone: true,
+                is_u16: false,
             }),
         )
         .unwrap_err();
@@ -798,6 +816,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                 stride,
                 payload_len: 16,
                 check_monotone: true,
+                is_u16: false,
             }],
             3,
             target_start,
@@ -812,6 +831,7 @@ fn theorem_a_zero_writes_on_err_all_strides() {
                 stride: 2, // < 4 -> InvalidSchema
                 payload_len: 16,
                 check_monotone: true,
+                is_u16: false,
             }],
             3,
             target_start,
@@ -880,6 +900,7 @@ fn monotone_corrupt_word_reports_exact_first_offending_offset() {
                 stride,
                 payload_len,
                 check_monotone: true,
+                is_u16: false,
             }],
             4,
             limit,
@@ -905,6 +926,7 @@ fn monotone_corrupt_word_reports_exact_first_offending_offset() {
                 stride,
                 payload_len,
                 check_monotone: true,
+                is_u16: false,
             }],
             4,
             limit,

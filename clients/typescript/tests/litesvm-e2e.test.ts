@@ -23,6 +23,7 @@ import {
   FLAG_CPI_LOCK,
   isBlubberError,
   viewAccount,
+  viewAccountVerified,
 } from 'blubber-client';
 import { kitAccount, kitRegistry } from 'blubber-client/kit';
 import { fromJsonValue, toJsonValue } from 'blubber-client/json';
@@ -37,21 +38,21 @@ const DEMO_PROGRAM_ID = address('B1ubberDemo11111111111111111111111111111111');
 const QUICKSTART_PROGRAM_ID = address('B1ubberQueue1111111111111111111111111111111');
 const OTHER_PROGRAM_ID = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 
-// Exact v0.6 schema mirrors for `blubber-quickstart` and `blubber-demo`
+// Exact v0.7 schema mirrors for `blubber-quickstart` and `blubber-demo`
 const Queue = b
   .account('Queue', {
     authority: b.address(),
-    values: b.flatList(b.u64()),
+    values: b.list(b.u64()),
   })
   .assertContract({
-    discriminatorHex: '3e7a88a8cd882f78',
+    discriminatorHex: '592b7918e67e8ddd',
     minAccountLen: 52,
     fixedPrefixLen: 32,
   });
 
 const MemberId = b.newtype('MemberId', b.u16(), 0);
 const Limits = b.fixedStruct({ enabled: b.bool(), limit: b.u16() });
-const RecordItem = b.struct({ name: b.str(), tags: b.flatList(b.u32()) });
+const RecordItem = b.struct({ name: b.str(), tags: b.list(b.u32()) });
 const Status = b.enum([
   b.unit('Idle', 0),
   b.variant('Active', 1, { score: b.u64(), memo: b.str() }),
@@ -63,18 +64,18 @@ const MyAccount = b
     counter: b.u64(),
     limits: Limits,
     opt_code: b.fixedOption(b.u32()),
-    records: b.flatList(RecordItem),
-    log: b.chunkedList(b.str(), 4),
-    balances: b.flatMap(b.address(), b.u64()),
-    labels: b.pagedMap(b.str(), b.str(), 256),
-    members: b.flatSet(MemberId),
-    tags: b.pagedSet(b.str(), 256),
+    records: b.list(RecordItem),
+    log: b.list(b.str()),
+    balances: b.map(b.address(), b.u64()),
+    labels: b.map(b.str(), b.str()),
+    members: b.set(MemberId),
+    tags: b.set(b.str()),
     note: b.str(),
     memo: b.option(b.str()),
     status: Status,
   })
   .assertContract({
-    discriminatorHex: '474c93b030eabb60',
+    discriminatorHex: '994c44deead425ec',
     minAccountLen: 122,
     fixedPrefixLen: 48,
   });
@@ -124,7 +125,7 @@ function skipFor(paths: readonly [string, string | undefined][]): string | false
   return false;
 }
 
-describe('Live LiteSVM E2E: blubber_quickstart.so (v0.6 Init + Push + kitAccount)', () => {
+describe('Live LiteSVM E2E: blubber_quickstart.so (v0.7 Init + Push + kitAccount)', () => {
   const skipReason = skipFor([['BLUBBER_QUICKSTART_SO', QUICKSTART_SO]]);
 
   it(
@@ -342,7 +343,7 @@ describe('Live LiteSVM E2E: blubber_demo.so (Wire v2 tour + trim + cpi_locked + 
       const afterCpiClean = await demoKit.fetch(client, state);
       assert.equal(afterCpiClean.data.note, 'grew after physical shrink');
 
-      // Reentrant self-CPI while FLAG_CPI_LOCK is set must fail on-chain with CpiLocked (0xB125 = 45349)
+      // Reentrant self-CPI while FLAG_CPI_LOCK is set must fail on-chain with CpiLocked (0xB121 = 45345)
       const reenterRes = await sendSvmIx(client, payer, {
         programAddress: DEMO_PROGRAM_ID,
         accounts: demoAccounts(false, [{ address: DEMO_PROGRAM_ID, role: AccountRole.READONLY }]),
@@ -352,9 +353,9 @@ describe('Live LiteSVM E2E: blubber_demo.so (Wire v2 tour + trim + cpi_locked + 
       const errText = reenterRes.ok ? '' : reenterRes.text;
       assert.ok(
         errText.includes(String(BlubberErrorCode.CpiLocked)) ||
-          errText.toLowerCase().includes('b125') ||
+          errText.toLowerCase().includes('b121') ||
           errText.includes('Custom'),
-        `expected CpiLocked (0xB125 / ${BlubberErrorCode.CpiLocked}) in LiteSVM error, got: ${errText}`,
+        `expected CpiLocked (0xB121 / ${BlubberErrorCode.CpiLocked}) in LiteSVM error, got: ${errText}`,
       );
 
       // Verify TS client also rejects FLAG_CPI_LOCK deterministically
@@ -392,6 +393,7 @@ describe('Live LiteSVM E2E: blubber_demo.so (Wire v2 tour + trim + cpi_locked + 
       tombSnap[13] = FLAG_CLOSED;
       assert.throws(() => MyAccount.decode(tombSnap), (e) => isBlubberError(e, 'Closed') && e.offset === 0);
       assert.throws(() => viewAccount(MyAccount, tombSnap), (e) => isBlubberError(e, 'Closed') && e.offset === 0);
+      assert.throws(() => viewAccountVerified(MyAccount, tombSnap), (e) => isBlubberError(e, 'Closed') && e.offset === 0);
       const closedFlagOnly = rawTour.data.slice();
       closedFlagOnly[13] = FLAG_CLOSED;
       assert.throws(() => MyAccount.decode(closedFlagOnly), (e) => isBlubberError(e, 'Closed') && e.offset === 13);

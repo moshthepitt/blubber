@@ -10,8 +10,8 @@
 //! #[blubber::account]
 //! pub struct Ledger {
 //!     pub authority: Address,
-//!     pub notes: ChunkedList<Str, 8>,
-//!     pub balances: PagedMap<Address, u64>,
+//!     pub notes: List<Str>,
+//!     pub balances: Map<Address, u64>,
 //! }
 //!
 //! let mut data = vec![0u8; 512];
@@ -26,11 +26,12 @@
 //! )?;
 //! Ledger::edit(&mut data, |mut ledger| {
 //!     ledger.notes().push("next")?;
-//!     ledger.balances().upsert(authority, 250)
+//!     let _ = ledger.balances().upsert(&authority, 250)?;
+//!     Ok(())
 //! })?;
 //! let view = Ledger::open_verified(&data)?;
 //! assert_eq!(view.notes()?.get(1)?, Some("next"));
-//! assert_eq!(view.balances()?.get(authority)?, Some(250));
+//! assert_eq!(view.balances()?.get(&authority)?, Some(250));
 //! # Ok(())
 //! # }
 //! # #[cfg(not(feature = "derive"))]
@@ -65,7 +66,7 @@ mod tests {
 
     #[blubber::account]
     struct Notes {
-        messages: FlatList<Str>,
+        messages: List<Str>,
         following: Str,
     }
 
@@ -76,7 +77,7 @@ mod tests {
             following: "keep",
         };
         let used = Notes::encoded_len_of(&init)? as usize;
-        let mut bytes = vec![0u8; used + 7];
+        let mut bytes = vec![0u8; used + 5];
         Notes::init(&mut bytes, init)?;
         let new = "new";
         let final_used = Notes::edit(&mut bytes, |mut notes| {
@@ -85,8 +86,8 @@ mod tests {
         })?;
         let growth = final_used - used;
         assert_eq!(new.len(), 3);
-        assert_eq!(growth, 7);
-        let runtime_spare = 4;
+        assert_eq!(growth, 5);
+        let runtime_spare = 2;
         assert_eq!(growth - runtime_spare, 3);
 
         let notes = Notes::open_verified(&bytes)?;

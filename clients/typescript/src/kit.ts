@@ -107,10 +107,10 @@ export function kitAccount<Namespace extends string, F extends FieldMap>(schema:
     return maybeMap(e, expected, (a, snap) => { const v = schema.view(snap, o); return wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }); });
   }
 
-  function viewUnchecked<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<AccountView<F>, A>;
-  function viewUnchecked<A extends string = string>(e: MaybeEncodedAccount<A>, o?: DecodeOptions): MaybeBlubberAccount<AccountView<F>, A>;
-  function viewUnchecked<A extends string = string>(e: EncodedAccount<A> | MaybeEncodedAccount<A>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const v = schema.viewUnchecked(snap, o); return wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }); });
+  function viewVerified<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<AccountView<F>, A>;
+  function viewVerified<A extends string = string>(e: MaybeEncodedAccount<A>, o?: DecodeOptions): MaybeBlubberAccount<AccountView<F>, A>;
+  function viewVerified<A extends string = string>(e: EncodedAccount<A> | MaybeEncodedAccount<A>, o?: DecodeOptions) {
+    return maybeMap(e, expected, (a, snap) => { const v = schema.viewVerified(snap, o); return wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }); });
   }
 
   function decodeFixedPrefix<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<FixedFieldsOut<F>, A>;
@@ -126,7 +126,7 @@ export function kitAccount<Namespace extends string, F extends FieldMap>(schema:
     [...schema.memcmpFilters(c?.where ? { where: c.where } : undefined), ...(c?.filters ?? [])];
 
   return {
-    schema, programAddress: expected, decode, view, viewUnchecked, decodeFixedPrefix,
+    schema, programAddress: expected, decode, view, viewVerified, decodeFixedPrefix,
     async fetchMaybe<A extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<A>, c?: KitFetchConfig): Promise<MaybeBlubberAccount<StructOut<F>, A>> {
       return decode(await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c)), dopts(c?.maxDepth));
     },
@@ -184,14 +184,14 @@ export function kitRegistry<const A extends readonly AnyAccountSchema[]>(reg: Ac
     return maybeMap(e, expected, (a, snap) => { const r = reg.view(snap, o), v = r.view; return { ...wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }), namespace: r.namespace }; });
   }
 
-  function viewUnchecked<Addr extends string = string>(e: EncodedAccount<Addr>, o?: DecodeOptions): BlubberRegistryViewAccount<A, Addr>;
-  function viewUnchecked<Addr extends string = string>(e: MaybeEncodedAccount<Addr>, o?: DecodeOptions): MaybeBlubberRegistryViewAccount<A, Addr>;
-  function viewUnchecked<Addr extends string = string>(e: EncodedAccount<Addr> | MaybeEncodedAccount<Addr>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const r = reg.viewUnchecked(snap, o), v = r.view; return { ...wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }), namespace: r.namespace }; });
+  function viewVerified<Addr extends string = string>(e: EncodedAccount<Addr>, o?: DecodeOptions): BlubberRegistryViewAccount<A, Addr>;
+  function viewVerified<Addr extends string = string>(e: MaybeEncodedAccount<Addr>, o?: DecodeOptions): MaybeBlubberRegistryViewAccount<A, Addr>;
+  function viewVerified<Addr extends string = string>(e: EncodedAccount<Addr> | MaybeEncodedAccount<Addr>, o?: DecodeOptions) {
+    return maybeMap(e, expected, (a, snap) => { const r = reg.viewVerified(snap, o), v = r.view; return { ...wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }), namespace: r.namespace }; });
   }
 
   return {
-    registry: reg, programAddress: expected, decode, view, viewUnchecked,
+    registry: reg, programAddress: expected, decode, view, viewVerified,
     async fetchMaybe<Addr extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<Addr>, c?: KitFetchConfig): Promise<MaybeBlubberRegistryAccount<A, Addr>> {
       return decode(await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c)), dopts(c?.maxDepth));
     },

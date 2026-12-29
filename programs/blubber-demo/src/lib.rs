@@ -39,9 +39,9 @@ pub fn process_instruction(
         return pinocchio::account_readonly::<MyAccount>(state, program_id).read_verified(|acct| {
             let _: &str = acct.note()?;
             let _: Option<u64> = acct.balances()?.get(&acct.authority())?;
-            let _ = acct.labels()?.get_path_checked("k1")?;
+            let _ = acct.labels()?.get("k1")?;
             let _ = acct.tags()?.contains("alpha")?;
-            Ok::<(), blubber::Error>(())
+            Ok(())
         });
     }
 
@@ -71,7 +71,7 @@ pub fn process_instruction(
                     bytes: 1024,
                     payer: funding,
                 })?
-                .edit(|mut acct| exercise::exercise(&mut acct, actor))?;
+                .edit(|mut acct| Ok(exercise::exercise(&mut acct, actor)?))?;
             let _ = pinocchio::account::<MyAccount>(state, program_id)
                 .authorize(|acct| guard::require_authority(acct.authority(), &actor))?
                 .trim(RefundPolicy::IfRentExempt(payer))?;

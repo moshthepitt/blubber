@@ -10,12 +10,12 @@ pub mod model;
 pub mod aliases {
     /// UTF-8 schema alias.
     pub type Text = wire::Str;
-    /// FlatList alias containing a record from another module.
-    pub type Rows = wire::FlatList<crate::model::Record>;
-    /// ChunkedList alias containing an aliased string.
-    pub type Notes = wire::ChunkedList<Text, 8>;
-    /// PagedMap alias with variable values.
-    pub type Labels = wire::PagedMap<u16, Text, 256>;
+    /// List alias containing a record from another module.
+    pub type Rows = wire::List<crate::model::Record>;
+    /// List alias containing an aliased string.
+    pub type Notes = wire::List<Text>;
+    /// Map alias with variable values.
+    pub type Labels = wire::Map<u16, Text>;
 }
 
 use model::{
@@ -48,7 +48,7 @@ pub fn edit(mut account: AccountMut<'_>) -> wire::Result<()> {
         tags.set(1, 10)?;
     }
     account.notes().push("note-1")?;
-    account.labels().upsert(1, "label value")?;
+    let _ = account.labels().upsert(&1, "label value")?;
     account.rows().push(RowInit {
         meta: Meta {
             id: RowId(2),
@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(r0.tags()?.get(1)?, Some(10));
         assert_eq!(view.rows()?.get(1)?.unwrap().name()?, "second!");
         assert_eq!(view.notes()?.get(0)?, Some("note-1"));
-        assert_eq!(view.labels()?.get(1)?, Some("label value"));
+        assert_eq!(view.labels()?.get(&1)?, Some("label value"));
         assert_eq!(view.title()?, "complete");
         assert_eq!(inspect(&room)?, "renamed record!");
         Ok(())

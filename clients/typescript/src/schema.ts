@@ -3,7 +3,7 @@ import {
   asBytes, checkDepth, chk32, decodeFixedFields, decodeNode, discU64, enc, encodeAccountFrame,
   encodeAccountInto, encodeBase58, encodeBase64, encodeUtf8, HEADER_LEN, getMeta, hasOwn,
   inRange, isObj, isValidDisc, mapGet, mapHas, MAX_DEPTH, META, parseEnvelope, req, sub, toHex,
-  U8, viewAccount, viewAccountUnchecked, WIRE_VERSION,
+  U8, U64, viewAccount, viewAccountVerified, WIRE_VERSION,
   type AccountEncodeOptions, type AccountEnvelope, type AccountView, type Address, type Base58EncodedBytes,
   type Base64EncodedBytes, type DecodeOptions, type DecodeResult, type EnumMeta, type FixedPrefixDecodeOptions,
   type FixedPrefixEnvelope, type ReadonlyUint8Array, type StructMeta,
@@ -34,8 +34,7 @@ export interface ArraySchema<T extends AnyFixedSchema = AnyFixedSchema> extends 
 export interface NewtypeSchema<R extends AnyFixedSchema = AnyFixedSchema> extends SchemaBase<Infer<R>, InferInput<R>> { readonly kind: 'newtype'; readonly fixedWidth: number; readonly wireName: string; readonly epoch: number; readonly repr: R; }
 export interface OptionSchema<T extends AnySchema, Tagged extends boolean = false> extends SchemaBase<Tagged extends true ? TaggedOption<Infer<T>> : Infer<T> | null, Tagged extends true ? TaggedOption<InferInput<T>> : InferInput<T> | null> { readonly kind: 'option'; readonly fixedWidth: null; readonly child: T; readonly tagged: Tagged; }
 export interface FixedOptionSchema<T extends AnyFixedSchema, Tagged extends boolean = false> extends SchemaBase<Tagged extends true ? TaggedOption<Infer<T>> : Infer<T> | null, Tagged extends true ? TaggedOption<InferInput<T>> : InferInput<T> | null> { readonly kind: 'fixedOption'; readonly fixedWidth: number; readonly child: T; readonly tagged: Tagged; }
-export interface FlatListSchema<T extends AnySchema> extends SchemaBase<readonly Infer<T>[], T extends UnsignedSchema<number, 1> ? readonly number[] | ReadonlyUint8Array | Uint8Array : readonly InferInput<T>[]> { readonly kind: 'flatList'; readonly fixedWidth: null; readonly elem: T; }
-export interface ChunkedListSchema<T extends AnySchema> extends SchemaBase<readonly Infer<T>[], readonly InferInput<T>[]> { readonly kind: 'chunkedList'; readonly fixedWidth: null; readonly blockSize: number; readonly elem: T; }
+export interface ListSchema<T extends AnySchema> extends SchemaBase<readonly Infer<T>[], T extends UnsignedSchema<number, 1> ? readonly number[] | ReadonlyUint8Array | Uint8Array : readonly InferInput<T>[]> { readonly kind: 'list'; readonly fixedWidth: null; readonly elem: T; }
 
 export type MapMode = 'entries' | 'map';
 export type SetMode = 'values' | 'set';
@@ -43,18 +42,12 @@ export type PrimitiveKeySchema = UnsignedSchema<number> | UnsignedSchema<bigint>
 export type AnyFixedKeySchema = UnsignedSchema<number> | UnsignedSchema<bigint> | SignedSchema<number> | SignedSchema<bigint> | BoolSchema | AddressSchema | ArraySchema<any> | NewtypeSchema<any>;
 export type AnyKeySchema = AnyFixedKeySchema | StrSchema;
 
-export interface FlatMapSchema<K extends AnyFixedKeySchema, V extends AnySchema, Mode extends MapMode = 'entries'> extends SchemaBase<Mode extends 'map' ? ReadonlyMap<Infer<K>, Infer<V>> : readonly (readonly [Infer<K>, Infer<V>])[], Iterable<readonly [InferInput<K>, InferInput<V>]>> {
-  readonly kind: 'flatMap'; readonly fixedWidth: null; readonly key: K; readonly value: V; readonly as: Mode;
+export interface MapSchema<K extends AnyKeySchema, V extends AnySchema, Mode extends MapMode = 'entries'> extends SchemaBase<Mode extends 'map' ? ReadonlyMap<Infer<K>, Infer<V>> : readonly (readonly [Infer<K>, Infer<V>])[], Iterable<readonly [InferInput<K>, InferInput<V>]>> {
+  readonly kind: 'map'; readonly fixedWidth: null; readonly key: K; readonly value: V; readonly as: Mode;
   get(entries: readonly (readonly [Infer<K>, Infer<V>])[], key: InferInput<K>): Infer<V> | undefined;
   has(entries: readonly (readonly [Infer<K>, Infer<V>])[], key: InferInput<K>): boolean;
 }
-export interface PagedMapSchema<K extends AnyKeySchema, V extends AnySchema, Mode extends MapMode = 'entries'> extends SchemaBase<Mode extends 'map' ? ReadonlyMap<Infer<K>, Infer<V>> : readonly (readonly [Infer<K>, Infer<V>])[], Iterable<readonly [InferInput<K>, InferInput<V>]>> {
-  readonly kind: 'pagedMap'; readonly fixedWidth: null; readonly pageSize: number; readonly key: K; readonly value: V; readonly as: Mode;
-  get(entries: readonly (readonly [Infer<K>, Infer<V>])[], key: InferInput<K>): Infer<V> | undefined;
-  has(entries: readonly (readonly [Infer<K>, Infer<V>])[], key: InferInput<K>): boolean;
-}
-export interface FlatSetSchema<K extends AnyFixedKeySchema, Mode extends SetMode = 'values'> extends SchemaBase<Mode extends 'set' ? ReadonlySet<Infer<K>> : readonly Infer<K>[], Iterable<InferInput<K>>> { readonly kind: 'flatSet'; readonly fixedWidth: null; readonly key: K; readonly as: Mode; }
-export interface PagedSetSchema<K extends AnyKeySchema, Mode extends SetMode = 'values'> extends SchemaBase<Mode extends 'set' ? ReadonlySet<Infer<K>> : readonly Infer<K>[], Iterable<InferInput<K>>> { readonly kind: 'pagedSet'; readonly fixedWidth: null; readonly pageSize: number; readonly key: K; readonly as: Mode; }
+export interface SetSchema<K extends AnyKeySchema, Mode extends SetMode = 'values'> extends SchemaBase<Mode extends 'set' ? ReadonlySet<Infer<K>> : readonly Infer<K>[], Iterable<InferInput<K>>> { readonly kind: 'set'; readonly fixedWidth: null; readonly key: K; readonly as: Mode; }
 
 export type FieldMap = Readonly<Record<string, AnySchema>>;
 export type FixedFieldMap = Readonly<Record<string, AnyFixedSchema>>;
@@ -81,9 +74,7 @@ export type AnySchema =
   | UnsignedSchema<number> | UnsignedSchema<bigint> | SignedSchema<number> | SignedSchema<bigint>
   | BoolSchema | F32Schema | F64Schema | AddressSchema | StrSchema | ArraySchema<any> | NewtypeSchema<any>
   | OptionSchema<AnySchema, boolean> | FixedOptionSchema<AnyFixedSchema, boolean>
-  | FlatListSchema<AnySchema> | ChunkedListSchema<AnySchema>
-  | FlatMapSchema<AnyFixedKeySchema, AnySchema, MapMode> | PagedMapSchema<AnyKeySchema, AnySchema, MapMode>
-  | FlatSetSchema<AnyFixedKeySchema, SetMode> | PagedSetSchema<AnyKeySchema, SetMode>
+  | ListSchema<AnySchema> | MapSchema<AnyKeySchema, AnySchema, MapMode> | SetSchema<AnyKeySchema, SetMode>
   | StructSchema<FieldMap> | EnumSchema<readonly AnyVariant[]>;
 export type AnyFixedSchema = AnySchema & { readonly fixedWidth: number };
 export type Schema<TOut = unknown, TIn = TOut> = SchemaBase<TOut, TIn>;
@@ -119,7 +110,7 @@ export interface AccountSchema<Namespace extends string = string, F extends Fiel
   encode(value: StructIn<F>, opts?: AccountEncodeOptions): Uint8Array<ArrayBuffer>;
   encodeInto(value: StructIn<F>, target: Uint8Array, offset?: number, opts?: AccountEncodeOptions): number;
   view(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): AccountView<F>;
-  viewUnchecked(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): AccountView<F>;
+  viewVerified(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): AccountView<F>;
   assertContract(expected: ContractExpectation): this;
   fieldOffset<K extends FixedFieldKeys<F>>(field: K): number;
   memcmp(opts?: { readonly encoding?: 'base64' }): Base64MemcmpFilter;
@@ -138,39 +129,39 @@ export interface AccountRegistry<A extends readonly AnyAccountSchema[]> {
   decode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): RegistryDecoded<A[number]>;
   tryDecode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): DecodeResult<RegistryDecoded<A[number]>>;
   view(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): RegistryViewed<A[number]>;
-  viewUnchecked(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): RegistryViewed<A[number]>;
+  viewVerified(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): RegistryViewed<A[number]>;
 }
 
-// --- account identity Canonical WireDescriptor Encoder (Tags 1..=14) & SHA-256 ---
+// --- Account Identity Canonical WireDescriptor Encoder (Tags 1..=15) & SHA-256 ---
 
 const pN = (o: number[], v: number, n = 4): void => { chk32(v); for (; n--; v >>>= 8) o.push(v & 255); };
-const pLP = (o: number[], b: ArrayLike<number>): void => { pN(o, b.length); for (let i = 0; i < b.length; i++) o.push(b[i]!); };
+const pLP = (o: number[], b: Iterable<number> & { readonly length: number }): void => { pN(o, b.length); for (const x of b) o.push(x); };
 const pStr = (o: number[], s: string): void => { const b = encodeUtf8(s); req(b.length); pLP(o, b); };
 
 function encodeDescNode(s: any): number[] {
-  const t = s.t as number, r = s.r as number, o = [t];
+  const t = s.t as number, o = [t], p = (x: any) => pLP(o, encodeDescNode(x));
   if (t <= 2) return o.push(s.width), o;
-  if (t <= 5 || t >= 13) return o;
-  if (t === 6) return o.push(r), pLP(o, encodeDescNode(s.child)), o;
-  if (t === 7) return o.push(r), r === 2 && pN(o, s.blockSize, 2), pLP(o, encodeDescNode(s.elem)), o;
-  if (t === 8) { o.push(r); if (r === 2 || r === 4) pN(o, s.pageSize, 2); pLP(o, encodeDescNode(s.key)); if (r <= 2) pLP(o, encodeDescNode(s.value)); return o; }
+  if (t <= 5 || t === 13 || t === 14) return o;
+  if (t === 6) return o.push(s.r), p(s.child), o;
+  if (t === 7 || t === 15) return p(t === 7 ? s.elem : s.key), o;
+  if (t === 8) return p(s.key), p(s.value), o;
   if (t === 9) {
     const [, , fb] = getMeta<StructMeta>(s), es = Object.entries(s.fields as FieldMap);
     pN(o, fb); pN(o, es.length, 2);
     for (let i = 0, off = 0, ord = 0; i < es.length; i++) {
       const [n, fs] = es[i]!, fw = fs.fixedWidth;
       o.push(fw !== null ? 0 : 1); pN(o, fw !== null ? (off += fw) - fw : ord++);
-      pStr(o, s.wireNames[n] ?? n); pLP(o, encodeDescNode(fs));
+      pStr(o, s.wireNames[n] ?? n); p(fs);
     }
     return o;
   }
-  if (t === 10) return pStr(o, s.wireName), pN(o, s.epoch), pLP(o, encodeDescNode(s.repr)), o;
+  if (t === 10) return pStr(o, s.wireName), pN(o, s.epoch), p(s.repr), o;
   if (t === 11) {
-    o.push(r); pN(o, s.variants.length, 2);
-    for (const v of s.variants as ResolvedVariantDef[]) { o.push(v.tag); pStr(o, v.wireName); o.push(v.payload ? 1 : 0); if (v.payload) pLP(o, encodeDescNode(v.payload)); }
+    o.push(s.r); pN(o, s.variants.length, 2);
+    for (const v of s.variants as ResolvedVariantDef[]) { o.push(v.tag); pStr(o, v.wireName); o.push(v.payload ? 1 : 0); if (v.payload) p(v.payload); }
     return o;
   }
-  return pN(o, s.len), pLP(o, encodeDescNode(s.elem)), o;
+  return pN(o, s.len), p(s.elem), o;
 }
 
 /** Encode any schema into canonical WireDescriptor bytes. */
@@ -187,14 +178,17 @@ export function computeAccountIdentity(ns: string, epoch: number, descBytes: Uin
   return req(isValidDisc(disc)), disc;
 }
 
-// --- Schema Builders (with canonical `t: 1..14` & `r: 1..4` tags) ---
+// --- Schema Builders (with canonical `t: 1..15` tags) ---
 
 const isFixedKey = (s: any): boolean => s.t <= 4 || (s.t === 10 && isFixedKey(s.repr)) || (s.t === 12 && isFixedKey(s.elem));
+const isKey = (s: any): boolean => s.t === 5 || isFixedKey(s);
 const mk = <S>(t: number, kind: string, fw: number | null, ms: number, d: number, extra?: object): S =>
   (req(d <= MAX_DEPTH, 'DepthExceeded'), { t, kind, fixedWidth: fw, minSize: ms, depth: d, ...extra } as S);
 const mkOpt = <S>(fx: boolean, child: AnySchema, tagged: boolean): S => {
+  let uc: any = child;
+  while (uc.t === 10) uc = uc.repr;
   const cw = child.fixedWidth;
-  req((!fx || (cw !== null && cw > 0)) && (tagged || (child as any).t !== 6 || (child as any).tagged));
+  req((!fx || (cw !== null && cw > 0)) && (tagged || uc.t !== 6 || uc.tagged));
   const w = fx ? chk32(1 + cw!) : null;
   return mk(6, fx ? 'fixedOption' : 'option', w, w ?? 1, child.depth + 1, { r: fx ? 2 : 1, child, tagged });
 };
@@ -202,11 +196,11 @@ const mkOpt = <S>(fx: boolean, child: AnySchema, tagged: boolean): S => {
 export function struct<F extends FieldMap>(fields: F, opts?: StructOptions<F>): StructSchema<F, AllFixed<F>> {
   const es = Object.entries(fields);
   req(inRange(es.length, 1, 0xffff) && !hasOwn(fields, '__proto__'));
-  const ff: [string, AnySchema, number][] = [], vf: [string, AnySchema][] = [], byName = new Map<string, readonly [AnySchema, number, boolean]>(), wireNames: Record<string, string> = {};
+  const ff: [string, AnySchema, number][] = [], vf: [string, AnySchema][] = [], byName = new Map<string, readonly [AnySchema, number, boolean]>(), wireNames: Record<string, string> = {}, seenWn = new Set<string>();
   let fb = 0, vmin = 0, md = 0;
   for (const [n, fs] of es) {
     const wn = opts?.wireNames?.[n] ?? n, fw = fs.fixedWidth;
-    req(wn.length); wireNames[n] = wn; md = Math.max(md, fs.depth);
+    req(wn.length && !seenWn.has(wn) && seenWn.add(wn)); wireNames[n] = wn; md = Math.max(md, fs.depth);
     if (fw !== null) { ff.push([n, fs, fb]); byName.set(n, [fs, fb, true]); fb = chk32(fb + fw); }
     else { byName.set(n, [fs, vf.length, false]); vf.push([n, fs]); vmin = chk32(vmin + fs.minSize); }
   }
@@ -224,10 +218,10 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
     req(inRange(tag, 0, 255) && wn.length); next = tag + 1;
     return { ...v, tag, wireName: wn };
   }).sort((a, b) => a.tag - b.tag);
-  const byTag: ResolvedVariantDef[] = [], byName = new Map<string, ResolvedVariantDef>();
+  const byTag: ResolvedVariantDef[] = [], byName = new Map<string, ResolvedVariantDef>(), seenWn = new Set<string>();
   let md = 0, ms = Infinity, lo = Infinity, hi = -1;
   for (const v of sorted) {
-    req(!byTag[v.tag] && !byName.has(v.name)); byTag[v.tag] = v; byName.set(v.name, v);
+    req(!byTag[v.tag] && !byName.has(v.name) && !seenWn.has(v.wireName) && seenWn.add(v.wireName)); byTag[v.tag] = v; byName.set(v.name, v);
     const p = v.payload; if (p) md = Math.max(md, p.depth);
     ms = Math.min(ms, p ? chk32(1 + p.minSize) : 1);
     if (fx) { const pw = p ? p.fixedWidth : 0; req(pw !== null && (!p || pw > 0)); lo = Math.min(lo, pw); hi = Math.max(hi, pw); }
@@ -279,13 +273,13 @@ export function account<Namespace extends string, F extends FieldMap>(namespace:
     decoder: codec, encoder: codec, codec, decode, tryDecode: tryFn(decode), decodeEnvelope, tryDecodeEnvelope: tryFn(decodeEnvelope),
     decodeFixedPrefix: (b, o) => parse(b, o, true),
     encode: (v, o) => encodeAccountFrame(api, v, o), encodeInto: (v, t, o = 0, eo) => encodeAccountInto(api, v, t, o, eo),
-    view: (b, o) => viewAccount(api, b, o), viewUnchecked: (b, o) => viewAccountUnchecked(api, b, o),
+    view: (b, o) => viewAccount(api, b, o), viewVerified: (b, o) => viewAccountVerified(api, b, o),
     assertContract: (c) => (req(c.discriminatorHex.toLowerCase() === discHex && (c.minAccountLen ?? minLen) === minLen && (c.fixedPrefixLen ?? fb) === fb), api),
     fieldOffset: (f) => { const h = byName.get(f); req(h?.[2]); return HEADER_LEN + h[1]; },
     memcmp: ((a?: string | MemcmpOptions, v?: unknown, o?: MemcmpOptions) =>
       typeof a === 'string' ? mkF(...encF(a, v), o?.encoding) : mkF(0, disc, a?.encoding)) as AccountSchema<Namespace, F>['memcmp'],
     memcmpFilters: (wOrO, fo) => {
-      const wr = isObj(wOrO) && ((!byName.get('where')?.[2] && hasOwn(wOrO, 'where')) || (!byName.get('encoding')?.[2] && hasOwn(wOrO, 'encoding')));
+      const wr = isObj(wOrO) && ['where', 'encoding'].some((k) => !byName.get(k)?.[2] && hasOwn(wOrO, k));
       const w = (wr ? (wOrO as any).where : wOrO) as Record<string, unknown> | undefined;
       const e = ((wr ? (wOrO as any).encoding : 0) || fo?.encoding) as 'base64' | 'base58' | undefined;
       if (e !== undefined) req(e === 'base64' || e === 'base58');
@@ -311,7 +305,7 @@ export function registry<const A extends readonly AnyAccountSchema[]>(accounts: 
   const find = (b: Uint8Array) => (b.length < 8 ? undefined : byDisc.get(discU64(b)));
   const run = <R>(input: ReadonlyUint8Array | Uint8Array, fn: (a: AnyAccountSchema, b: Uint8Array) => R): R => {
     const b = asBytes(input); req(b.length >= HEADER_LEN, 'Truncated', 0);
-    req(discU64(b) !== 0xffff_ffff_ffff_ffffn, 'Closed', 0);
+    req(discU64(b) !== U64, 'Closed', 0);
     const a = find(b); return req(a, 'Discriminator', 0), fn(a, b);
   };
   const decode = (input: ReadonlyUint8Array | Uint8Array, o?: DecodeOptions): RegistryDecoded<A[number]> =>
@@ -319,7 +313,7 @@ export function registry<const A extends readonly AnyAccountSchema[]>(accounts: 
   return {
     accounts, identify: (input) => (find(asBytes(input))?.namespace ?? null) as A[number]['namespace'] | null, decode, tryDecode: tryFn(decode),
     view: (input, o) => run(input, (a, b) => ({ namespace: a.namespace, view: a.view(b, o) }) as RegistryViewed<A[number]>),
-    viewUnchecked: (input, o) => run(input, (a, b) => ({ namespace: a.namespace, view: a.viewUnchecked(b, o) }) as RegistryViewed<A[number]>),
+    viewVerified: (input, o) => run(input, (a, b) => ({ namespace: a.namespace, view: a.viewVerified(b, o) }) as RegistryViewed<A[number]>),
   };
 }
 
@@ -340,24 +334,6 @@ const prims = /* @__PURE__ */ (() => {
   };
 })();
 
-const mkAssoc = (r: 1 | 2 | 3 | 4, key: AnyKeySchema, val: AnySchema | null, o?: any): any => {
-  const paged = r === 2 || r === 4, isSet = r >= 3;
-  req(paged ? (key as any).t === 5 || isFixedKey(key) : isFixedKey(key));
-  const ps = paged ? (typeof o === 'number' ? o : (o?.pageSize ?? 2048)) : 0;
-  if (paged) req(inRange(ps, 64, 4096));
-  const base = { r, ...(paged ? { pageSize: ps } : {}), key, as: (typeof o === 'object' ? o?.as : undefined) ?? (isSet ? 'values' : 'entries') };
-  return mk(8, (['', 'flatMap', 'pagedMap', 'flatSet', 'pagedSet'] as const)[r], null, 4, (val ? Math.max(key.depth, val.depth) : key.depth) + 1,
-    isSet ? base : { ...base, value: val, get: (e: any, k: any) => mapGet(e, k, key), has: (e: any, k: any) => mapHas(e, k, key) });
-};
-const flatList = <T extends AnySchema>(elem: T): FlatListSchema<T> => mk(7, 'flatList', null, 4, elem.depth + 1, { r: 1, elem });
-const pagedMap = ((k: any, v: any, o?: any) => mkAssoc(2, k, v, o)) as {
-  <K extends AnyKeySchema, V extends AnySchema>(k: K, v: V, o?: number | { readonly pageSize?: number; readonly as?: 'entries' }): PagedMapSchema<K, V, 'entries'>;
-  <K extends PrimitiveKeySchema, V extends AnySchema>(k: K, v: V, o: { readonly pageSize?: number; readonly as: 'map' }): PagedMapSchema<K, V, 'map'>;
-};
-const pagedSet = ((k: any, o?: any) => mkAssoc(4, k, null, o)) as {
-  <K extends AnyKeySchema>(k: K, o?: number | { readonly pageSize?: number; readonly as?: 'values' }): PagedSetSchema<K, 'values'>;
-  <K extends PrimitiveKeySchema>(k: K, o: { readonly pageSize?: number; readonly as: 'set' }): PagedSetSchema<K, 'set'>;
-};
 const mkVar = (name: string, a: any, rest: any[], named: boolean): any => {
   const tag = typeof a === 'number' ? a : undefined, ps: any[] = tag === undefined ? [a, ...rest] : rest;
   let payload: any, key: string | undefined;
@@ -379,23 +355,29 @@ export const b = {
     <T extends AnySchema>(c: T, o?: { readonly tagged?: false }): OptionSchema<T, false>;
     <T extends AnySchema>(c: T, o: { readonly tagged: true }): OptionSchema<T, true>;
   },
-  taggedOption: <T extends AnySchema>(c: T): OptionSchema<T, true> => mkOpt(false, c, true),
   fixedOption: (<T extends AnyFixedSchema>(c: T, o?: { readonly tagged?: boolean }) => mkOpt(true, c, !!o?.tagged)) as {
     <T extends AnyFixedSchema>(c: T, o?: { readonly tagged?: false }): FixedOptionSchema<T, false>;
     <T extends AnyFixedSchema>(c: T, o: { readonly tagged: true }): FixedOptionSchema<T, true>;
   },
-  flatList, list: flatList,
-  chunkedList: <T extends AnySchema>(elem: T, blockSize = 32): ChunkedListSchema<T> => (req(inRange(blockSize, 1, 0x7fff)), mk(7, 'chunkedList', null, 4, elem.depth + 1, { r: 2, blockSize, elem })),
-  flatMap: ((k: any, v: any, o?: any) => mkAssoc(1, k, v, o)) as {
-    <K extends AnyFixedKeySchema, V extends AnySchema>(k: K, v: V, o?: { readonly as?: 'entries' }): FlatMapSchema<K, V, 'entries'>;
-    <K extends Exclude<PrimitiveKeySchema, StrSchema>, V extends AnySchema>(k: K, v: V, o: { readonly as: 'map' }): FlatMapSchema<K, V, 'map'>;
+  list: <T extends AnySchema>(elem: T): ListSchema<T> => mk(7, 'list', null, 4, elem.depth + 1, { elem }),
+  map: ((key: AnyKeySchema, value: AnySchema, o?: { readonly as?: MapMode }) => (
+    req(isKey(key)),
+    mk(8, 'map', null, 4, Math.max(key.depth, value.depth) + 1, {
+      key, value, as: o?.as ?? 'entries',
+      get: (e: any, k: any) => mapGet(e, k, key), has: (e: any, k: any) => mapHas(e, k, key),
+    })
+  )) as {
+    <K extends AnyKeySchema, V extends AnySchema>(key: K, val: V, opts?: { readonly as?: 'entries' }): MapSchema<K, V, 'entries'>;
+    <K extends PrimitiveKeySchema, V extends AnySchema>(key: K, val: V, opts: { readonly as: 'map' }): MapSchema<K, V, 'map'>;
   },
-  pagedMap, map: pagedMap,
-  flatSet: ((k: any, o?: any) => mkAssoc(3, k, null, o)) as {
-    <K extends AnyFixedKeySchema>(k: K, o?: { readonly as?: 'values' }): FlatSetSchema<K, 'values'>;
-    <K extends Exclude<PrimitiveKeySchema, StrSchema>>(k: K, o: { readonly as: 'set' }): FlatSetSchema<K, 'set'>;
+  set: ((key: AnyKeySchema, o?: { readonly as?: SetMode }) => (
+    req(isKey(key)),
+    mk(15, 'set', null, 4, key.depth + 1, { key, as: o?.as ?? 'values' })
+  )) as {
+    <K extends AnyKeySchema>(key: K, opts?: { readonly as?: 'values' }): SetSchema<K, 'values'>;
+    <K extends PrimitiveKeySchema>(key: K, opts: { readonly as: 'set' }): SetSchema<K, 'set'>;
   },
-  pagedSet, set: pagedSet, struct,
+  struct,
   fixedStruct: <F extends FixedFieldMap>(fields: F, opts?: StructOptions<F>): StructSchema<F, true> => { const s = struct(fields, opts); return req(s.fixedWidth !== null), s as StructSchema<F, true>; },
   enum: <const V extends readonly AnyVariant[]>(vs: V, opts?: { readonly wireNames?: Readonly<Record<string, string>> }): EnumSchema<V, false> => buildEnum(vs, false, opts),
   fixedEnum: <const V extends readonly AnyVariant[]>(vs: V, opts?: EnumOptions): EnumSchema<V, true> => buildEnum(vs, true, opts),

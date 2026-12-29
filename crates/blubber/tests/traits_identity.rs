@@ -1,13 +1,15 @@
-//! Integration tests for Blubber v2 sealed codecs, Rust 1.89 `ReadMode`/`PodFixed` dispatch,
-//! lean 8-item `Schema`, single `Account` trait, Identity v2 (`WireDescriptor` tags 1–14),
-//! and pre-resolved Schema IR v2 JSON export.
+//! Integration tests for Blubber sealed codecs, Rust 1.89 `ReadMode`/`PodFixed` dispatch,
+//! `Schema`, single `Account` trait, Identity (`WireDescriptor` tags 1–15),
+//! and pre-resolved Schema IR v3 JSON export.
 
+use blubber::codecs::{
+    Combine, CombinedMode, Constrained, Pod, PodFixed, CANONICAL_F32_NAN_BITS,
+    CANONICAL_F64_NAN_BITS,
+};
 use blubber::{
-    account_discriminator, assert_valid_discriminator, Account, Address, ChunkedList, Combine,
-    CombinedMode, Constrained, EnumRule, EnumVariantDesc, Error, ErrorKind, Fixed, FixedBuf,
-    FixedKey, FixedMut, FixedOption, FlatList, FlatMap, FlatSet, Key, Kind, MapKey, PagedMap,
-    PagedSet, Pod, PodFixed, Result, Schema, Str, StructFieldDesc, WireDescriptor,
-    CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS,
+    account_discriminator, assert_valid_discriminator, Account, Address, EnumRule, EnumVariantDesc,
+    Error, ErrorKind, Fixed, FixedKey, FixedMut, FixedOption, Key, Kind, List, Map, Result, Schema,
+    Set, Str, StructFieldDesc, WireDescriptor,
 };
 use blubber_core::envelope;
 
@@ -17,7 +19,7 @@ use blubber_core::envelope;
 
 fn assert_pod_fixed<T: PodFixed>() {}
 fn assert_constrained_fixed<T: Fixed<Mode = Constrained>>() {}
-fn assert_key<K: Key + MapKey>() {}
+fn assert_key<K: Key>() {}
 fn assert_fixed_key<K: FixedKey>() {}
 
 type Lamports = u64;
@@ -56,7 +58,7 @@ fn pod_vs_constrained_primitives_arrays_and_type_aliases() {
     assert_constrained_fixed::<Flag>();
     assert_constrained_fixed::<MaybeAmt>();
 
-    // Type-alias-safe FixedBuf dispatch: Pod returns T directly, Constrained returns Result<T>.
+    // Type-alias-safe Fixed::read_exact dispatch: Pod returns T directly, Constrained returns Result<T>.
     let mut raw = [0u8; 64];
     42_000u64.encode_into(&mut raw[0..8]);
     true.encode_into(&mut raw[8..9]);
@@ -64,26 +66,25 @@ fn pod_vs_constrained_primitives_arrays_and_type_aliases() {
     let key_bytes = [0xABu8; 32];
     key_bytes.encode_into(&mut raw[18..50]);
 
-    let buf = FixedBuf::new(&raw, 0);
-    let lamports: u64 = buf.read_fixed_at::<Lamports, 0>();
+    let lamports: u64 = <Lamports as Fixed>::read_exact(&raw[0..8]);
     assert_eq!(lamports, 42_000);
-    let k32: [u8; 32] = buf.read_fixed_at::<Key32, 18>();
+    let k32: [u8; 32] = <Key32 as Fixed>::read_exact(&raw[18..50]);
     assert_eq!(k32, key_bytes);
-    let flag: Result<bool> = buf.read_fixed_at::<Flag, 8>();
+    let flag: Result<bool> = <Flag as Fixed>::read_exact(&raw[8..9]);
     assert_eq!(flag, Ok(true));
-    let maybe: Result<FixedOption<u64>> = buf.read_fixed_at::<MaybeAmt, 9>();
+    let maybe: Result<FixedOption<u64>> = <MaybeAmt as Fixed>::read_exact(&raw[9..18]);
     assert_eq!(maybe, Ok(FixedOption::some(77)));
 
     // Corrupt constrained bytes -> exact errors, zero panics.
     raw[8] = 2;
     assert_eq!(
-        FixedBuf::new(&raw, 0).read_fixed_at::<Flag, 8>(),
+        <Flag as Fixed>::read_exact(&raw[8..9]),
         Err(Error::new(ErrorKind::InvalidBool, 0))
     );
     raw[9..18].fill(0);
     raw[12] = 1; // nonzero padding at payload byte 2 -> rebased offset 3
     assert_eq!(
-        FixedBuf::new(&raw, 0).read_fixed_at::<MaybeAmt, 9>(),
+        <MaybeAmt as Fixed>::read_exact(&raw[9..18]),
         Err(Error::new(ErrorKind::InvalidPadding, 3))
     );
 }
@@ -171,7 +172,7 @@ fn sealed_keys_fixed_and_variable_str_canonical_order() {
     let mut prev = [0u8; 8];
     for (idx, &v) in vals.iter().enumerate() {
         let mut cur = [0u8; 8];
-        <i64 as Key>::encode_key_into(v, &mut cur).unwrap();
+        <i64 as Key>::encode_key_into(&v, &mut cur).unwrap();
         assert_eq!(<i64 as Key>::decode_key(&cur), Ok(v));
         if idx > 0 {
             assert!(prev < cur, "canonical key bytes must preserve i64 Ord");
@@ -184,7 +185,7 @@ fn sealed_keys_fixed_and_variable_str_canonical_order() {
     let mut prev_pair = [0u8; 8];
     for (idx, &p) in pairs.iter().enumerate() {
         let mut cur = [0u8; 8];
-        <[i32; 2] as Key>::encode_key_into(p, &mut cur).unwrap();
+        <[i32; 2] as Key>::encode_key_into(&p, &mut cur).unwrap();
         assert_eq!(<[i32; 2] as Key>::validate_key(&cur), Ok(()));
         assert_eq!(<[i32; 2] as Key>::decode_key(&cur), Ok(p));
         if idx > 0 {
@@ -193,8 +194,12 @@ fn sealed_keys_fixed_and_variable_str_canonical_order() {
         prev_pair = cur;
     }
 
-    // Variable Str key.
+    // Variable Str key (and non-Str keys reject default decode_str_trusted with InvalidSchema).
     assert_eq!(<Str as Key>::FIXED_SIZE, None);
+    assert_eq!(
+        <u64 as Key>::decode_str_trusted(""),
+        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
+    );
     const { assert!(<Str as Key>::IS_UTF8) };
     assert_eq!(<Str as Key>::encoded_key_len("solana-λ"), Ok(9));
     let mut sbuf = [0u8; 9];
@@ -240,36 +245,31 @@ fn identity_v2_zero_collisions_and_wire_name_semantics() {
         }
     }
 
-    // Map<Address, u64> vs Map<[u8; 32], u64> (both FlatMap and PagedMap), plus Str keys and Sets.
-    const D_PM_ADDR: [u8; 8] =
-        account_discriminator("ns", 1, PagedMap::<Address, u64>::WIRE_DESCRIPTOR);
-    const D_PM_RAW32: [u8; 8] =
-        account_discriminator("ns", 1, PagedMap::<[u8; 32], u64>::WIRE_DESCRIPTOR);
-    const D_FM_ADDR: [u8; 8] =
-        account_discriminator("ns", 1, FlatMap::<Address, u64>::WIRE_DESCRIPTOR);
-    const D_FM_RAW32: [u8; 8] =
-        account_discriminator("ns", 1, FlatMap::<[u8; 32], u64>::WIRE_DESCRIPTOR);
-    const D_PM_STR: [u8; 8] = account_discriminator("ns", 1, PagedMap::<Str, u64>::WIRE_DESCRIPTOR);
-    const D_PS_STR: [u8; 8] = account_discriminator("ns", 1, PagedSet::<Str>::WIRE_DESCRIPTOR);
-    const D_FS_ADDR: [u8; 8] = account_discriminator("ns", 1, FlatSet::<Address>::WIRE_DESCRIPTOR);
-    const D_PM_1024: [u8; 8] =
-        account_discriminator("ns", 1, PagedMap::<Address, u64, 1024>::WIRE_DESCRIPTOR);
-    let map_discs = [
-        D_PM_ADDR, D_PM_RAW32, D_FM_ADDR, D_FM_RAW32, D_PM_STR, D_PS_STR, D_FS_ADDR, D_PM_1024,
+    // Map<Address, u64> vs Map<[u8; 32], u64>, plus Str keys, Sets, and Lists.
+    const D_M_ADDR: [u8; 8] = account_discriminator("ns", 1, Map::<Address, u64>::WIRE_DESCRIPTOR);
+    const D_M_RAW32: [u8; 8] =
+        account_discriminator("ns", 1, Map::<[u8; 32], u64>::WIRE_DESCRIPTOR);
+    const D_M_STR: [u8; 8] = account_discriminator("ns", 1, Map::<Str, u64>::WIRE_DESCRIPTOR);
+    const D_M_STR_STR: [u8; 8] = account_discriminator("ns", 1, Map::<Str, Str>::WIRE_DESCRIPTOR);
+    const D_S_STR: [u8; 8] = account_discriminator("ns", 1, Set::<Str>::WIRE_DESCRIPTOR);
+    const D_S_ADDR: [u8; 8] = account_discriminator("ns", 1, Set::<Address>::WIRE_DESCRIPTOR);
+    const D_L_STR: [u8; 8] = account_discriminator("ns", 1, List::<Str>::WIRE_DESCRIPTOR);
+    const D_L_U64: [u8; 8] = account_discriminator("ns", 1, List::<u64>::WIRE_DESCRIPTOR);
+    let col_discs = [
+        D_M_ADDR,
+        D_M_RAW32,
+        D_M_STR,
+        D_M_STR_STR,
+        D_S_STR,
+        D_S_ADDR,
+        D_L_STR,
+        D_L_U64,
     ];
-    for i in 0..map_discs.len() {
-        for j in (i + 1)..map_discs.len() {
-            assert_ne!(map_discs[i], map_discs[j]);
+    for i in 0..col_discs.len() {
+        for j in (i + 1)..col_discs.len() {
+            assert_ne!(col_discs[i], col_discs[j]);
         }
     }
-
-    // FlatList vs ChunkedList with different block sizes.
-    const D_FL: [u8; 8] = account_discriminator("ns", 1, FlatList::<Str>::WIRE_DESCRIPTOR);
-    const D_CL32: [u8; 8] = account_discriminator("ns", 1, ChunkedList::<Str, 32>::WIRE_DESCRIPTOR);
-    const D_CL16: [u8; 8] = account_discriminator("ns", 1, ChunkedList::<Str, 16>::WIRE_DESCRIPTOR);
-    assert_ne!(D_FL, D_CL32);
-    assert_ne!(D_CL32, D_CL16);
-    assert_ne!(D_FL, D_CL16);
 
     // Swapped struct field wire_names produce distinct discriminators; #[wire_name] override preserves identity.
     const BOOK_A: WireDescriptor = WireDescriptor::Struct {
@@ -430,8 +430,9 @@ fn streaming_const_sha256_matches_materialized_preimage_across_all_14_tags() {
             StructFieldDesc::new("pad_u16", <u16 as Fixed>::WIRE_DESCRIPTOR), // 2 -> sum 108
             StructFieldDesc::new("title", <Str as Schema>::WIRE_DESCRIPTOR),
             StructFieldDesc::new("maybe_note", <Option<Str> as Schema>::WIRE_DESCRIPTOR),
-            StructFieldDesc::new("chunks", ChunkedList::<Str, 32>::WIRE_DESCRIPTOR),
-            StructFieldDesc::new("str_map", PagedMap::<Str, u64>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("chunks", List::<Str>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("str_map", Map::<Str, u64>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("str_set", Set::<Str>::WIRE_DESCRIPTOR),
             StructFieldDesc::new("status", &STATUS),
         ],
     };
@@ -478,10 +479,10 @@ struct CounterRef<'a> {
 
 impl<'a> CounterRef<'a> {
     fn count(&self) -> u64 {
-        FixedBuf::new(self.bytes, 0).read_fixed_at::<u64, 0>()
+        <u64 as Fixed>::read_exact(&self.bytes[0..8])
     }
     fn active(&self) -> Result<bool> {
-        FixedBuf::new(self.bytes, 0).read_fixed_at::<bool, 8>()
+        <bool as Fixed>::read_exact(&self.bytes[8..9])
     }
 }
 
@@ -584,14 +585,10 @@ fn single_account_trait_header_lifecycle() {
     );
     assert_eq!(buf, snap);
 
-    // Safe lazy open, path-checked open, and verified open all succeed.
+    // Safe lazy open and verified open both succeed.
     let r = CounterAccount::open(&buf).unwrap();
     assert_eq!(r.count(), 100);
     assert_eq!(r.active(), Ok(true));
-    assert_eq!(
-        CounterAccount::open_path_checked(&buf).unwrap().count(),
-        100
-    );
     assert_eq!(CounterAccount::open_verified(&buf).unwrap().count(), 100);
 
     // Edit mutates in place and bumps edit_gen.
@@ -641,10 +638,8 @@ fn single_account_trait_header_lifecycle() {
 
 #[cfg(feature = "alloc")]
 #[test]
-fn schema_ir_v2_json_export_collects_array_elem_and_map_key_types() {
-    use blubber::{
-        export_schema_json, format_hex, AccountExport, MapRule, MAX_DEPTH, SCHEMA_IR_VERSION,
-    };
+fn schema_ir_v3_json_export_collects_array_elem_and_map_key_types() {
+    use blubber::{export_schema_json, format_hex, AccountExport, MAX_DEPTH, SCHEMA_IR_VERSION};
     use serde_json::Value;
 
     const MY_FIXED_STRUCT: WireDescriptor = WireDescriptor::Struct {
@@ -689,17 +684,16 @@ fn schema_ir_v2_json_export_collects_array_elem_and_map_key_types() {
                     elem: &MY_FIXED_STRUCT,
                 },
             ),
-            StructFieldDesc::new("str_scores", PagedMap::<Str, u64>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("str_scores", Map::<Str, u64>::WIRE_DESCRIPTOR),
             StructFieldDesc::new(
                 "orders",
                 &WireDescriptor::Map {
-                    rule: MapRule::PagedMap,
-                    page_size: 2048,
                     key: &ORDER_ID,
-                    val: Some(&ORDER_STATE),
+                    val: &ORDER_STATE,
                 },
             ),
-            StructFieldDesc::new("notes", ChunkedList::<Str, 32>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("notes", List::<Str>::WIRE_DESCRIPTOR),
+            StructFieldDesc::new("tags", Set::<Str>::WIRE_DESCRIPTOR),
         ],
     };
 
@@ -711,17 +705,17 @@ fn schema_ir_v2_json_export_collects_array_elem_and_map_key_types() {
         discriminator_override: None,
         discriminator: MARKET_DISC,
         fixed_prefix_len: 64,
-        min_account_len: 16 + 64 + 8 + 12,
+        min_account_len: 16 + 64 + 12 + 16,
         depth: MARKET_DESC.depth(),
         docs: &["Order book market state."],
         descriptor: &MARKET_DESC,
     };
 
     let json_text = export_schema_json(&[market]).unwrap();
-    let doc: Value = serde_json::from_str(&json_text).expect("valid Schema IR v2 JSON");
+    let doc: Value = serde_json::from_str(&json_text).expect("valid Schema IR v3 JSON");
 
     assert_eq!(doc["version"], SCHEMA_IR_VERSION);
-    assert_eq!(doc["version"], 2);
+    assert_eq!(doc["version"], 3);
     assert_eq!(doc["max_depth"], MAX_DEPTH);
 
     // Collected named types must include MyFixedStruct (via Array.elem), OrderId (via Map.key),
@@ -751,7 +745,7 @@ fn schema_ir_v2_json_export_collects_array_elem_and_map_key_types() {
     assert_eq!(acct["semantic_epoch"], 2);
     assert_eq!(acct["discriminator_hex"], format_hex(&MARKET_DISC));
     assert_eq!(acct["fixed_prefix_len"], 64);
-    assert_eq!(acct["min_account_len"], 16 + 64 + 8 + 12);
+    assert_eq!(acct["min_account_len"], 16 + 64 + 12 + 16);
     assert_eq!(acct["depth"], MARKET_DESC.depth());
 
     let fields = acct["fields"].as_array().unwrap();
@@ -767,25 +761,29 @@ fn schema_ir_v2_json_export_collects_array_elem_and_map_key_types() {
     assert_eq!(fields[1]["ty"]["elem"]["kind"], "ref");
     assert_eq!(fields[1]["ty"]["elem"]["name"], "MyFixedStruct");
 
-    // PagedMap<Str, u64>
+    // Map<Str, u64>
     assert_eq!(fields[2]["var_ordinal"], 0);
-    assert_eq!(fields[2]["ty"]["kind"], "pagedMap");
-    assert_eq!(fields[2]["ty"]["page_size"], 2048);
+    assert_eq!(fields[2]["ty"]["kind"], "map");
     assert_eq!(fields[2]["ty"]["key"]["kind"], "str");
     assert_eq!(fields[2]["ty"]["val"]["kind"], "u64");
 
-    // PagedMap<OrderId, OrderState>
+    // Map<OrderId, OrderState>
     assert_eq!(fields[3]["var_ordinal"], 1);
+    assert_eq!(fields[3]["ty"]["kind"], "map");
     assert_eq!(fields[3]["ty"]["key"]["kind"], "ref");
     assert_eq!(fields[3]["ty"]["key"]["name"], "OrderId");
     assert_eq!(fields[3]["ty"]["val"]["kind"], "ref");
     assert_eq!(fields[3]["ty"]["val"]["name"], "OrderState");
 
-    // ChunkedList<Str, 32>
+    // List<Str>
     assert_eq!(fields[4]["var_ordinal"], 2);
-    assert_eq!(fields[4]["ty"]["kind"], "chunkedList");
-    assert_eq!(fields[4]["ty"]["block_size"], 32);
+    assert_eq!(fields[4]["ty"]["kind"], "list");
     assert_eq!(fields[4]["ty"]["elem"]["kind"], "str");
+
+    // Set<Str>
+    assert_eq!(fields[5]["var_ordinal"], 3);
+    assert_eq!(fields[5]["ty"]["kind"], "set");
+    assert_eq!(fields[5]["ty"]["key"]["kind"], "str");
 
     // Export rejects tombstone/zero discriminators and excessive depth cleanly without panicking.
     let mut bad = market;
@@ -930,12 +928,41 @@ fn key_as_wire_key_bytes_zero_copy_for_str_and_address() {
     assert_eq!(borrowed_len::<Str>(s), Some(s.len()));
 
     let addr = Address::new_from_array([0x42; 32]);
+    let addr_ref = &addr;
     assert_eq!(
-        <Address as Key>::as_wire_key_bytes(&addr),
+        <Address as Key>::as_wire_key_bytes(&addr_ref),
         Some(addr.as_array().as_slice())
     );
-    assert_eq!(borrowed_len::<Address>(addr), Some(32));
+    assert_eq!(borrowed_len::<Address>(&addr), Some(32));
 
-    assert_eq!(<u64 as Key>::as_wire_key_bytes(&7u64), None);
-    assert_eq!(borrowed_len::<u64>(7u64), None);
+    let num = 7u64;
+    let num_ref = &num;
+    assert_eq!(<u64 as Key>::as_wire_key_bytes(&num_ref), None);
+    assert_eq!(borrowed_len::<u64>(&num), None);
+}
+
+#[test]
+fn schema_boundary_and_fast_header_checks() {
+    assert_eq!(
+        <u64 as Schema>::open_str_trusted("x", 0),
+        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
+    );
+    const { assert!(!<u64 as Schema>::NEEDS_VALIDATION) };
+    const { assert!(<bool as Schema>::NEEDS_VALIDATION) };
+    assert_eq!(
+        <bool as Schema>::validate(&[2]),
+        Err(Error::new(ErrorKind::InvalidBool, 0))
+    );
+    assert_eq!(
+        <Str as Schema>::validate(&[0xFF]),
+        Err(Error::new(ErrorKind::InvalidUtf8, 0))
+    );
+    assert_eq!(
+        <Option<u32> as Schema>::validate(&[2]),
+        Err(Error::new(ErrorKind::InvalidTag, 0))
+    );
+    assert_eq!(
+        <Option<Str> as Schema>::validate(&[1, 0xFF]),
+        Err(Error::new(ErrorKind::InvalidUtf8, 1))
+    );
 }
