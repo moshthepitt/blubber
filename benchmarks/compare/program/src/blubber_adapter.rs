@@ -92,10 +92,10 @@ fn run_map_read(root: PublicKeyMapRef<'_>, op: u8, n: usize) -> blubber::Result<
 
 #[inline(always)]
 fn run_words_read(root: WordsRef<'_>, op: u8) -> blubber::Result<u64> {
-    let mut out = 0;
+    let mut out = 0u64;
     if op == 1 {
         for x in root.value()?.iter()? {
-            out += text_sum(x?);
+            out = out.wrapping_add(text_sum(x?));
         }
     }
     Ok(out)
@@ -283,9 +283,13 @@ pub fn run<const CHECKED_READ: bool, const CHECKED_EDIT: bool>(
         3 => do_edit::<Words, CHECKED_EDIT>(state, id, grow, matches!(op, 3..=5) && n > 0, |r| {
             Ok(run_words_edit(r, op, n)?)
         })?,
-        4 => do_edit::<KeyWords, CHECKED_EDIT>(state, id, grow, op == 2 || (op == 3 && n > 0), |r| {
-            Ok(run_keywords_edit(r, op, n)?)
-        })?,
+        4 => do_edit::<KeyWords, CHECKED_EDIT>(
+            state,
+            id,
+            grow,
+            op == 2 || (op == 3 && n > 0),
+            |r| Ok(run_keywords_edit(r, op, n)?),
+        )?,
         _ => return Err(ProgramError::InvalidInstructionData),
     }
     Ok(0)

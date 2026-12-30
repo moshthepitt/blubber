@@ -23,7 +23,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, _n: usize) -> Result<u64, Pro
                 let v = view.values();
                 if matches!(op, 0..=2) {
                     return Ok(match op {
-                        1 => v.iter().map(|x| x.get()).sum(),
+                        1 => v.iter().fold(0u64, |acc, x| acc.wrapping_add(x.get())),
                         2 => v.get(v.len() / 2).map(|x| x.get()).unwrap_or(0),
                         _ => 0,
                     });
@@ -72,7 +72,9 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, _n: usize) -> Result<u64, Pro
                     return Ok(0);
                 }
                 if op == 1 {
-                    return Ok(v.iter().map(|s| text_sum(s.as_str())).sum());
+                    return Ok(v
+                        .iter()
+                        .fold(0u64, |acc, s| acc.wrapping_add(text_sum(s.as_str()))));
                 }
                 if op == 10 {
                     return Ok(0);

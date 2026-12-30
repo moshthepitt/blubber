@@ -98,7 +98,8 @@ pub fn run(state: &mut AccountView, op: u8, n: usize, checked: bool) -> Result<u
             }
             5 => {
                 let tree = RedBlackTreeReadOnly::<Entry>::new(arena, h.root, h.max);
-                tree.iter::<Entry>().map(|(_, v)| v.value).sum()
+                tree.iter::<Entry>()
+                    .fold(0u64, |acc, (_, v)| acc.wrapping_add(v.value))
             }
             _ => 0,
         });

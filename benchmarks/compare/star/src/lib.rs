@@ -82,7 +82,7 @@ fn operate(
                 1 => {
                     let v = SharedWrapper::new::<NumList>(state).map_err(error)?;
                     if op == 1 {
-                        out = v.iter().map(|x| x.0).sum();
+                        out = v.iter().fold(0u64, |acc, x| acc.wrapping_add(x.0));
                     } else if op == 2 {
                         out = v.get(n / 2).map(|x| x.0).unwrap_or(0);
                     }
@@ -92,14 +92,15 @@ fn operate(
                     if op == 1 {
                         out = v.get(&middle_key(n)).map(|x| x.0).unwrap_or(0);
                     } else if op == 5 {
-                        out = v.iter().map(|(_, x)| x.0).sum();
+                        out = v.iter().fold(0u64, |acc, (_, x)| acc.wrapping_add(x.0));
                     }
                 }
                 3 => {
                     let v = SharedWrapper::new::<TextList>(state).map_err(error)?;
                     if op == 1 {
                         for s in v.iter() {
-                            out += text_sum(s.map_err(error)?.as_str().map_err(error)?);
+                            out = out
+                                .wrapping_add(text_sum(s.map_err(error)?.as_str().map_err(error)?));
                         }
                     }
                 }

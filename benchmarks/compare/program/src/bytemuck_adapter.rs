@@ -15,7 +15,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8) -> Result<u64, ProgramError> 
     let mut out = 0;
     match op {
         0 | 10 => {}
-        1 => out = v[..n].iter().sum(),
+        1 => out = v[..n].iter().copied().fold(0u64, u64::wrapping_add),
         2 => out = v[..n].get(n / 2).copied().unwrap_or(0),
         3 => v[..n].fill(SET),
         4 => {

@@ -1,6 +1,6 @@
 # Compute-unit budgets
 
-This page documents Blubber `0.7.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 15 Solana crates, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy and verified open modes, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
+This page documents Blubber `0.7.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 11 peer Solana libraries, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy and verified open modes, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
 
 ## v0.7.0 headline budgets (SBF v3)
 

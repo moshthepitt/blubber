@@ -55,7 +55,11 @@ fn operate(state: &AccountView, op: u8) -> Result<u64, ProgramError> {
     if matches!(op, 0..=2) {
         let view = Numbers::load(*state)?;
         return Ok(match op {
-            1 => view.as_slice().iter().sum(),
+            1 => view
+                .as_slice()
+                .iter()
+                .copied()
+                .fold(0u64, u64::wrapping_add),
             2 => view.as_slice().get(view.len() / 2).copied().unwrap_or(0),
             _ => 0,
         });

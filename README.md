@@ -15,14 +15,15 @@ Measured across 11 peer Solana serialisation and account libraries (15 benchmark
 | **Mainnet 32 KiB heap survival** | **16 / 18** ops pass (0 B heap on fixed & single-item ops) | Star Frame 15/18, Zeropod & Wincode 11/18, **Borsh 5/18 (13 OOM)** |
 | **Account rent (100 map entries)** | **4,020 B** (`Map<Address, u64>`) | Sokoban 1,000-slot map **56,032 B** (~93% less rent) |
 | **Account rent (1,000 x 8 B strings)** | **10,272 B** (`List<Str>`) | Borsh **12,004 B** (-14%), Star Frame **16,012 B** (-36%) |
-| **`List<u64>` sum (`read_all`)** | **6,351 CU** (#1 of 10 tested) | Anchor slab 10,277, Bytemuck 10,294, Borsh 27,480 |
-| **`Map<Address, u64>` iterate sum** | **6,348 CU** (#1 of 10 tested) | Wincode 10,373, Star Frame 17,345, Borsh 218,818 |
-| **`Map<Address, u64>` lookup / insert / remove** | **452** / **1,159** / **863 CU** | Star Frame 537 / 1,535 / 827, **Borsh 188,940 / 292,445 / 291,440** |
-| **Grow 1 string in 1,000-string list** | **3,603 CU** (#1 of 7 tested) | Star Frame 4,268 (-16%), **Borsh 367,098** (102x slower) |
-| **Grow all 1,000 strings (`List<Str>`)** | **114,691 CU** (#1 of 7 tested) | Star Frame 202,917 (-43%), Borsh 397,093 |
+| **`List<u64>` sum (`read_all`)** | **6,351 CU** (within 1.0% of raw `Bytemuck`) | Bytemuck 6,287, Star Frame 11,341, Borsh 23,479 |
+| **`Map<Address, u64>` iterate sum** | **6,348 CU** (within 0.6% of `Zeropod`) | Zeropod 6,308, Wincode 6,370, Star Frame 11,343, Borsh 212,818 |
+| **`Map<Address, u64>` lookup / insert / remove** | **452** / **1,159** / **863 CU** | Star Frame 536 / 1,534 / 826, **Borsh 188,940 / 292,445 / 291,440** |
+| **Read all 1,000 strings (`List<Str>`)** | **143,502 CU** (#1 of 6 tested) | Wincode 178,439 (-20%), Star Frame 223,375 (-36%), Borsh 336,945 (-57%) |
+| **Grow 1 string in 1,000-string list** | **3,577 CU** (#1 of 6 tested) | Star Frame 4,267 (-16%), **Borsh 367,098** (103x slower) |
+| **Grow all 1,000 strings (`List<Str>`)** | **114,691 CU** (#1 of 6 tested) | Star Frame 202,916 (-43%, OOM at 32 KiB), Borsh 397,093 |
 | **`unsafe` code & formal proofs** | **0 `unsafe`**, **429 Verus proofs**, **100 Kani harnesses** | Wincode 457, Bytemuck 332, Zeropod 173, Star Frame 164, Anchor slab 112 |
 
-*Measured in default lazy open (`read` / `edit`). Blubber leads all tested peers on 7 of 18 core ops (including `List<Str> read_all` at 199,499 CU, `List<Str> grow_all_old` at 403,626 CU, and `Map<Address, Str> grow_all_old` at 649,054 CU) and trades single-item fixed-list insert speed against specialised trees and fixed arrays. See [full benchmarks](benchmarks/COMPARE.md) and [where Blubber trails](benchmarks/COMPARE.md#where-blubber-trails).*
+*Measured in default lazy open (`open` / `edit`). Blubber leads all tested peers on all 5 variable-string read and growth ops (including `List<Str>` grow all unique at 403,626 CU and `Map<Address, Str>` grow all unique at 649,054 CU) and matches raw fixed slices within 1.2% with 0 `unsafe`. See [full benchmarks](benchmarks/COMPARE.md) and [where Blubber trails](benchmarks/COMPARE.md#where-blubber-trails).*
 
 ## Example
 
@@ -87,7 +88,7 @@ Three unified collections cover both fixed-width and variable-width data. Blubbe
 | Collection | Fixed types (e.g. `u64`, `Address`, fixed records) | Variable types (e.g. `Str`, variable records) |
 | --- | --- | --- |
 | `List<T>` | Packed flat layout with 0% extra rent overhead; supports `get_disjoint_mut`, `extend`, `swap_remove`, `fill` | 32-item chunked layout with compact 2-byte inner offsets and chunk-batched UTF-8 validation |
-| `Map<K, V>` | Packed sorted flat layout; uniform `&key` lookup/mutation plus `get_disjoint_mut`, `extend_sorted`, `remove_sorted`, `fill_values` | 32-item chunked sorted layout for `Str` keys or variable values, keeping single-item inserts local (`8,430` CU at `n = 1,000`) |
+| `Map<K, V>` | Packed sorted flat layout; uniform `&key` lookup/mutation plus `get_disjoint_mut`, `extend_sorted`, `remove_sorted`, `fill_values` | 32-item chunked sorted layout for `Str` keys or variable values, keeping single-item inserts local (`8,401` CU at `n = 1,000`) |
 | `Set<K>` | Packed sorted flat layout; uniform `&key` lookup/mutation plus `extend_sorted`, `remove_sorted` | 32-item chunked sorted layout for `Set<Str>` with batched UTF-8 validation |
 
 ## Pinocchio handler

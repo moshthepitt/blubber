@@ -33,7 +33,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
                 .ok()
                 .map(|i| v[i].value)
                 .unwrap_or(0),
-            5 => v.iter().map(|e| e.value).sum(),
+            5 => v.iter().fold(0u64, |acc, e| acc.wrapping_add(e.value)),
             _ => 0,
         });
     }
@@ -51,7 +51,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
         let bytes = state.try_borrow()?;
         let v = wincode::deserialize::<Vec<&str>>(&bytes).map_err(error)?;
         return Ok(if op == 1 {
-            v.iter().map(|s| text_sum(s)).sum()
+            v.iter().fold(0u64, |acc, s| acc.wrapping_add(text_sum(s)))
         } else {
             0
         });
@@ -77,7 +77,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
         let bytes = state.try_borrow()?;
         let v = wincode::deserialize::<&[u64]>(&bytes).map_err(error)?;
         return Ok(match op {
-            1 => v.iter().sum(),
+            1 => v.iter().copied().fold(0u64, u64::wrapping_add),
             2 => v.get(n / 2).copied().unwrap_or(0),
             _ => 0,
         });

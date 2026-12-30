@@ -1,210 +1,185 @@
 # Benchmark comparison
 
-## TL;DR
+Measured on Solana SBF v3 (Mollusk 0.17.1, Agave 4.4.1, platform-tools v1.53) across 11 peer Solana libraries at `n = 1,000` items. Raw rows for `n = 0, 1, 10, 100, 1000` and SBF v0 live in [`compare/results/all.csv`](compare/results/all.csv) and [`compare/results/all.json`](compare/results/all.json).
 
-Measured on Solana SBF v3 across 11 peer libraries (15 benchmarked modes) at `n = 1,000` (Mollusk 0.17.1, Agave 4.4.1, platform-tools v1.53):
+## The short answer
 
-- **Where Blubber wins:** Blubber v0.7 lazy open leads all tested peers on **7 of 18** core operations: `List<u64> read_all` (`6,351` CU, 38% less than Anchor slab / Bytemuck), `Map<Address, u64> iterate_sum` (`6,348` CU, 39% less than Wincode), `List<Str> read_all` (`199,499` CU, 15% less than Wincode), `List<Str> grow_one` (`3,603` CU, 16% less than Star Frame's `4,268`, in `10,272 B` vs `16,012 B`), `List<Str> grow_all` (`114,691` CU, 43% less than Star Frame's `202,917`), `List<Str> grow_all_old` (`403,626` CU, 19% less than Borsh's `497,092`), and `Map<Address, Str> grow_all_old` (`649,054` CU, **26% less CU** than Zeropod's `878,112` and **50% less CU** than Star Frame's `1,287,238`; Borsh hits heap OOM). Blubber also cuts single-item map writes sharply in v0.7 (`Map<Address, u64> insert_middle` `1,159` CU, `remove` `863` CU; `Map<Address, Str> insert_middle` `8,430` CU, `1.05x` Star Frame in 12% fewer bytes).
-- **Where peers win:** Single-item fixed inserts/removals (`List<u64> push`/`remove_front`), single-item chunked string lookups/in-place sets (`List<Str> set_equal`, `Map<Address, Str> lookup`), and `O(n)` verified open against lazy peers. Every SBF v3 loss above 1.5x is listed in [`#where-blubber-trails`](#where-blubber-trails).
-- **Mainnet 32 KiB heap survival:** Blubber passes **16 / 18** ops at `n = 1,000` (`0 B` heap on all fixed and single-item ops) versus Star Frame `15 / 18`, Zeropod and Wincode `11 / 18`, and Borsh `5 / 18` (13 heap OOMs).
-- **Zero `unsafe`:** `0` `unsafe` tokens in Blubber (`#![forbid(unsafe_code)]`) versus Wincode `457`, Bytemuck `332`, Zeropod `173`, Star Frame `164`, and Anchor slab `112`.
+If your Solana account holds growable lists, maps, or strings, Blubber edits them straight in place with `0 B` heap on fixed and single-item ops and `0` `unsafe` code.
 
-Raw rows for all sizes (`n = 0, 1, 10, 100, 1000`) and both SBF v3 and v0 (which differ by at most `2.1%` at `n = 1,000` and `< 1%` on bulk scans and writes) live in [`compare/results/all.csv`](compare/results/all.csv) and [`compare/results/all.json`](compare/results/all.json), with inputs and binary hashes in [`compare/results/receipt.json`](compare/results/receipt.json). In `all.csv`, `blubber_trusted` (ID `13`) is **Blubber lazy**, `blubber_checked` (ID `14`) is **Blubber verified**, and `blubber` (ID `1`) is a mixed verified-read / lazy-edit baseline.
+- **Survives mainnet's 32 KiB heap:** Passes **16 of 18** core ops at `n = 1,000` (`0 B` heap on 15 of 18). Borsh crashes with out-of-memory on 13 of 18; Zeropod and Wincode crash on 7 of 18; Star Frame crashes on 3 of 18.
+- **Lowest rent on variable data:** At 1,000 x 8-byte strings, Blubber packs `List<Str>` into **10,272 B** (`0.071 SOL`), 14% smaller than Borsh/Zeropod and 36% smaller than Star Frame/Wincode (`0.040 SOL` saved per account). At 100 map entries, `Map<Address, u64>` takes **4,020 B** vs `56,032 B` for a 1,000-slot Sokoban map (~93% less rent).
+- **Leads every variable-string scan and grow:** #1 across all tested libraries on all 5 string read and growth ops (`List<Str>` read all `143,502 CU`, grow 1 `3,577 CU`, grow all same `114,691 CU`, grow all unique `403,626 CU`; `Map<Address, Str>` grow all unique `649,054 CU`), and #1 on variable enum grow (`592 CU`) and switch (`486 CU`).
+- **Matches raw fixed slices with `0` `unsafe`:** `List<u64>` sum (`6,351 CU`) and `Map<Address, u64>` sum (`6,348 CU`) land within `0.6%` to `1.0%` of raw `Bytemuck` / `Zeropod` (and 44% faster than Star Frame) while keeping `#![forbid(unsafe_code)]`, `429` Verus proofs, and `100` Kani harnesses.
 
-## SBF v3, n=1000
+### Full-stack scorecard (SBF v3, `n = 1,000`)
 
-Whole-instruction CU with signed delta from the matching load-only idle in parentheses. `full` marks a capacity-limited failure. See [`all.csv`](compare/results/all.csv) and [`all.json`](compare/results/all.json) for SBF v0 and `n = 0, 1, 10, 100`.
+Only 5 of the 12 tested libraries handle all four collection shapes (`List<u64>`, `Map<Address, u64>`, `List<Str>`, `Map<Address, Str>`). Narrow single-shape libraries appear in the per-workload tables below.
 
-### List<u64>
+| Library | 32 KiB heap passes | `List<Str>` size (data rent) | `Map<Address, Str>` size (data rent) | Core ops #1 (of 18) | `unsafe` in `src/` | Formal checks |
+|---|---:|---:|---:|---:|---:|---|
+| **Blubber** (v0.7.0) | **16 / 18** | **10,272 B** (`0.071 SOL`) | **42,272 B** (`0.294 SOL`) | **5** | **0** | 429 Verus proofs, 100 Kani, Miri |
+| Star Frame (v0.30.0) | 15 / 18 | 16,012 B (`0.111 SOL`) | 48,012 B (`0.334 SOL`) | 4 | 164 | Miri |
+| Zeropod (v0.4.0) | 11 / 18 | 12,004 B (`0.084 SOL`) | 44,004 B (`0.306 SOL`) | 2 | 173 | Kani, Miri |
+| Wincode (v0.6.3) | 11 / 18 | 16,008 B (`0.111 SOL`) | 48,008 B (`0.334 SOL`) | 1 | 457 | Audits, fuzzing |
+| Borsh (v1.8.1) | 5 / 18 | 12,004 B (`0.084 SOL`) | 44,004 B (`0.306 SOL`) | 0 | 6 | none |
 
-| Library | read_all | get_middle | set_all | push | remove_front |
-|---|---|---|---|---|---|
-| Borsh | 27,480 (+10,007) | 17,483 (+10) | 54,558 (+37,096) | 50,641 (+33,179) | 50,585 (+33,123) |
-| Blubber lazy | 6,351 (+6,023) | 386 (+58) | 4,462 (+4,084) | 769 (+391) | 738 (+360) |
-| Blubber verified | 6,462 (+6,022) | 496 (+56) | 4,562 (+4,084) | 867 (+389) | 832 (+354) |
-| Star Frame | 17,341 (+17,008) | 343 (+10) | 4,442 (+4,010) | 539 (+107) | 585 (+153) |
-| Bytemuck | 10,294 (+10,017) | 285 (+8) | 4,281 (+4,002) | full | 325 (+46) |
-| Zeropod | 11,305 (+11,008) | 305 (+8) | 4,551 (+4,171) | 785 (+405) | 652 (+272) |
-| Wincode | 10,331 (+10,012) | 324 (+5) | 4,281 (+4,001) | 813 (+350) | 699 (+236) |
-| PinaPod | 10,302 (+10,002) | 306 (+6) | 4,598 (+4,299) | 828 (+529) | 737 (+438) |
-| Light | 10,296 (+10,013) | 296 (+13) | 4,290 (+4,005) | full | 12,380 (+12,095) |
-| Anchor slab | 10,277 (+10,013) | 278 (+14) | 4,293 (+4,019) | 356 (+82) | 350 (+76) |
+*The other 6 of 18 core ops are won by single-shape peers: Anchor slab (3 fixed-list ops), Bytemuck (2 fixed-list ops), and Manifest (1 fixed-map op). Blubber is within `0.6%` to `6.4%` of #1 on 7 more ops.*
 
-### Map<Address, u64>
+## Mainnet 32 KiB heap survival
 
-| Library | lookup | insert_middle | remove | set_all | iterate_sum |
-|---|---|---|---|---|---|
-| Borsh | 188,940 (+458) | 292,445 (+103,979) | 291,440 (+102,974) | 313,377 (+124,911) | 218,818 (+30,336) |
-| Blubber lazy | 452 (+123) | 1,159 (+781) | 863 (+485) | 4,464 (+4,086) | 6,348 (+6,019) |
-| Blubber verified | 17,556 (+120) | 18,253 (+781) | 17,952 (+480) | 21,558 (+4,086) | 23,454 (+6,018) |
-| Star Frame | 537 (+199) | 1,535 (+1,100) | 827 (+392) | 6,442 (+6,007) | 17,345 (+17,007) |
-| Sokoban | 582 (+314) | full | 1,524 (+1,254) | 85,668 (+85,398) | 92,668 (+92,400) |
-| Zeropod | 425 (+127) | 319,828 (+77,175) | 318,838 (+76,185) | 340,705 (+98,052) | 11,309 (+11,011) |
-| Wincode | 631 (+269) | 708,400 (+37,144) | 708,263 (+37,007) | 4,343 (+4,004) | 10,373 (+10,011) |
-| Critbit | 1,266 (+1,000) | full | 1,062 (+794) | 102,663 (+102,395) | 109,660 (+109,394) |
-| Manifest | 572 (+226) | 811 (+498) | 1,161 (+848) | 40,710 (+40,397) | 51,685 (+51,339) |
-| Manifest checked | 835,564 (+226) | 835,803 (+498) | 836,153 (+848) | 875,702 (+40,397) | 886,677 (+51,339) |
+Solana gives every transaction a default **32 KiB (`32,768 B`)** heap. Every library passes 100% of supported ops at `n = 100`; at `n = 1,000`, heap-heavy decoders hit out-of-memory ([`mainnet-32k-v3.json`](compare/results/mainnet-32k-v3.json), [`heap-v3.json`](compare/results/heap-v3.json); SBF v0 pass/fail is identical).
 
-### List<Str>
+| Full-stack library | Passes (`n = 1,000`) | `0 B` heap ops | Single-item peak | Bulk-op peak | Fails on 32 KiB heap |
+|---|---:|---:|---:|---:|---|
+| **Blubber** | **16 / 18** | **15 / 18** | **0 B** | **97,000 B** | Only bulk unique string rewrites (2 ops)* |
+| Star Frame | 15 / 18 | 0 / 18 | 113 B | 132,928 B | `List<Str>` grow all (same & unique), `Map<Address, Str>` grow all |
+| Zeropod | 11 / 18 | 6 / 18 | 180,280 B | 195,912 B | 3 fixed-map writes, 2 string-list writes, 2 string-map writes |
+| Wincode | 11 / 18 | 6 / 18 | 115,856 B | 132,848 B | 2 fixed-map writes, 2 string-list writes, all 3 string-map ops |
+| Borsh | 5 / 18 | 0 / 18 | 251,008 B | > 256 KiB (OOM) | Every map and string op (13 OOMs) |
 
-| Library | read_all | set_equal | grow_one | grow_all | grow_all_old |
-|---|---|---|---|---|---|
-| Borsh | 390,945 (+107,005) | 367,056 (+83,134) | 367,098 (+83,176) | 397,093 (+113,171) | 497,092 (+213,170) |
-| Blubber lazy | 199,499 (+199,180) | 1,540 (+1,179) | 3,603 (+3,242) | 114,691 (+114,330) | 403,626 (+403,265) |
-| Blubber verified | 246,516 (+202,119) | 45,615 (+1,179) | 47,668 (+3,232) | 158,756 (+114,320) | 447,691 (+403,255) |
-| Star Frame | 278,374 (+278,015) | 847 (+368) | 4,268 (+3,789) | 202,917 (+202,438) | 540,019 (+539,540) |
-| Zeropod | 263,307 (+115,007) | 486,586 (+237,251) | 486,686 (+237,351) | 516,681 (+267,346) | 616,680 (+367,345) |
-| Wincode | 233,442 (+107,014) | 394,667 (+130,191) | 394,709 (+130,233) | 424,704 (+160,228) | 524,703 (+260,227) |
-| PinaPod | 253,324 (+109,011) | 689,003 (+544,696) | 689,152 (+544,845) | 786,917 (+642,610) | 883,004 (+738,697) |
+*\*Blubber allocates `0 B` of heap on every fixed-width and single-item op, and `16,000 B` on `List<Str>` grow all (same) for the `&[&str]` slice argument (where Star Frame OOMs). Its only two 32 KiB OOMs happen when the benchmark adapter builds a `Vec` of 1,000 distinct 17-byte strings on the heap before calling Blubber.*
 
-### Map<Address, Str>
+Narrow peers at `n = 1,000`: Anchor slab (`5/5`, `0 B` heap), Manifest (`5/5`, `0 B`; verified mode `27,376 B`), and PinaPod (`10/10`, `24,000 B` peak, capped at 1,001 items) pass all supported ops. Fixed-capacity peers (Bytemuck, Light, Sokoban, Critbit) use `0` to `7,992 B` heap and fail with `full` on growth ops.
 
-| Library | lookup | insert_middle | grow_all_old |
-|---|---|---|---|
-| Borsh | 516,914 (+550) | 670,744 (+154,391) | heap exhausted |
-| Blubber lazy | 2,016 (+1,695) | 8,430 (+8,060) | 649,054 (+648,684) |
-| Blubber verified | 110,513 (+1,693) | 116,905 (+8,052) | 757,529 (+648,676) |
-| Star Frame | 843 (+486) | 8,003 (+7,522) | 1,287,238 (+1,286,757) |
-| Zeropod | 161,350 (+10,048) | 733,279 (+307,731) | 878,112 (+452,564) |
-| Wincode | 783,388 (+491) | 1,181,954 (+182,659) | 1,328,840 (+329,545) |
+## Account size and rent
+
+Tightly packed account bytes at `n = 1,000` (8-byte strings) and data rent at `6,960` lamports/byte (every Solana account adds a constant `128 B` / `0.00089 SOL` header). Blubber's 32-item chunks with 2-byte inner offsets save **14% vs Borsh/Zeropod** and **36% vs Star Frame/Wincode** on `List<Str>` (`40 SOL` saved per 1,000 accounts).
+
+| Full-stack library | `List<u64>` | `Map<Address, u64>` | `List<Str>` | `Map<Address, Str>` | Max `List<Str>` in 10 MiB |
+|---|---:|---:|---:|---:|---:|
+| **Blubber** | 8,020 B (`0.056 SOL`) | 40,020 B (`0.279 SOL`) | **10,272 B (`0.071 SOL`)** | **42,272 B (`0.294 SOL`)** | **1,022,999** |
+| Borsh / Zeropod | **8,004 B** (`0.056 SOL`) | **40,004 B** (`0.278 SOL`) | 12,004 B (`0.084 SOL`) | 44,004 B (`0.306 SOL`) | 873,813 |
+| Wincode | 8,008 B (`0.056 SOL`) | 40,008 B (`0.278 SOL`) | 16,008 B (`0.111 SOL`) | 48,008 B (`0.334 SOL`) | 655,359 |
+| Star Frame | **8,004 B** (`0.056 SOL`) | **40,004 B** (`0.278 SOL`) | 16,012 B (`0.111 SOL`) | 48,012 B (`0.334 SOL`) | 655,359 |
+
+**Narrow and fixed-capacity peers (showing pre-allocation rent at `n = 0`):**
+
+| Library | Supported shape | Size at `n = 0` | Size at `n = 1,000` (data rent) | Max `n` in 10 MiB |
+|---|---|---:|---:|---:|
+| Anchor slab | `List<u64>` (growable) | 16 B | 8,016 B (`0.056 SOL`) | 1,310,718 |
+| Bytemuck / Light | `List<u64>` (fixed 1k) | 8,008 / 8,016 B | 8,008 / 8,016 B (`0.056 SOL`) | 1,000 |
+| PinaPod | `List<u64>` / `List<Str>` | 2 B | 8,002 / 18,002 B (`0.056` / `0.125 SOL`) | 1,001 |
+| Manifest | `Map<Address, u64>` (growable) | 32 B | 56,032 B (`0.390 SOL`, +40% vs Blubber) | 187,245 |
+| Sokoban / Critbit | `Map<Address, u64>` (fixed 1k) | 56,032 / 120,048 B | 56,032 / 120,048 B (`0.390` / `0.836 SOL`) | 1,000 |
+
+## Compute units (SBF v3, `n = 1,000`)
+
+All numbers are **whole-instruction SBF v3 compute units (CU)**; lower is better. **Bold** marks the fastest library in each column. `†` marks ops that crash with out-of-memory on Solana's default 32 KiB mainnet heap (measured here on a 256 KiB heap so all runs finish). Blubber rows use default lazy open (`open` / `edit`); opt-in full-account validation (`open_verified` / `edit_verified`) is broken out right below. SBF v0 matches v3 within `2.1%` across all `n = 1,000` ops (see [`all.csv`](compare/results/all.csv)).
+
+### `List<u64>` (1,000 x 8-byte numbers)
+
+| Library | Model | Sum all | Read 1 | Fill all | Push | Pop front |
+|---|---|---:|---:|---:|---:|---:|
+| **Blubber** | Dynamic | 6,351 | 386 | 4,462 | 769 | 738 |
+| Anchor slab | Dynamic slab | **6,276** | **278** | 4,293 | **356** | 350 |
+| Zeropod | Dynamic | 6,304 | 305 | 4,549 | 783 | 650 |
+| Wincode | Dynamic | 6,322 | 324 | 4,282 | 812 | 698 |
+| Star Frame | Dynamic | 11,341 | 343 | 4,441 | 538 | 584 |
+| Borsh | Dynamic | 23,479 | 17,483 | 54,558 | 50,641 | 50,585 |
+| PinaPod | Capped 1,001 | 6,301 | 306 | 4,598 | 828 | 737 |
+| Bytemuck | Fixed 1k | 6,287 | 285 | **4,281** | full | **325** |
+| Light | Fixed 1k | 6,295 | 296 | 4,290 | full | 12,380 |
+
+### `Map<Address, u64>` (1,000 x 32 B keys + 8 B values)
+
+| Library | Model | Lookup 1 | Insert 1 | Remove 1 | Fill all | Sum all |
+|---|---|---:|---:|---:|---:|---:|
+| **Blubber** | Dynamic | 452 | 1,159 | 863 | 4,464 | 6,348 |
+| Star Frame | Dynamic | 536 | 1,534 | **826** | 6,441 | 11,343 |
+| Manifest | Dynamic tree | 572 | **811** | 1,161 | 40,710 | 45,685 |
+| Zeropod | Dynamic | **425** | 319,827† | 318,837† | 340,704† | **6,308** |
+| Wincode | Dynamic | 631 | 708,399† | 708,262† | **4,342** | 6,370 |
+| Borsh | Dynamic | 188,940† | 292,445† | 291,440† | 313,377† | 212,818† |
+| Sokoban | Fixed 1k | 581 | full | 1,490 | 85,668 | 87,668 |
+| Critbit | Fixed 1k | 1,266 | full | 1,062 | 102,660 | 105,661 |
+
+### `List<Str>` (1,000 x 8-byte strings)
+
+| Library | Model | Read all | Edit 1 (same len) | Grow 1 | Grow all (same 17 B) | Grow all (unique 17 B) |
+|---|---|---:|---:|---:|---:|---:|
+| **Blubber** | Dynamic | **143,502** | 1,517 | **3,577** | **114,691** | **403,626†** |
+| Star Frame | Dynamic | 223,375 | **846** | 4,267 | 202,916† | 539,019† |
+| Wincode | Dynamic | 178,439 | 394,664 | 394,706 | 424,701† | 524,700† |
+| Zeropod | Dynamic | 208,307 | 487,587 | 487,687 | 517,682† | 617,681† |
+| Borsh | Dynamic | 336,945† | 367,056† | 367,098† | 397,093† | 497,092† |
+| PinaPod | Capped 17 B x 1,001 | 199,323 | 689,001 | 689,150 | 786,916 | 883,002 |
+
+### `Map<Address, Str>` (1,000 x 32 B keys + 8 B strings)
+
+| Library | Lookup 1 | Insert 1 | Grow all (unique 17 B) |
+|---|---:|---:|---:|
+| **Blubber** | 1,966 | 8,401 | **649,054†** |
+| Star Frame | **826** | **8,003** | 1,287,238† |
+| Zeropod | 161,682 | 733,278† | 878,111† |
+| Wincode | 783,331† | 1,181,953† | 1,328,839† |
+| Borsh | 516,865† | 670,744† | OOM (256 KiB) |
+
+### Opt-in full-account verification (`open_verified` / `edit_verified`, `n = 1,000`)
+
+Blubber defaults to `O(1)` lazy open (`~320` to `378 CU`), checking the 16-byte header and validating each field as you read or edit it. When opening untrusted bytes, `open_verified` / `edit_verified` adds one fixed upfront `O(n)` scan:
+
+| Collection (`n = 1,000`) | Lazy open | Verified open | Added scan cost | What verified checks |
+|---|---:|---:|---:|---|
+| `List<u64>` | 328 to 378 CU | 440 to 478 CU | **+~100 CU** | Header, discriminator, exact byte length |
+| `Map<Address, u64>` | 329 to 378 CU | 17,436 to 17,472 CU | **+~17,100 CU** | Above + strict sort order across all 1,000 keys (Manifest checked adds `+835,000 CU`, 49x slower) |
+| `List<Str>` | 320 to 361 CU | 44,397 to 44,436 CU | **+~44,100 CU** | Above + all chunk offsets + UTF-8 across all 1,000 strings |
+| `Map<Address, Str>` | 321 to 370 CU | 108,820 to 108,853 CU | **+~108,500 CU** | Above + strict key order + chunk offsets + UTF-8 |
+
+### Enum workloads (SBF v3)
+
+Single-enum accounts tightly packed with pre-funded rent and no transfer CPI ([`enums-v3.json`](compare/results/enums-v3.json), [`enums-v0.json`](compare/results/enums-v0.json)). Variable enum reads `"resting"`, grows to `"replacement"`, or switches to an empty variant; fixed enum reads `Bid(42)`, updates to `Bid(89)`, or switches to `Ask(89)`.
+
+| Library | Variable read | Variable grow | Variable switch | Fixed read | Fixed update | Fixed switch |
+|---|---:|---:|---:|---:|---:|---:|
+| **Blubber** | 437 | **592** | **486** | 288 | 256 | 255 |
+| Zeropod | **402** | 614 | 501 | 242 | **236** | **235** |
+| PinaPod | 421 | 703 | 642 | **239** | 267 | 266 |
+| Star Frame | 452 | 694 | 594 | 271 | 469 | 471 |
+| Borsh | 568 | 705 | 592 | 257 | 330 | 329 |
 
 ## Where Blubber trails
 
-Every SBF v3 case at `n = 100` or `n = 1,000` where Blubber costs strictly more than **1.5x** the fastest peer in the same open-mode class (lazy vs lazy, verified vs verified; `u64` list ops have no invalid bit patterns so fixed-type dynamic slabs share the class):
+Every `n = 1,000` SBF v3 case where Blubber's default lazy open trails a growable peer by more than `1.5x`:
 
-| Blubber mode | Operation | n | Blubber CU | Fastest same-class peer | Ratio | Why Blubber trails |
-|---|---|---:|---:|---|---:|---|
-| Lazy | `List<u64> push` | 100 | 769 | Anchor slab 356 | 2.16x | 16-byte header + Pinocchio grow/preflight checks vs direct slab append |
-| Lazy | `List<u64> push` | 1000 | 769 | Anchor slab 356 | 2.16x | Same constant per-instruction header and grow-check overhead |
-| Lazy | `List<u64> remove_front` | 100 | 717 | Anchor slab 329 | 2.18x | Single-pass `edit_and_trim` resize + verified splice vs in-place slab shift without shrink |
-| Lazy | `List<u64> remove_front` | 1000 | 738 | Anchor slab 350 | 2.11x | Same resize/trim overhead; Anchor slab keeps tail capacity |
-| Lazy | `List<Str> set_equal` | 100 | 1,417 | Star Frame 847 | 1.67x | Unified chunked `List<Str>` directory lookup and splice vs Star Frame's flat offset table |
-| Lazy | `List<Str> set_equal` | 1000 | 1,540 | Star Frame 847 | 1.82x | Same chunked lookup overhead for equal-length in-place replace |
-| Lazy | `List<Str> grow_one` | 100 | 2,687 | Star Frame 1,518 | 1.77x | Chunk directory update + trim overhead at small `n` (Blubber wins at `n = 1000`: 3,603 vs 4,268) |
-| Lazy | `Map<Address, Str> lookup` | 100 | 1,553 | Star Frame 789 | 1.97x | Two-level chunked binary search (chunks then inner offsets) vs Star Frame's single flat offset binary search |
-| Lazy | `Map<Address, Str> lookup` | 1000 | 2,016 | Star Frame 843 | 2.39x | Same two-level chunked binary search across 32 chunks |
-| Lazy | `Map<Address, Str> insert_middle` | 100 | 5,791 | Star Frame 2,354 | 2.46x | Chunk split/directory patch + `edit_and_trim` at small `n` (at `n = 1000` Blubber is 8,430 vs Star Frame 8,003 = 1.05x) |
-| Verified | `List<u64> get_middle` | 100 | 496 | Anchor slab 278 | 1.78x | Header + schema open overhead vs raw fixed-slice index |
-| Verified | `List<u64> get_middle` | 1000 | 496 | Anchor slab 278 | 1.78x | Same constant overhead |
-| Verified | `List<u64> push` | 100 | 867 | Anchor slab 356 | 2.44x | Verified open + grow/preflight checks |
-| Verified | `List<u64> push` | 1000 | 867 | Anchor slab 356 | 2.44x | Same constant overhead |
-| Verified | `List<u64> remove_front` | 100 | 811 | Anchor slab 329 | 2.47x | Verified open + `edit_verified_and_trim` shrink |
-| Verified | `List<u64> remove_front` | 1000 | 832 | Anchor slab 350 | 2.38x | Same shrink overhead |
-| Verified | `Map<Address, u64> lookup` | 100 | 2,256 | Zeropod 425 | 5.31x | Blubber verified scans all 100 keys for strict sort order; Zeropod skips map key-order check |
-| Verified | `Map<Address, u64> lookup` | 1000 | 17,556 | Zeropod 425 | 41.31x | Same full `O(n)` strict key-order scan vs Zeropod's unchecked map ordering |
-| Verified | `Map<Address, u64> set_all` | 100 | 2,658 | Wincode 743 | 3.58x | Full key-order verification before write; Wincode borrowed numeric map assumes key order |
-| Verified | `Map<Address, u64> set_all` | 1000 | 21,558 | Wincode 4,343 | 4.96x | Same `O(n)` key-order scan before `fill_values` |
-| Verified | `Map<Address, u64> iterate_sum` | 100 | 2,754 | Wincode 1,373 | 2.01x | Full key-order scan before summing values |
-| Verified | `Map<Address, u64> iterate_sum` | 1000 | 23,454 | Wincode 10,373 | 2.26x | Same `O(n)` key-order scan before summing values |
+| Operation (`n = 1,000`) | Blubber | Fastest growable peer | Delta | Why |
+|---|---:|---|---:|---|
+| `List<u64>` push | 769 CU | Anchor slab (`356`) | +413 CU (`2.16x`) | Checks the 16-byte header and resize headroom before writing |
+| `List<u64>` pop front | 738 CU | Anchor slab (`350`) | +388 CU (`2.11x`) | `edit_and_trim` shrinks the account; Anchor slab keeps tail capacity |
+| `List<Str>` edit 1 (same len) | 1,517 CU | Star Frame (`846`) | +671 CU (`1.79x`) | Looks up a 32-item chunk instead of a flat offset array (which costs 56% more rent) |
+| `Map<Address, Str>` lookup 1 | 1,966 CU | Star Frame (`826`) | +1,140 CU (`2.38x`) | Two-level binary search across 32 chunks instead of one flat offset table |
 
-**Cross-class context (unequal guarantees):** Fixed-capacity arrays (`Bytemuck`, `Sokoban`) reserve all 1,000 slots up front and fail with `full` at capacity, so they run `List<u64> push` (`288` CU at `n = 100`) and `remove_front` (`325` CU at `n = 1,000`) 2.3x to 2.7x faster than Blubber's growable `List<u64>`. Similarly, comparing Blubber **verified** (`O(n)` global key-order and UTF-8 scan) against **lazy** peers (`Star Frame`, `Manifest`, `Sokoban`) produces wide ratios on single-item ops at `n = 1,000` (for example, `Map<Address, Str> lookup` `110,513` vs Star Frame `843` = `131.1x`), because lazy peers skip full-account validation. SBF v0 gaps match v3 within `2.1%` at `n = 1,000` in [`all.csv`](compare/results/all.csv).
+- **Small `n = 100` string writes:** At `n = 100`, chunk overhead puts Blubber behind Star Frame on `List<Str>` grow 1 (`2,661` vs `1,517 CU`) and `Map<Address, Str>` insert 1 (`5,767` vs `2,354 CU`). By `n = 1,000`, Blubber beats Star Frame on `List<Str>` grow 1 (`3,577` vs `4,267 CU`) and lands within `5%` on `Map<Address, Str>` insert 1 (`8,401` vs `8,003 CU`) in 12% fewer bytes.
+- **Fixed-capacity arrays and opt-in verified open:** Fixed-capacity `Bytemuck` runs `List<u64>` pop front in `325 CU` because it locks all 1,000 slots up front and fails `full` on `push`. Opt-in `open_verified` pays the upfront `O(n)` scan listed in the table above; peers like Star Frame, Zeropod, and Wincode skip map key-order validation.
 
-## Enum workloads
+## Unsafe code, proofs and tested libraries
 
-Whole-instruction SBF v3 CU for single-enum reads, in-place updates and variant switches from exact-size accounts with prepaid rent and zero CPIs (raw results in [`enums-v3.json`](compare/results/enums-v3.json); SBF v0 is in [`enums-v0.json`](compare/results/enums-v0.json)).
+Sorted by `unsafe` count in each crate's `src/` (excluding dependencies and expanded derives). Exact pinned commits and per-file counts live in [`receipt.json`](compare/results/receipt.json).
 
-| Shape | Read / match | Update | Switch |
-|---|---|---|---|
-| Variable | Sum bytes of `Label("resting")` | Grow label to `"replacement"` | Replace label with unit arm |
-| Fixed width | Read `Bid(42)` (8 B payload) | Replace with `Bid(89)` | Replace with `Ask(89)` |
+| Library | `unsafe` in `src/` | Formal checks | Version & commit | Licence | Storage and open checks |
+|---|---:|---|---|---|---|
+| **Blubber** | **0** | 429 Verus proofs, 100 Kani, Miri | 0.7.0 ([`c0329305`](../ASSURANCE.md)) | Apache-2.0 | Growable in-place; lazy `O(1)` header + touched paths, or opt-in `O(n)` verified scan |
+| Light | 0 | none | 0.6.0 ([`b0fe3f2e`](https://github.com/Lightprotocol/light-protocol/tree/b0fe3f2ed33acaf4b2ad7e025a2dccefdd0e0515)) | Apache-2.0 | Fixed 1,000 slots; bounds, alignment, `len <= capacity` |
+| Borsh | 6 | none | 1.8.1 ([`fe778bec`](https://github.com/near/borsh-rs/tree/fe778bec428d5b44cd4922c896af0a7c39a863dd)) | MIT OR Apache-2.0 | Owned heap decode + UTF-8; map key order unchecked |
+| Manifest | 7 | Certora specs | 1.2.0 ([`5f4272ec`](https://github.com/CKS-Systems/manifest/tree/5f4272ec067459dc6ed761331319678edcd25f51)) | GPLv3 | Growable 56 B/node arena, no shrink; optional `+835k CU` graph check |
+| Sokoban | 29 | none | 0.3.3 ([`f8ecce2c`](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094)) | MIT OR Apache-2.0 | Fixed 1,000 slots; size/alignment only, links and key order unchecked |
+| Critbit | 29 | Fuzzing | 0.3.3 ([`f8ecce2c`](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094)) | MIT OR Apache-2.0 | Fixed 1,000 leaves + 2,000 nodes (128-bit keys); links unchecked |
+| PinaPod | 84 | Kani, Miri | 0.4.7 ([`c1b89cc1`](https://github.com/pina-rs/pinapod/tree/c1b89cc19693f0952eb9990e23e48acbd992f2c7)) | Apache-2.0 | Fixed max 1,001 items (17 B string slots); full schema + UTF-8 |
+| Anchor slab | 112 | Kani, Miri | 2.0.0-rc.2 ([`7d68eb32`](https://github.com/otter-sec/anchor/tree/7d68eb325f297013a5e0903ddd698fe26218f5a3)) | Apache-2.0 | Growable fixed-width slab; owner, discriminator, extent/alignment |
+| Star Frame | 164 | Miri | 0.30.0 ([`6936d582`](https://github.com/staratlasmeta/star_frame/tree/6936d582a942760b67728059be651473645ee099)) | Apache-2.0 | Growable in-place; lazy child/UTF-8 checks, map key order unchecked |
+| Zeropod | 173 | Kani, Miri | 0.4.0 ([`8a607caf`](https://github.com/blueshift-gg/zeropod/tree/8a607caf7861c932786e3f7d8759a7c066671b25)) | Apache-2.0 | Borrowed reads + owned heap re-encode on writes; map order unchecked |
+| Bytemuck | 332 | none | 1.25.2 ([`f363643e`](https://github.com/Lokathor/bytemuck/tree/f363643e951a7ac9e4b9921de982f2b0918902e3)) | Zlib OR Apache-2.0 OR MIT | Fixed 1,000 slots; size, alignment, `len <= 1000` |
+| Wincode | 457 | Audits, fuzzing | 0.6.3 ([`2d9cc7a2`](https://github.com/anza-xyz/wincode/tree/2d9cc7a2e974d726ced31ac1ad3c645113f685f0)) | Apache-2.0 | Owned/borrowed; lengths, limits, UTF-8; borrowed map assumes sorted keys |
 
-| Library | Variable read | Variable update | Variable switch | Fixed read | Fixed update | Fixed switch |
-|---|---|---|---|---|---|---|
-| Borsh | 611 | 705 | 592 | 257 | 330 | 329 |
-| Blubber lazy | 480 | 592 | 486 | 288 | 256 | 255 |
-| Star Frame | 496 | 694 | 594 | 271 | 469 | 471 |
-| Zeropod | 445 | 614 | 501 | 242 | 236 | 235 |
-| PinaPod | 464 | 703 | 642 | 239 | 267 | 266 |
+## Method and raw files
 
-Blubber uses its 16-byte header, lazy open and single-pass `edit_and_trim` on the variable switch, leading all tested peers on both variable update (`592` CU) and variable switch (`486` CU). Star Frame and PinaPod compact enums take one tuple payload per arm; PinaPod's fixed-width row uses equal-width arms in a compact enum.
+- **Disclosure:** I also helped build Star Frame. Every peer adapter uses its crate's public API and is checked by an independent host oracle for return values, checksums, and post-op byte equality.
+- **Identical accumulators and setup:** Every library's sum loop uses `u64::wrapping_add` so benchmark accumulation does not add checked-add overhead under `overflow-checks = true`. Runs use Mollusk 0.17.1, Agave 4.4.1, platform-tools v1.53, `all_enabled()` features, prepaid rent (no transfer CPI), and a 40M CU meter; the 32 KiB table re-runs the exact same ELFs at `32,768 B` heap.
+- **Fixtures:** String fixtures start at 8 bytes; `grow all (same)` writes one 17-byte constant and `grow all (unique)` derives a distinct 17-byte string per item. Map inserts probe an absent middle key (Critbit projects keys to 128 bits). [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) uses the public Pinocchio builder (`List`, `Map`, `edit_and_trim(RefundPolicy::Keep)`).
+- **Raw CSV/JSON mapping:** [`all.csv`](compare/results/all.csv) and [`all.json`](compare/results/all.json) also store load-only idle CU, deltas, `n = 0, 1, 10, 100`, SBF v0 rows, and raw IDs (`blubber_trusted` = lazy ID `13`, `blubber_checked` = verified ID `14`, legacy mixed ID `1`). Op names map as: `Sum all` / `Read all` = `read_all` / `iterate_sum`, `Read 1` = `get_middle`, `Fill all` = `set_all`, `Pop front` = `remove_front`, `Lookup 1` = `lookup`, `Insert 1` = `insert_middle`, `Remove 1` = `remove`, `Edit 1 (same len)` = `set_equal`, `Grow 1` = `grow_one`, `Grow all (same 17 B)` = `grow_all`, `Grow all (unique 17 B)` = `grow_all_old`.
 
-## Mainnet 32 KiB heap cohort
+## Reproduce
 
-Solana's default on-chain heap is 32 KiB (`32,768` B). The table below re-runs the exact same SBF v3 ELFs at `COMPARE_HEAP_LIMIT=32768` ([`mainnet-32k-v3.json`](compare/results/mainnet-32k-v3.json); SBF v0 is identical in [`mainnet-32k-v0.json`](compare/results/mainnet-32k-v0.json)). Every library passes 100% of supported ops at `n = 100`.
-
-| Library | n=100 passed | n=1000 passed | n=1000 OOM | Peak n=1000 heap (256 KiB run) | Failed n=1000 operations at 32 KiB |
-|---|---|---|---|---:|---|
-| Borsh | 18/18 | 5/18 | 13 | 251,008 B | Every map and string op (13 OOMs) |
-| Blubber lazy | 18/18 | 16/18 | 2 | 97,000 B | `List<Str> grow_all_old`, `Map<Address, Str> grow_all_old` |
-| Blubber verified | 18/18 | 16/18 | 2 | 97,000 B | `List<Str> grow_all_old`, `Map<Address, Str> grow_all_old` |
-| Star Frame | 18/18 | 15/18 | 3 | 132,928 B | `List<Str> grow_all`, both `grow_all_old` ops |
-| Bytemuck | 5/5 | 4/5 | 0 | 0 B | `List<u64> push` (full) |
-| Sokoban | 5/5 | 4/5 | 0 | 200 B | `Map<Address, u64> insert_middle` (full) |
-| Zeropod | 18/18 | 11/18 | 7 | 195,912 B | 3 `Map<Address, u64>` writes, 2 `List<Str>` writes, 2 `Map<Address, Str>` writes |
-| Wincode | 18/18 | 11/18 | 7 | 132,848 B | 2 `Map<Address, u64>` writes, 2 `List<Str>` writes, all 3 `Map<Address, Str>` ops |
-| PinaPod | 10/10 | 10/10 | 0 | 24,000 B | none |
-| Light | 5/5 | 4/5 | 0 | 7,992 B | `List<u64> push` (full) |
-| Anchor slab | 5/5 | 5/5 | 0 | 0 B | none |
-| Critbit | 5/5 | 4/5 | 0 | 200 B | `Map<Address, u64> insert_middle` (full) |
-| Manifest | 5/5 | 5/5 | 0 | 0 B | none |
-| Manifest checked | 5/5 | 5/5 | 0 | 27,376 B | none |
-
-Blubber's fixed-width and single-element ops allocate `0 B` of heap; `List<Str> grow_all` uses `16,000 B` for its `Vec<&str>` argument. Its only two 32 KiB OOMs are the caller-materialised `grow_all_old` fixtures where the benchmark adapter collects 1,000 derived 17-byte strings in a `Vec<[u8; 17]>` before replacing the collection. Full per-row bump-allocator watermarks live in [`heap-v3.json`](compare/results/heap-v3.json) and [`all.csv`](compare/results/all.csv).
-
-## Account bytes and format limits
-
-Initial physical account bytes before each op (dynamic formats have no spare tail; fixed baselines reserve 1,000 slots even at `n = 0`). Blubber's unified variable collections (`List<Str>` and `Map<Address, Str>`) use 32-item chunks with 2-byte inner offsets: `List<Str>` takes `10,272 B` at 1,000 x 8-byte strings (14% smaller than Borsh/Zeropod's `12,004 B`, 36% smaller than Star Frame's `16,012 B`), and `Map<Address, Str>` takes `42,272 B` (4% smaller than Borsh/Zeropod's `44,004 B`, 12% smaller than Star Frame's `48,012 B`). `Max n in 10 MiB` is a format-size calculation for 8-byte strings, not a measured executable limit. `n = 1` and `n = 10` sizes are in [`all.csv`](compare/results/all.csv).
-
-| Library | Workload | n=0 | n=100 | n=1000 | Max n in 10 MiB |
-|---|---|---:|---:|---:|---:|
-| Borsh / Zeropod | `List<u64>` | 4 | 804 | 8,004 | 1,310,719 |
-| Borsh / Zeropod | `Map<Address, u64>` | 4 | 4,004 | 40,004 | 262,143 |
-| Borsh / Zeropod | `List<Str>` | 4 | 1,204 | 12,004 | 873,813 |
-| Borsh / Zeropod | `Map<Address, Str>` | 4 | 4,404 | 44,004 | 238,312 |
-| Blubber (lazy & verified) | `List<u64>` | 20 | 820 | 8,020 | 1,310,717 |
-| Blubber (lazy & verified) | `Map<Address, u64>` | 20 | 4,020 | 40,020 | 262,143 |
-| Blubber (lazy & verified) | `List<Str>` | 20 | 1,048 | 10,272 | 1,022,999 |
-| Blubber (lazy & verified) | `Map<Address, Str>` | 20 | 4,248 | 42,272 | 248,183 |
-| Star Frame | `List<u64>` | 4 | 804 | 8,004 | 1,310,719 |
-| Star Frame | `Map<Address, u64>` | 4 | 4,004 | 40,004 | 262,143 |
-| Star Frame | `List<Str>` | 12 | 1,612 | 16,012 | 655,359 |
-| Star Frame | `Map<Address, Str>` | 12 | 4,812 | 48,012 | 218,453 |
-| Wincode | `List<u64>` | 8 | 808 | 8,008 | 1,310,719 |
-| Wincode | `Map<Address, u64>` | 8 | 4,008 | 40,008 | 262,143 |
-| Wincode | `List<Str>` | 8 | 1,608 | 16,008 | 655,359 |
-| Wincode | `Map<Address, Str>` | 8 | 4,808 | 48,008 | 218,453 |
-| PinaPod | `List<u64>` / `List<Str>` | 2 / 2 | 802 / 1,802 | 8,002 / 18,002 | 1,001 / 1,001 |
-| Bytemuck | `List<u64>` | 8,008 | 8,008 | 8,008 | 1,000 |
-| Light | `List<u64>` | 8,016 | 8,016 | 8,016 | 1,000 |
-| Anchor slab | `List<u64>` | 16 | 816 | 8,016 | 1,310,718 |
-| Sokoban | `Map<Address, u64>` | 56,032 | 56,032 | 56,032 | 1,000 |
-| Critbit | `Map<Address, u64>` | 120,048 | 120,048 | 120,048 | 1,000 |
-| Manifest (native & checked) | `Map<Address, u64>` | 32 | 5,632 | 56,032 | 187,245 |
-
-## Source inventory
-
-Pinned commits recorded in [`receipt.json`](compare/results/receipt.json) (I helped build Star Frame). `Unsafe` counts pre-expansion `unsafe` syntax tokens in each crate's `src/` (including macro bodies and tests, excluding dependencies and expanded derives); counts describe source, not safety. See [`ASSURANCE.md#trust-boundaries`](../ASSURANCE.md#trust-boundaries).
-
-| ID | Library | Version | Pinned commit | Licence | Unsafe | Storage & open validation |
-|---:|---|---|---|---|---:|---|
-| 0 | Borsh | 1.8.1 | [fe778bec428d](https://github.com/near/borsh-rs/tree/fe778bec428d5b44cd4922c896af0a7c39a863dd) | MIT OR Apache-2.0 | 6 | Dynamic owned; whole decode + UTF-8; BTreeMap does not enforce input key order |
-| 1 | Blubber mixed (`blubber`) | 0.7.0 | [e2c42cdcab69](../README.md) | Apache-2.0 | 0 | Unsized borrowed; verified reads / lazy edits baseline |
-| 2 | Star Frame | 0.30.0 | [6936d582a942](https://github.com/staratlasmeta/star_frame/tree/6936d582a942760b67728059be651473645ee099) | Apache-2.0 | 164 | Unsized borrowed; fixed geometry + indexed children/UTF-8 on access; no map key-order scan |
-| 3 | Bytemuck | 1.25.2 | [f363643e951a](https://github.com/Lokathor/bytemuck/tree/f363643e951a7ac9e4b9921de982f2b0918902e3) | Zlib OR Apache-2.0 OR MIT | 332 | Fixed 1,000 slots; POD size/align + `len <= 1000` |
-| 4 | Sokoban | 0.3.3 | [f8ecce2c50c1](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094) | MIT OR Apache-2.0 | 29 | Fixed 1,000 slots; POD size/align; no tree-link or key-order validation |
-| 5 | Zeropod | 0.4.0 | [8a607caf7861](https://github.com/blueshift-gg/zeropod/tree/8a607caf7861c932786e3f7d8759a7c066671b25) | Apache-2.0 | 173 | Unsized borrowed; whole lengths + UTF-8; map ordering unchecked |
-| 6 | Wincode | 0.6.3 | [2d9cc7a2e974](https://github.com/anza-xyz/wincode/tree/2d9cc7a2e974d726ced31ac1ad3c645113f685f0) | Apache-2.0 | 457 | Dynamic owned/borrowed; lengths, limits, UTF-8; borrowed numeric map assumes key order |
-| 7 | PinaPod | 0.4.7 | [c1b89cc19693](https://github.com/pina-rs/pinapod/tree/c1b89cc19693f0952eb9990e23e48acbd992f2c7) | Apache-2.0 | 84 | Compact vector bound 1,001 (`List<Str>` fixed 17-byte slot); whole schema + UTF-8 |
-| 8 | Light | 0.6.0 | [b0fe3f2ed33a](https://github.com/Lightprotocol/light-protocol/tree/b0fe3f2ed33acaf4b2ad7e025a2dccefdd0e0515) | Apache-2.0 | 0 | Fixed runtime 1,000 slots; extent, align, `len <= capacity` |
-| 9 | Anchor slab | 2.0.0-rc.2 | [7d68eb325f29](https://github.com/otter-sec/anchor/tree/7d68eb325f297013a5e0903ddd698fe26218f5a3) | Apache-2.0 | 112 | Growable contiguous fixed slab; owner, discriminator, extent/align, default guardrails on |
-| 10 | Critbit | 0.3.3 | [f8ecce2c50c1](https://github.com/Ellipsis-Labs/sokoban/tree/f8ecce2c50c12e6b8731b59ecdb3a1f43769a094) | MIT OR Apache-2.0 | 29 | Fixed 1,000 leaves + 2,000 nodes (128-bit keys); POD size/align; links unchecked |
-| 11 | Manifest | 1.2.0 | [5f4272ec0674](https://github.com/CKS-Systems/manifest/tree/5f4272ec067459dc6ed761331319678edcd25f51) | GPLv3 (`lib/LICENSE` absent) | 7 | Growable 56 B arena + 32 B header; caller header geometry only; free-list reuse, no shrink |
-| 12 | Manifest checked | 1.2.0 | [5f4272ec0674](https://github.com/CKS-Systems/manifest/tree/5f4272ec067459dc6ed761331319678edcd25f51) | GPLv3 (`lib/LICENSE` absent) | 7 | Same arena + upstream reachable-graph cycle/parent/colour/order validator (free list trusted) |
-| 13 | Blubber lazy (`blubber_trusted`) | 0.7.0 | [e2c42cdcab69](../README.md) | Apache-2.0 | 0 | Unsized borrowed; `O(1)` 16 B header/discriminator; touched paths checked lazily |
-| 14 | Blubber verified (`blubber_checked`) | 0.7.0 | [e2c42cdcab69](../README.md) | Apache-2.0 | 0 | Unsized borrowed; full `O(n)` recursive check (strict keys + UTF-8) before read/edit |
-
-Formal verification noted in source review (upstream suites not rerun): Blubber ships 491 Verus `--no-cheating` proofs, Kani harnesses and 6-shard Miri ([`ASSURANCE.md`](../ASSURANCE.md)); Zeropod, PinaPod and Anchor slab ship Kani + Miri suites; Manifest ships Certora hypertree/RB specs; Star Frame ships Miri; Wincode documents audits and fuzzing; Critbit ships fuzz targets.
-
-## Method
-
-- **Runtime:** Mollusk 0.17.1, Agave 4.4.1, platform-tools v1.53, `all_enabled()` runtime features and 6,960 lamports/byte rent (see [`CU.md#reproduce`](CU.md#reproduce) for the mainnet feature check). Main tables use a 40,000,000 CU meter and 256 KiB heap so large rewrites finish; [`#mainnet-32-kib-heap-cohort`](#mainnet-32-kib-heap-cohort) runs the same ELFs at Solana's default 32 KiB heap. Each run starts with one fresh writable account with prepaid rent (no transfer CPI).
-- **Columns & open modes:** Whole CU, idle and delta follow [`CU.md#budgeting-your-handler`](CU.md#budgeting-your-handler). Blubber's lazy (`read` / `edit`) and verified (`read_verified` / `edit_verified`) open modes follow [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode) and [`SPEC.md#reading-and-validation`](../SPEC.md#reading-and-validation).
-- **Adapter & fixtures:** [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) uses the public Pinocchio builder (`List<u64>`, `Map<Address, u64>`, `List<Str>`, `Map<Address, Str>`), `edit_and_trim(RefundPolicy::Keep)` on shrinks and chunked variable-collection growth, `ListMut::fill`, `MapMut::fill_values`, `MapRef::values`, `ListRef::iter`, `ListMut::set`, and `set_value`. String fixtures start with 8-byte hex strings; `grow_all` writes one 17-byte constant and `grow_all_old` derives a distinct replacement per item. Map fixtures use even-ordinal keys and insert an absent odd middle key (first binary-search probe); Critbit projects keys to 128 bits.
-- **Oracle & failures:** An independent host oracle checks return values, read checksums and post-op logical/byte equality, and requires idle/failed runs to leave payload bytes unchanged (an empty Blubber edit bumps only `edit_gen`). Across the 256 KiB runs on each arch (v3 and v0), 5 `n = 1,000` rows fail: Borsh `Map<Address, Str> grow_all_old` (`heap_exhausted`) and 4 fixed-capacity growth ops (`Bytemuck`/`Light` `List<u64> push`, `Sokoban`/`Critbit` `Map<Address, u64> insert_middle`, `capacity_exhausted`).
-
-## Reproduce the comparison
-
-Build the three SBF v3 comparison ELFs into one output directory and run `compare-harness`:
+Build the three SBF v3 comparison ELFs and run `compare-harness`:
 
 ```bash
 cd benchmarks/compare
@@ -223,4 +198,9 @@ SBF_OUT_DIR=target/compare-sbf-v3 COMPARE_ARCH=v3 \
   --features competitors --release --locked
 ```
 
-For SBF v0, pass `--arch v0` and `COMPARE_ARCH=v0`. For the 32 KiB mainnet cohort, add `COMPARE_HEAP_LIMIT=32768 COMPARE_SIZES=100,1000`. For heap watermarks, rebuild all three programs with `,heap` / `--features heap` and set `COMPARE_HEAP=1`. For enum workloads, build `program` (`--features enums,zeropod,pinapod`) and `star` (`--features enums`) and run `compare-harness` with `COMPARE_ENUMS=1 --features enums`.
+| Variant | Extra flags / env vars |
+|---|---|
+| SBF v0 | `--arch v0` and `COMPARE_ARCH=v0` |
+| Mainnet 32 KiB heap | `COMPARE_HEAP_LIMIT=32768 COMPARE_SIZES=100,1000` |
+| Peak heap watermarks | Rebuild ELFs with `,heap` / `--features heap`, set `COMPARE_HEAP=1` |
+| Enum workloads | Build `program` (`--features enums,zeropod,pinapod`) and `star` (`--features enums`), run with `COMPARE_ENUMS=1 --features enums` |

@@ -7,7 +7,7 @@
     "lib": "borsh",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 611,
+    "whole_cu": 568,
     "workload": "variable_enum"
   },
   {
@@ -73,7 +73,7 @@
     "lib": "blubber",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 480,
+    "whole_cu": 437,
     "workload": "variable_enum"
   },
   {
@@ -139,7 +139,7 @@
     "lib": "star_frame",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 496,
+    "whole_cu": 452,
     "workload": "variable_enum"
   },
   {
@@ -205,7 +205,7 @@
     "lib": "zeropod",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 445,
+    "whole_cu": 402,
     "workload": "variable_enum"
   },
   {
@@ -271,7 +271,7 @@
     "lib": "pinapod",
     "op": "read_match",
     "status": "ok",
-    "whole_cu": 464,
+    "whole_cu": 421,
     "workload": "variable_enum"
   },
   {

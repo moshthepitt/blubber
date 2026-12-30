@@ -6,7 +6,7 @@ use pinocchio::Resize;
 pub fn list_op(v: &mut Vec<u64>, op: u8) -> u64 {
     match op {
         0 => 0,
-        1 => v.iter().copied().sum(),
+        1 => v.iter().copied().fold(0u64, u64::wrapping_add),
         2 => v.get(v.len() / 2).copied().unwrap_or(0),
         3 => {
             v.fill(SET);
@@ -43,7 +43,7 @@ pub fn map_op(v: &mut BTreeMap<Key, u64>, op: u8, n: usize) -> u64 {
             }
             0
         }
-        5 => v.values().copied().sum(),
+        5 => v.values().copied().fold(0u64, u64::wrapping_add),
         _ => panic!("op"),
     }
 }
@@ -51,7 +51,7 @@ pub fn words_op(v: &mut [String], op: u8) -> u64 {
     let mid = v.len() / 2;
     match op {
         0 => 0,
-        1 => v.iter().map(|s| text_sum(s)).sum(),
+        1 => v.iter().fold(0u64, |acc, s| acc.wrapping_add(text_sum(s))),
         2 => {
             if let Some(s) = v.get_mut(mid) {
                 *s = EQUAL.into();

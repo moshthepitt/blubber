@@ -11,7 +11,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
             1 => {
                 let v = zeropod::read::<Vec<u64>>(&bytes).map_err(error)?;
                 if op == 1 {
-                    out = v.iter().sum();
+                    out = v.iter().fold(0u64, u64::wrapping_add);
                 } else if op == 2 {
                     out = v.get(n / 2).unwrap_or(0);
                 }
@@ -37,13 +37,13 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
                         }
                     }
                 } else if op == 5 {
-                    out = v.iter().map(|(_, v)| v).sum();
+                    out = v.iter().fold(0u64, |acc, (_, v)| acc.wrapping_add(v));
                 }
             }
             3 => {
                 let v = zeropod::read::<Vec<String>>(&bytes).map_err(error)?;
                 if op == 1 {
-                    out = v.iter().map(text_sum).sum();
+                    out = v.iter().fold(0u64, |acc, s| acc.wrapping_add(text_sum(s)));
                 }
             }
             4 => {

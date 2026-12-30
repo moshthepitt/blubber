@@ -24,7 +24,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8, n: usize) -> Result<u64, Prog
                 *v = SET;
             }
         }
-        5 => out = tree.iter().map(|(_, v)| *v).sum(),
+        5 => out = tree.iter().fold(0u64, |acc, (_, v)| acc.wrapping_add(*v)),
         _ => unreachable!(),
     }
     Ok(out)

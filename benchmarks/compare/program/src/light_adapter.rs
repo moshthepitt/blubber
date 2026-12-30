@@ -9,7 +9,7 @@ pub fn run(state: &mut AccountView, w: u8, op: u8) -> Result<u64, ProgramError> 
     let mut v = ZeroCopyVecU64::<u64>::from_bytes(&mut bytes).map_err(error)?;
     let out = match op {
         0 | 10 => 0,
-        1 => v.as_slice().iter().sum(),
+        1 => v.as_slice().iter().copied().fold(0u64, u64::wrapping_add),
         2 => v.get(v.len() / 2).copied().unwrap_or(0),
         3 => {
             v.as_mut_slice().fill(SET);

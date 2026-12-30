@@ -74,7 +74,8 @@ pub fn grow(old: &str) -> [u8; 17] {
     next
 }
 pub fn text_sum(s: &str) -> u64 {
-    s.bytes().map(u64::from).sum()
+    s.bytes()
+        .fold(0u64, |acc, b| acc.wrapping_add(u64::from(b)))
 }
 pub fn numbers(n: usize) -> Vec<u64> {
     (0..n).map(|i| i as u64 + 1).collect()

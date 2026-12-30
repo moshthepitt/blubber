@@ -29,7 +29,11 @@ pub fn run(state: &mut AccountView, op: u8, n: usize) -> Result<u64, ProgramErro
                 *value = SET;
             }
         }
-        5 => out = tree.iter().map(|(_, value)| *value).sum(),
+        5 => {
+            out = tree
+                .iter()
+                .fold(0u64, |acc, (_, value)| acc.wrapping_add(*value))
+        }
         _ => unreachable!(),
     }
     Ok(out)
