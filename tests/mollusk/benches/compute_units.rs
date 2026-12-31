@@ -1,4 +1,4 @@
-//! Whole-instruction uninstrumented SBF v3 compute-unit benchmarks for Blubber v0.6.
+//! Whole-instruction uninstrumented SBF v3 compute-unit benchmarks for Blubber.
 //!
 //! Every case verifies exact resulting account state before printing `name,cu,0,0`.
 #![forbid(unsafe_code)]
@@ -70,7 +70,7 @@ fn main() {
             },
         )]
     };
-    let ix1 = |op: u8| Instruction {
+    let make_ix = |op: u8| Instruction {
         program_id: OWNER,
         accounts: vec![AccountMeta::new(STATE, false)],
         data: vec![op],
@@ -80,13 +80,28 @@ fn main() {
     run_case(
         &vm,
         "scalar",
-        ix1(0),
+        make_ix(0),
         &one_acct(init_bytes::<Number>(NumberInit { value: 0 }, 0)),
     );
     let orig_text = init_bytes::<Text>(TextInit { value: "original" }, 0);
-    run_case(&vm, "string_same8", ix1(1), &one_acct(orig_text.clone()));
-    run_case(&vm, "string_grow32", ix1(2), &one_acct(orig_text.clone()));
-    run_case(&vm, "string_shrink1", ix1(3), &one_acct(orig_text.clone()));
+    run_case(
+        &vm,
+        "string_same8",
+        make_ix(1),
+        &one_acct(orig_text.clone()),
+    );
+    run_case(
+        &vm,
+        "string_grow32",
+        make_ix(2),
+        &one_acct(orig_text.clone()),
+    );
+    run_case(
+        &vm,
+        "string_shrink1",
+        make_ix(3),
+        &one_acct(orig_text.clone()),
+    );
     let _ = text(1);
 
     // 2. List(100) push & Map(100) inserts
@@ -94,25 +109,35 @@ fn main() {
     run_case(
         &vm,
         "list100_push",
-        ix1(4),
+        make_ix(4),
         &one_acct(init_bytes::<Numbers>(NumbersInit { value: &list100 }, 0)),
     );
     let m100 = fixture_100_map(false);
     let m100_cp = fixture_100_map(true);
     let _ = key(0);
-    run_case(&vm, "pubkey100_append", ix1(5), &one_acct(m100.clone()));
-    run_case(&vm, "pubkey100_middle", ix1(6), &one_acct(m100.clone()));
-    run_case(&vm, "pubkey100_front", ix1(7), &one_acct(m100));
-    run_case(&vm, "pubkey100_common_prefix", ix1(8), &one_acct(m100_cp));
+    run_case(&vm, "pubkey100_append", make_ix(5), &one_acct(m100.clone()));
+    run_case(&vm, "pubkey100_middle", make_ix(6), &one_acct(m100.clone()));
+    run_case(&vm, "pubkey100_front", make_ix(7), &one_acct(m100));
+    run_case(
+        &vm,
+        "pubkey100_common_prefix",
+        make_ix(8),
+        &one_acct(m100_cp),
+    );
 
     // 3. Full verified edits
     run_case(
         &vm,
         "validated_scalar",
-        ix1(9),
+        make_ix(9),
         &one_acct(init_bytes::<Number>(NumberInit { value: 0 }, 0)),
     );
-    run_case(&vm, "validated_string_same8", ix1(10), &one_acct(orig_text));
+    run_case(
+        &vm,
+        "validated_string_same8",
+        make_ix(10),
+        &one_acct(orig_text),
+    );
 
     // 4. N=1000 performance primitives
     let map1000_items = sorted_keys_u32(1000);
@@ -125,10 +150,10 @@ fn main() {
     run_case(
         &vm,
         "map1000_fixed_mut_get_set",
-        ix1(11),
+        make_ix(11),
         &one_acct(map1000.clone()),
     );
-    run_case(&vm, "map1000_disjoint3", ix1(12), &one_acct(map1000));
+    run_case(&vm, "map1000_disjoint3", make_ix(12), &one_acct(map1000));
 
     let list1000_items: Vec<u64> = (0..1000).collect();
     let list1000 = init_bytes::<Numbers>(
@@ -140,16 +165,16 @@ fn main() {
     run_case(
         &vm,
         "list1000_swap_remove_mid",
-        ix1(13),
+        make_ix(13),
         &one_acct(list1000.clone()),
     );
     run_case(
         &vm,
         "list1000_fixed_mut_set",
-        ix1(14),
+        make_ix(14),
         &one_acct(list1000.clone()),
     );
-    run_case(&vm, "list1000_extend16", ix1(15), &one_acct(list1000));
+    run_case(&vm, "list1000_extend16", make_ix(15), &one_acct(list1000));
 
     let pref1000 = init_bytes::<PrefixedList>(
         PrefixedListInit {
@@ -162,7 +187,7 @@ fn main() {
     run_case(
         &vm,
         "prefix1000_read_unchecked",
-        ix1(16),
+        make_ix(16),
         &one_acct(pref1000),
     );
 
@@ -181,14 +206,19 @@ fn main() {
         },
         0,
     );
-    run_case(&vm, "pda_shard_insert_256", ix1(17), &one_acct(shard_bytes));
+    run_case(
+        &vm,
+        "pda_shard_insert_256",
+        make_ix(17),
+        &one_acct(shard_bytes),
+    );
 
-    // 6. Pinocchio capacity lifecycle (Grow::Spare prepaid no-op, Signer top-up, explicit trim)
+    // 6. Pinocchio capacity lifecycle (reserve prepaid no-op, Signer top-up, explicit trim)
     let spare_list = init_bytes::<Numbers>(NumbersInit { value: &list100 }, 64);
     run_case(
         &vm,
         "grow_spare_prepaid_same",
-        ix1(18),
+        make_ix(18),
         &one_acct(spare_list.clone()),
     );
 

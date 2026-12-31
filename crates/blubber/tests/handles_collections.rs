@@ -1,17 +1,17 @@
-//! Integration tests for Blubber v0.7 handles, unified 3-collection engine (`List`, `Map`, `Set`),
+//! Integration tests for Blubber v0.8 handles, unified 3-collection engine (`List`, `Map`, `Set`),
 //! narrow<->wide nested `at_mut` promotion/demotion, and zero-heap in-place transforms.
 
-use blubber::collections::{ListMut, ListRef, MapMut, MapRef, SetMut, SetRef};
+use blubber::collections::{ListRef, MapRef, SetRef};
 use blubber::handles::{
-    AccountEdit, AncestorScratch, EnumMut, MutFromRegion, OptionMut, RawAccountRef, RecordHandle,
-    RecordRegion, StrMut, VarRegion,
+    AccountEdit, AncestorScratch, EnumMut, MutFromRegion, OptionMut, RecordHandle, RecordRegion,
+    StrMut, VarRegion,
 };
-use blubber::transform::{migrate_from_prefix, transform_in_place, write_migrated_slice};
+use blubber::identity::{EnumRule, EnumVariantDesc, StructFieldDesc, WireDescriptor};
+use blubber::transform::{migrate, migrate_legacy};
 use blubber::{
-    account_discriminator, Account, Address, EnumRule, EnumVariantDesc, Error, ErrorKind, Fixed,
-    Kind, List, Map, Result, Schema, Set, Str, StructFieldDesc, WireDescriptor,
+    __private, account_discriminator, Account, Address, Error, ErrorKind, Fixed, Kind, List, Map,
+    Result, Schema, Set, Str, Var,
 };
-use blubber_core::envelope;
 
 fn addr(n: u8) -> Address {
     let mut b = [0u8; 32];
@@ -34,10 +34,10 @@ fn addr_u16(n: u16) -> Address {
 #[test]
 fn list_fixed_u64_ops_disjoint_mut_pop_last_n_and_headroom() {
     const { assert!(List::<u64>::IS_FLAT) };
-    assert_eq!(List::<u64>::push_bytes(5), Ok(40));
-    assert_eq!(List::<u64>::push_var_bytes(8), Ok(8));
+    assert_eq!(List::<u64>::entry_bytes(0), Ok(8));
+    assert_eq!(List::<u64>::entry_bytes(8), Ok(8));
     assert_eq!(
-        List::<u64>::push_bytes(u32::MAX),
+        List::<Str>::entry_bytes(u32::MAX),
         Err(Error::new(ErrorKind::ArithmeticOverflow, Error::NO_OFFSET))
     );
 
@@ -55,8 +55,10 @@ fn list_fixed_u64_ops_disjoint_mut_pop_last_n_and_headroom() {
     assert_eq!(r.get(3), Ok(None));
 
     {
-        let mut list =
-            ListMut::<u64>::from_region(VarRegion::standalone_full(&mut buf, &mut used).unwrap());
+        let mut list = <List<u64> as MutFromRegion>::from_var_region(
+            VarRegion::standalone_full(&mut buf, &mut used).unwrap(),
+        )
+        .unwrap();
         list.push(40).unwrap();
         list.extend(&[50, 60]).unwrap();
         assert_eq!(list.len(), Ok(6));
@@ -111,7 +113,7 @@ fn list_fixed_u64_ops_disjoint_mut_pop_last_n_and_headroom() {
 #[test]
 fn list_var_str_100_items_at_mut_batched_utf8_iter_and_theorem_a() {
     const { assert!(!List::<Str>::IS_FLAT) };
-    assert_eq!(List::<Str>::push_var_bytes(16), Ok(90));
+    assert_eq!(List::<Str>::entry_bytes(16), Ok(90));
 
     let mut buf = vec![0u8; 8192];
     let empty: &[&str] = &[];
@@ -121,9 +123,10 @@ fn list_var_str_100_items_at_mut_batched_utf8_iter_and_theorem_a() {
 
     let mut scratch = AncestorScratch::new();
     {
-        let mut list = ListMut::<Str>::from_region(
+        let mut list = <List<Str> as MutFromRegion>::from_var_region(
             VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-        );
+        )
+        .unwrap();
         for i in 0..100u32 {
             let s = format!("note-{i:03}");
             list.push(&s).unwrap();
@@ -186,9 +189,10 @@ fn list_var_str_100_items_at_mut_batched_utf8_iter_and_theorem_a() {
     let snap = tight.clone();
     let mut tight_used = used;
     {
-        let mut list = ListMut::<Str>::from_region(
+        let mut list = <List<Str> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut tight, &mut tight_used).unwrap(),
-        );
+        )
+        .unwrap();
         assert!(matches!(
             list.push("too-long-for-3-spare-bytes").unwrap_err(),
             Error::Fault {
@@ -228,8 +232,8 @@ fn list_var_str_100_items_at_mut_batched_utf8_iter_and_theorem_a() {
 #[test]
 fn map_flat_address_u64_batch_ops_disjoint_mut_keys_and_values() {
     const { assert!(Map::<Address, u64>::IS_FLAT) };
-    assert_eq!(Map::<Address, u64>::insert_bytes(3), Ok(120));
-    assert_eq!(Map::<Address, u64>::insert_var_bytes(32, 8), Ok(40));
+    assert_eq!(Map::<Address, u64>::entry_bytes(0, 0), Ok(40));
+    assert_eq!(Map::<Address, u64>::entry_bytes(32, 8), Ok(40));
 
     let mut buf = [0u8; 2048];
     let empty: &[(Address, u64)] = &[];
@@ -240,9 +244,10 @@ fn map_flat_address_u64_batch_ops_disjoint_mut_keys_and_values() {
     keys.sort();
 
     {
-        let mut map = MapMut::<Address, u64>::from_region(
+        let mut map = <Map<Address, u64> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut buf, &mut used).unwrap(),
-        );
+        )
+        .unwrap();
         map.insert(&keys[4], 40).unwrap();
         map.insert(&keys[1], 10).unwrap();
         map.insert(&keys[8], 80).unwrap();
@@ -316,9 +321,10 @@ fn map_flat_address_u64_batch_ops_disjoint_mut_keys_and_values() {
         assert_eq!(rev[4], (keys[0], 1000));
     }
     {
-        let mut map = MapMut::<Address, u64>::from_region(
+        let mut map = <Map<Address, u64> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut buf, &mut used).unwrap(),
-        );
+        )
+        .unwrap();
         map.fill_values(42).unwrap();
         assert_eq!(map.get(&keys[4]), Ok(Some(42)));
         assert_eq!(map.pop_last_n(2), Ok(2));
@@ -334,30 +340,25 @@ fn map_chunked_all_three_framings_unlimited_init_klen_254_255_and_at_mut() {
     const { assert!(!Map::<u64, Str>::IS_FLAT) };
     const { assert!(!Map::<Str, u64>::IS_FLAT) };
     const { assert!(!Map::<Str, Str>::IS_FLAT) };
-    assert_eq!(Map::<u64, Str>::insert_var_bytes(8, 10), Ok(8 + 10 + 74));
-    assert_eq!(Map::<Str, u64>::insert_var_bytes(10, 8), Ok(10 + 8 + 74));
-    assert_eq!(
-        Map::<Str, Str>::insert_var_bytes(254, 10),
-        Ok(1 + 254 + 10 + 74)
-    );
-    assert_eq!(
-        Map::<Str, Str>::insert_var_bytes(255, 10),
-        Ok(5 + 255 + 10 + 74)
-    );
+    assert_eq!(Map::<u64, Str>::entry_bytes(8, 10), Ok(8 + 10 + 74));
+    assert_eq!(Map::<Str, u64>::entry_bytes(10, 8), Ok(10 + 8 + 74));
+    assert_eq!(Map::<Str, Str>::entry_bytes(254, 10), Ok(1 + 254 + 10 + 74));
+    assert_eq!(Map::<Str, Str>::entry_bytes(255, 10), Ok(5 + 255 + 10 + 74));
 
     // 1. Map<u64, Str> (Fixed K, Var V): 0 B framing, 100 items, at_mut StrMut descent
-    let mut b1 = vec![0u8; 16 * 1024];
-    let init1: Vec<(u64, String)> = (0..80u64).map(|i| (i * 2, format!("val-{i:03}"))).collect();
-    let init1_refs: Vec<(u64, &str)> = init1.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let mut u1 = Map::<u64, Str>::measure(&init1_refs.as_slice()).unwrap();
-    Map::<u64, Str>::encode(&init1_refs.as_slice(), &mut b1[..u1 as usize]).unwrap();
-    Map::<u64, Str>::validate(&b1[..u1 as usize]).unwrap();
+    let mut fk_buf = vec![0u8; 16 * 1024];
+    let fk_init: Vec<(u64, String)> = (0..80u64).map(|i| (i * 2, format!("val-{i:03}"))).collect();
+    let fk_init_refs: Vec<(u64, &str)> = fk_init.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let mut fk_used = Map::<u64, Str>::measure(&fk_init_refs.as_slice()).unwrap();
+    Map::<u64, Str>::encode(&fk_init_refs.as_slice(), &mut fk_buf[..fk_used as usize]).unwrap();
+    Map::<u64, Str>::validate(&fk_buf[..fk_used as usize]).unwrap();
 
     let mut scratch = AncestorScratch::new();
     {
-        let mut m = MapMut::<u64, Str>::from_region(
-            VarRegion::standalone_with_scratch(&mut b1, &mut u1, &mut scratch).unwrap(),
-        );
+        let mut m = <Map<u64, Str> as MutFromRegion>::from_var_region(
+            VarRegion::standalone_with_scratch(&mut fk_buf, &mut fk_used, &mut scratch).unwrap(),
+        )
+        .unwrap();
         // Insert odd keys across chunk boundaries (triggers chunk splits 32 -> 16 + 17!).
         for i in 0..40u64 {
             let k = i * 2 + 1;
@@ -384,18 +385,20 @@ fn map_chunked_all_three_framings_unlimited_init_klen_254_255_and_at_mut() {
             let _ = m.remove(&i).unwrap();
         }
     }
-    Map::<u64, Str>::validate(&b1[..u1 as usize]).unwrap();
+    Map::<u64, Str>::validate(&fk_buf[..fk_used as usize]).unwrap();
 
     // 2. Map<Str, u64> (Var K, Fixed V): 0 B framing, unlimited bulk init (>100 items!), at_mut FixedMut!
-    let mut b2 = vec![0u8; 16 * 1024];
-    let init2: Vec<(String, u64)> = (0..110u64).map(|i| (format!("k-{i:04}"), i * 10)).collect();
-    let init2_refs: Vec<(&str, u64)> = init2.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let mut u2 = Map::<Str, u64>::measure(&init2_refs.as_slice()).unwrap();
-    Map::<Str, u64>::encode(&init2_refs.as_slice(), &mut b2[..u2 as usize]).unwrap();
-    Map::<Str, u64>::validate(&b2[..u2 as usize]).unwrap();
+    let mut vk_buf = vec![0u8; 16 * 1024];
+    let vk_init: Vec<(String, u64)> = (0..110u64).map(|i| (format!("k-{i:04}"), i * 10)).collect();
+    let vk_init_refs: Vec<(&str, u64)> = vk_init.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let mut vk_used = Map::<Str, u64>::measure(&vk_init_refs.as_slice()).unwrap();
+    Map::<Str, u64>::encode(&vk_init_refs.as_slice(), &mut vk_buf[..vk_used as usize]).unwrap();
+    Map::<Str, u64>::validate(&vk_buf[..vk_used as usize]).unwrap();
     {
-        let mut m =
-            MapMut::<Str, u64>::from_region(VarRegion::standalone_full(&mut b2, &mut u2).unwrap());
+        let mut m = <Map<Str, u64> as MutFromRegion>::from_var_region(
+            VarRegion::standalone_full(&mut vk_buf, &mut vk_used).unwrap(),
+        )
+        .unwrap();
         assert_eq!(m.len(), Ok(110));
         assert_eq!(m.get("k-0000"), Ok(Some(0)));
         assert_eq!(m.get("k-0032"), Ok(Some(320))); // exact chunk-1 first item early hit!
@@ -419,21 +422,22 @@ fn map_chunked_all_three_framings_unlimited_init_klen_254_255_and_at_mut() {
             ("k-0109", 1090)
         );
     }
-    Map::<Str, u64>::validate(&b2[..u2 as usize]).unwrap();
+    Map::<Str, u64>::validate(&vk_buf[..vk_used as usize]).unwrap();
 
     // 3. Map<Str, Str> (Var K, Var V): 1 B (klen <= 254) vs 5 B (klen >= 255) canonical boundary + at_mut!
     let k254 = "a".repeat(254);
     let k255 = "b".repeat(255);
     let k300 = "c".repeat(300);
-    let mut b3 = vec![0u8; 8192];
-    let init3: &[(&str, &str)] = &[("", "empty-key"), (&k254, "v254"), (&k255, "v255")];
-    let mut u3 = Map::<Str, Str>::measure(&init3).unwrap();
-    Map::<Str, Str>::encode(&init3, &mut b3[..u3 as usize]).unwrap();
-    Map::<Str, Str>::validate(&b3[..u3 as usize]).unwrap();
+    let mut vv_buf = vec![0u8; 8192];
+    let vv_init: &[(&str, &str)] = &[("", "empty-key"), (&k254, "v254"), (&k255, "v255")];
+    let mut vv_used = Map::<Str, Str>::measure(&vv_init).unwrap();
+    Map::<Str, Str>::encode(&vv_init, &mut vv_buf[..vv_used as usize]).unwrap();
+    Map::<Str, Str>::validate(&vv_buf[..vv_used as usize]).unwrap();
     {
-        let mut m = MapMut::<Str, Str>::from_region(
-            VarRegion::standalone_with_scratch(&mut b3, &mut u3, &mut scratch).unwrap(),
-        );
+        let mut m = <Map<Str, Str> as MutFromRegion>::from_var_region(
+            VarRegion::standalone_with_scratch(&mut vv_buf, &mut vv_used, &mut scratch).unwrap(),
+        )
+        .unwrap();
         m.insert(&k300, "v300").unwrap();
         assert_eq!(m.get(""), Ok(Some("empty-key")));
         assert_eq!(m.get(&k254), Ok(Some("v254")));
@@ -447,7 +451,7 @@ fn map_chunked_all_three_framings_unlimited_init_klen_254_255_and_at_mut() {
         assert_eq!(m.get(&k255), Ok(Some("v255-grown-in-place")));
         assert_eq!(m.remove(&k254), Ok(true));
     }
-    Map::<Str, Str>::validate(&b3[..u3 as usize]).unwrap();
+    Map::<Str, Str>::validate(&vv_buf[..vv_used as usize]).unwrap();
 
     // Non-canonical 5-byte klen header for klen = 10 (< 255) MUST be rejected!
     let mut bad_klen = Vec::new();
@@ -504,8 +508,8 @@ fn map_chunked_all_three_framings_unlimited_init_klen_254_255_and_at_mut() {
 fn set_fixed_address_and_chunked_str_full_lifecycle() {
     // 1. Flat Set<Address>
     const { assert!(Set::<Address>::IS_FLAT) };
-    assert_eq!(Set::<Address>::insert_bytes(4), Ok(128));
-    assert_eq!(Set::<Address>::insert_var_bytes(32), Ok(32));
+    assert_eq!(Set::<Address>::entry_bytes(0), Ok(32));
+    assert_eq!(Set::<Address>::entry_bytes(32), Ok(32));
 
     let mut sbuf = [0u8; 2048];
     let empty: &[Address] = &[];
@@ -515,9 +519,10 @@ fn set_fixed_address_and_chunked_str_full_lifecycle() {
     let mut addrs: Vec<Address> = (1u8..=8).map(addr).collect();
     addrs.sort();
     {
-        let mut set = SetMut::<Address>::from_region(
+        let mut set = <Set<Address> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut sbuf, &mut sused).unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(set.insert(&addrs[4]), Ok(true));
         assert_eq!(set.insert(&addrs[1]), Ok(true));
         assert_eq!(set.insert(&addrs[4]), Ok(false));
@@ -541,7 +546,7 @@ fn set_fixed_address_and_chunked_str_full_lifecycle() {
 
     // 2. Chunked Set<Str>: byte-identical to List<Str> + sorted uniqueness + batched UTF-8 iter()!
     const { assert!(!Set::<Str>::IS_FLAT) };
-    assert_eq!(Set::<Str>::insert_var_bytes(10), Ok(84));
+    assert_eq!(Set::<Str>::entry_bytes(10), Ok(84));
 
     let sorted_keys: Vec<String> = (0..75u32).map(|i| format!("member-{i:04}-λ")).collect();
     let sorted_refs: Vec<&str> = sorted_keys.iter().map(String::as_str).collect();
@@ -562,9 +567,10 @@ fn set_fixed_address_and_chunked_str_full_lifecycle() {
     str_set_buf[..set_len].copy_from_slice(&set_enc);
     let mut str_set_used = set_len as u32;
     {
-        let mut set = SetMut::<Str>::from_region(
+        let mut set = <Set<Str> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut str_set_buf, &mut str_set_used).unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(set.insert("member-0010-λ"), Ok(false));
         assert_eq!(set.insert("aaa-first"), Ok(true));
         assert_eq!(set.insert("zzz-last"), Ok(true));
@@ -609,9 +615,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
         let mut used = List::<Str>::measure(&init).unwrap();
         List::<Str>::encode(&init, &mut buf[..used as usize]).unwrap();
         {
-            let mut list = ListMut::<Str>::from_region(
+            let mut list = <List<Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             // Grow item 0 past 32,767 B via at_mut -> promotes chunk 0 from narrow (u16) to wide (u32)!
             let mut s0 = list.rb().at_mut(0).unwrap();
             s0.set(&big).unwrap();
@@ -627,9 +634,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
 
         // Now shrink item 0 back to "small" via at_mut -> demotes chunk 0 from wide back to narrow!
         {
-            let mut list = ListMut::<Str>::from_region(
+            let mut list = <List<Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             let mut s0 = list.rb().at_mut(0).unwrap();
             s0.set("small").unwrap();
             assert_eq!(list.get(0), Ok(Some("small")));
@@ -648,9 +656,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
         let mut used = List::<Str>::measure(&init).unwrap();
         List::<Str>::encode(&init, &mut buf[..used as usize]).unwrap();
         {
-            let mut list = ListMut::<Str>::from_region(
+            let mut list = <List<Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             list.rb().at_mut(0).unwrap().set(&big).unwrap();
         }
         List::<Str>::validate(&buf[..used as usize]).unwrap();
@@ -659,9 +668,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
             0
         );
         {
-            let mut list = ListMut::<Str>::from_region(
+            let mut list = <List<Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             list.rb().at_mut(0).unwrap().set("tiny").unwrap();
         }
         List::<Str>::validate(&buf[..used as usize]).unwrap();
@@ -686,10 +696,11 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
         let snap = tight.clone();
         let mut tight_used = used;
         {
-            let mut outer = ListMut::<List<Str>>::from_region(
+            let mut outer = <List<List<Str>> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut tight, &mut tight_used, &mut scratch)
                     .unwrap(),
-            );
+            )
+            .unwrap();
             assert!(matches!(
                 outer.rb().at_mut(0).unwrap().push(&big).unwrap_err(),
                 Error::Fault {
@@ -703,9 +714,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
 
         // Full promote + demote roundtrip on 2-level nested `List<List<Str>>`!
         {
-            let mut outer = ListMut::<List<Str>>::from_region(
+            let mut outer = <List<List<Str>> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             outer.rb().at_mut(0).unwrap().push(&big).unwrap();
             assert_eq!(
                 outer.get(0).unwrap().unwrap().get(2),
@@ -717,9 +729,10 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
         List::<List<Str>>::validate(&buf[..used as usize]).unwrap();
 
         {
-            let mut outer = ListMut::<List<Str>>::from_region(
+            let mut outer = <List<List<Str>> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             outer.rb().at_mut(0).unwrap().remove(2).unwrap();
             assert_eq!(outer.get(0).unwrap().unwrap().len(), Ok(2));
             assert_eq!(outer.get(1).unwrap().unwrap().get(1), Ok(Some("d")));
@@ -734,18 +747,20 @@ fn chunked_at_mut_narrow_to_wide_promotion_and_demotion_roundtrip() {
         let mut used = Map::<Str, Str>::measure(&init).unwrap();
         Map::<Str, Str>::encode(&init, &mut buf[..used as usize]).unwrap();
         {
-            let mut m = MapMut::<Str, Str>::from_region(
+            let mut m = <Map<Str, Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             m.rb().at_mut("alpha").unwrap().set(&big).unwrap();
             assert_eq!(m.get("alpha"), Ok(Some(big.as_str())));
             assert_eq!(m.get("beta"), Ok(Some("v2")));
         }
         Map::<Str, Str>::validate(&buf[..used as usize]).unwrap();
         {
-            let mut m = MapMut::<Str, Str>::from_region(
+            let mut m = <Map<Str, Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone_with_scratch(&mut buf, &mut used, &mut scratch).unwrap(),
-            );
+            )
+            .unwrap();
             m.rb().at_mut("alpha").unwrap().set("v1-shrunk").unwrap();
             assert_eq!(m.get("alpha"), Ok(Some("v1-shrunk")));
             assert_eq!(m.get("beta"), Ok(Some("v2")));
@@ -1003,7 +1018,7 @@ impl Schema for DeskAccount {
     const DEPTH: u8 = DESK_DESC.depth();
     const WIRE_DESCRIPTOR: &'static WireDescriptor = &DESK_DESC;
     type Init<'a> = DeskInit<'a>;
-    type Ref<'a> = RawAccountRef<'a>;
+    type Ref<'a> = &'a [u8];
     type Mut<'a> = AccountEdit<'a>;
 
     fn validate(bytes: &[u8]) -> Result<()> {
@@ -1045,12 +1060,13 @@ impl Schema for DeskAccount {
         Ok(())
     }
 
-    fn open_ref<'a>(_bytes: &'a [u8], _base: u32) -> Result<RawAccountRef<'a>> {
-        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
+    fn open_ref(bytes: &[u8], _base: u32) -> Result<&[u8]> {
+        Ok(bytes)
     }
 }
 
 impl Account for DeskAccount {
+    type Prefix = (Address, u64, bool);
     const DISCRIMINATOR: [u8; 8] = account_discriminator("test:Desk", 1, &DESK_DESC);
     const NAMESPACE: &'static str = "test:Desk";
     const SEMANTIC_EPOCH: u32 = 1;
@@ -1070,8 +1086,27 @@ impl Account for DeskAccount {
         descriptor: &DESK_DESC,
     };
 
-    fn open_mut<'a>(bytes: &'a mut [u8], used_len: &'a mut u32) -> Result<AccountEdit<'a>> {
-        AccountEdit::open_mut::<Self>(bytes, used_len)
+    fn open_mut<'a>(
+        bytes: &'a mut [u8],
+        used_len: &'a mut u32,
+        seal: __private::Seal,
+    ) -> Result<AccountEdit<'a>> {
+        AccountEdit::open_mut::<Self>(bytes, used_len, seal)
+    }
+
+    fn read_prefix(fixed_bytes: &[u8]) -> Result<Self::Prefix> {
+        Ok((
+            Address::decode(&fixed_bytes[0..32])?,
+            u64::decode(&fixed_bytes[32..40])?,
+            bool::decode(&fixed_bytes[40..41])?,
+        ))
+    }
+
+    fn write_prefix(prefix: &Self::Prefix, dst: &mut [u8]) -> Result<()> {
+        prefix.0.encode_into(&mut dst[0..32]);
+        prefix.1.encode_into(&mut dst[32..40]);
+        prefix.2.encode_into(&mut dst[40..41]);
+        Ok(())
     }
 }
 
@@ -1116,7 +1151,8 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
         assert_eq!(acct.read_fixed::<u64>(32), 42);
         assert_eq!(acct.read_fixed::<bool>(40), Ok(true));
 
-        let mut orders = ListMut::<OrderRecord>::from_region(acct.var_region(0, 3));
+        let mut orders =
+            <List<OrderRecord> as MutFromRegion>::from_var_region(acct.var_region(0, 3)).unwrap();
         let mut ord0 = orders.rb().at_mut(0)?;
         ord0.write_fixed::<u64>(0, 150);
 
@@ -1129,8 +1165,12 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
             let mut fill = enum_mut.as_variant_record(1, 8, 2)?.unwrap();
             fill.write_fixed::<u64>(0, 75);
             StrMut::from_region(fill.rb().var_field(0)?).set("partially-filled-v2")?;
-            ListMut::<Str>::from_region(fill.rb().var_field(1)?).push("maker")?;
-            ListMut::<Str>::from_region(fill.rb().var_field(1)?).push("rebate")?;
+            <List<Str> as MutFromRegion>::from_var_region(fill.rb().var_field(1)?)
+                .unwrap()
+                .push("maker")?;
+            <List<Str> as MutFromRegion>::from_var_region(fill.rb().var_field(1)?)
+                .unwrap()
+                .push("rebate")?;
             assert_eq!(fill.read_fixed::<u64>(0), 75);
         }
 
@@ -1138,14 +1178,14 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
 
         {
             let mut ord1 = orders.rb().at_mut(1)?;
-            let mut st1 = OptionMut::<OrderStatus>::from_region(ord1.rb().var_field(0)?);
-            assert_eq!(st1.is_some(), Ok(false));
+            let mut status = OptionMut::<OrderStatus>::from_region(ord1.rb().var_field(0)?);
+            assert_eq!(status.is_some(), Ok(false));
             // OptionMut::set and set_some by value!
-            st1.set_some(OrderStatusInit::Open)?;
-            let mut em1 = st1.rb().some_mut()?.unwrap();
-            assert_eq!(em1.tag(), Ok(0));
-            assert!(em1.rb().as_variant_record(1, 8, 2)?.is_none());
-            em1.set(&OrderStatusInit::PartialFill {
+            status.set_some(OrderStatusInit::Open)?;
+            let mut enum_mut = status.rb().some_mut()?.unwrap();
+            assert_eq!(enum_mut.tag(), Ok(0));
+            assert!(enum_mut.rb().as_variant_record(1, 8, 2)?.is_none());
+            enum_mut.set(&OrderStatusInit::PartialFill {
                 filled_qty: 9,
                 memo: "switched",
                 tags: &[],
@@ -1153,7 +1193,8 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
         }
 
         // Grow middle field `index: Map<Str, u64>` across multiple chunks with trailing `footer`!
-        let mut idx_map = MapMut::<Str, u64>::from_region(acct.var_region(1, 3));
+        let mut idx_map =
+            <Map<Str, u64> as MutFromRegion>::from_var_region(acct.var_region(1, 3)).unwrap();
         for i in 1..90u32 {
             let k = format!("sym-{i:04}");
             idx_map.upsert(&k, i as u64 * 7)?;
@@ -1167,15 +1208,18 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
     })
     .unwrap();
 
-    let view = RawAccountRef::open_verified::<DeskAccount>(&buf).unwrap();
-    assert_eq!(view.edit_gen(), 1);
-    assert_eq!(view.read_fixed::<Address>(0), addr(7));
-    assert_eq!(view.read_fixed::<u64>(32), 42);
-    assert_eq!(view.read_fixed::<bool>(40), Ok(true));
-    assert_eq!(view.spare_len(), (buf.len() as u32) - view.used_len());
+    DeskAccount::verify(&buf).unwrap();
+    let hdr = DeskAccount::header(&buf).unwrap();
+    let payload = DeskAccount::open(&buf).unwrap();
+    assert_eq!(hdr.edit_gen, 1);
+    assert_eq!(Address::decode(&payload[0..32]).unwrap(), addr(7));
+    assert_eq!(u64::decode(&payload[32..40]).unwrap(), 42);
+    assert_eq!(bool::decode(&payload[40..41]), Ok(true));
+    assert!(hdr.used_len <= buf.len() as u32);
 
-    let (ord_bytes, ord_base) = view.read_var_span(0, 3).unwrap();
-    let ord_ref = <List<OrderRecord> as Schema>::open_ref(ord_bytes, ord_base).unwrap();
+    let ord_ref =
+        blubber::handles::read_struct_var_field::<List<OrderRecord>>(payload, 16, 41, 3, 0)
+            .unwrap();
     assert_eq!(
         ord_ref.get(0).unwrap(),
         Some((
@@ -1201,272 +1245,178 @@ fn four_hop_chained_rb_zero_into_edits_enum_mut_and_middle_chunked_map() {
         ))
     );
 
-    let (idx_bytes, idx_base) = view.read_var_span(1, 3).unwrap();
-    let idx_ref = <Map<Str, u64> as Schema>::open_ref(idx_bytes, idx_base).unwrap();
+    let idx_ref =
+        blubber::handles::read_struct_var_field::<Map<Str, u64>>(payload, 16, 41, 3, 1).unwrap();
     assert_eq!(idx_ref.get("sym-0077"), Ok(Some(77 * 7)));
 
-    let (foot_bytes, foot_base) = view.read_var_span(2, 3).unwrap();
     assert_eq!(
-        <Str as Schema>::open_ref(foot_bytes, foot_base),
+        blubber::handles::read_struct_var_field::<Str>(payload, 16, 41, 3, 2),
         Ok("tail-SENTINEL")
     );
 
-    // Standalone AccountEdit commits `used_len` cleanly on Drop!
-    {
-        let mut edit = AccountEdit::open_verified::<DeskAccount>(&mut buf).unwrap();
+    // Second DeskAccount::edit commits `used_len` and bumps `edit_gen` cleanly!
+    DeskAccount::edit(&mut buf, |mut edit| {
         edit.write_fixed::<u64>(32, 99);
-        StrMut::from_region(edit.var_region(2, 3))
-            .append("-extended")
-            .unwrap();
-        assert_eq!(edit.bump_edit_gen(), 2);
-    }
-    let v2 = RawAccountRef::open_verified::<DeskAccount>(&buf).unwrap();
-    assert_eq!(v2.read_fixed::<u64>(32), 99);
-    assert_eq!(v2.edit_gen(), 2);
-    let (f2, fb2) = v2.read_var_span(2, 3).unwrap();
+        StrMut::from_region(edit.var_region(2, 3)).append("-extended")
+    })
+    .unwrap();
+    DeskAccount::verify(&buf).unwrap();
+    let hdr_after = DeskAccount::header(&buf).unwrap();
+    let payload_after = DeskAccount::open(&buf).unwrap();
+    assert_eq!(u64::decode(&payload_after[32..40]).unwrap(), 99);
+    assert_eq!(hdr_after.edit_gen, 2);
     assert_eq!(
-        <Str as Schema>::open_ref(f2, fb2),
+        blubber::handles::read_struct_var_field::<Str>(payload_after, 16, 41, 3, 2),
         Ok("tail-SENTINEL-extended")
     );
 }
 
 // ============================================================================
-// 6. Zero-Heap `transform_in_place`, `migrate_from_prefix`, `write_migrated_slice`
+// 6. Zero-Heap Verus-Verified `migrate` & `migrate_legacy`
 // ============================================================================
 
-struct MigratedAccount;
-const MIG_DESC: WireDescriptor = WireDescriptor::Struct {
-    name: "MigratedAccount",
-    fixed_bytes: 16,
-    fields: &[
-        StructFieldDesc::new("id", <u64 as Fixed>::WIRE_DESCRIPTOR),
-        StructFieldDesc::new("score", <u64 as Fixed>::WIRE_DESCRIPTOR),
-        StructFieldDesc::new("memo", <Str as Schema>::WIRE_DESCRIPTOR),
-    ],
-};
-
-impl blubber::__private::MacroSealed for MigratedAccount {}
-impl Schema for MigratedAccount {
-    const KIND: Kind = Kind::Variable;
-    const FIXED_SIZE: Option<u32> = None;
-    const MIN_SIZE: u32 = 16;
-    const DEPTH: u8 = MIG_DESC.depth();
-    const WIRE_DESCRIPTOR: &'static WireDescriptor = &MIG_DESC;
-    type Init<'a> = (u64, u64, &'a str);
-    type Ref<'a> = RawAccountRef<'a>;
-    type Mut<'a> = AccountEdit<'a>;
-
-    fn validate(bytes: &[u8]) -> Result<()> {
-        if bytes.len() < 16 {
-            return Err(Error::new(ErrorKind::Truncated, 0));
-        }
-        <Str as Schema>::validate(&bytes[16..]).map_err(|e| e.rebase(16))
-    }
-
-    fn measure(init: &Self::Init<'_>) -> Result<u32> {
-        Ok(16 + <Str as Schema>::measure(&init.2)?)
-    }
-
-    fn encode(init: &Self::Init<'_>, dst: &mut [u8]) -> Result<()> {
-        init.0.encode_into(&mut dst[0..8]);
-        init.1.encode_into(&mut dst[8..16]);
-        <Str as Schema>::encode(&init.2, &mut dst[16..])
-    }
-
-    fn open_ref<'a>(_bytes: &'a [u8], _base: u32) -> Result<RawAccountRef<'a>> {
-        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
-    }
+#[blubber::account(namespace = "test:Migrated", semantic_epoch = 1)]
+struct MigratedV1 {
+    id: u64,
+    memo: Str,
 }
 
-impl Account for MigratedAccount {
-    const DISCRIMINATOR: [u8; 8] = account_discriminator("test:Migrated", 1, &MIG_DESC);
-    const NAMESPACE: &'static str = "test:Migrated";
-    const SEMANTIC_EPOCH: u32 = 1;
-    const FIXED_PREFIX_LEN: usize = 16;
-    const MIN_ACCOUNT_LEN: u32 = 16 + 16;
-    #[cfg(not(target_os = "solana"))]
-    const EXPORT: blubber::AccountExport = blubber::AccountExport {
-        name: "MigratedAccount",
-        namespace: Self::NAMESPACE,
-        semantic_epoch: Self::SEMANTIC_EPOCH,
-        discriminator_override: None,
-        discriminator: Self::DISCRIMINATOR,
-        fixed_prefix_len: 16,
-        min_account_len: Self::MIN_ACCOUNT_LEN,
-        depth: Self::DEPTH,
-        docs: &[],
-        descriptor: &MIG_DESC,
-    };
+#[blubber::account(namespace = "test:Migrated", semantic_epoch = 2)]
+struct MigratedV2 {
+    id: u64,
+    score: u64,
+    memo: Str,
+}
 
-    fn open_mut<'a>(bytes: &'a mut [u8], used_len: &'a mut u32) -> Result<AccountEdit<'a>> {
-        AccountEdit::open_mut::<Self>(bytes, used_len)
-    }
+#[blubber::account(namespace = "test:Migrated", semantic_epoch = 3)]
+struct MigratedV3 {
+    id: u32,
+    memo: Str,
 }
 
 #[test]
-fn transform_in_place_migrate_from_prefix_and_write_migrated_slice_theorem_a() {
-    let legacy_tag = *b"OLD1";
+fn migrate_and_migrate_legacy_zero_fill_validate_and_bump_edit_gen() {
+    // 1. Legacy raw buffer -> MigratedV2 via `migrate_legacy`.
+    let legacy_disc = *b"OLD_MIG1";
     let payload = b"preserved-suffix-hello-solana";
-    let mut buf = [0u8; 128];
-    buf[0..4].copy_from_slice(&legacy_tag);
-    42u64.encode_into(&mut buf[4..12]);
-    buf[12..12 + payload.len()].copy_from_slice(payload);
-    let old_used = (12 + payload.len()) as u32;
+    let mut buf = [0xAAu8; 128];
+    buf[0..8].copy_from_slice(&legacy_disc);
+    42u64.encode_into(&mut buf[8..16]);
+    buf[16..16 + payload.len()].copy_from_slice(payload);
+    let old_used = (16 + payload.len()) as u32;
 
+    // Wrong discriminator fails with zero writes.
     let snap = buf;
-    let res = migrate_from_prefix::<MigratedAccount, u64>(
-        &mut buf,
-        12,
-        old_used,
-        |p| {
-            if &p[0..4] != b"NOPE" {
-                return Err(Error::new(ErrorKind::Discriminator, 0));
+    assert_eq!(
+        migrate_legacy::<MigratedV2>(&mut buf, b"NOPE1234", 16, old_used, |_| Ok(
+            MigratedV2Prefix {
+                id: 0,
+                score: 0,
+                memo: Var,
             }
-            Ok(0)
-        },
-        |_, _| {},
+        )),
+        Err(Error::new(ErrorKind::Discriminator, 0))
     );
-    assert_eq!(res, Err(Error::new(ErrorKind::Discriminator, 0)));
     assert_eq!(buf, snap);
 
+    // Capacity failure leaves buffer untouched.
     let mut tiny = [0u8; 40];
     tiny[..40].copy_from_slice(&buf[..40]);
     let tiny_snap = tiny;
     assert_eq!(
-        migrate_from_prefix::<MigratedAccount, u64>(
-            &mut tiny,
-            12,
-            40,
-            |p| u64::decode(&p[4..12]),
-            |id, dst| {
-                id.encode_into(&mut dst[0..8]);
-                0u64.encode_into(&mut dst[8..16]);
-            },
-        ),
-        Err(Error::new(ErrorKind::Capacity, 60))
+        migrate_legacy::<MigratedV2>(&mut tiny, &legacy_disc, 16, 40, |p| Ok(MigratedV2Prefix {
+            id: u64::decode(&p[8..16])?,
+            score: 0,
+            memo: Var,
+        })),
+        Err(Error::new(ErrorKind::Capacity, 56))
     );
     assert_eq!(tiny, tiny_snap);
 
-    let new_used = migrate_from_prefix::<MigratedAccount, u64>(
-        &mut buf,
-        12,
-        old_used,
-        |p| {
-            if p[0..4] != legacy_tag {
-                return Err(Error::new(ErrorKind::Discriminator, 0));
-            }
-            u64::decode(&p[4..12])
-        },
-        |id, dst| {
-            id.encode_into(&mut dst[0..8]);
-            777u64.encode_into(&mut dst[8..16]);
-        },
-    )
-    .unwrap();
-    assert_eq!(new_used, 32 + payload.len() as u32);
-    let view = RawAccountRef::open_verified::<MigratedAccount>(&buf).unwrap();
-    assert_eq!(view.read_fixed::<u64>(0), 42);
-    assert_eq!(view.read_fixed::<u64>(8), 777);
-    let (memo_bytes, memo_base) = view.read_var_span(0, 1).unwrap();
-    assert_eq!(
-        <Str as Schema>::open_ref(memo_bytes, memo_base),
-        Ok("preserved-suffix-hello-solana")
-    );
-
-    // Shrinking prefix via transform_in_place
-    let mut shrink_buf = [0u8; 128];
-    shrink_buf[0..48].fill(0xAA);
-    shrink_buf[48..48 + payload.len()].copy_from_slice(payload);
-    let shrunk = transform_in_place(
-        &mut shrink_buf,
-        48,
-        (48 + payload.len()) as u32,
-        32,
-        &MigratedAccount::DISCRIMINATOR,
-        MigratedAccount::MIN_ACCOUNT_LEN,
-        false,
-        |dst| {
-            11u64.encode_into(&mut dst[0..8]);
-            22u64.encode_into(&mut dst[8..16]);
-        },
-    )
-    .unwrap();
-    assert_eq!(shrunk, 32 + payload.len() as u32);
-    let sv = RawAccountRef::open_verified::<MigratedAccount>(&shrink_buf).unwrap();
-    assert_eq!(sv.read_fixed::<u64>(0), 11);
-    assert_eq!(sv.read_fixed::<u64>(8), 22);
-    assert_eq!(sv.read_var_span(0, 1).unwrap().0, payload);
-
-    // write_migrated_slice + Capacity + tombstone
-    let mut legacy = [0x55u8; 64];
-    let wrote = write_migrated_slice::<MigratedAccount>(&mut legacy, (5, 9, "fresh-v2")).unwrap();
-    assert_eq!(wrote, 32 + 8);
-    let wv = RawAccountRef::open_verified::<MigratedAccount>(&legacy).unwrap();
-    assert_eq!(wv.read_fixed::<u64>(0), 5);
-    assert_eq!(wv.read_fixed::<u64>(8), 9);
-    assert_eq!(wv.read_var_span(0, 1).unwrap().0, b"fresh-v2");
-
-    let mut short = [0x33u8; 34];
-    let short_snap = short;
-    assert_eq!(
-        write_migrated_slice::<MigratedAccount>(&mut short, (1, 2, "too-long")),
-        Err(Error::new(ErrorKind::Capacity, 40))
-    );
-    assert_eq!(short, short_snap);
-
-    envelope::write_tombstone(&mut legacy).unwrap();
-    let tomb_snap = legacy;
-    assert_eq!(
-        write_migrated_slice::<MigratedAccount>(&mut legacy, (1, 2, "x")),
-        Err(Error::new(ErrorKind::Closed, 0))
-    );
-    assert_eq!(
-        transform_in_place(
-            &mut legacy,
-            16,
-            32,
-            32,
-            &MigratedAccount::DISCRIMINATOR,
-            32,
-            false,
-            |_| {}
-        ),
-        Err(Error::new(ErrorKind::Closed, 0))
-    );
-    assert_eq!(legacy, tomb_snap);
-}
-
-#[test]
-fn transform_in_place_rejects_bad_schema_and_fixed_length_mismatch() {
-    let valid_disc = [1, 2, 3, 4, 5, 6, 7, 8];
-    let mut buf = [0u8; 32];
-    let snap = buf;
-
-    assert_eq!(
-        transform_in_place(&mut buf, 0, 0, 20, &[0u8; 8], 20, true, |_| {}),
-        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
-    );
-    assert_eq!(
-        transform_in_place(&mut buf, 0, 0, 20, &[0xFFu8; 8], 20, true, |_| {}),
-        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
-    );
-    assert_eq!(
-        transform_in_place(&mut buf, 0, 0, 20, &valid_disc, 15, true, |_| {}),
-        Err(Error::new(ErrorKind::InvalidSchema, Error::NO_OFFSET))
-    );
-    assert_eq!(
-        transform_in_place(&mut buf, 0, 4, 20, &valid_disc, 20, true, |_| {}),
-        Err(Error::new(ErrorKind::UsedLength, 8))
-    );
-    assert_eq!(buf, snap);
-
-    let used = transform_in_place(&mut buf, 0, 0, 20, &valid_disc, 20, true, |p| {
-        p.copy_from_slice(&42u32.to_le_bytes());
+    // Happy migrate_legacy: preserves suffix, zero-fills trailing spare [new_used..], sets disc last.
+    let new_used = migrate_legacy::<MigratedV2>(&mut buf, &legacy_disc, 16, old_used, |p| {
+        Ok(MigratedV2Prefix {
+            id: u64::decode(&p[8..16])?,
+            score: 777,
+            memo: Var,
+        })
     })
     .unwrap();
-    assert_eq!(used, 20);
-    assert_eq!(&buf[0..8], &valid_disc);
-    assert_eq!(&buf[16..20], &42u32.to_le_bytes());
+    assert_eq!(new_used, 32 + payload.len() as u32);
+    assert!(buf[new_used as usize..].iter().all(|&b| b == 0));
+    MigratedV2::verify(&buf).unwrap();
+    let v2 = MigratedV2::open(&buf).unwrap();
+    assert_eq!(v2.id(), 42);
+    assert_eq!(v2.score(), 777);
+    assert_eq!(v2.memo(), Ok("preserved-suffix-hello-solana"));
+
+    // 2. Same-var-tail V1 -> V2 (growing prefix) and V2 -> V3 (shrinking prefix, zero-fill stale bytes).
+    let mut mbuf = [0xEEu8; 128];
+    mbuf[..8].fill(0);
+    let used_v1 = MigratedV1::init(
+        &mut mbuf,
+        MigratedV1Init {
+            id: 123,
+            memo: "keep-me",
+        },
+    )
+    .unwrap();
+    assert_eq!(used_v1, 16 + 8 + 7);
+    // Growing migration V1 -> V2 bumps edit_gen 0 -> 1 and preserves memo.
+    let used_v2 = migrate::<MigratedV1, MigratedV2>(&mut mbuf, |old| {
+        Ok(MigratedV2Prefix {
+            id: old.id,
+            score: 999,
+            memo: Var,
+        })
+    })
+    .unwrap();
+    assert_eq!(used_v2, 16 + 16 + 7);
+    assert_eq!(MigratedV2::header(&mbuf).unwrap().edit_gen, 1);
+    assert!(mbuf[used_v2 as usize..].iter().all(|&b| b == 0));
+    let view_v2 = MigratedV2::open(&mbuf).unwrap();
+    assert_eq!(view_v2.id(), 123);
+    assert_eq!(view_v2.score(), 999);
+    assert_eq!(view_v2.memo(), Ok("keep-me"));
+
+    // CPI-locked account cannot be migrated.
+    let lock = MigratedV2::lock_for_cpi(&mut mbuf).unwrap();
+    assert_eq!(
+        migrate::<MigratedV2, MigratedV3>(&mut mbuf, |old| Ok(MigratedV3Prefix {
+            id: old.id as u32,
+            memo: Var,
+        })),
+        Err(Error::new(ErrorKind::CpiLocked, 13))
+    );
+    lock.unlock(&mut mbuf).unwrap();
+
+    // Shrinking migration V2 -> V3 bumps edit_gen 1 -> 2 and zero-fills stale bytes `[new_used..]`.
+    let used_v3 = migrate::<MigratedV2, MigratedV3>(&mut mbuf, |old| {
+        Ok(MigratedV3Prefix {
+            id: old.id as u32,
+            memo: Var,
+        })
+    })
+    .unwrap();
+    assert_eq!(used_v3, 16 + 4 + 7);
+    assert_eq!(MigratedV3::header(&mbuf).unwrap().edit_gen, 2);
+    assert!(mbuf[used_v3 as usize..].iter().all(|&b| b == 0));
+    MigratedV3::verify(&mbuf).unwrap();
+    let view_v3 = MigratedV3::open(&mbuf).unwrap();
+    assert_eq!(view_v3.id(), 123);
+    assert_eq!(view_v3.memo(), Ok("keep-me"));
+
+    // Closed/tombstoned account cannot be migrated.
+    MigratedV3::close(&mut mbuf).unwrap();
+    let tomb_snap = mbuf;
+    assert_eq!(
+        migrate::<MigratedV3, MigratedV1>(&mut mbuf, |old| Ok(MigratedV1Prefix {
+            id: u64::from(old.id),
+            memo: Var,
+        })),
+        Err(Error::new(ErrorKind::Closed, 0))
+    );
+    assert_eq!(mbuf, tomb_snap);
 }
 
 // ============================================================================
@@ -1493,7 +1443,8 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
     buf[61..65].copy_from_slice(&0u32.to_le_bytes());
     let snap = buf.clone();
     let err = DeskAccount::edit(&mut buf, |mut acct| {
-        let mut m = MapMut::<Str, u64>::from_region(acct.var_region(1, 3));
+        let mut m =
+            <Map<Str, u64> as MutFromRegion>::from_var_region(acct.var_region(1, 3)).unwrap();
         let _ = m.remove("k0")?;
         Ok(())
     })
@@ -1516,9 +1467,10 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
         let mut cused = 24u32;
         let big = "x".repeat(spare + 16);
         let err = {
-            let mut cl = ListMut::<Str>::from_region(
+            let mut cl = <List<Str> as MutFromRegion>::from_var_region(
                 VarRegion::standalone(&mut cbuf, &mut cused, 0, 4).unwrap(),
-            );
+            )
+            .unwrap();
             cl.push(&big)
         }
         .unwrap_err();
@@ -1543,9 +1495,10 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
         .collect();
     {
         let big_len = big_used;
-        let mut m = MapMut::<u32, u64>::from_region(
+        let mut m = <Map<u32, u64> as MutFromRegion>::from_var_region(
             VarRegion::standalone(&mut big_buf, &mut big_used, 0, big_len).unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(m.extend_sorted(&spread_entries).unwrap(), 80);
         assert_eq!(m.extend_sorted(&[(500, 5000), (600, 6000)]).unwrap(), 2);
         assert_eq!(m.len().unwrap(), 102);
@@ -1603,9 +1556,10 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
     let mut k2 = [0u8; 300];
     k2[0] = 2;
     {
-        let mut fm = MapMut::<[u8; 300], Str>::from_region(
+        let mut fm = <Map<[u8; 300], Str> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut fbuf, &mut fused).unwrap(),
-        );
+        )
+        .unwrap();
         fm.insert(&k2, "second").unwrap();
         fm.insert(&k1, "first").unwrap();
         assert_eq!(fm.get(&k1), Ok(Some("first")));
@@ -1620,9 +1574,10 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
     let mut lbuf = vec![0u8; 8192];
     let mut lused = 4u32;
     {
-        let mut m = MapMut::<Str, u64>::from_region(
+        let mut m = <Map<Str, u64> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut lbuf, &mut lused).unwrap(),
-        );
+        )
+        .unwrap();
         m.upsert(&long_key, 777).unwrap();
         assert_eq!(m.get(&long_key), Ok(Some(777)));
         assert_eq!(m.remove(&long_key), Ok(true));
@@ -1659,11 +1614,15 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
     let mut eused = 4u32;
     {
         let mut r = VarRegion::standalone_full(&mut ebuf, &mut eused).unwrap();
-        ListMut::<u64>::from_region(r.rb()).fill(42).unwrap();
+        <List<u64> as MutFromRegion>::from_var_region(r.rb())
+            .unwrap()
+            .fill(42)
+            .unwrap();
     }
     {
         let mut r = VarRegion::standalone_full(&mut ebuf, &mut eused).unwrap();
-        MapMut::<Address, u64>::from_region(r.rb())
+        <Map<Address, u64> as MutFromRegion>::from_var_region(r.rb())
+            .unwrap()
             .fill_values(42)
             .unwrap();
     }
@@ -1683,9 +1642,10 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
     let mut abuf = vec![0u8; 4096];
     let mut aused = 4u32;
     {
-        let mut m = MapMut::<Address, u64>::from_region(
+        let mut m = <Map<Address, u64> as MutFromRegion>::from_var_region(
             VarRegion::standalone_full(&mut abuf, &mut aused).unwrap(),
-        );
+        )
+        .unwrap();
         for i in 0..50u16 {
             m.upsert(&addr_u16(i), i as u64 * 10).unwrap();
         }
@@ -1696,39 +1656,39 @@ fn adversarial_regressions_preflight_batch_and_chunk_cursor() {
 }
 
 #[blubber::record]
-struct R1Task {
+struct BoardTask {
     id: u64,
     body: Str,
     note: Str,
 }
 
 #[blubber::account]
-struct R1Board {
-    tasks: List<R1Task>,
+struct TaskBoard {
+    tasks: List<BoardTask>,
     nested_maps: List<Map<u64, u64>>,
 }
 
 #[test]
-fn red_team_r1_soundness_regressions() {
-    // P0-1 + P0-3: RecordRegion::live_start + VarPath::Nested.rb() + AncestorRun::Dir::payload_tail
-    // across narrow -> wide -> narrow chunk transitions with multiple variable fields!
+fn nested_chunk_widen_demote_and_zero_write_regressions() {
+    // RecordRegion::live_start + VarPath::Nested.rb() + AncestorRun::Dir::payload_tail
+    // across narrow -> wide -> narrow chunk transitions with multiple variable fields.
     let mut buf = vec![0u8; 96_000];
     let tasks_init = [
-        R1TaskInit {
+        BoardTaskInit {
             id: 1,
             body: "b0",
             note: "n0",
         },
-        R1TaskInit {
+        BoardTaskInit {
             id: 2,
             body: "b1",
             note: "n1",
         },
     ];
     let maps_init: [&[(u64, u64)]; 2] = [&[(10u64, 100u64)][..], &[(20u64, 200u64)][..]];
-    R1Board::init(
+    TaskBoard::init(
         &mut buf,
-        R1BoardInit {
+        TaskBoardInit {
             tasks: &tasks_init,
             nested_maps: &maps_init,
         },
@@ -1736,20 +1696,20 @@ fn red_team_r1_soundness_regressions() {
     .unwrap();
 
     let big = "x".repeat(40_000);
-    R1Board::edit(&mut buf, |mut b| {
+    TaskBoard::edit(&mut buf, |mut b| {
         let mut task = b.tasks().at_mut(0)?;
         assert_eq!(task.rb().id(), 1);
         // Widen chunk 0 via nested record field setter (uses rb() + Dir ancestor!)
         task.set_body(&big)?;
-        // Immediately read & write fixed field on the SAME live RecordHandle (P0-1!)
+        // Immediately read & write fixed field on the same live RecordHandle.
         assert_eq!(task.rb().id(), 1);
         task.set_id(42);
-        // Mutate second variable field while chunk 0 is wide (P0-3!)
+        // Mutate second variable field while chunk 0 is wide.
         task.set_note("note-wide")?;
         // Shrink chunk 0 back below 32_767 B -> triggers Verus narrow_chunk_in_place demotion!
         task.set_body("small")?;
         assert_eq!(task.rb().id(), 42);
-        // Mutate second variable field AFTER demotion (P0-3 payload_tail underflow regression!)
+        // Mutate second variable field after demotion (payload_tail underflow regression).
         task.set_note("note-narrow")?;
         assert_eq!(task.get()?.body()?, "small");
         assert_eq!(task.get()?.note()?, "note-narrow");
@@ -1757,7 +1717,8 @@ fn red_team_r1_soundness_regressions() {
     })
     .unwrap();
     {
-        let r = R1Board::open_verified(&buf).unwrap();
+        TaskBoard::verify(&buf).unwrap();
+        let r = TaskBoard::open(&buf).unwrap();
         let t0 = r.tasks().unwrap().get(0).unwrap().unwrap();
         assert_eq!(t0.id(), 42);
         assert_eq!(t0.body().unwrap(), "small");
@@ -1768,9 +1729,9 @@ fn red_team_r1_soundness_regressions() {
         assert_eq!(t1.note().unwrap(), "n1");
     }
 
-    // P0-2: fixed_sorted_extend_batch nested inside a narrow chunk crossing 32_767 B
+    // fixed_sorted_extend_batch nested inside a narrow chunk crossing 32_767 B.
     let batch: Vec<(u64, u64)> = (100..2300u64).map(|k| (k, k * 3)).collect(); // 2200 * 16 = 35_200 B!
-    R1Board::edit(&mut buf, |mut b| {
+    TaskBoard::edit(&mut buf, |mut b| {
         let mut inner = b.nested_maps().at_mut(0)?;
         let added = inner.extend_sorted(&batch)?;
         assert_eq!(added, 2200);
@@ -1779,15 +1740,13 @@ fn red_team_r1_soundness_regressions() {
         Ok(())
     })
     .unwrap();
-    R1Board::open_verified(&buf).unwrap();
+    TaskBoard::verify(&buf).unwrap();
 
-    // P0-4: Theorem A (zero writes on Err) when narrow -> wide pre_widen fails Capacity
-    let used_before = RawAccountRef::open_verified::<R1Board>(&buf)
-        .unwrap()
-        .used_len() as usize;
+    // Theorem A (zero writes on Err) when narrow -> wide pre_widen fails Capacity.
+    let used_before = TaskBoard::header(&buf).unwrap().used_len as usize;
     let mut tight = buf[..used_before + 35_000].to_vec(); // not enough for 40_000 + dir growth
     let snap = tight.clone();
-    let err = R1Board::edit(&mut tight, |mut b| {
+    let err = TaskBoard::edit(&mut tight, |mut b| {
         b.tasks().at_mut(0)?.set_body(&big)?;
         Ok(())
     })
@@ -1800,9 +1759,9 @@ fn red_team_r1_soundness_regressions() {
         }
     ));
     assert_eq!(tight, snap);
-    R1Board::open_verified(&tight).unwrap();
+    TaskBoard::verify(&tight).unwrap();
 
-    // P0-5: ListIter<Str>::nth and SetIter<Str>::nth across chunk 0 and chunk 1!
+    // ListIter<Str>::nth and SetIter<Str>::nth across chunk 0 and chunk 1.
     let words: Vec<String> = (0..40).map(|i| format!("w{i:02}")).collect();
     let wrefs: Vec<&str> = words.iter().map(String::as_str).collect();
     let wlen = List::<Str>::measure(&wrefs.as_slice()).unwrap() as usize;
@@ -1824,18 +1783,18 @@ fn red_team_r1_soundness_regressions() {
     assert_eq!(sit.next().unwrap().unwrap(), "w00");
     assert_eq!(sit.nth(32).unwrap().unwrap(), "w33");
 
-    // P1-1: Multi-step Account::edit syncs bytes[8..12] when op 1 grows and op 2 returns Err
+    // Multi-step Account::edit syncs bytes[8..12] when op 1 grows and op 2 returns Err.
     let mut mbuf = vec![0u8; 4096];
-    let initial_used = R1Board::init(
+    let initial_used = TaskBoard::init(
         &mut mbuf,
-        R1BoardInit {
+        TaskBoardInit {
             tasks: &tasks_init,
             nested_maps: &maps_init,
         },
     )
     .unwrap();
-    let err = R1Board::edit(&mut mbuf, |mut b| {
-        b.tasks().push(R1TaskInit {
+    let err = TaskBoard::edit(&mut mbuf, |mut b| {
+        b.tasks().push(BoardTaskInit {
             id: 99,
             body: "persisted-before-err",
             note: "n99",
@@ -1850,71 +1809,70 @@ fn red_team_r1_soundness_regressions() {
             ..
         }
     ));
-    let synced_used = RawAccountRef::open_verified::<R1Board>(&mbuf)
-        .unwrap()
-        .used_len();
+    TaskBoard::verify(&mbuf).unwrap();
+    let synced_used = TaskBoard::header(&mbuf).unwrap().used_len;
     assert!(synced_used > initial_used);
 }
 
 #[blubber::account]
-struct R2Nested {
+struct NestedStrGroups {
     groups: List<List<Str>>,
 }
 
 #[test]
-fn red_team_r2_soundness_regressions() {
-    // R2 P0-1: 2-level nested List<List<Str>> where outer narrow chunk (n = 3, dg = 4) widens
-    // while inner narrow chunk (n = 2, payload = 32_744 + 22 = 32_766 <= 32_767) stays narrow!
+fn multi_level_chunk_delta_and_shrink_fault_regressions() {
+    // 2-level nested List<List<Str>> where outer narrow chunk (n = 3, dg = 4) widens
+    // while inner narrow chunk (n = 2, payload = 32_744 + 22 = 32_766 <= 32_767) stays narrow.
     // Without per-level delta preflight, inner_end[0] + running_delta = 32_744 + 26 = 32_770 > 32_767
     // falsely rejected with ArithmeticOverflow.
     let mut buf = vec![0u8; 40_000];
     let s0 = "a".repeat(32_744);
     let inner_a: [&str; 2] = [&s0, ""];
-    let groups_3: [&[&str]; 3] = [&inner_a, &[], &[]];
-    R2Nested::init(&mut buf, R2NestedInit { groups: &groups_3 }).unwrap();
+    let groups: [&[&str]; 3] = [&inner_a, &[], &[]];
+    NestedStrGroups::init(&mut buf, NestedStrGroupsInit { groups: &groups }).unwrap();
     let s0_grown = "a".repeat(32_766); // +22 B: inner stays narrow (32_766 <= 32_767), outer widens (+4 B)!
-    R2Nested::edit(&mut buf, |mut root| {
+    NestedStrGroups::edit(&mut buf, |mut root| {
         let inner_list = root.groups().at_mut(0)?;
         inner_list.at_mut(0)?.set(&s0_grown)?;
         Ok(())
     })
     .unwrap();
-    R2Nested::open_verified(&buf).unwrap();
+    NestedStrGroups::verify(&buf).unwrap();
 
-    // R2 P0-2: Corrupt earlier wide inner end during shrink must fail with ZERO bytes modified (Theorem A)!
+    // Corrupt earlier wide inner end during shrink must fail with zero bytes modified (Theorem A).
     let mut sbuf = vec![0u8; 45_000];
     let big_body = "x".repeat(34_000);
     let tasks_init = [
-        R1TaskInit {
+        BoardTaskInit {
             id: 1,
             body: "a",
             note: "n1",
         },
-        R1TaskInit {
+        BoardTaskInit {
             id: 2,
             body: "b",
             note: "n2",
         },
-        R1TaskInit {
+        BoardTaskInit {
             id: 3,
             body: &big_body,
             note: "n3",
         },
     ];
-    R1Board::init(
+    TaskBoard::init(
         &mut sbuf,
-        R1BoardInit {
+        TaskBoardInit {
             tasks: &tasks_init,
             nested_maps: &[],
         },
     )
     .unwrap();
-    // Account layout: 16 B hdr + 4 B root dir (1 offset word for 2 var fields) + tasks List<R1Task>.
+    // Account layout: 16 B hdr + 4 B root dir (1 offset word for 2 var fields) + tasks List<BoardTask>.
     // tasks starts at byte 20: [count=3:4][cc=1:4][chunk_hdr:2][end0:4][end1:4][payload...]
     // Corrupt end0 (offset 20 + 8 + 2 = 30..34) to 50_000 (> 32_767 and > payload_len!).
     sbuf[30..34].copy_from_slice(&50_000u32.to_le_bytes());
     let snap = sbuf.clone();
-    let err = R1Board::edit(&mut sbuf, |mut b| {
+    let err = TaskBoard::edit(&mut sbuf, |mut b| {
         b.tasks().at_mut(2)?.set_body("tiny")?;
         Ok(())
     })
@@ -1931,7 +1889,7 @@ fn red_team_r2_soundness_regressions() {
         "Theorem A violated: bytes mutated on shrink Err!"
     );
 
-    // R2 P1-4: ChunkCursor::next_str_batched after nth(1) reports FIRST offending byte offset `s` (not `e`)!
+    // ChunkCursor::next_str_batched after nth(1) reports first offending byte offset `s` (not `e`).
     let mut ubuf = [0u8; 64];
     let uinit: &[&str] = &["😀", "", ""]; // 4-byte UTF-8: F0 9F 98 80
     let ulen = List::<Str>::measure(&uinit).unwrap() as usize;

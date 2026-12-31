@@ -1,4 +1,4 @@
-//! Schema aliases across modules and a renamed Blubber v0.6 dependency.
+//! Schema aliases across modules and a renamed Blubber dependency.
 
 use crate::aliases::{Labels, Notes, Rows, Text};
 

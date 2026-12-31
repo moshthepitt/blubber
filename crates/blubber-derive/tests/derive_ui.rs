@@ -8,13 +8,13 @@ mod consumer;
 use consumer::{repo_root, Consumer};
 
 #[test]
-fn v06_macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
+fn macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let consumer = Consumer::new(
         root,
-        "v06-derive-ui",
+        "derive-ui",
         format!(
-            "[package]\nname = \"blubber-v06-derive-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+            "[package]\nname = \"blubber-derive-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
              [workspace]\n\
              [dependencies]\nwire = {{ package = \"blubber\", path = {:?} }}\n",
             root.join("crates/blubber")
@@ -101,7 +101,17 @@ fn v06_macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
         (
             "newtype_removed_key_attr",
             "#[wire::newtype(key)]\npub struct Bad(pub u64);",
-            Some("expected `repr`, `epoch`, `wire_name`, or `no_key`"),
+            Some("expected `repr`, `epoch`, `wire_name`, `no_key`, or `verus`"),
+        ),
+        (
+            "record_verus_requires_fixed",
+            "#[wire::record(verus)]\npub struct Bad { pub a: u8 }",
+            Some("`verus` on `#[blubber::record]` requires `fixed`"),
+        ),
+        (
+            "record_verus_enum_rejected",
+            "#[wire::record(fixed, verus)]\n#[repr(u8)]\npub enum Bad { A = 0 }",
+            Some("`verus` is only supported on `#[blubber::record(fixed, verus)]` structs"),
         ),
         (
             "reserved_disc",

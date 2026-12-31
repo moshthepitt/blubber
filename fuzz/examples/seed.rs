@@ -9,7 +9,7 @@ fn main() -> std::io::Result<()> {
     ] {
         std::fs::create_dir_all(root.join(target))?;
         for (name, bytes) in seeds {
-            std::fs::write(root.join(target).join(format!("v06-{name}")), bytes)?;
+            std::fs::write(root.join(target).join(format!("seed-{name}")), bytes)?;
         }
     }
     Ok(())

@@ -1,4 +1,4 @@
-//! Bounded checks of clean-sheet v0.6 derive macros:
+//! Bounded checks of Blubber derive macros:
 //! `#[blubber::record(fixed)]`, `#[blubber::record(fixed, padded)]`,
 //! `#[blubber::record]` (struct & variable `#[repr(u8)]` enum + `EnumMut`),
 //! `#[blubber::newtype]`, and `#[blubber::account]`.
@@ -543,14 +543,16 @@ fn derive_fixed_account_exact_len_and_edit() {
     let mut buf = [0u8; 32];
     let used = KaniFixedCounter::init(&mut buf, KaniFixedCounterInit { id, active }).unwrap();
     assert_eq!(used, 25);
-    KaniFixedCounter::edit_verified(&mut buf, |mut c| {
+    KaniFixedCounter::verify(&buf).unwrap();
+    KaniFixedCounter::edit(&mut buf, |mut c| {
         assert_eq!(c.id(), id);
         assert_eq!(c.active(), Ok(active));
         c.set_active(!active);
         Ok(())
     })
     .unwrap();
-    let view = KaniFixedCounter::open_verified(&buf).unwrap();
+    KaniFixedCounter::verify(&buf).unwrap();
+    let view = KaniFixedCounter::open(&buf).unwrap();
     assert_eq!(view.id(), id);
     assert_eq!(view.active(), Ok(!active));
     assert_eq!(u16::from_le_bytes([buf[14], buf[15]]), 1);

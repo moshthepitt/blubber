@@ -1,11 +1,11 @@
-//! Enum reads and edits measured as separate SBF instructions on Blubber v0.6.
+//! Enum reads and edits measured as separate SBF instructions on Blubber.
 
 #![cfg_attr(target_os = "solana", no_std)]
 #![forbid(unsafe_code)]
 
 use ::pinocchio::{error::ProgramError, AccountView, Address, ProgramResult};
 use blubber::collections::ListRef;
-use blubber::pinocchio::{self as bp, Grow, Payer};
+use blubber::pinocchio::{self as bp, Payer};
 use blubber::prelude::*;
 
 blubber::entrypoint!(run, 1);
@@ -104,7 +104,7 @@ fn read_order(
     id: &Address,
     all: bool,
 ) -> core::result::Result<u64, ProgramError> {
-    bp::account_readonly::<OrderBook>(state, id).read(|root| {
+    bp::read::<OrderBook, _>(state, id, |root| {
         Ok(match root.primary()? {
             OrderStateRef::Open => 0,
             OrderStateRef::Filled(quantity) => quantity,
@@ -126,33 +126,27 @@ fn read_order(
 
 #[inline(never)]
 fn edit_order(state: &mut AccountView, id: &Address, op: u8) -> ProgramResult {
-    let grow = Grow::Spare {
-        bytes: 64,
-        payer: Payer::Prepaid,
-    };
-    bp::account::<OrderBook>(state, id)
-        .skip_auth()
-        .grow(grow)?
-        .edit(|mut root| {
-            match op {
-                2 => root.set_primary(OrderStateInit::Filled(190))?,
-                3 => root.set_primary(OrderStateInit::Queued {
-                    id: 91,
-                    note: "resting",
-                    bids: &[100, 105],
-                })?,
-                4 => root.set_primary(OrderStateInit::Filled(190))?,
-                5 => root.set_primary(OrderStateInit::Filled(250))?,
-                6 => root.set_primary(OrderStateInit::Open)?,
-                7 => project_order(root.primary())?,
-                8 => {
-                    let order = root.orders().at_mut(&4)?;
-                    project_order(order)?;
-                }
-                _ => return Err(ProgramError::InvalidInstructionData),
+    let mut h = bp::open::<OrderBook>(state, id, |_| Ok(()))?;
+    h.edit_grow(Payer::Prepaid, |mut root| {
+        match op {
+            2 => root.set_primary(OrderStateInit::Filled(190))?,
+            3 => root.set_primary(OrderStateInit::Queued {
+                id: 91,
+                note: "resting",
+                bids: &[100, 105],
+            })?,
+            4 => root.set_primary(OrderStateInit::Filled(190))?,
+            5 => root.set_primary(OrderStateInit::Filled(250))?,
+            6 => root.set_primary(OrderStateInit::Open)?,
+            7 => project_order(root.primary())?,
+            8 => {
+                let order = root.orders().at_mut(&4)?;
+                project_order(order)?;
             }
-            Ok(())
-        })
+            _ => return Err(ProgramError::InvalidInstructionData),
+        }
+        Ok(())
+    })
 }
 
 #[inline(never)]
@@ -176,41 +170,37 @@ fn fixed_routes(
 ) -> core::result::Result<u64, ProgramError> {
     if matches!(op, 9..=11) {
         let value = match op {
-            9 => bp::account_readonly::<Routes>(state, id).read(|r| {
+            9 => bp::read::<Routes, _>(state, id, |r| {
                 Ok(r.list()?
                     .get(0)?
                     .ok_or_else(|| Error::from(ErrorKind::IndexOutOfBounds))?)
             })?,
-            10 => bp::account_readonly::<Routes>(state, id).read(|r| {
+            10 => bp::read::<Routes, _>(state, id, |r| {
                 Ok(r.map()?
                     .get(&4)?
                     .ok_or_else(|| Error::from(ErrorKind::IndexOutOfBounds))?)
             })?,
-            _ => bp::account_readonly::<RouteRoot>(state, id).read(|r| Ok(r.route()?))?,
+            _ => bp::read::<RouteRoot, _>(state, id, |r| Ok(r.route()?))?,
         };
         return Ok(route_checksum(value));
     }
 
     let next = Route::Bytes([9; 64]);
     if op == 14 {
-        bp::account::<RouteRoot>(state, id)
-            .skip_auth()
-            .edit(|mut r| {
-                r.set_route(next);
-                Ok(())
-            })?;
+        bp::open::<RouteRoot>(state, id, |_| Ok(()))?.edit(|mut r| {
+            r.set_route(next);
+            Ok(())
+        })?;
     } else {
-        bp::account::<Routes>(state, id)
-            .skip_auth()
-            .edit(|mut root| {
-                if op == 12 {
-                    root.list().set(0, next)?;
-                    Ok(())
-                } else {
-                    root.map().at_mut(&4)?.set(next);
-                    Ok(())
-                }
-            })?;
+        bp::open::<Routes>(state, id, |_| Ok(()))?.edit(|mut root| {
+            if op == 12 {
+                root.list().set(0, next)?;
+                Ok(())
+            } else {
+                root.map().at_mut(&4)?.set(next);
+                Ok(())
+            }
+        })?;
     }
     Ok(0)
 }
@@ -312,28 +302,22 @@ pub fn wide_items(root: WideAccountRef<'_>) -> Result<ListRef<'_, Str>> {
 
 #[inline(never)]
 fn wide_handler(state: &mut AccountView, id: &Address) -> ProgramResult {
-    let grow = Grow::Spare {
-        bytes: 32,
-        payer: Payer::Prepaid,
-    };
-    bp::account::<WideAccount>(state, id)
-        .skip_auth()
-        .grow(grow)?
-        .edit(|mut root| {
-            let mut choice = root.choice();
-            match choice.tag()? {
-                0 => choice
-                    .rb()
-                    .as_arm0_mut()?
-                    .ok_or(Error::from(ErrorKind::WrongVariant))?
-                    .push("after")?,
-                31 => choice
-                    .rb()
-                    .as_arm31_mut()?
-                    .ok_or(Error::from(ErrorKind::WrongVariant))?
-                    .push("after")?,
-                _ => return Err(Error::from(ErrorKind::WrongVariant).into()),
-            }
-            Ok(())
-        })
+    let mut h = bp::open::<WideAccount>(state, id, |_| Ok(()))?;
+    h.edit_grow(Payer::Prepaid, |mut root| {
+        let mut choice = root.choice();
+        match choice.tag()? {
+            0 => choice
+                .rb()
+                .as_arm0_mut()?
+                .ok_or(Error::from(ErrorKind::WrongVariant))?
+                .push("after")?,
+            31 => choice
+                .rb()
+                .as_arm31_mut()?
+                .ok_or(Error::from(ErrorKind::WrongVariant))?
+                .push("after")?,
+            _ => return Err(Error::from(ErrorKind::WrongVariant).into()),
+        }
+        Ok(())
+    })
 }

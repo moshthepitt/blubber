@@ -4,7 +4,7 @@
 
 mod migrate;
 use blubber::guard::{self, IxCursor};
-use blubber::pinocchio::{self, Grow, Payer, StateAuth};
+use blubber::pinocchio::{self, Payer};
 use blubber::pinocchio_sdk::{error::ProgramError, AccountView, ProgramResult};
 use blubber::prelude::*;
 
@@ -33,27 +33,24 @@ pub fn process_instruction(
         payer,
         system_program,
     };
-    match cursor.take_u8()? {
+    match cursor.take::<u8>()? {
         0 => {
             cursor.finish()?;
             let init = QueueInit {
                 authority: *guard::require_signer(authority)?,
                 values: &[],
             };
-            pinocchio::create::<Queue>(state, program_id, funding, 0, StateAuth::Signer, init)
+            let _ = pinocchio::create::<Queue>(state, program_id, funding, 0, None, init)?;
+            Ok(())
         }
         1 => {
-            let value = cursor.take_u64()?;
+            let value = cursor.take::<u64>()?;
             cursor.finish()?;
             let signer = *guard::require_signer(authority)?;
-            let grow = Grow::Spare {
-                bytes: 8,
-                payer: funding,
-            };
-            pinocchio::account::<Queue>(state, program_id)
-                .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
-                .grow(grow)?
-                .edit(|mut queue| Ok(queue.values().push(value)?))
+            let mut h = pinocchio::open::<Queue>(state, program_id, |queue| {
+                guard::require_authority(queue.authority(), &signer)
+            })?;
+            h.edit_grow(funding, |mut queue| Ok(queue.values().push(value)?))
         }
         2 => {
             cursor.finish()?;

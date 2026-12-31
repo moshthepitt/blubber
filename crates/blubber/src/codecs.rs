@@ -2,16 +2,17 @@
 //!
 //! Zero `generic_const_exprs`, zero `.expect()`, zero `unsafe`, `#![no_std]`.
 
+use blubber_core::codec::{decode_f32_bits_at, decode_f64_bits_at};
+pub use blubber_core::codec::{
+    FixedOption, WireAddress, CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS,
+};
 use blubber_core::{Error, ErrorKind as K, Result};
 use solana_address::Address;
 
 use crate::identity::{OptionRule, WireDescriptor as W};
 
-/// Canonical IEEE-754 binary32 quiet NaN bit pattern accepted on the wire.
-pub const CANONICAL_F32_NAN_BITS: u32 = 0x7fc0_0000;
-
-/// Canonical IEEE-754 binary64 quiet NaN bit pattern accepted on the wire.
-pub const CANONICAL_F64_NAN_BITS: u64 = 0x7ff8_0000_0000_0000;
+/// Maximum fixed-width canonical map/set key size supported on the stack (`1024 B`).
+pub const MAX_FIXED_KEY_BYTES: u32 = 1024;
 
 mod private {
     pub trait Sealed {}
@@ -20,12 +21,18 @@ mod private {
 /// Macro-only seal for traits implemented by `blubber-derive` in downstream crates.
 #[doc(hidden)]
 pub mod __private {
+    pub use ::blubber_core;
+
     /// Sealed marker implemented only by built-ins and `blubber-derive` macros.
     #[diagnostic::on_unimplemented(
         message = "`{Self}` cannot manually implement sealed Blubber traits",
         label = "sealed trait; annotate with `#[blubber::account]`, `#[blubber::record]`, `#[blubber::record(fixed)]`, or `#[blubber::newtype(repr = T)]`"
     )]
     pub trait MacroSealed {}
+
+    /// Crate-internal witness sealing raw buffer handle constructors.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Seal(pub(crate) ());
 }
 
 /// Marker for unconstrained fixed types whose every bit pattern is valid (`read_exact -> T`).
@@ -287,7 +294,6 @@ macro_rules! impl_fixed_leaf {
 
 #[inline(always)]
 fn read_arr<const N: usize>(b: &[u8]) -> [u8; N] {
-    debug_assert!(b.len() >= N);
     match b.first_chunk::<N>() {
         Some(a) => *a,
         None => [0u8; N],
@@ -334,16 +340,19 @@ impl_scalar_key! {
     Address, 32, Pod, false, W::Address,
         |b: &[u8]| Address::new_from_array(read_arr::<32>(b)),
         |v: Address, d: &mut [u8]| d[..32].copy_from_slice(v.as_array()), |b: &[u8]| check_exact_len(b, 32), |v| Some(v.as_array().as_slice());
+    WireAddress, 32, Pod, false, W::Address,
+        |b: &[u8]| WireAddress::new(read_arr::<32>(b)),
+        |v: WireAddress, d: &mut [u8]| d[..32].copy_from_slice(v.as_bytes()), |b: &[u8]| check_exact_len(b, 32), |v| Some(v.as_bytes().as_slice());
 }
 
 macro_rules! impl_float {
-    ($($ty:ty => ($bits:ty, $sz:literal, $nan:ident, $desc:expr)),* $(,)?) => {$(
+    ($($ty:ty => ($dec:ident, $sz:literal, $nan:ident, $desc:expr)),* $(,)?) => {$(
         impl_fixed_leaf!($ty, $sz, Constrained, $desc,
-            |b: &[u8]| { let bits = <$bits>::from_exact_bytes(b); let v = <$ty>::from_bits(bits); if v.is_nan() && bits != $nan { Err(Error::new(K::InvalidFloat, 0)) } else { Ok(v) } },
+            |b: &[u8]| $dec(b, 0).map(<$ty>::from_bits),
             |v: $ty, d: &mut [u8]| (if v.is_nan() { $nan } else { v.to_bits() }).encode_into(d));
     )*};
 }
-impl_float!(f32 => (u32, 4, CANONICAL_F32_NAN_BITS, W::F32), f64 => (u64, 8, CANONICAL_F64_NAN_BITS, W::F64));
+impl_float!(f32 => (decode_f32_bits_at, 4, CANONICAL_F32_NAN_BITS, W::F32), f64 => (decode_f64_bits_at, 8, CANONICAL_F64_NAN_BITS, W::F64));
 
 const fn checked_size(a: u32, b: u32, mul: bool, msg: &str) -> u32 {
     assert!(a > 0 && b > 0, "fixed width must be positive");
@@ -356,27 +365,6 @@ const fn checked_size(a: u32, b: u32, mul: bool, msg: &str) -> u32 {
         None => panic!("{}", msg),
     }
 }
-
-/// Fixed-width optional wrapper (`1 + T::SIZE` bytes, zero-padded on `None`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FixedOption<T: Fixed>(pub Option<T>);
-
-macro_rules! impl_fixed_option_aux {
-    ($($T:ident),*) => {$(
-        impl<$T: Fixed> FixedOption<$T> {
-            /// Wraps a present value.
-            pub const fn some(value: $T) -> Self { Self(Some(value)) }
-            /// Creates an absent fixed optional.
-            pub const fn none() -> Self { Self(None) }
-            /// Unwraps the inner [`Option<T>`].
-            pub const fn into_inner(self) -> Option<$T> { self.0 }
-        }
-        impl<$T: Fixed> Default for FixedOption<$T> { fn default() -> Self { Self(None) } }
-        impl<$T: Fixed> From<Option<$T>> for FixedOption<$T> { fn from(v: Option<$T>) -> Self { Self(v) } }
-        impl<$T: Fixed> From<FixedOption<$T>> for Option<$T> { fn from(v: FixedOption<$T>) -> Self { v.0 } }
-    )*};
-}
-impl_fixed_option_aux!(T);
 
 impl<T: Fixed> __private::MacroSealed for FixedOption<T> {}
 impl<T: Fixed> Fixed for FixedOption<T> {

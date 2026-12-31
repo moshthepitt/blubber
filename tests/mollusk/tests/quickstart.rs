@@ -44,7 +44,8 @@ fn read_queue(address: Pubkey, account: &Account) -> Option<QueueRef<'_>> {
     if address != STATE || account.owner != PROGRAM {
         return None;
     }
-    let queue = Queue::open_verified(&account.data).ok()?;
+    Queue::verify(&account.data).ok()?;
+    let queue = Queue::open(&account.data).ok()?;
     (queue.authority().to_bytes() == AUTHORITY.to_bytes()).then_some(queue)
 }
 // docs:end queue-client-read
@@ -202,7 +203,8 @@ fn migrates_borsh_queues_in_place() {
         let state = result.get_account(&STATE).unwrap();
         assert_eq!(&state.data[..8], &Queue::DISCRIMINATOR);
         assert_eq!(state.data.len(), new_len);
-        let queue = Queue::open_verified(&state.data).unwrap();
+        Queue::verify(&state.data).unwrap();
+        let queue = Queue::open(&state.data).unwrap();
         assert_eq!(queue.authority().to_bytes(), AUTHORITY.to_bytes());
         assert_eq!(used_len(&state.data), new_len);
         assert_eq!(

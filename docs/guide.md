@@ -15,14 +15,14 @@ cargo add blubber --features pinocchio
 `blubber` is `no_std` by default with heap allocation off. Pick the feature flags your target needs:
 
 - **`derive` (default):** Re-exports `#[blubber::account]`, `#[blubber::record]` (including `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`.
-- **`pinocchio`:** Adds `blubber::pinocchio` (`create`, `account`, `account_readonly`, `edit_pair`, `Grow`, `Payer`, `StateAuth`, `RefundPolicy`), `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
+- **`pinocchio`:** Adds `blubber::pinocchio` (`create`, `open`, `read`, `verify`, `cpi_locked`, `Handle`, `Payer`), `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
 - **`alloc` (host):** Enables host-side JSON schema export (`blubber::export_schema_json`).
 
 Mark an account root with `#[blubber::account]` and nested fields or items with `#[blubber::record]`. `#[blubber::account]` generates `Queue` (constants and byte-slice entry points), `QueueInit<'a>` (borrowed creation input), `QueueRef<'a>` (`Copy` reader), and `QueueMut<'a>` (in-place editor):
 
 ```rust,no_run
 use blubber::guard;
-use blubber::pinocchio::{self, Payer, StateAuth};
+use blubber::pinocchio::{self, Payer};
 use blubber::pinocchio_sdk::{AccountView, ProgramResult};
 use blubber::prelude::*;
 
@@ -40,7 +40,7 @@ pub fn create(
     system_program: &AccountView,
 ) -> ProgramResult {
     let signer = *guard::require_signer(authority)?;
-    pinocchio::create::<Queue>(
+    let _handle = pinocchio::create::<Queue>(
         state,
         program_id,
         Payer::Signer {
@@ -48,12 +48,13 @@ pub fn create(
             system_program,
         },
         0,
-        StateAuth::Signer,
+        None,
         QueueInit {
             authority: signer,
             values: &[],
         },
-    )
+    )?;
+    Ok(())
 }
 ```
 
@@ -61,7 +62,7 @@ In [`programs/blubber-quickstart/src/lib.rs`](../programs/blubber-quickstart/src
 
 `pinocchio::create` measures `QueueInit`, allocates 52 bytes (16-byte header + 32-byte `authority` + 4-byte list count, plus any `reserve` spare bytes), assigns `state` to `program_id`, transfers only the rent shortfall from `payer` and writes the initial bytes.
 
-For prepaid accounts (`Payer::Prepaid`), PDA (program-owned address) rent payers (`Payer::Pda`), initial spare bytes, or PDA state creation (`StateAuth::CanonicalPda` / `StateAuth::PdaWithBump`), see [Create with PDA payers and spare capacity](recipes.md#create-with-pda-payers-and-spare-capacity).
+For prepaid accounts (`Payer::Prepaid`), PDA (program-owned address) rent payers (`Payer::Pda`), initial spare bytes, or PDA state creation (`Some(&[b"seed"])`), see [Create with PDA payers and spare capacity](recipes.md#create-with-pda-payers-and-spare-capacity).
 
 ## Grow the queue
 
@@ -69,7 +70,7 @@ Opcode 1 reads a little-endian `u64` with `IxCursor` and appends it to `values`:
 
 ```rust,no_run
 use blubber::guard;
-use blubber::pinocchio::{self, Grow, Payer};
+use blubber::pinocchio::{self, Payer};
 use blubber::pinocchio_sdk::{AccountView, ProgramResult};
 use blubber::prelude::*;
 
@@ -88,26 +89,24 @@ pub fn push(
     value: u64,
 ) -> ProgramResult {
     let signer = *guard::require_signer(authority)?;
-    pinocchio::account::<Queue>(state, program_id)
-        .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
-        .grow(Grow::Spare {
-            bytes: 8,
-            payer: Payer::Signer {
-                payer,
-                system_program,
-            },
-        })?
-        .edit(|mut queue| Ok(queue.values().push(value)?))
+    let mut handle = pinocchio::open::<Queue>(state, program_id, |queue| {
+        guard::require_authority(queue.authority(), &signer)
+    })?;
+    handle.reserve(8, Payer::Signer {
+        payer,
+        system_program,
+    })?;
+    handle.edit(|mut queue| Ok(queue.values().push(value)?))
 }
 ```
 
-`pinocchio::account` enforces authorise-before-grow at compile time: `.grow(...)` and `.edit(...)` will not compile until `.authorize(...)`, `.authorize_pda(...)` or `.skip_auth()` succeeds. All Pinocchio builder closures (`authorize`, `read`, `edit`, `edit_and_trim`, `cpi_locked`) use concrete `Result<R, ProgramError>` return types, so you never need manual `-> ProgramResult` annotations on closures. Blubber checks that `program_id` owns `state`, while `.authorize` checks that `authority` signed and matches `queue.authority()`.
+`pinocchio::open` requires an authorization closure before returning a persistent `Handle<'a, A>`, enforcing authorise-before-grow and monotonic `(data_len, edit_gen)` tracking across edits, reservations, trims, and CPI locks. All `Handle` closures use concrete `Result<R, ProgramError>` return types, so you never need manual `-> ProgramResult` annotations. Blubber checks that `program_id` owns `state`, while the auth closure checks that `authority` signed and matches `queue.authority()`.
 
 Fixed-width fields where every bit pattern is valid (integers, `Address`, `[u16; 4]`) return their value directly (`queue.authority()`). Types that reject some bit patterns (`bool`, `f32`, `f64`, `FixedOption`, fixed enums, `[bool; N]`) and all variable-width fields return `Result` so bad bytes return an error instead of panicking.
 
-`.edit` uses a lazy open (16-byte header check plus on-demand field validation). Use `.edit_verified` to scan all used bytes up front; see [Choose an open mode](trust-model.md#choose-an-open-mode).
+`handle.edit` uses a lazy open (16-byte header check plus on-demand field validation). Call `handle.verify()?` before editing to scan all used bytes up front; see [Choose an open mode](trust-model.md#choose-an-open-mode).
 
-`Grow::Spare { bytes: 8, payer }` checks `data_len - used_len`. When 8 spare bytes are already free, Blubber skips both `resize` and `Rent::get()`. Otherwise it resizes to `used_len + 8`, transfers the net rent deficit from `payer` and runs the closure on the account bytes.
+`handle.reserve(8, payer)` checks `data_len - used_len` (or use `handle.edit_grow(payer, ...)` for automatic elastic growth up to `+10 KiB`). When 8 spare bytes are already free, Blubber skips resizing (and skips `Rent::get()` for `Payer::Prepaid`). Otherwise it resizes to `used_len + 8`, transfers the net rent deficit from `payer`, and commits.
 
 Build the quickstart for Solana and run the Mollusk smoke tests (verifying exact 52/60/68-byte lengths, rent, `Unauthorized` and `RentShortfall`):
 
@@ -161,19 +160,16 @@ Appending `"second"` (6 bytes) after `"first"` adds 8 bytes: 6 bytes for `"secon
 
 ## Size and fund an edit
 
-Use Blubber's typed spare-byte helpers instead of hand-calculating growth:
+For elastic variable-sized mutations, prefer `handle.edit_grow(payer, |mut acc| ...)`: it automatically resizes up to Solana's 10 KiB per-instruction growth cap, funds the net rent deficit from `payer`, and preserves pre-reserved spare bytes (`orig_len.max(new_used)`).
 
-- `List::<u64>::push_bytes(count)` / `List::<Str>::push_var_bytes(item_len)`
-- `Map::<Address, u64>::insert_bytes(count)` / `Map::<Address, Str>::insert_var_bytes(key_len, val_len)` / `Map::<Str, u64>::insert_var_bytes(key_len, val_len)`
-- `Set::<Address>::insert_bytes(count)` / `Set::<Str>::insert_var_bytes(key_len)`
-- `Str::delta_bytes(old_len, new_len)`
+When you want explicit upfront capacity (or zero-resize prepaid edits), compute worst-case spare bytes with Blubber's typed helpers and pass them to `handle.reserve(spare, payer)`:
 
-`Grow` has two modes:
+- `List::<T>::entry_bytes(item_len)` (pass `0` for fixed `T`)
+- `Map::<K, V>::entry_bytes(key_len, val_len)`
+- `Set::<K>::entry_bytes(key_len)`
+- `Str::delta_bytes(old_len, new_len)` and `Account::CHUNK_OVERHEAD`
 
-- **`Grow::None`:** Never resizes and never calls `Rent::get()`. Edits must fit in existing spare bytes.
-- **`Grow::Spare { bytes, payer }`:** Ensures at least `bytes` spare bytes after `used_len`, skipping `resize` and `Rent::get()` whenever existing spare bytes are enough.
-
-Solana caps accounts at 10 MiB and growth at 10,240 bytes per instruction. Before creation, `Queue::space(reserve)` (`const fn`) and `Queue::encoded_len_of(&init)` compute exact sizes. Dropping a handle or shrinking a collection never resizes the account or moves rent; call `.edit_and_trim(RefundPolicy::IfRentExempt(recipient), ...)`, `.trim(RefundPolicy::IfRentExempt(recipient))`, or `.close(recipient)` explicitly ([recipes](recipes.md#trim-and-refund-rent)).
+Solana caps accounts at 10 MiB and growth at 10,240 bytes per instruction. Before creation, `Queue::space(reserve)` (`const fn`) and `Queue::encoded_len_of(&init)` compute exact sizes. Dropping a handle or shrinking a collection never resizes the account or moves rent; call `handle.trim(Some(recipient))`, `handle.trim(None)`, `handle.close(recipient)`, or `handle.tombstone(recipient)` explicitly ([recipes](recipes.md#trim-and-refund-rent)).
 
 To decode accounts off-chain in Rust clients, Carbon/Vixen indexers, or TypeScript, see [Read and index accounts in Rust or TypeScript](recipes.md#read-and-index-accounts-in-rust-or-typescript).
 

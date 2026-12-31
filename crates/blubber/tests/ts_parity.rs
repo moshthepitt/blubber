@@ -1,4 +1,4 @@
-//! Cross-language Wire Format v2 & Identity v2 (v0.7 unified 3-collection) vector generator and verifier.
+//! Cross-language Wire Format v2 & Identity v2 (v0.8 unified 3-collection) vector generator and verifier.
 //!
 //! Generates and verifies:
 //! - `verification/identity-vectors.json` (all 15 `WireDescriptor` tags, `wire_name`,
@@ -115,12 +115,12 @@ fn sync_or_verify_json(rel_path: &str, value: &Value) {
     }
     assert_eq!(
         existing, rendered,
-        "{rel_path} drifted from Rust blubber 0.7.0; run with BLUBBER_UPDATE_VECTORS=1 to regenerate"
+        "{rel_path} drifted from Rust blubber 0.8.0; run with BLUBBER_UPDATE_VECTORS=1 to regenerate"
     );
 }
 
 // ============================================================================
-// Shared v0.7 Parity Schema Definitions (Covering ALL 15 WireDescriptor Tags)
+// Shared v0.8 Parity Schema Definitions (Covering ALL 15 WireDescriptor Tags)
 // ============================================================================
 
 #[newtype]
@@ -468,7 +468,8 @@ fn valid_entry<A: Account>(
     exact_reencode: bool,
     expected_json: Value,
 ) -> Value {
-    let _ = A::open_verified(buf).unwrap_or_else(|e| panic!("valid vector {name} failed: {e}"));
+    A::verify(buf).unwrap_or_else(|e| panic!("valid vector {name} failed: {e}"));
+    let _ = A::open(buf).unwrap_or_else(|e| panic!("valid vector {name} open failed: {e}"));
     let used_len = u32::from_le_bytes(buf[8..12].try_into().unwrap());
     let edit_gen = u16::from_le_bytes(buf[14..16].try_into().unwrap());
     json!({
@@ -490,9 +491,9 @@ fn invalid_entry<A: Account>(
     bad: &[u8],
     expected_kind: ErrorKind,
 ) -> Value {
-    let err = A::open_verified(bad)
+    let err = A::verify(bad)
         .err()
-        .unwrap_or_else(|| panic!("invalid vector {name} unexpectedly passed open_verified"));
+        .unwrap_or_else(|| panic!("invalid vector {name} unexpectedly passed verify"));
     let Error::Fault { kind, offset } = err else {
         panic!("expected Fault for {name}, got {err:?}");
     };
@@ -779,7 +780,8 @@ fn build_chunked_stress_multi_valid() -> (Vec<u8>, Value) {
     let used = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
     buf.truncate(used + 64);
 
-    let view = ChunkedStressAcct::open_verified(&buf).unwrap();
+    ChunkedStressAcct::verify(&buf).unwrap();
+    let view = ChunkedStressAcct::open(&buf).unwrap();
     assert_eq!(view.log().unwrap().len().unwrap(), log_entries.len() as u32);
     assert_eq!(
         view.str_u64().unwrap().len().unwrap(),

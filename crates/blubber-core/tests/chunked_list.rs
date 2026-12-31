@@ -885,10 +885,10 @@ fn read_outer_header_chunk_meta_and_item_span_cover_narrow_wide_and_corrupt() {
     assert!(read_chunk_meta(&bad, 3, 0).is_err());
 
     // Non-monotonic inner ends in chunk 0 (end[0] = 10 > end[1] = 5)
-    let mut bad2 = region.to_vec();
-    write_u16_le(&mut bad2, m0.inner_dir_off as usize, 10);
-    write_u16_le(&mut bad2, m0.inner_dir_off as usize + 2, 5);
-    assert!(chunk_item_span(&bad2, m0, 1).is_err());
+    let mut bad_non_monotone = region.to_vec();
+    write_u16_le(&mut bad_non_monotone, m0.inner_dir_off as usize, 10);
+    write_u16_le(&mut bad_non_monotone, m0.inner_dir_off as usize + 2, 5);
+    assert!(chunk_item_span(&bad_non_monotone, m0, 1).is_err());
 
     // Forged ChunkMeta passed to chunk_item_span
     let forged = ChunkMeta {
@@ -1270,11 +1270,12 @@ fn widen_chunk_in_place_narrow_to_wide_noop_and_zero_writes() {
 #[test]
 fn preflight_widen_chunk_valid_noop_tight_buf_and_corrupt_rejection() {
     // 1. n = 1 chunk -> dir_growth = 0 on tight buffer.
-    let (mut buf1, mut used1) = init_empty(128);
-    used1 = push_item_helper(&mut buf1, used1, b"solo", DEFAULT_CHUNK_SIZE).unwrap();
-    let tight1 = &buf1[..used1 as usize];
+    let (mut single_buf, mut single_used) = init_empty(128);
+    single_used =
+        push_item_helper(&mut single_buf, single_used, b"solo", DEFAULT_CHUNK_SIZE).unwrap();
+    let single_tight = &single_buf[..single_used as usize];
     assert_eq!(
-        preflight_widen_chunk(tight1, used1, DEFAULT_CHUNK_SIZE, 0),
+        preflight_widen_chunk(single_tight, single_used, DEFAULT_CHUNK_SIZE, 0),
         Ok(0)
     );
 
@@ -1343,16 +1344,19 @@ fn preflight_widen_chunk_valid_noop_tight_buf_and_corrupt_rejection() {
     ));
 
     // 6. Corrupt outer suffix (3 chunks: corrupt chunk 1 outer end > total_chunks_len) -> Err.
-    let (mut buf3, mut used3) = init_empty(4096);
+    let (mut multi_buf, mut multi_used) = init_empty(4096);
     for i in 0..5u32 {
         let s = format!("k{i}");
-        used3 = push_item_helper(&mut buf3, used3, s.as_bytes(), 2).unwrap();
+        multi_used = push_item_helper(&mut multi_buf, multi_used, s.as_bytes(), 2).unwrap();
     }
-    assert_eq!(read_outer_header(&buf3[..used3 as usize]), Ok((5, 3)));
-    let mut bad_outer = buf3[..used3 as usize].to_vec();
+    assert_eq!(
+        read_outer_header(&multi_buf[..multi_used as usize]),
+        Ok((5, 3))
+    );
+    let mut bad_outer = multi_buf[..multi_used as usize].to_vec();
     write_u32_le(&mut bad_outer, 8 + 8 + 4, 999_999);
     assert!(matches!(
-        preflight_widen_chunk(&bad_outer, used3, 2, 0),
+        preflight_widen_chunk(&bad_outer, multi_used, 2, 0),
         Err(Error::Fault {
             kind: ErrorKind::InvalidBoundary,
             ..

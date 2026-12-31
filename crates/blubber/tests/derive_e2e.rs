@@ -241,10 +241,10 @@ fn newtype_pod_fixed_key_and_tag10_identity_distinct_from_u64() {
     // Tag 10 identity is strictly distinct from raw `u64` and across wire_name / epoch!
     let d_u64 = account_discriminator("ns", 1, <u64 as Fixed>::WIRE_DESCRIPTOR);
     let d_oid = account_discriminator("ns", 1, <OrderId as Fixed>::WIRE_DESCRIPTOR);
-    let d_oid2 = account_discriminator("ns", 1, <EpochOrderId as Fixed>::WIRE_DESCRIPTOR);
+    let d_epoch_oid = account_discriminator("ns", 1, <EpochOrderId as Fixed>::WIRE_DESCRIPTOR);
     assert_ne!(d_u64, d_oid);
-    assert_ne!(d_oid, d_oid2);
-    assert_ne!(d_u64, d_oid2);
+    assert_ne!(d_oid, d_epoch_oid);
+    assert_ne!(d_u64, d_epoch_oid);
 
     // Map<OrderId, u64> vs Map<u64, u64> also have distinct descriptors!
     assert_ne!(
@@ -301,8 +301,8 @@ fn fixed_records_pod_constrained_generic_pair_and_enums() {
     };
     let mut qbuf = [0u8; 24];
     q.encode_into(&mut qbuf);
-    let q2: PodQuote = PodQuote::read_exact(&qbuf);
-    assert_eq!(q2, q);
+    let decoded_quote: PodQuote = PodQuote::read_exact(&qbuf);
+    assert_eq!(decoded_quote, q);
 
     // Concrete MixedConfig: fallible read_exact -> Result<MixedConfig>, exact error rebasing!
     assert_eq!(MixedConfig::SIZE, 9);
@@ -312,9 +312,9 @@ fn fixed_records_pod_constrained_generic_pair_and_enums() {
         enabled: true,
     }
     .encode_into(&mut mbuf);
-    let m2: Result<MixedConfig> = MixedConfig::read_exact(&mbuf);
+    let decoded_config: Result<MixedConfig> = MixedConfig::read_exact(&mbuf);
     assert_eq!(
-        m2,
+        decoded_config,
         Ok(MixedConfig {
             limit: 777,
             enabled: true
@@ -444,9 +444,10 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
     let used = Vault::init(&mut buf, init).unwrap();
     assert_eq!(used, expected_len);
 
-    // Read via Vault::open_verified + infallible PodFixed getters (through type aliases!).
+    // Read via Vault::verify + open + infallible PodFixed getters (through type aliases!).
     {
-        let v = Vault::open_verified(&buf).unwrap();
+        Vault::verify(&buf).unwrap();
+        let v = Vault::open(&buf).unwrap();
         let auth: Address = v.authority();
         let lam: u64 = v.lamports();
         let fees: [u16; 4] = v.fees();
@@ -515,7 +516,7 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
         ord2.status().unwrap(),
         Some(OrderStatusRef::Cancelled(404, "expired"))
     ));
-    let _ = Vault::open_verified(&buf).unwrap();
+    Vault::verify(&buf).unwrap();
 
     // Pure-fixed account Counter enforces exact MIN_ACCOUNT_LEN.
     assert_eq!(
@@ -536,14 +537,16 @@ fn vault_account_type_aliases_collections_wire_name_and_schema_export() {
     )
     .unwrap();
     assert_eq!(cused, Counter::MIN_ACCOUNT_LEN);
-    Counter::edit_verified(&mut cbuf, |mut c| {
+    Counter::verify(&cbuf).unwrap();
+    Counter::edit(&mut cbuf, |mut c| {
         let prev: u64 = c.count();
         c.set_count(prev + 1);
         c.set_paused(true);
         Ok(())
     })
     .unwrap();
-    let cref = Counter::open_verified(&cbuf).unwrap();
+    Counter::verify(&cbuf).unwrap();
+    let cref = Counter::open(&cbuf).unwrap();
     assert_eq!(cref.owner(), addr(5));
     assert_eq!(cref.count(), 8);
     assert_eq!(cref.paused(), Ok(true));
@@ -650,21 +653,21 @@ fn four_hop_chained_rb_and_typed_enum_mut_zero_magic_numbers() {
         // Reuse Hop 1 (`orders.rb()`) to exercise unit, single-tuple, and multi-tuple enum variants!
         {
             let mut ord1 = orders.rb().at_mut(1)?;
-            let mut st1 = ord1.rb().status()?;
-            st1.set_some(OrderStatusInit::Open)?;
-            let mut em1 = st1.rb().some_mut()?.unwrap();
-            assert_eq!(em1.tag(), Ok(0));
-            assert_eq!(em1.rb().as_open_mut()?, Some(()));
-            assert!(em1.rb().as_partial_fill_mut()?.is_none());
+            let mut status = ord1.rb().status()?;
+            status.set_some(OrderStatusInit::Open)?;
+            let mut enum_mut = status.rb().some_mut()?.unwrap();
+            assert_eq!(enum_mut.tag(), Ok(0));
+            assert_eq!(enum_mut.rb().as_open_mut()?, Some(()));
+            assert!(enum_mut.rb().as_partial_fill_mut()?.is_none());
 
             // Switch to single-tuple variant Filled(Lamports) and mutate in place via FixedMut!
-            em1.set(OrderStatusInit::Filled(10))?;
+            enum_mut.set(OrderStatusInit::Filled(10))?;
             {
-                let mut qty_mut = em1.rb().as_filled_mut()?.unwrap();
+                let mut qty_mut = enum_mut.rb().as_filled_mut()?.unwrap();
                 assert_eq!(qty_mut.get(), 10);
                 qty_mut.set(88);
             }
-            assert!(matches!(em1.get()?, OrderStatusRef::Filled(88)));
+            assert!(matches!(enum_mut.get()?, OrderStatusRef::Filled(88)));
         }
 
         // Mutate multi-field tuple variant Cancelled(u64, Str) in place via `as_cancelled_mut()`!
@@ -690,7 +693,8 @@ fn four_hop_chained_rb_and_typed_enum_mut_zero_magic_numbers() {
     .unwrap();
 
     // Full verified readback of every 4-hop edit!
-    let view = Desk::open_verified(&buf).unwrap();
+    Desk::verify(&buf).unwrap();
+    let view = Desk::open(&buf).unwrap();
     assert_eq!(view.owner(), addr(7));
     assert_eq!(view.seq(), 42);
     assert_eq!(view.active(), Ok(true));

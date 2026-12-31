@@ -1,7 +1,7 @@
 [package]
 license = "Apache-2.0"
 name = "blubber-fuzz"
-version = "0.7.0"
+version = "0.8.0"
 publish = false
 edition = "2021"
 rust-version = "1.89"
@@ -13,8 +13,7 @@ cargo-fuzz = true
 members = ["."]
 
 [dependencies]
-blubber = { path = "../crates/blubber", version = "=0.7.0", features = ["alloc", "derive"] }
-blubber-core = { path = "../crates/blubber-core", version = "=0.7.0" }
+blubber-fuzz-replay = { path = "../tests/fuzz-replay" }
 libfuzzer-sys = "0.4.13"
 
 [[bin]]

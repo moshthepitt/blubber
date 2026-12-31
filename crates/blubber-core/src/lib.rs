@@ -1,11 +1,13 @@
 //! `blubber-core` is the Verus-verified, allocation-free byte engine under
-//! [`blubber`](https://docs.rs/blubber/0.7.0/blubber/).
+//! [`blubber`](https://docs.rs/blubber/0.8.0/blubber/).
 //!
 //! It provides formally verified primitives for Blubber binary format envelopes ([`envelope`]),
-//! panic-free overlapping byte moves ([`move_bytes`]), strided directory splicing ([`splice`]),
-//! chunked lists ([`chunked_list`]), sorted-map batch operations ([`map_ops`]),
-//! pairwise-disjoint index checks ([`disjoint`]), UTF-8 validation ([`validate_utf8`]),
-//! and low-level word/byte encoding ([`encode`]).
+//! unaligned codecs & stateless Verus wire traits ([`codec`]), stale-byte-proof migrations
+//! ([`transform`]), 2-band surplus-safe rent maths ([`rent_math`]), struct directory parking
+//! ([`struct_dir`]), canonical wire-key strided collections ([`strided`]), panic-free overlapping
+//! byte moves ([`move_bytes`]), strided directory splicing ([`splice`]), 32-item chunked lists
+//! ([`chunked_list`]), sorted-map batch operations ([`map_ops`]), pairwise-disjoint index checks
+//! ([`disjoint`]), UTF-8 validation ([`validate_utf8`]), and low-level word/byte encoding ([`encode`]).
 //!
 //! ## Validate UTF-8 bytes
 //!
@@ -25,6 +27,7 @@
 
 mod arithmetic;
 pub mod chunked_list;
+pub mod codec;
 pub mod disjoint;
 pub mod encode;
 pub mod envelope;
@@ -36,11 +39,15 @@ mod moves;
 mod preservation;
 #[cfg(feature = "program-error")]
 mod program_error;
+pub mod rent_math;
 mod search;
 #[cfg(verus_only)]
 #[path = "proofs/spec_schema.rs"]
 mod spec_schema;
 pub mod splice;
+pub mod strided;
+pub mod struct_dir;
+pub mod transform;
 mod utf8;
 mod words;
 

@@ -27,7 +27,7 @@ const errorNamesMatch = errorsSrc.match(/const ERROR_NAMES\s*=\s*'([^']+)'\.spli
 if (!errorNamesMatch) throw new Error('Failed to parse ERROR_NAMES from src/errors.ts');
 const ERROR_KINDS = errorNamesMatch[1].split(' ');
 const KIND_INDEX = new Map(ERROR_KINDS.map((k, i) => [k, i + 1]).filter(([k]) => k));
-const KIND_RE = new RegExp(`'(${ERROR_KINDS.filter(Boolean).join('|')})'`, 'g');
+const KIND_RE = new RegExp(`([:(?,=]\\s*)'(${ERROR_KINDS.filter(Boolean).join('|')})'(?=\\s*[,):])`, 'g');
 
 // Fold internal BlubberErrorKind string literals in core modules to their 1..33 ErrorKind
 // discriminant while keeping full symbolic BlubberErrorKind names in source and runtime errors.
@@ -35,7 +35,7 @@ const foldErrorKinds = {
   name: 'fold-error-kinds',
   setup(b) {
     b.onLoad({ filter: /\/src\/(core|schema|kit|json)\.ts$/ }, ({ path }) => ({
-      contents: readFileSync(path, 'utf8').replace(KIND_RE, (m, k) => String(KIND_INDEX.get(k) ?? m)),
+      contents: readFileSync(path, 'utf8').replace(KIND_RE, (m, pre, k) => `${pre}${KIND_INDEX.get(k) ?? `'${k}'`}`),
       loader: 'ts',
     }));
   },

@@ -1,8 +1,8 @@
-//! Unified Blubber v0.7.0 public Pinocchio API adapter sharing operations and oracles
+//! Unified Blubber 0.8.0 public Pinocchio API adapter sharing operations and oracles
 //! across lazy (`lib 13`), checked (`lib 14`), and mixed (`lib 1`) policies.
 
 use super::*;
-use blubber::pinocchio::{self, Grow, Payer, RefundPolicy};
+use blubber::pinocchio::{self, Payer};
 use blubber::{Address, List, Map, Str};
 
 /// Workload 1 (`List<u64>`): flat packed fixed-width list.
@@ -34,27 +34,19 @@ pub struct KeyWords {
 }
 
 #[inline(always)]
-pub(super) fn grow_policy(w: u8, op: u8, n: usize) -> Grow<'static> {
-    let bytes: u32 = match (w, op) {
+pub(super) fn spare_bytes(w: u8, op: u8, n: usize) -> u32 {
+    match (w, op) {
         (1, 4) => 8,
         (2, 2) => 40,
-        (3, 3) if n > 0 => List::<Str>::push_var_bytes(GROWN.len() as u32)
+        (3, 3) if n > 0 => List::<Str>::entry_bytes(GROWN.len() as u32)
             .unwrap_or(128)
             .max(128),
         (3, 4) | (3, 5) if n > 0 => (n * (GROWN.len() - 8) + 256).min(10_240) as u32,
-        (4, 2) => Map::<Address, Str>::insert_var_bytes(32, EQUAL.len() as u32)
+        (4, 2) => Map::<Address, Str>::entry_bytes(32, EQUAL.len() as u32)
             .unwrap_or(128)
             .max(128),
         (4, 3) if n > 0 => (n * 9 + 256).min(10_240) as u32,
         _ => 0,
-    };
-    if bytes == 0 {
-        Grow::None
-    } else {
-        Grow::Spare {
-            bytes,
-            payer: Payer::Prepaid,
-        }
     }
 }
 
@@ -225,32 +217,35 @@ fn do_read<A: blubber::Account, const CHECKED: bool>(
     id: &Address,
     f: impl FnOnce(A::Ref<'_>) -> Result<u64, ProgramError>,
 ) -> Result<u64, ProgramError> {
-    let op = pinocchio::account::<A>(state, id);
     if CHECKED {
-        op.read_verified(f)
-    } else {
-        op.read(f)
+        pinocchio::verify::<A>(state, id)?;
     }
+    pinocchio::read::<A, _>(state, id, f)
 }
 
 #[inline(always)]
 fn do_edit<A: blubber::Account, const CHECKED: bool>(
     state: &mut AccountView,
     id: &Address,
-    grow: Grow<'_>,
+    spare: u32,
     trim: bool,
     f: impl FnOnce(A::Mut<'_>) -> Result<(), ProgramError>,
 ) -> Result<(), ProgramError> {
-    let grown = pinocchio::account::<A>(state, id).skip_auth().grow(grow)?;
-    match (CHECKED, trim) {
-        (false, false) => grown.edit(f),
-        (false, true) => grown.edit_and_trim(RefundPolicy::Keep, f),
-        (true, false) => grown.edit_verified(f),
-        (true, true) => grown.edit_verified_and_trim(RefundPolicy::Keep, f),
+    let mut h = pinocchio::open::<A>(state, id, |_| Ok(()))?;
+    if CHECKED {
+        h.verify()?;
     }
+    if spare > 0 {
+        h.reserve(spare, Payer::Prepaid)?;
+    }
+    h.edit(f)?;
+    if trim {
+        let _ = h.trim(None)?;
+    }
+    Ok(())
 }
 
-/// Executes a comparison operation using Blubber v0.7's public Pinocchio API.
+/// Executes a comparison operation using Blubber 0.8's public Pinocchio API.
 ///
 /// - `<false, false>`: lazy (`blubber_trusted`, ID 13)
 /// - `<true, true>`: full verified (`blubber_checked`, ID 14)
@@ -272,21 +267,21 @@ pub fn run<const CHECKED_READ: bool, const CHECKED_EDIT: bool>(
         };
     }
 
-    let grow = grow_policy(w, op, n);
+    let spare = spare_bytes(w, op, n);
     match w {
-        1 => do_edit::<Numbers, CHECKED_EDIT>(state, id, grow, op == 5 && n > 0, |r| {
+        1 => do_edit::<Numbers, CHECKED_EDIT>(state, id, spare, op == 5 && n > 0, |r| {
             Ok(run_numbers_edit(r, op, n)?)
         })?,
-        2 => do_edit::<PublicKeyMap, CHECKED_EDIT>(state, id, grow, op == 3 && n > 0, |r| {
+        2 => do_edit::<PublicKeyMap, CHECKED_EDIT>(state, id, spare, op == 3 && n > 0, |r| {
             Ok(run_map_edit(r, op, n)?)
         })?,
-        3 => do_edit::<Words, CHECKED_EDIT>(state, id, grow, matches!(op, 3..=5) && n > 0, |r| {
+        3 => do_edit::<Words, CHECKED_EDIT>(state, id, spare, matches!(op, 3..=5) && n > 0, |r| {
             Ok(run_words_edit(r, op, n)?)
         })?,
         4 => do_edit::<KeyWords, CHECKED_EDIT>(
             state,
             id,
-            grow,
+            spare,
             op == 2 || (op == 3 && n > 0),
             |r| Ok(run_keywords_edit(r, op, n)?),
         )?,

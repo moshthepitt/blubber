@@ -58,14 +58,14 @@
     },
     "blubber": {
       "capabilities": {
-        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
-        "formal": "Verus (--no-cheating, 429 verified), Kani and 6-shard Miri (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on chunked List<Str>/Map<Address, Str> growth and shrinks via edit_and_trim(RefundPolicy::Keep))",
+        "account_integration": "native Pinocchio persistent Handle (pinocchio::open / read / verify + h.reserve / h.edit / h.trim)",
+        "formal": "Verus (--no-cheating, 827 verified), Kani (37) and 6-shard Miri (repository gates)",
+        "realloc": "explicit h.reserve(spare, Payer::Prepaid) on growth and h.trim(None) on chunked List<Str>/Map<Address, Str> growth and shrinks",
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
-        "validation": "mixed checked reads (read_verified) and lazy edits (edit)"
+        "validation": "mixed checked reads (pinocchio::verify + pinocchio::read) and lazy edits (pinocchio::open + h.edit)"
       },
-      "commit": "c0329305064234ad67b909bf70e1aa9b9b2d293d",
-      "commit_date": "2026-12-29",
+      "commit": "0.8.0",
+      "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
       "source_sha256": "25651b38b6b86d23c0e217335eef07f1726c13c276a27f5882a8b6e65aa0b9ea",
@@ -74,18 +74,18 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.7.0"
+      "version": "0.8.0"
     },
     "blubber_checked": {
       "capabilities": {
-        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
-        "formal": "Verus (--no-cheating, 429 verified), Kani and 6-shard Miri (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on chunked List<Str>/Map<Address, Str> growth and shrinks via edit_and_trim(RefundPolicy::Keep))",
+        "account_integration": "native Pinocchio persistent Handle (pinocchio::open / read / verify + h.verify / h.reserve / h.edit / h.trim)",
+        "formal": "Verus (--no-cheating, 827 verified), Kani (37) and 6-shard Miri (repository gates)",
+        "realloc": "explicit h.reserve(spare, Payer::Prepaid) on growth and h.trim(None) on chunked List<Str>/Map<Address, Str> growth and shrinks",
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
-        "validation": "explicit checked reads and edits (read_verified / edit_verified): complete root, strict keys and UTF-8"
+        "validation": "explicit checked reads and edits (pinocchio::verify / h.verify): complete root, strict keys and UTF-8"
       },
-      "commit": "c0329305064234ad67b909bf70e1aa9b9b2d293d",
-      "commit_date": "2026-12-29",
+      "commit": "0.8.0",
+      "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
       "source_sha256": "25651b38b6b86d23c0e217335eef07f1726c13c276a27f5882a8b6e65aa0b9ea",
@@ -94,18 +94,18 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.7.0"
+      "version": "0.8.0"
     },
     "blubber_trusted": {
       "capabilities": {
-        "account_integration": "native Pinocchio fluent builder (account().read / edit / edit_and_trim / read_verified / edit_verified / edit_verified_and_trim)",
-        "formal": "Verus (--no-cheating, 429 verified), Kani and 6-shard Miri (repository gates)",
-        "realloc": "explicit Grow::None for equal/shrink ops and Grow::Spare { bytes, payer: Payer::Prepaid } for growth (exact on fixed/map ops, bounded headroom trimmed to exact used_len on chunked List<Str>/Map<Address, Str> growth and shrinks via edit_and_trim(RefundPolicy::Keep))",
+        "account_integration": "native Pinocchio persistent Handle (pinocchio::open / read + h.reserve / h.edit / h.trim)",
+        "formal": "Verus (--no-cheating, 827 verified), Kani (37) and 6-shard Miri (repository gates)",
+        "realloc": "explicit h.reserve(spare, Payer::Prepaid) on growth and h.trim(None) on chunked List<Str>/Map<Address, Str> growth and shrinks",
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
-        "validation": "lazy O(1) header and discriminator checks (read / edit); touched paths checked on access"
+        "validation": "lazy O(1) header and discriminator checks (pinocchio::read / pinocchio::open + h.edit); touched paths checked on access"
       },
-      "commit": "c0329305064234ad67b909bf70e1aa9b9b2d293d",
-      "commit_date": "2026-12-29",
+      "commit": "0.8.0",
+      "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
       "source_sha256": "25651b38b6b86d23c0e217335eef07f1726c13c276a27f5882a8b6e65aa0b9ea",
@@ -114,7 +114,7 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.7.0"
+      "version": "0.8.0"
     },
     "borsh": {
       "capabilities": {
@@ -457,6 +457,7 @@
   "harness_sha256": "59298728ef6a066c5cf1945c21ef964288e8e0be8da7b51ad7aea4c2dc8bb9c3",
   "heap_limit": 262144,
   "lock_sha256": "ca4bd214487d61e978e459d8ca071afecd443bb68ae969b1266bcba7923571bf",
+  "note": "Comparative peer measurements and artifact hashes are carried over from the 0.7.0 baseline (wire format and hot loops are unchanged in 0.8.0), while Blubber's own headline CU budgets in benchmarks/CU.md are freshly measured on 0.8.0 and capability metadata reflects 0.8.0.",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,

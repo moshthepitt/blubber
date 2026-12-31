@@ -1,8 +1,8 @@
-import { checkDepth, checkIntRange, encodeAddress, encodeBase58, fail, getMeta, req } from './core.js';
+import { checkDepth, checkIntRange, cmpU8, enc, encodeAddress, encodeBase58, fail, getMeta } from './core.js';
 import { prependErrorPath } from './errors.js';
 
 /** @internal Shared helpers for subpath exports (`blubber-client/json`). */
-export const _j = { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, f: fail, m: getMeta, p: prependErrorPath, r: req };
+export const _j = { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, c: cmpU8, e: enc, f: fail, m: getMeta, p: prependErrorPath };
 
 export {
   BlubberError, BlubberErrorCode, errorKindFromCustomCode, formatPath, isBlubberError,

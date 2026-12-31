@@ -205,7 +205,7 @@ describe('Wire v2: Primitives, Arrays, Newtypes, Options, Structs, and Enums', (
     const S = b.struct({
       oid: OrderId,
       mat: Matrix,
-      raw4: Bytes4,
+      rawBytes: Bytes4,
       optNull: b.option(b.str()),
       optTag: b.option(b.option(b.u16()), { tagged: true }),
       optFix: b.fixedOption(b.u32()),
@@ -217,7 +217,7 @@ describe('Wire v2: Primitives, Arrays, Newtypes, Options, Structs, and Enums', (
     const input = {
       oid: 99n,
       mat: [[1, 2], [3, 4], [5, 6]],
-      raw4: new Uint8Array([10, 20, 30, 40]),
+      rawBytes: new Uint8Array([10, 20, 30, 40]),
       optNull: null,
       optTag: some(77),
       optFix: null,
@@ -229,7 +229,7 @@ describe('Wire v2: Primitives, Arrays, Newtypes, Options, Structs, and Enums', (
     const out = decodeValue(S, bytes);
     assert.equal(out.oid, 99n);
     assert.deepEqual(out.mat, [[1, 2], [3, 4], [5, 6]]);
-    assert.deepEqual(out.raw4, [10, 20, 30, 40]);
+    assert.deepEqual(out.rawBytes, [10, 20, 30, 40]);
     assert.equal(out.optNull, null);
     assert.equal(isSome(out.optTag) && unwrapOption(out.optTag), 77);
     assert.equal(isNone(none()), true);
@@ -302,32 +302,32 @@ describe('Wire v2: Unified Map<K, V> and Set<K> (flat packed + chunked B = 32 wi
 
     // 2. Chunked Map: Fixed K (signed i16) + Var V (Str)
     const FixKVarV = b.map(b.i16(), b.str());
-    const enc1 = encodeValue(FixKVarV, [[10, 'pos'], [-5, 'neg'], [0, 'zero']]);
-    const dec1 = decodeValue(FixKVarV, enc1);
-    assert.deepEqual(dec1, [[-5, 'neg'], [0, 'zero'], [10, 'pos']]);
-    assert.equal(mapGet(dec1, -5, b.i16()), 'neg');
-    assert.equal(mapHas(dec1, 99, b.i16()), false);
-    assert.equal(FixKVarV.get(dec1, 10), 'pos');
-    assert.equal(FixKVarV.has(dec1, 0), true);
-    assert.equal(mapToJsMap(dec1).get(0), 'zero');
+    const fixedKeyEnc = encodeValue(FixKVarV, [[10, 'pos'], [-5, 'neg'], [0, 'zero']]);
+    const fixedKeyDec = decodeValue(FixKVarV, fixedKeyEnc);
+    assert.deepEqual(fixedKeyDec, [[-5, 'neg'], [0, 'zero'], [10, 'pos']]);
+    assert.equal(mapGet(fixedKeyDec, -5, b.i16()), 'neg');
+    assert.equal(mapHas(fixedKeyDec, 99, b.i16()), false);
+    assert.equal(FixKVarV.get(fixedKeyDec, 10), 'pos');
+    assert.equal(FixKVarV.has(fixedKeyDec, 0), true);
+    assert.equal(mapToJsMap(fixedKeyDec).get(0), 'zero');
 
     expectErr(() => encodeValue(FixKVarV, [[1, 'a'], [-1, 'b']], { strictKeyOrder: true }), 'UnsortedKeys');
     expectErr(() => encodeValue(FixKVarV, [[1, 'a'], [1, 'b']]), 'DuplicateKey');
 
     // 3. Chunked Map: Var K (Str) + Fixed V (u32), multi-chunk (> 32 items)
     const VarKFixV = b.map(b.str(), b.u32());
-    const entries2: [string, number][] = Array.from({ length: 70 }, (_, i) => [`k${String(i).padStart(3, '0')}`, i * 10]);
-    const enc2 = encodeValue(VarKFixV, entries2);
-    assert.equal(enc2[4]! | (enc2[5]! << 8), 3); // 3 chunks
-    assert.deepEqual(decodeValue(VarKFixV, enc2), entries2);
+    const varKeyEntries: [string, number][] = Array.from({ length: 70 }, (_, i) => [`k${String(i).padStart(3, '0')}`, i * 10]);
+    const varKeyEnc = encodeValue(VarKFixV, varKeyEntries);
+    assert.equal(varKeyEnc[4]! | (varKeyEnc[5]! << 8), 3); // 3 chunks
+    assert.deepEqual(decodeValue(VarKFixV, varKeyEnc), varKeyEntries);
 
     // 4. Chunked Map: Var K (Str) + Var V (Str) with 1-byte (<=254) and 5-byte (>=255) klen headers
     const VarKVarV = b.map(b.str(), b.str());
     const k254 = 'a'.repeat(254);
     const k255 = 'b'.repeat(255);
     const k300 = 'c'.repeat(300);
-    const enc3 = encodeValue(VarKVarV, [[k300, 'v300'], [k254, 'v254'], [k255, 'v255'], ['', 'empty']]);
-    assert.deepEqual(decodeValue(VarKVarV, enc3), [['', 'empty'], [k254, 'v254'], [k255, 'v255'], [k300, 'v300']]);
+    const varVarEnc = encodeValue(VarKVarV, [[k300, 'v300'], [k254, 'v254'], [k255, 'v255'], ['', 'empty']]);
+    assert.deepEqual(decodeValue(VarKVarV, varVarEnc), [['', 'empty'], [k254, 'v254'], [k255, 'v255'], [k300, 'v300']]);
 
     // Reject non-canonical 5-byte klen header (0xFF with klen < 255) -> InvalidBoundary
     const nonCanon = encodeValue(VarKVarV, [['k', '12345']]);
@@ -390,9 +390,9 @@ describe('Wire v2: Atomic encodeInto, assertContract, memcmpFilters, decodeFixed
     assert.deepEqual(canary, new Uint8Array(20).fill(0x55));
 
     // Nested encoding error (unpaired UTF-16 surrogate) leaves target 100% untouched
-    const canary2 = new Uint8Array(64).fill(0x77);
-    expectErr(() => encodeAccountInto(Acct, { id: 7n, note: '\ud800' }, canary2, 0), 'InvalidUtf8');
-    assert.deepEqual(canary2, new Uint8Array(64).fill(0x77));
+    const badUtf8Canary = new Uint8Array(64).fill(0x77);
+    expectErr(() => encodeAccountInto(Acct, { id: 7n, note: '\ud800' }, badUtf8Canary, 0), 'InvalidUtf8');
+    assert.deepEqual(badUtf8Canary, new Uint8Array(64).fill(0x77));
   });
 
   it('supports assertContract, fieldOffset, coalesced memcmpFilters, decodeFixedPrefix, codec, and registry', () => {
@@ -436,7 +436,7 @@ describe('Wire v2: Atomic encodeInto, assertContract, memcmpFilters, decodeFixed
   });
 });
 
-describe('Red-Team Round 1 regressions: OOM guards, Rust↔TS parity, schema guards, and exact paths', () => {
+describe('Wire v2 regressions: OOM guards, Rust↔TS parity, schema guards, and exact paths', () => {
   it('rejects malicious count = 0x7FFF_FFFF without OOM preallocation on fixed and variable lists', () => {
     const hugeCount = new Uint8Array([0xff, 0xff, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00]);
     const hugeCountOverflow = new Uint8Array([0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0x3f]);
@@ -485,6 +485,18 @@ describe('Red-Team Round 1 regressions: OOM guards, Rust↔TS parity, schema gua
       () => b.enum([b.unit('A', 0), b.unit('B', 1)], { wireNames: { B: 'A' } }),
       'InvalidSchema',
     );
+    // Object.prototype field/variant names with sibling wireNames + __proto__ enum variant rejection
+    const ProtoStruct = b.struct({ constructor: b.u64(), toString: b.u32(), len: b.u32() }, { wireNames: { len: 'v2_len' } });
+    assert.equal(ProtoStruct.wireNames.constructor, 'constructor');
+    assert.equal(ProtoStruct.wireNames.toString, 'toString');
+    assert.equal(ProtoStruct.wireNames.len, 'v2_len');
+    const ProtoSafe = b.account('ProtoSafe', { constructor: b.u64(), toString: b.u32(), len: b.u32() }, { wireNames: { len: 'v2_len' } });
+    assert.equal(ProtoSafe.discriminator.length, 8);
+    const ProtoEnum = b.enum([b.unit('constructor', 0), b.unit('toString', 1), b.unit('Other', 2)], { wireNames: { Other: 'v2_other' } });
+    assert.equal(ProtoEnum.variants[0]!.wireName, 'constructor');
+    assert.equal(ProtoEnum.variants[1]!.wireName, 'toString');
+    assert.equal(ProtoEnum.variants[2]!.wireName, 'v2_other');
+    expectErr(() => b.enum([b.unit('__proto__', 0)]), 'InvalidSchema');
   });
 
   it('reports exact offending string index in decodeChunkedStrings error path', () => {

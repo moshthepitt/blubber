@@ -1,4 +1,4 @@
-//! Wire Format v2 / v0.7 unified 3-collection reference model tests.
+//! Wire Format v2 / v0.8 unified 3-collection reference model tests.
 
 #![forbid(unsafe_code)]
 

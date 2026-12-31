@@ -23,8 +23,8 @@ pub fn repo_root(manifest: &str) -> &Path {
 impl Consumer {
     pub fn new(root: &Path, name: &str, manifest: String, package: Option<&'static str>) -> Self {
         let consumer = Self {
-            fixture: root.join(".tmp").join(format!("r2-tests-{name}")),
-            target: root.join("target/r2-tests-consumers"),
+            fixture: root.join(".tmp").join(format!("consumer-tests-{name}")),
+            target: root.join("target/consumer-tests"),
             manifest,
             package,
         };

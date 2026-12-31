@@ -424,3 +424,191 @@ pub fn identity_preimage_vec(ns: &str, epoch: u32, desc: &WireDescriptor) -> all
     }
     out
 }
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < ab.len() {
+        if ab[i] != bb[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Compile-time structural wire-format equality between two [`WireDescriptor`] trees.
+pub const fn wire_desc_eq(a: &WireDescriptor, b: &WireDescriptor) -> bool {
+    match (a, b) {
+        (WireDescriptor::Unsigned(x), WireDescriptor::Unsigned(y))
+        | (WireDescriptor::Signed(x), WireDescriptor::Signed(y)) => *x == *y,
+        (WireDescriptor::Bool, WireDescriptor::Bool)
+        | (WireDescriptor::Address, WireDescriptor::Address)
+        | (WireDescriptor::Str, WireDescriptor::Str)
+        | (WireDescriptor::F32, WireDescriptor::F32)
+        | (WireDescriptor::F64, WireDescriptor::F64) => true,
+        (
+            WireDescriptor::Option {
+                rule: ra,
+                child: ca,
+            },
+            WireDescriptor::Option {
+                rule: rb,
+                child: cb,
+            },
+        ) => (*ra as u8) == (*rb as u8) && wire_desc_eq(ca, cb),
+        (WireDescriptor::List { elem: ea }, WireDescriptor::List { elem: eb }) => {
+            wire_desc_eq(ea, eb)
+        }
+        (WireDescriptor::Map { key: ka, val: va }, WireDescriptor::Map { key: kb, val: vb }) => {
+            wire_desc_eq(ka, kb) && wire_desc_eq(va, vb)
+        }
+        (WireDescriptor::Set { key: ka }, WireDescriptor::Set { key: kb }) => wire_desc_eq(ka, kb),
+        (
+            WireDescriptor::Array { len: la, elem: ea },
+            WireDescriptor::Array { len: lb, elem: eb },
+        ) => *la == *lb && wire_desc_eq(ea, eb),
+        (
+            WireDescriptor::Newtype {
+                wire_name: na,
+                epoch: ea,
+                repr: ra,
+            },
+            WireDescriptor::Newtype {
+                wire_name: nb,
+                epoch: eb,
+                repr: rb,
+            },
+        ) => str_eq(na, nb) && *ea == *eb && wire_desc_eq(ra, rb),
+        (
+            WireDescriptor::Struct {
+                fixed_bytes: fa,
+                fields: fs_a,
+                ..
+            },
+            WireDescriptor::Struct {
+                fixed_bytes: fb,
+                fields: fs_b,
+                ..
+            },
+        ) => {
+            if *fa != *fb || fs_a.len() != fs_b.len() {
+                return false;
+            }
+            let mut i = 0;
+            while i < fs_a.len() {
+                if !wire_desc_eq(fs_a[i].desc, fs_b[i].desc) {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        (
+            WireDescriptor::Enum {
+                rule: ra,
+                variants: va,
+                ..
+            },
+            WireDescriptor::Enum {
+                rule: rb,
+                variants: vb,
+                ..
+            },
+        ) => {
+            if (*ra as u8) != (*rb as u8) || va.len() != vb.len() {
+                return false;
+            }
+            let mut i = 0;
+            while i < va.len() {
+                if va[i].tag != vb[i].tag {
+                    return false;
+                }
+                match (va[i].payload, vb[i].payload) {
+                    (None, None) => {}
+                    (Some(pa), Some(pb)) => {
+                        if !wire_desc_eq(pa, pb) {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+                i += 1;
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Compile-time check that two struct [`WireDescriptor`]s have identical ordered variable-field tails
+/// (used by [`crate::transform::migrate`] to prevent tail misinterpretation across migrations).
+pub const fn wire_var_tail_eq(a: &WireDescriptor, b: &WireDescriptor) -> bool {
+    if a.fixed_width().is_some() && b.fixed_width().is_some() {
+        return true;
+    }
+    let (WireDescriptor::Struct { fields: fa, .. }, WireDescriptor::Struct { fields: fb, .. }) =
+        (a, b)
+    else {
+        return false;
+    };
+    let (mut ia, mut ib) = (0usize, 0usize);
+    loop {
+        while ia < fa.len() && fa[ia].desc.fixed_width().is_some() {
+            ia += 1;
+        }
+        while ib < fb.len() && fb[ib].desc.fixed_width().is_some() {
+            ib += 1;
+        }
+        if ia == fa.len() && ib == fb.len() {
+            return true;
+        }
+        if ia == fa.len() || ib == fb.len() {
+            return false;
+        }
+        if !wire_desc_eq(fa[ia].desc, fb[ib].desc) {
+            return false;
+        }
+        ia += 1;
+        ib += 1;
+    }
+}
+
+/// Returns `true` if `desc` contains any chunked variable collection (`List`/`Map`/`Set` with
+/// variable elements/keys/values), used to compute `Account::CHUNK_OVERHEAD`.
+pub const fn wire_has_chunked(desc: &WireDescriptor) -> bool {
+    match desc {
+        WireDescriptor::List { elem } => elem.fixed_width().is_none() || wire_has_chunked(elem),
+        WireDescriptor::Map { key, val } => {
+            key.fixed_width().is_none() || val.fixed_width().is_none() || wire_has_chunked(val)
+        }
+        WireDescriptor::Set { key } => key.fixed_width().is_none(),
+        WireDescriptor::Option { child, .. } => wire_has_chunked(child),
+        WireDescriptor::Struct { fields, .. } => {
+            let mut i = 0;
+            while i < fields.len() {
+                if wire_has_chunked(fields[i].desc) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        WireDescriptor::Enum { variants, .. } => {
+            let mut i = 0;
+            while i < variants.len() {
+                if let Some(p) = variants[i].payload {
+                    if wire_has_chunked(p) {
+                        return true;
+                    }
+                }
+                i += 1;
+            }
+            false
+        }
+        _ => false,
+    }
+}

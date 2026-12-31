@@ -4,10 +4,10 @@ Two host fuzz targets feed arbitrary bytes and edit sequences into Blubber. An i
 
 ## Choose a target
 
-- [`validate`](fuzz_targets/validate.rs) - picks one of 27 representative schemas and container families (up to nesting depth 16 and over-depth 17, including the 16-byte account header, unified flat and chunked `List`, `Map`, and `Set`, fixed and variable enums, `[T; N]`, `[bool; 3]`, `FixedOption`, and newtypes), checks zero panics, checks validation and read parity, and verifies that failed header mutations write zero bytes.
+- [`validate`](fuzz_targets/validate.rs) - picks one of 20 representative Wire Format v2 schemas and container families (including the 16-byte account header, unified flat and chunked `List`, `Map`, and `Set`, fixed/padded/variable enums, `[T; N]`, `[bool; 3]`, `FixedOption`, `Option`, and newtypes) via [`tests/fuzz-replay`](../tests/fuzz-replay/src/lib.rs) and checks zero panics plus exact accept/reject and read parity against `blubber-model`.
 - [`edit`](fuzz_targets/edit.rs) - runs in two modes chosen by bit 7 of the first byte:
-  - **Valid-root differential mode** drives edits across every collection and enum family on an account against an independent Rust model, checking exact logical parity on `Ok`, wrapping `edit_gen` increments, agreement across `open` and `open_verified`, and zero byte writes on `Err`.
-  - **Corrupt-root mode** starts from arbitrary untrusted bytes and runs `open`, `open_verified`, and single-op edits across all field families, failing if any call panics or modifies bytes on `Err`.
+  - **Valid-root differential mode** drives edits across every collection and enum family on an account against an independent Rust model, checking exact logical parity on `Ok`, wrapping `edit_gen` increments, agreement across lazy `open` and full `verify`, and zero byte writes on `Err`.
+  - **Corrupt-root mode** starts from arbitrary untrusted bytes and runs `open`, `verify`, and single-op edits across all field families, failing if any call panics or modifies bytes on `Err`.
 
 ## Run a target
 
@@ -52,8 +52,8 @@ When a fuzz run finds a failure, reduce it to a minimal input and add a named de
 
 ## Check what the run covered
 
-Lazy and verified open modes follow [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode) (including untouched corrupt paths on lazy open and multi-step write visibility before rollback).
+Lazy open and explicit `verify` follow [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode) (including untouched corrupt paths on lazy open and multi-step write visibility before rollback).
 
-Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Verified open (`open_verified` / `Schema::validate`) still checks the complete selected region. The input layout is in [`src/lib.rs`](src/lib.rs).
+Fallible iterator probes cap visits at 256 items so a large corrupt count cannot stall a single input. Explicit `verify` (`Account::verify` / `Schema::validate`) still checks the complete selected region. The input layout lives in [`tests/fuzz-replay/src/lib.rs`](../tests/fuzz-replay/src/lib.rs) (re-exported by [`src/lib.rs`](src/lib.rs)).
 
-The host fixtures test 27 representative schemas and containers up to depth 16/17, and edit histories are capped per input. Because the schemas and histories are bounded, a passing timed run is bounded evidence, not a proof over every schema or history length. Continuous fuzzing runs in `nightly.yml`, and deterministic host replays run on every workspace test pass. See [`ASSURANCE.md#reproduce`](../ASSURANCE.md#reproduce) for proof boundaries and reproduction commands.
+The host fixtures test 20 representative schemas and containers, and edit histories are capped per input. Because the schemas and histories are bounded, a passing timed run is bounded evidence, not a proof over every schema or history length. Continuous fuzzing runs in `nightly.yml`, and deterministic host replays run on every workspace test pass. See [`ASSURANCE.md#reproduce`](../ASSURANCE.md#reproduce) for proof boundaries and reproduction commands.

@@ -29,12 +29,38 @@ fn q(s: &str) -> String {
     out
 }
 
+const RESERVED_TS_IDENTS: &str = "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public as await eval arguments any unknown never object string number boolean bigint symbol undefined keyof unique infer readonly ReturnType Uint8Array b Infer InferInput kitAccount kitRegistry AddressLike PROGRAM_ADDRESS";
+
+const ACCOUNT_SYMS: &str =
+    ",Schema,Data,Input,DataArgs,create:Kit,get:DataDecoder,get:DataEncoder,get:DataCodec";
+const TYPE_SYMS: &str = ",Schema,Input";
+
+fn is_reserved_ts_ident(s: &str) -> bool {
+    RESERVED_TS_IDENTS.split(' ').any(|r| r == s)
+}
+
+fn syms_free(syms: &BTreeSet<String>, name: &str, spec: &str) -> bool {
+    spec.split(',').all(|pat| {
+        let (p, s) = pat.split_once(':').unwrap_or(("", pat));
+        !syms.contains(&format!("{p}{name}{s}"))
+    })
+}
+
+fn reserve_syms(syms: &mut BTreeSet<String>, name: &str, spec: &str) -> Result<()> {
+    if !is_valid_ts_ident(name) || is_reserved_ts_ident(name) || !syms_free(syms, name, spec) {
+        return Err(Bad.into());
+    }
+    for pat in spec.split(',') {
+        let (p, s) = pat.split_once(':').unwrap_or(("", pat));
+        syms.insert(format!("{p}{name}{s}"));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Collector {
-    reserved: BTreeSet<String>,
-    reg: bool,
+    syms: BTreeSet<String>,
     by_body: BTreeMap<(&'static str, String), String>,
-    used: BTreeSet<String>,
     resolved: BTreeMap<usize, String>,
     visiting: BTreeSet<usize>,
     ordered: Vec<String>,
@@ -42,8 +68,24 @@ struct Collector {
 
 impl Collector {
     fn fields(&mut self, fs: &[StructFieldDesc]) -> Result<String> {
+        if fs.is_empty() {
+            return Err(Bad.into());
+        }
         let (mut off, mut ord, mut items) = (0u32, 0u32, Vec::with_capacity(fs.len()));
+        let (mut seen_n, mut seen_wn) = (BTreeSet::new(), BTreeSet::new());
         for f in fs {
+            let wn_eff = if f.wire_name.is_empty() {
+                f.name
+            } else {
+                f.wire_name
+            };
+            if f.name.is_empty()
+                || f.name == "__proto__"
+                || !seen_n.insert(f.name)
+                || !seen_wn.insert(wn_eff)
+            {
+                return Err(Bad.into());
+            }
             let pos = if let Some(n) = f.desc.fixed_width() {
                 let s = format!("\"fixed_offset\": {off}");
                 off = off.checked_add(n).ok_or(Bad)?;
@@ -134,7 +176,20 @@ impl Collector {
                     .fixed_width()
                     .map_or(String::new(), |b| format!("\"fixed_bytes\": {b}, "));
                 let mut vs = Vec::with_capacity(variants.len());
+                let (mut seen_n, mut seen_wn) = (BTreeSet::new(), BTreeSet::new());
                 for v in *variants {
+                    let wn_eff = if v.wire_name.is_empty() {
+                        v.name
+                    } else {
+                        v.wire_name
+                    };
+                    if v.name.is_empty()
+                        || v.name == "__proto__"
+                        || !seen_n.insert(v.name)
+                        || !seen_wn.insert(wn_eff)
+                    {
+                        return Err(Bad.into());
+                    }
                     let p = v.payload.map_or(Ok(String::from("null")), |p| self.ty(p))?;
                     let (n, wn, t) = (q(v.name), q(v.wire_name), v.tag);
                     let s = format!(
@@ -148,31 +203,33 @@ impl Collector {
         })
     }
 
-    fn register(&mut self, ptr: usize, base: &'static str, d: &'static W) -> Result<()> {
-        if base.is_empty() || !self.visiting.insert(ptr) {
+    fn register(&mut self, ptr: usize, raw_base: &'static str, d: &'static W) -> Result<()> {
+        if raw_base.is_empty() || !self.visiting.insert(ptr) {
             return Err(Bad.into());
         }
+        let base_owned = sanitize_ts_ident(raw_base);
+        let base = base_owned.as_str();
         let body = self.body(d);
         self.visiting.remove(&ptr);
         let body = body?;
-        let key = (base, body.clone());
+        let key = (raw_base, body.clone());
         if !self.by_body.contains_key(&key) {
-            let clash =
-                |n: &str| self.reserved.contains(n) || (self.reg && n == "AccountsRegistry");
-            let name = if !self.used.contains(base) {
-                if clash(base) {
-                    return Err(Bad.into());
-                }
+            let ok = |c: &str| {
+                is_valid_ts_ident(c)
+                    && !is_reserved_ts_ident(c)
+                    && syms_free(&self.syms, c, TYPE_SYMS)
+            };
+            let name = if ok(base) {
                 String::from(base)
             } else {
                 (2usize..)
                     .map(|n| format!("{base}{n}"))
-                    .find(|c| !self.used.contains(c) && !clash(c))
+                    .find(|c| ok(c))
                     .ok_or(Bad)?
             };
+            reserve_syms(&mut self.syms, &name, TYPE_SYMS)?;
             self.ordered
                 .push(format!("{{ \"name\": {}, {body}", q(&name)));
-            self.used.insert(name.clone());
             self.by_body.insert(key.clone(), name);
         }
         self.resolved.insert(ptr, self.by_body[&key].clone());
@@ -182,14 +239,22 @@ impl Collector {
 
 /// Exports compiled [`AccountExport`] definitions into canonical schema JSON.
 pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
+    if accounts.is_empty() {
+        return Err(Bad.into());
+    }
     let (mut seen_id, mut seen_d, mut counts) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
     for a in accounts {
+        let floor = env::HEADER_LEN.checked_add(a.fixed_prefix_len);
+        let ov_ok = a
+            .discriminator_override
+            .is_none_or(|o| o == a.discriminator);
         let ok = !a.namespace.is_empty()
             && !a.name.is_empty()
             && a.discriminator != env::UNINIT_DISCRIMINATOR
             && a.discriminator != env::TOMBSTONE_DISCRIMINATOR
-            && a.min_account_len >= env::HEADER_LEN
-            && usize::from(a.depth) <= MAX_DEPTH
+            && ov_ok
+            && floor.is_some_and(|f| a.min_account_len >= f)
+            && (1..=MAX_DEPTH).contains(&usize::from(a.depth))
             && seen_id.insert((a.namespace, a.semantic_epoch))
             && seen_d.insert(a.discriminator);
         if !ok {
@@ -204,15 +269,15 @@ pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
     let cands: Vec<String> = accounts.iter().map(to_cand).collect();
     let mut col = Collector::default();
     let (mut rnames, reg) = (Vec::with_capacity(accounts.len()), accounts.len() >= 2);
-    col.reg = reg;
+    if reg {
+        reserve_syms(&mut col.syms, "AccountsRegistry", ",create:Kit")?;
+    }
     for (a, cand) in accounts.iter().zip(&cands) {
         let name = match cands.iter().filter(|x| *x == cand).count() {
             1 => cand.clone(),
             _ => format!("{cand}Epoch{}", a.semantic_epoch),
         };
-        if (reg && name == "AccountsRegistry") || !col.reserved.insert(name.clone()) {
-            return Err(Bad.into());
-        }
+        reserve_syms(&mut col.syms, &name, ACCOUNT_SYMS)?;
         rnames.push(name);
     }
     let mut rendered = Vec::with_capacity(accounts.len());
@@ -238,10 +303,18 @@ pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
     Ok(format!("{{\n  \"version\": {SCHEMA_IR_VERSION}, \"max_depth\": {MAX_DEPTH}, \"types\": [{ts}], \"accounts\": [{ac}]\n}}\n"))
 }
 
-/// Converts an account namespace into a PascalCase TypeScript identifier.
-pub fn namespace_to_pascal_ident(namespace: &str, fallback: &str) -> String {
+fn is_valid_ts_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn pascal_ident(raw: &str, empty_fallback: &str, digit_prefix: &str) -> String {
     let mut out = String::new();
-    for part in namespace.split(|c: char| !c.is_ascii_alphanumeric()) {
+    for part in raw.split(|c: char| !c.is_ascii_alphanumeric()) {
         let mut ch = part.chars();
         if let Some(f) = ch.next() {
             out.push(f.to_ascii_uppercase());
@@ -249,10 +322,22 @@ pub fn namespace_to_pascal_ident(namespace: &str, fallback: &str) -> String {
         }
     }
     match out.as_bytes().first() {
-        None => String::from(fallback),
-        Some(b) if b.is_ascii_digit() => format!("Account{out}"),
+        None => String::from(empty_fallback),
+        Some(b) if b.is_ascii_digit() => format!("{digit_prefix}{out}"),
         _ => out,
     }
+}
+
+fn sanitize_ts_ident(raw: &str) -> String {
+    if is_valid_ts_ident(raw) {
+        return String::from(raw);
+    }
+    pascal_ident(raw, "Type", "Type")
+}
+
+/// Converts an account namespace into a PascalCase TypeScript identifier.
+pub fn namespace_to_pascal_ident(namespace: &str, fallback: &str) -> String {
+    pascal_ident(namespace, fallback, "Account")
 }
 
 /// Formats a byte slice as lowercase hexadecimal.

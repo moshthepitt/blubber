@@ -4,7 +4,7 @@ Focused patterns for Anchor handlers, PDA (program-owned address) rent funding, 
 
 ## Use Blubber in an Anchor handler
 
-Blubber operates on plain `&mut [u8]` with no wrapper types. Borrow raw account bytes via `try_borrow_mut_data()?` and call `init`, `open` / `open_verified`, or `edit` directly (use Anchor's `realloc` constraint or `AccountInfo::resize` when you need more spare bytes):
+Blubber operates on plain `&mut [u8]` with no wrapper types. Borrow raw account bytes via `try_borrow_mut_data()?` and call `init`, `open`, `verify`, or `edit` directly (use Anchor's `realloc` constraint or `AccountInfo::resize` when you need more spare bytes):
 
 ```rust
 use blubber::prelude::*;
@@ -35,7 +35,8 @@ fn main() -> blubber::Result<()> {
     Treasury::init(&mut data, TreasuryInit { authority, balances: &[(authority, 1_000), (recipient, 50)] })?;
     transfer_in_anchor(&mut data, authority, recipient, 200)?;
 
-    let view = Treasury::open_verified(&data)?;
+    Treasury::verify(&data)?;
+    let view = Treasury::open(&data)?;
     assert_eq!(view.balances()?.get(&authority)?, Some(800));
     assert_eq!(view.balances()?.get(&recipient)?, Some(250));
     Ok(())
@@ -44,12 +45,10 @@ fn main() -> blubber::Result<()> {
 
 ## Create with PDA payers and spare capacity
 
-`pinocchio::create` accepts `Payer::Prepaid`, `Payer::Signer`, or a System-owned `Payer::Pda` (seeds must end with the payer's bump byte), alongside initial `reserve` spare bytes and `StateAuth` (`Signer`, `CanonicalPda { seeds }`, or bump-terminated `PdaWithBump { seeds_with_bump }`):
+`pinocchio::create` accepts `Payer::Prepaid`, `Payer::Signer`, or a System-owned `Payer::Pda` (seeds must end with the payer's bump byte), alongside initial `reserve` spare bytes and optional canonical PDA `pda_seeds`:
 
 ```rust,no_run
-use blubber::pinocchio::{self, Grow, Payer, StateAuth};
-use blubber::pinocchio_sdk::{AccountView, ProgramResult};
-use blubber::prelude::*;
+use blubber::{guard, pinocchio::{self, Payer}, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
 
 #[blubber::account]
 pub struct Vault {
@@ -60,27 +59,29 @@ pub struct Vault {
 
 pub fn create_with_pda_payer(
     program_id: &Address, state: &mut AccountView, authority: &Address, bump: u8,
-    state_seeds_with_bump: &[&[u8]], treasury: &AccountView, system_program: &AccountView, treasury_seeds: &[&[u8]],
+    state_seeds: &[&[u8]], treasury: &AccountView, system_program: &AccountView, treasury_seeds: &[&[u8]],
 ) -> ProgramResult {
     let payer = Payer::Pda { payer: treasury, system_program, seeds: treasury_seeds };
-    let state_auth = StateAuth::PdaWithBump { seeds_with_bump: state_seeds_with_bump };
-    pinocchio::create::<Vault>(state, program_id, payer, 64, state_auth, VaultInit { bump, authority: *authority, entries: &[] })
+    let _handle = pinocchio::create::<Vault>(state, program_id, payer, 64, Some(state_seeds), VaultInit { bump, authority: *authority, entries: &[] })?;
+    Ok(())
 }
 
-pub fn append_prepaid(program_id: &Address, state: &mut AccountView, state_seeds_with_bump: &[&[u8]], value: u64) -> ProgramResult {
-    pinocchio::account::<Vault>(state, program_id)
-        .authorize_pda(StateAuth::PdaWithBump { seeds_with_bump: state_seeds_with_bump })?
-        .grow(Grow::Spare { bytes: List::<u64>::push_bytes(1)?, payer: Payer::Prepaid })?
-        .edit(|mut vault| Ok(vault.entries().push(value)?))
+pub fn append_prepaid(program_id: &Address, state: &mut AccountView, state_seeds: &[&[u8]], value: u64) -> ProgramResult {
+    let state_addr = *state.address();
+    let mut handle = pinocchio::open::<Vault>(state, program_id, |vault| {
+        guard::require_pda(&state_addr, program_id, state_seeds, vault.bump())
+    })?;
+    handle.reserve(List::<u64>::entry_bytes(0)?, Payer::Prepaid)?;
+    handle.edit(|mut vault| Ok(vault.entries().push(value)?))
 }
 ```
 
 ## Trim and refund rent
 
-Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Use `.edit_and_trim(...)` to edit and shrink in one pass, or call `.trim(...)` separately, with `RefundPolicy::Keep` (no lamport move), `RefundPolicy::IfRentExempt(recipient)` (safe for 0-lamport recipients), or `RefundPolicy::Always(recipient)` (fails with `RentShortfall` if `recipient` ends below rent exemption):
+Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Call `handle.trim(None)` to shrink without calling `Rent::get()`, or `handle.trim(Some(recipient))` for a Verus-verified 2-band capped refund that protects surplus SOL and CPI deposits and keeps dust recipients rent-exempt:
 
 ```rust,no_run
-use blubber::{guard, pinocchio::{self, RefundPolicy}, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
+use blubber::{guard, pinocchio, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
 
 #[blubber::account]
 pub struct Log {
@@ -90,15 +91,18 @@ pub struct Log {
 
 pub fn clear_and_refund(program_id: &Address, state: &mut AccountView, authority: &AccountView, recipient: &mut AccountView) -> ProgramResult {
     let signer = *guard::require_signer(authority)?;
-    pinocchio::account::<Log>(state, program_id)
-        .authorize(|log| guard::require_authority(log.authority(), &signer))?
-        .edit_and_trim(RefundPolicy::IfRentExempt(recipient), |mut log| Ok(log.items().clear()?))
+    let mut handle = pinocchio::open::<Log>(state, program_id, |log| {
+        guard::require_authority(log.authority(), &signer)
+    })?;
+    handle.edit(|mut log| Ok(log.items().clear()?))?;
+    let _refunded = handle.trim(Some(recipient))?;
+    Ok(())
 }
 ```
 
 ## Close an account safely
 
-Authorise the caller on `pinocchio::account`, then call `.close(recipient)`. Blubber checks owner, writability, non-executable, non-zero lamports, exclusive borrow, header validity, and that `recipient` is writable, distinct, non-executable and ends rent-exempt. It writes the permanent closed marker (`[0xFF; 8]` plus `FLAG_CLOSED`) before draining lamports, blocking same-transaction revival with `ErrorKind::Closed`.
+Open the authenticated `Handle`, then call `.close(recipient)` (or `.tombstone(recipient)` for a permanent 16-byte tombstone). Blubber checks owner, writability, non-executable, non-zero lamports, exclusive borrow, header validity, and that `recipient` is writable, distinct, non-executable and ends rent-exempt. It writes the permanent closed marker (`[0xFF; 8]` plus `FLAG_CLOSED`) before draining lamports, blocking same-transaction revival with `ErrorKind::Closed`.
 
 ```rust,no_run
 use blubber::{guard, pinocchio, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
@@ -111,9 +115,10 @@ pub struct CloseableQueue {
 
 pub fn close_queue(program_id: &Address, state: &mut AccountView, authority: &AccountView, recipient: &mut AccountView) -> ProgramResult {
     let signer = *guard::require_signer(authority)?;
-    pinocchio::account::<CloseableQueue>(state, program_id)
-        .authorize(|queue| guard::require_authority(queue.authority(), &signer))?
-        .close(recipient)
+    pinocchio::open::<CloseableQueue>(state, program_id, |queue| {
+        guard::require_authority(queue.authority(), &signer)
+    })?
+    .close(recipient)
 }
 ```
 
@@ -122,12 +127,12 @@ pub fn close_queue(program_id: &Address, state: &mut AccountView, authority: &Ac
 `Payer` only accepts System-owned signers or PDAs because the System Program verifies their authority. When paying rent from a program-owned treasury PDA, verify the treasury's owner, seeds, writability, authority, distinctness from `state` and rent-exempt floor in your handler, move lamports directly, and pass `Payer::Prepaid`:
 
 ```rust,no_run
-use blubber::{guard, pinocchio::{Grow, Payer}, pinocchio_sdk::{error::ProgramError, AccountView}, prelude::*};
+use blubber::{guard, pinocchio::Payer, pinocchio_sdk::{error::ProgramError, AccountView}, prelude::*};
 
 pub fn fund_from_program_treasury(
     treasury: &mut AccountView, state: &mut AccountView, needed_lamports: u64, treasury_rent_floor: u64,
-) -> core::result::Result<Grow<'static>, ProgramError> {
-    guard::require_distinct(treasury, state)?;
+) -> core::result::Result<Payer<'static>, ProgramError> {
+    guard::require_distinct(&[treasury.address(), state.address()])?;
     let next_treasury = treasury.lamports().checked_sub(needed_lamports)
         .filter(|&remaining| remaining >= treasury_rent_floor)
         .ok_or(Error::from(ErrorKind::RentShortfall))?;
@@ -135,13 +140,13 @@ pub fn fund_from_program_treasury(
         .ok_or(Error::from(ErrorKind::ArithmeticOverflow))?;
     treasury.set_lamports(next_treasury);
     state.set_lamports(next_state);
-    Ok(Grow::Spare { bytes: 64, payer: Payer::Prepaid })
+    Ok(Payer::Prepaid)
 }
 ```
 
 ## Grow an indexed string list
 
-`List<Str>` automatically groups items into 32-item chunks with compact 2-byte inner end offsets ([byte layout](guide.md#how-the-bytes-are-laid-out)). Call `List::<Str>::push_var_bytes(item_len)` to compute the worst-case spare bytes (including a possible chunk split) for `Grow::Spare`:
+`List<Str>` automatically groups items into 32-item chunks with compact 2-byte inner end offsets ([byte layout](guide.md#how-the-bytes-are-laid-out)). Call `List::<Str>::entry_bytes(item_len)` to compute the worst-case spare bytes (including a possible chunk split) for `handle.reserve(...)` (or use `handle.edit_grow(...)`):
 
 ```rust
 use blubber::prelude::*;
@@ -155,12 +160,13 @@ pub struct Notes {
 fn main() -> blubber::Result<()> {
     let init = NotesInit { messages: &["first"], following: "keep" };
     let used = Notes::encoded_len_of(&init)? as usize;
-    let mut data = vec![0u8; used + List::<Str>::push_var_bytes(6)? as usize];
+    let mut data = vec![0u8; used + List::<Str>::entry_bytes(6)? as usize];
     Notes::init(&mut data, init)?;
 
     let final_used = Notes::edit(&mut data, |mut notes| { notes.messages().push("second")?; Ok(notes.used_len() as usize) })?;
     assert_eq!(final_used - used, 8);
-    let view = Notes::open_verified(&data)?;
+    Notes::verify(&data)?;
+    let view = Notes::open(&data)?;
     assert_eq!(view.messages()?.get(1)?, Some("second"));
     assert_eq!(view.following()?, "keep");
     Ok(())
@@ -218,7 +224,8 @@ fn main() -> blubber::Result<()> {
         Ok(())
     })?;
 
-    let view = OrderBook::open_verified(&data)?;
+    OrderBook::verify(&data)?;
+    let view = OrderBook::open(&data)?;
     assert_eq!((view.scores()?.get(0)?, view.scores()?.get(5)?, view.labels()?.get("bid")?), (Some(11), Some(63), Some(65)));
     assert_eq!(view.tag()?, Some("live"));
     assert!(matches!(view.status()?, OrderStatusRef::PartialFill { filled: 25, memo: "half" }));
@@ -235,9 +242,9 @@ fn main() -> blubber::Result<()> {
 
 ## Call another program
 
-Wrap cross-program calls in `.cpi_locked(|state, _lock| ...)` on `pinocchio::account`: Blubber sets `FLAG_CPI_LOCK` (`bytes[13] |= 0x02`, ~2 CU) and releases the borrow, rejects re-entrant opens with `ErrorKind::CpiLocked`, and clears the lock while running `open_verified` on return (re-locking and rejecting tampered accounts).
+Wrap cross-program calls in `pinocchio::cpi_locked(&mut handle, |[state]| ...)` (or a tuple of 2–4 heterogeneous `&mut Handle`s): Blubber checks pairwise distinctness, sets `FLAG_CPI_LOCK` (`bytes[13] |= 0x02`) and drops borrows, rejects re-entrant opens with `ErrorKind::CpiLocked`, and performs a 2-phase fail-closed `O(1)` unlock on return.
 
-To edit two Blubber accounts in one instruction, call `pinocchio::edit_pair::<A, B>(first, second, program_id, |mut first, mut second| ...)`. It checks distinctness (`DuplicateAccount`), owner, liveness, closed markers and CPI locks together. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
+To edit two Blubber accounts in one instruction, check `guard::require_distinct(&[a.address(), b.address()])?`, open both handles, and nest `ha.edit(|mut first| hb.edit(|mut second| ...))`. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
 
 ## Migrate a Borsh account
 
@@ -245,15 +252,15 @@ Opcode 2 in [`programs/blubber-quickstart/src/migrate.rs`](../programs/blubber-q
 
 1. Verify authority signature, writability, owner, old discriminator and exact Borsh length before writing.
 2. Resize by +8 bytes and fund any rent deficit (rolling back the resize if the transfer fails).
-3. Call `blubber::transform::migrate_from_prefix::<Queue, _>` to shift trailing bytes via `blubber_core::move_bytes`, write the fixed prefix, and write `Queue::DISCRIMINATOR` **last**.
+3. Call `blubber::transform::migrate_legacy::<Queue>` to shift trailing bytes via Verus-verified `blubber_core::transform`, write the exhaustive `QueuePrefix`, zero-fill trailing bytes, validate `Queue`, and write `Queue::DISCRIMINATOR` **last**.
 
-For differing layouts (such as Borsh strings or enums), decode old bytes first, pre-grow if needed, and call `blubber::transform::write_migrated_slice::<NewAccount>(data, init)`. See [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
+For same-variable-tail schema upgrades (`Old -> New`), call `blubber::transform::migrate::<Old, New>` (or `handle.migrate::<New>(payer, ...)`). See [`docs/trust-model.md#migrate-an-account`](trust-model.md#migrate-an-account).
 
 <a id="index-accounts-in-carbon-or-yellowstone-vixen"></a>
 
 ## Read and index accounts in Rust or TypeScript
 
-Off-chain Rust clients and indexers (such as Carbon or Yellowstone Vixen) only need `blubber` with default features. Verify owner, non-executable flag (and expected address for single-account fetches), match `Queue::DISCRIMINATOR`, and call `Queue::open_verified`:
+Off-chain Rust clients and indexers (such as Carbon or Yellowstone Vixen) only need `blubber` with default features. Verify owner, non-executable flag (and expected address for single-account fetches), match `Queue::DISCRIMINATOR`, and call `Queue::verify` + `Queue::open`:
 
 ```rust
 use blubber::prelude::*;
@@ -270,7 +277,8 @@ pub fn decode_queue(owner: &Address, program_id: &Address, executable: bool, dat
     }
     match data[..8].try_into().ok()? {
         Queue::DISCRIMINATOR => {
-            let queue = Queue::open_verified(data).ok()?;
+            Queue::verify(data).ok()?;
+            let queue = Queue::open(data).ok()?;
             let values = queue.values().ok()?.iter().ok()?.collect::<blubber::Result<Vec<_>>>().ok()?;
             Some((queue.authority(), values))
         }

@@ -1,4 +1,4 @@
-//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.7.0/blubber/):
+//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.8.0/blubber/):
 //! [`#[account]`][macro@account], [`#[record]`][macro@record], and [`#[newtype]`][macro@newtype].
 //!
 //! ```
@@ -14,6 +14,7 @@
 mod enum_gen;
 mod newtype_gen;
 mod struct_gen;
+mod verus_emit;
 mod wire_emit;
 
 use std::collections::BTreeSet;
@@ -29,6 +30,7 @@ pub(crate) struct AccountAttrs {
     pub namespace: Option<String>,
     pub semantic_epoch: u32,
     pub discriminator: Option<[u8; 8]>,
+    pub verus: bool,
 }
 
 pub(crate) struct NewtypeAttrs {
@@ -36,6 +38,7 @@ pub(crate) struct NewtypeAttrs {
     pub epoch: u32,
     pub wire_name: Option<String>,
     pub no_key: bool,
+    pub verus: bool,
 }
 
 pub(crate) fn extract_docs(attrs: &[Attribute]) -> Vec<String> {
@@ -121,6 +124,63 @@ pub(crate) fn split_attrs(attrs: &[Attribute]) -> (Vec<&Attribute>, Vec<&Attribu
     )
 }
 
+pub(crate) fn split_impl_attrs(attrs: &[Attribute]) -> Vec<&Attribute> {
+    const PASS: [&str; 5] = ["cfg", "allow", "warn", "deny", "forbid"];
+    attrs
+        .iter()
+        .filter(|a| {
+            if PASS.iter().any(|k| a.path().is_ident(k)) {
+                return true;
+            }
+            if a.path().is_ident("cfg_attr") {
+                // Keep `cfg_attr` on `impl` blocks only when it does not expand to `derive(...)`.
+                return !a.meta.to_token_stream().to_string().contains("derive");
+            }
+            false
+        })
+        .collect()
+}
+
+pub(crate) fn parse_field_attrs(
+    attrs: &[Attribute],
+    default: &str,
+) -> syn::Result<(String, bool, Option<u32>)> {
+    let (mut found, mut force_var, mut var_min_size, mut min_size_span) = (None, false, None, None);
+    for a in attrs.iter().filter(|a| a.path().is_ident("blubber")) {
+        for m in a.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)? {
+            match m {
+                Meta::NameValue(nv) if nv.path.is_ident("wire_name") && found.is_none() => {
+                    found = Some(parse_str(&nv.value, "wire_name")?);
+                }
+                Meta::Path(p) if p.is_ident("var") && !force_var => {
+                    force_var = true;
+                }
+                Meta::NameValue(nv) if nv.path.is_ident("min_size") && var_min_size.is_none() => {
+                    min_size_span = Some(syn::spanned::Spanned::span(&nv.path));
+                    var_min_size = Some(parse_uint::<u32>(&nv.value, "expected u32")?);
+                }
+                other => {
+                    return Err(err(
+                        other,
+                        "expected `wire_name = \"...\"`, `var`, or `min_size = <u32>`",
+                    ))
+                }
+            }
+        }
+    }
+    if var_min_size.is_some() && !force_var {
+        return Err(syn::Error::new(
+            min_size_span.unwrap_or_else(Span::call_site),
+            "`#[blubber(min_size = ...)]` requires `var`",
+        ));
+    }
+    Ok((
+        found.unwrap_or_else(|| default.to_owned()),
+        force_var,
+        var_min_size,
+    ))
+}
+
 pub(crate) fn parse_wire_name(attrs: &[Attribute], default: &str) -> syn::Result<String> {
     let mut found = None;
     for a in attrs.iter().filter(|a| a.path().is_ident("blubber")) {
@@ -191,7 +251,7 @@ fn parse_metas(tokens: TokenStream) -> syn::Result<Punctuated<Meta, Token![,]>> 
 }
 
 fn parse_account_attrs(tokens: TokenStream) -> syn::Result<AccountAttrs> {
-    let (mut namespace, mut epoch, mut discriminator) = (None, None, None);
+    let (mut namespace, mut epoch, mut discriminator, mut verus) = (None, None, None, false);
     for m in parse_metas(tokens)? {
         match m {
             Meta::NameValue(nv) if nv.path.is_ident("namespace") && namespace.is_none() => {
@@ -216,10 +276,13 @@ fn parse_account_attrs(tokens: TokenStream) -> syn::Result<AccountAttrs> {
                 }
                 discriminator = Some(b);
             }
+            Meta::Path(p) if p.is_ident("verus") && !verus => {
+                verus = true;
+            }
             other => {
                 return Err(err(
                     other,
-                    "expected `namespace`, `semantic_epoch`, or `discriminator`",
+                    "expected `namespace`, `semantic_epoch`, `discriminator`, or `verus`",
                 ))
             }
         }
@@ -228,11 +291,13 @@ fn parse_account_attrs(tokens: TokenStream) -> syn::Result<AccountAttrs> {
         namespace,
         semantic_epoch: epoch.unwrap_or(0),
         discriminator,
+        verus,
     })
 }
 
 fn parse_newtype_attrs(tokens: TokenStream) -> syn::Result<NewtypeAttrs> {
-    let (mut repr, mut epoch, mut wire_name, mut no_key) = (None, None, None, false);
+    let (mut repr, mut epoch, mut wire_name, mut no_key, mut verus) =
+        (None, None, None, false, false);
     (|inp: syn::parse::ParseStream<'_>| -> syn::Result<()> {
         while !inp.is_empty() {
             let k: Ident = inp.parse()?;
@@ -247,8 +312,13 @@ fn parse_newtype_attrs(tokens: TokenStream) -> syn::Result<NewtypeAttrs> {
                 wire_name = Some(parse_str(&inp.parse()?, "wire_name")?);
             } else if k == "no_key" && !no_key {
                 no_key = true;
+            } else if k == "verus" && !verus {
+                verus = true;
             } else {
-                return Err(err(k, "expected `repr`, `epoch`, `wire_name`, or `no_key`"));
+                return Err(err(
+                    k,
+                    "expected `repr`, `epoch`, `wire_name`, `no_key`, or `verus`",
+                ));
             }
             if !inp.is_empty() {
                 inp.parse::<Token![,]>()?;
@@ -262,6 +332,7 @@ fn parse_newtype_attrs(tokens: TokenStream) -> syn::Result<NewtypeAttrs> {
         epoch: epoch.unwrap_or(0),
         wire_name,
         no_key,
+        verus,
     })
 }
 
@@ -289,19 +360,20 @@ pub fn account(
 }
 
 /// Defines a nested Blubber record (`#[blubber::record]`, `#[blubber::record(fixed)]`,
-/// or `#[blubber::record(fixed, padded)]`) on a struct or `#[repr(u8)]` enum.
+/// `#[blubber::record(fixed, verus)]`, or `#[blubber::record(fixed, padded)]`) on a struct or `#[repr(u8)]` enum.
 #[proc_macro_attribute]
 pub fn record(
     attributes: proc_macro::TokenStream,
     input: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     run_macro(|lib| {
-        let (mut fixed, mut padded) = (false, false);
+        let (mut fixed, mut padded, mut verus) = (false, false, false);
         for m in parse_metas(attributes.into())? {
             match m {
                 Meta::Path(p) if p.is_ident("fixed") && !fixed => fixed = true,
                 Meta::Path(p) if p.is_ident("padded") && !padded => padded = true,
-                other => return Err(err(other, "expected `fixed` and/or `padded`")),
+                Meta::Path(p) if p.is_ident("verus") && !verus => verus = true,
+                other => return Err(err(other, "expected `fixed`, `padded`, and/or `verus`")),
             }
         }
         if padded && !fixed {
@@ -310,10 +382,20 @@ pub fn record(
                 "`padded` requires `fixed`",
             ));
         }
+        if verus && !fixed {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "`verus` on `#[blubber::record]` requires `fixed`",
+            ));
+        }
         match syn::parse2::<Item>(input.into())? {
             Item::Struct(s) if padded => Err(err(s.ident, "`padded` is only valid on fixed enums")),
-            Item::Struct(s) if fixed => struct_gen::expand_fixed_record(s, &lib),
+            Item::Struct(s) if fixed => struct_gen::expand_fixed_record(s, verus, &lib),
             Item::Struct(s) => struct_gen::expand_schema_struct(None, s, &lib),
+            Item::Enum(e) if verus => Err(err(
+                e.ident,
+                "`verus` is only supported on `#[blubber::record(fixed, verus)]` structs",
+            )),
             Item::Enum(e) if fixed => enum_gen::expand_fixed_enum(e, padded, &lib),
             Item::Enum(e) => enum_gen::expand_var_enum(e, &lib),
             other => Err(err(other, "`#[blubber::record]` requires a struct or enum")),

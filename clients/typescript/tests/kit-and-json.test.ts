@@ -152,6 +152,47 @@ describe('blubber-client/kit: fail-closed kitAccount & kitRegistry', () => {
     assert.equal(skipped.length, 2);
     assert.equal(skipped[0]!.namespace, 'kit:Note');
     assert.equal(skipped[1]!.namespace, 'kit:Flag');
+
+    // kitRegistry fetchProgram filters [0xFF; 8] tombstone accounts by default (`includeClosed?: false`)
+    const tomb = new Uint8Array(16);
+    tomb.fill(0xff, 0, 8);
+    tomb[12] = 2;
+    tomb[13] = 1;
+    const tombRpc = {
+      getProgramAccounts: () => ({
+        send: async () => [
+          { pubkey: ACCT_1, account: { data: [Buffer.from(Note.encode({ id: 1n, owner: PROG_A, body: 'live' })).toString('base64'), 'base64'], executable: false, lamports: 1_000_000n, owner: PROG_A, space: 64n } },
+          { pubkey: ACCT_2, account: { data: [Buffer.from(tomb).toString('base64'), 'base64'], executable: false, lamports: 1_000_000n, owner: PROG_A, space: 16n } },
+        ],
+      }),
+    } as any;
+    const liveOnly = await regKit.fetchProgram(tombRpc);
+    assert.equal(liveOnly.length, 1);
+    assert.equal(liveOnly[0]!.namespace, 'kit:Note');
+    await assert.rejects(() => regKit.fetchProgram(tombRpc, { includeClosed: true }), (e) => isBlubberError(e, 'Closed'));
+
+    // Unknown non-Blubber account whose byte 13 happens to be odd MUST still throw Discriminator (not be skipped as tombstone)
+    const oddUnknown = new Uint8Array(24);
+    oddUnknown[0] = 0x42;
+    oddUnknown[12] = 2;
+    oddUnknown[13] = 1;
+    const oddRpc = {
+      getProgramAccounts: () => ({
+        send: async () => [
+          { pubkey: PROG_B, account: { data: [Buffer.from(oddUnknown).toString('base64'), 'base64'], executable: false, lamports: 1_000_000n, owner: PROG_A, space: 24n } },
+        ],
+      }),
+    } as any;
+    await assert.rejects(() => regKit.fetchProgram(oddRpc), (e) => isBlubberError(e, 'Discriminator'));
+
+    // schema.codec.read(buf, o) returns exact [data, o + usedLen] even with trailing spare bytes
+    const padded = new Uint8Array(100);
+    const frame = Note.encode({ id: 7n, owner: PROG_A, body: 'abc' }, { storageLen: 64 });
+    padded.set(frame, 10);
+    const [decoded, endOff] = Note.codec.read(padded, 10);
+    assert.equal(decoded.id, 7n);
+    assert.equal(decoded.body, 'abc');
+    assert.equal(endOff, 10 + 16 + 8 + 32 + 3);
   });
 });
 
@@ -236,5 +277,15 @@ describe('blubber-client/json: lossless Wire v2 JSON roundtrips', () => {
     const filters = EncAcct.memcmpFilters({ encoding: 7 });
     assert.equal(filters.length, 2);
     assert.equal(filters[1]!.memcmp.offset, 16n);
+
+    // toJsonValue sorts map & set entries in canonical wire-key order regardless of JS insertion order
+    assert.deepEqual(
+      toJsonValue(b.map(b.str(), b.u8()), new Map([['z', 1], ['a', 2], ['m', 3]])),
+      [['a', 2], ['m', 3], ['z', 1]],
+    );
+    assert.deepEqual(
+      toJsonValue(b.set(b.i32()), new Set([10, -5, 0, -100])),
+      [-100, -5, 0, 10],
+    );
   });
 });

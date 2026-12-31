@@ -9,7 +9,7 @@ pub mod exercise;
 pub mod state;
 
 use blubber::guard::{self, IxCursor};
-use blubber::pinocchio::{self, Grow, Payer, RefundPolicy, StateAuth};
+use blubber::pinocchio::{self, Payer};
 use blubber::pinocchio_sdk::{
     cpi::invoke,
     error::ProgramError,
@@ -32,11 +32,12 @@ pub fn process_instruction(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let mut ix = IxCursor::new(instruction_data);
-    let opcode = ix.take_u8()?;
+    let opcode = ix.take::<u8>()?;
 
     if opcode == 1 {
         ix.finish()?;
-        return pinocchio::account_readonly::<MyAccount>(state, program_id).read_verified(|acct| {
+        pinocchio::verify::<MyAccount>(state, program_id)?;
+        return pinocchio::read::<MyAccount, _>(state, program_id, |acct| {
             let _: &str = acct.note()?;
             let _: Option<u64> = acct.balances()?.get(&acct.authority())?;
             let _ = acct.labels()?.get("k1")?;
@@ -54,66 +55,58 @@ pub fn process_instruction(
     match opcode {
         0 => {
             ix.finish()?;
-            pinocchio::create::<MyAccount>(
-                state,
-                program_id,
-                funding,
-                0,
-                StateAuth::Signer,
-                seed(actor),
-            )
+            let _ =
+                pinocchio::create::<MyAccount>(state, program_id, funding, 0, None, seed(actor))?;
+            Ok(())
         }
         2 => {
             ix.finish()?;
-            pinocchio::account::<MyAccount>(state, program_id)
-                .authorize(|acct| guard::require_authority(acct.authority(), &actor))?
-                .grow(Grow::Spare {
-                    bytes: 1024,
-                    payer: funding,
-                })?
-                .edit(|mut acct| Ok(exercise::exercise(&mut acct, actor)?))?;
-            let _ = pinocchio::account::<MyAccount>(state, program_id)
-                .authorize(|acct| guard::require_authority(acct.authority(), &actor))?
-                .trim(RefundPolicy::IfRentExempt(payer))?;
+            let mut h = pinocchio::open::<MyAccount>(state, program_id, |acct| {
+                guard::require_authority(acct.authority(), &actor)
+            })?;
+            h.reserve(1024, funding)?;
+            h.edit(|mut acct| Ok(exercise::exercise(&mut acct, actor)?))?;
+            let _ = h.trim(Some(payer))?;
             Ok(())
         }
         3 => {
             let reenter = if ix.is_empty() {
                 false
             } else {
-                let flag = ix.take_bool()?;
+                let flag = ix.take::<bool>()?;
                 ix.finish()?;
                 flag
             };
-            pinocchio::account::<MyAccount>(state, program_id)
-                .authorize(|acct| guard::require_authority(acct.authority(), &actor))?
-                .cpi_locked(|locked_state, _tok| {
-                    if !reenter {
-                        return Ok(());
-                    }
-                    let [self_prog, ..] = rest else {
-                        return Err(ProgramError::NotEnoughAccountKeys);
-                    };
-                    guard::require_program(self_prog, program_id)?;
-                    let state_ref: &AccountView = &*locked_state;
-                    let metas = [
-                        InstructionAccount::readonly(state_ref.address()),
-                        InstructionAccount::readonly(payer.address()),
-                        InstructionAccount::readonly(system_program.address()),
-                    ];
-                    let cpi = InstructionView {
-                        program_id: self_prog.address(),
-                        accounts: &metas,
-                        data: &[1],
-                    };
-                    invoke(&cpi, &[state_ref, payer, system_program])
-                })
+            let mut h = pinocchio::open::<MyAccount>(state, program_id, |acct| {
+                guard::require_authority(acct.authority(), &actor)
+            })?;
+            pinocchio::cpi_locked(&mut h, |[state_ref]| {
+                if !reenter {
+                    return Ok(());
+                }
+                let [self_prog, ..] = rest else {
+                    return Err(ProgramError::NotEnoughAccountKeys);
+                };
+                guard::require_program(self_prog, program_id)?;
+                let metas = [
+                    InstructionAccount::readonly(state_ref.address()),
+                    InstructionAccount::readonly(payer.address()),
+                    InstructionAccount::readonly(system_program.address()),
+                ];
+                let cpi = InstructionView {
+                    program_id: self_prog.address(),
+                    accounts: &metas,
+                    data: &[1],
+                };
+                invoke(&cpi, &[state_ref, payer, system_program])
+            })
         }
         4 => {
             ix.finish()?;
-            pinocchio::account::<MyAccount>(state, program_id)
-                .authorize(|acct| guard::require_authority(acct.authority(), &actor))?
-                .close(payer)
+            pinocchio::open::<MyAccount>(state, program_id, |acct| {
+                guard::require_authority(acct.authority(), &actor)
+            })?
+            .close(payer)
         }
         _ => Err(ProgramError::InvalidInstructionData),
     }
@@ -129,11 +122,12 @@ mod tests {
         let actor = Address::new_from_array([9; 32]);
         let mut buf = [0u8; 2048];
         let seed_used = state::MyAccount::init(&mut buf, state::seed(actor)).unwrap() as usize;
-        let _ = state::MyAccount::open_verified(&buf[..seed_used]).unwrap();
+        state::MyAccount::verify(&buf[..seed_used]).unwrap();
         state::MyAccount::edit(&mut buf, |mut acct| exercise::exercise(&mut acct, actor)).unwrap();
         let after_used = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
         assert!(after_used < seed_used, "tour shrinks net payload");
-        let view = state::MyAccount::open_verified(&buf[..after_used]).unwrap();
+        state::MyAccount::verify(&buf[..after_used]).unwrap();
+        let view = state::MyAccount::open(&buf[..after_used]).unwrap();
         assert_eq!(view.counter(), 1);
         assert_eq!(view.limits().unwrap().limit, 200);
         assert_eq!(view.opt_code().unwrap(), FixedOption::some(77));

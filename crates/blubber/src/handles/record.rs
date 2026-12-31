@@ -34,12 +34,17 @@ pub struct RecordRegion<'a> {
 }
 
 impl<'a> RecordRegion<'a> {
-    /// Validates minimum fixed + variable directory length and constructs [`RecordRegion<'a>`].
+    /// Validates minimum fixed + variable directory length (and exact length when `vc == 0`)
+    /// and constructs [`RecordRegion<'a>`].
     pub fn new(region: VarRegion<'a>, fl: u32, vc: u16) -> Result<Self> {
         let s = region.span()?;
+        let len = s.end - s.start;
         let min_len = check_add_u32(fl, if vc >= 2 { ((vc - 1) as u32) * 4 } else { 0 })?;
-        if s.end - s.start < min_len {
+        if len < min_len {
             return Err(err_at(K::Truncated, region.fixed_base + s.end));
+        }
+        if vc == 0 && len > fl {
+            return Err(err_at(K::InvalidBoundary, region.fixed_base + s.start + fl));
         }
         let shift_base = region.live_shift();
         Ok(Self {

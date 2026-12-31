@@ -1,7 +1,7 @@
 //! Single enum reads and replacements using each library's native codec.
 
 use super::{owned, text_sum, AccountView, Address, ProgramError, String};
-use blubber::pinocchio::{self as blubber_pinocchio, Grow, Payer, RefundPolicy};
+use blubber::pinocchio::{self as blubber_pinocchio, Payer};
 use blubber::Str;
 use borsh::{BorshDeserialize, BorshSerialize};
 
@@ -118,14 +118,14 @@ fn blubber(
 ) -> Result<u64, ProgramError> {
     if op == READ {
         return if shape == VARIABLE {
-            blubber_pinocchio::account::<BlubberVariableRoot>(state, id).read(|root| {
+            blubber_pinocchio::read::<BlubberVariableRoot, _>(state, id, |root| {
                 Ok(match root.value()? {
                     BlubberVariableRef::Empty => 0,
                     BlubberVariableRef::Label(text) => text_sum(text),
                 })
             })
         } else {
-            blubber_pinocchio::account::<BlubberFixedRoot>(state, id).read(|root| {
+            blubber_pinocchio::read::<BlubberFixedRoot, _>(state, id, |root| {
                 Ok(match root.value()? {
                     BlubberFixed::Bid(n) => n,
                     BlubberFixed::Ask(n) => n ^ 1,
@@ -134,35 +134,23 @@ fn blubber(
         };
     }
     if shape == VARIABLE {
-        let grow = if switch {
-            Grow::None
-        } else {
-            Grow::Spare {
-                bytes: (GROWN_LABEL.len() - LABEL.len()) as u32,
-                payer: Payer::Prepaid,
-            }
-        };
-        let grown = blubber_pinocchio::account::<BlubberVariableRoot>(state, id)
-            .skip_auth()
-            .grow(grow)?;
+        let mut h = blubber_pinocchio::open::<BlubberVariableRoot>(state, id, |_| Ok(()))?;
         if switch {
-            grown.edit_and_trim(RefundPolicy::Keep, |mut root| {
-                Ok(root.set_value(BlubberVariableInit::Empty)?)
-            })?;
+            h.edit(|mut root| Ok(root.set_value(BlubberVariableInit::Empty)?))?;
+            let _ = h.trim(None)?;
         } else {
-            grown.edit(|mut root| Ok(root.set_value(BlubberVariableInit::Label(GROWN_LABEL))?))?;
+            h.reserve((GROWN_LABEL.len() - LABEL.len()) as u32, Payer::Prepaid)?;
+            h.edit(|mut root| Ok(root.set_value(BlubberVariableInit::Label(GROWN_LABEL))?))?;
         }
     } else {
-        blubber_pinocchio::account::<BlubberFixedRoot>(state, id)
-            .skip_auth()
-            .edit(|mut root| {
-                root.set_value(if switch {
-                    BlubberFixed::Ask(NEXT_AMOUNT)
-                } else {
-                    BlubberFixed::Bid(NEXT_AMOUNT)
-                });
-                Ok(())
-            })?;
+        blubber_pinocchio::open::<BlubberFixedRoot>(state, id, |_| Ok(()))?.edit(|mut root| {
+            root.set_value(if switch {
+                BlubberFixed::Ask(NEXT_AMOUNT)
+            } else {
+                BlubberFixed::Bid(NEXT_AMOUNT)
+            });
+            Ok(())
+        })?;
     }
     Ok(0)
 }

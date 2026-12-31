@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   asBytes, checkDepth, chk32, decodeFixedFields, decodeNode, discU64, enc, encodeAccountFrame,
-  encodeAccountInto, encodeBase58, encodeBase64, encodeUtf8, HEADER_LEN, getMeta, hasOwn,
+  encodeAccountInto, encodeBase58, encodeBase64, encodeUtf8, envMeta, HEADER_LEN, getMeta, hasOwn,
   inRange, isObj, isValidDisc, mapGet, mapHas, MAX_DEPTH, META, parseEnvelope, req, sub, toHex,
   U8, U64, viewAccount, viewAccountVerified, WIRE_VERSION,
   type AccountEncodeOptions, type AccountEnvelope, type AccountView, type Address, type Base58EncodedBytes,
@@ -54,7 +54,7 @@ export type FixedFieldMap = Readonly<Record<string, AnyFixedSchema>>;
 export type StructOut<F extends FieldMap> = Simplify<{ readonly [K in keyof F]: Infer<F[K]> }>;
 export type StructIn<F extends FieldMap> = Simplify<{ readonly [K in keyof F]: InferInput<F[K]> }>;
 export type AllFixed<F extends FieldMap> = { [K in keyof F]: F[K]['fixedWidth'] extends number ? true : false }[keyof F] extends true ? true : false;
-export interface StructOptions<F extends FieldMap = FieldMap> { readonly wireNames?: Partial<Readonly<Record<keyof F & string, string>>>; }
+export interface StructOptions<_F extends FieldMap = FieldMap> { readonly wireNames?: Readonly<Record<string, string>>; }
 export interface StructSchema<F extends FieldMap = FieldMap, Fixed extends boolean = boolean> extends SchemaBase<StructOut<F>, StructIn<F>> { readonly kind: 'struct'; readonly fixedWidth: Fixed extends true ? number : number | null; readonly fields: F; readonly wireNames: Readonly<Record<string, string>>; }
 
 export interface VariantDef<N extends string, TOut, TIn, TSchema = unknown> { readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn; readonly variant: TSchema }; readonly name: N; readonly wireName?: string; readonly tag?: number; readonly payload?: AnySchema; readonly key?: string; }
@@ -196,11 +196,11 @@ const mkOpt = <S>(fx: boolean, child: AnySchema, tagged: boolean): S => {
 export function struct<F extends FieldMap>(fields: F, opts?: StructOptions<F>): StructSchema<F, AllFixed<F>> {
   const es = Object.entries(fields);
   req(inRange(es.length, 1, 0xffff) && !hasOwn(fields, '__proto__'));
-  const ff: [string, AnySchema, number][] = [], vf: [string, AnySchema][] = [], byName = new Map<string, readonly [AnySchema, number, boolean]>(), wireNames: Record<string, string> = {}, seenWn = new Set<string>();
+  const ff: [string, AnySchema, number][] = [], vf: [string, AnySchema][] = [], byName = new Map<string, readonly [AnySchema, number, boolean]>(), wireNames: Record<string, string> = Object.create(null), seenWn = new Set<string>();
   let fb = 0, vmin = 0, md = 0;
   for (const [n, fs] of es) {
-    const wn = opts?.wireNames?.[n] ?? n, fw = fs.fixedWidth;
-    req(wn.length && !seenWn.has(wn) && seenWn.add(wn)); wireNames[n] = wn; md = Math.max(md, fs.depth);
+    const wn = opts?.wireNames && hasOwn(opts.wireNames, n) ? opts.wireNames[n] : n, fw = fs.fixedWidth;
+    req(typeof wn === 'string' && wn.length > 0 && !seenWn.has(wn) && seenWn.add(wn)); wireNames[n] = wn; md = Math.max(md, fs.depth);
     if (fw !== null) { ff.push([n, fs, fb]); byName.set(n, [fs, fb, true]); fb = chk32(fb + fw); }
     else { byName.set(n, [fs, vf.length, false]); vf.push([n, fs]); vmin = chk32(vmin + fs.minSize); }
   }
@@ -214,8 +214,9 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
   req(inRange(variants.length, 1, 256));
   let next = 0;
   const sorted: ResolvedVariantDef[] = variants.map((v) => {
-    const tag = v.tag ?? next, wn = opts?.wireNames?.[v.name] ?? v.wireName ?? v.name;
-    req(inRange(tag, 0, 255) && wn.length); next = tag + 1;
+    const tag = v.tag ?? next;
+    const wn = (opts?.wireNames && hasOwn(opts.wireNames, v.name) ? opts.wireNames[v.name] : undefined) ?? v.wireName ?? v.name;
+    req(v.name !== '__proto__' && inRange(tag, 0, 255) && typeof wn === 'string' && wn.length > 0); next = tag + 1;
     return { ...v, tag, wireName: wn };
   }).sort((a, b) => a.tag - b.tag);
   const byTag: ResolvedVariantDef[] = [], byName = new Map<string, ResolvedVariantDef>(), seenWn = new Set<string>();
@@ -251,7 +252,7 @@ export function account<Namespace extends string, F extends FieldMap>(namespace:
     const data = pfx
       ? (req(bytes.length >= sliceLen, 'Truncated', HEADER_LEN), ff.length ? decodeFixedFields(ff, bytes, HEADER_LEN, HEADER_LEN, md - 1) : (req(md > 1, 'DepthExceeded'), {}))
       : decodeNode(root, sub(bytes, HEADER_LEN, h.usedLen), HEADER_LEN, md);
-    return { data, discriminator: disc.slice(), usedLen: h.usedLen, storageLen: sl, spareLen: sl === null ? null : sl - h.usedLen, editGen: h.editGen };
+    return { data, discriminator: disc.slice(), ...envMeta(h, sl) };
   };
   const decodeEnvelope = (b: ReadonlyUint8Array | Uint8Array, o?: DecodeOptions) => parse(b, o, false);
   const decode = (b: ReadonlyUint8Array | Uint8Array, o?: DecodeOptions) => decodeEnvelope(b, o).data;
@@ -261,8 +262,8 @@ export function account<Namespace extends string, F extends FieldMap>(namespace:
   const encF = (f: string, v: unknown): readonly [number, Uint8Array] => { const h = byName.get(f); req(h?.[2]); try { return [HEADER_LEN + h[1], enc(h[0], v, dDepth, false)]; } catch (e) { prependErrorPath(e, f); } };
   const codec: BlubberCodec<StructIn<F>, StructOut<F>> = {
     decode: (b, o = 0) => codec.read(b, o)[0],
-    read: (b, o) => { const r = asBytes(b); return req(inRange(o, 0, r.length), 'InvalidBoundary', o), [decode(sub(r, o)), r.length]; },
-    encode: (v) => encodeAccountFrame(api, v), write: (v, b, o) => encodeAccountInto(api, v, b, o), getSizeFromValue: (v) => encodeAccountFrame(api, v).length,
+    read: (b, o) => { const r = asBytes(b); req(inRange(o, 0, r.length), 'InvalidBoundary', o); const e = decodeEnvelope(sub(r, o)); return [e.data, o + e.usedLen]; },
+    encode: (v) => encodeAccountFrame(api, v), write: (v, b, o) => encodeAccountInto(api, v, b, o), getSizeFromValue: (v) => codec.encode(v).length,
   };
   const api: AccountSchema<Namespace, F> = {
     namespace, epoch, maxDepth: dDepth, schema: root,
@@ -335,11 +336,11 @@ const prims = /* @__PURE__ */ (() => {
 })();
 
 const mkVar = (name: string, a: any, rest: any[], named: boolean): any => {
-  const tag = typeof a === 'number' ? a : undefined, ps: any[] = tag === undefined ? [a, ...rest] : rest;
-  let payload: any, key: string | undefined;
-  if (named) { const f = ps[0]; req(ps.length >= 1 && ps.length <= 2 && isObj(f) && !hasOwn(f, '__kind') && !hasOwn(f, '__proto__')); payload = struct(f as FieldMap, ps[1]); }
-  else { req(ps.length > 0 && ps.every(isObj)); payload = ps.length > 1 ? struct(Object.fromEntries(ps.entries()) as unknown as FieldMap) : ps[0]; if (ps.length === 1) key = 'value'; }
-  return { name, ...(tag !== undefined ? { tag } : {}), payload, ...(key ? { key } : {}) };
+  const tag = typeof a === 'number' ? a : undefined, ps: any[] = tag === undefined ? [a, ...rest] : rest, out: any = { name };
+  if (tag !== undefined) out.tag = tag;
+  if (named) { const f = ps[0]; req(ps.length >= 1 && ps.length <= 2 && isObj(f) && !hasOwn(f, '__kind') && !hasOwn(f, '__proto__')); out.payload = struct(f as FieldMap, ps[1]); }
+  else { req(ps.length > 0 && ps.every(isObj)); out.payload = ps.length > 1 ? struct(Object.fromEntries(ps.entries()) as unknown as FieldMap) : ps[0]; if (ps.length === 1) out.key = 'value'; }
+  return out;
 };
 
 /** Blubber schema & account builder namespace (`b.*`). */

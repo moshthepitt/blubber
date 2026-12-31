@@ -253,6 +253,8 @@ pub fn set_nested_record_field<T: Schema>(
 
 /// Type-alias-safe field dispatch for `#[blubber::account]` and `#[blubber::record]` generated accessors.
 pub trait FieldAccess: Schema {
+    /// Field representation inside an account's `Prefix` struct (`Self` for `Fixed`, [`crate::Var`] for variable fields).
+    type PrefixField: Copy + 'static;
     /// Return type of immutable field getters.
     type ReadOut<'a>;
     /// Return type of root `AccountMut` field accessors.
@@ -263,6 +265,10 @@ pub trait FieldAccess: Schema {
     type SetVal<'v>;
     /// Return type of `set_<field>`.
     type SetOut;
+    /// Decodes this field's prefix value from the account's fixed prefix slice (no-op returning `Var` for variable fields).
+    fn read_prefix_field(fixed_bytes: &[u8], slot: u32) -> Result<Self::PrefixField>;
+    /// Encodes this field's prefix value into the account's fixed prefix slice (no-op for variable fields).
+    fn write_prefix_field(val: &Self::PrefixField, fixed_dst: &mut [u8], slot: u32) -> Result<()>;
     /// Reads this field from a validated struct payload slice.
     fn read_struct_field<'a>(
         b: &'a [u8],
@@ -295,11 +301,34 @@ pub trait FieldAccess: Schema {
 
 #[allow(clippy::needless_lifetimes)]
 impl<T: Fixed> FieldAccess for T {
+    type PrefixField = T;
     type ReadOut<'a> = FixedOut<T>;
     type RootMutOut<'a> = FixedOut<T>;
     type NestedMutOut<'a> = FixedOut<T>;
     type SetVal<'v> = T;
     type SetOut = ();
+    #[inline(always)]
+    fn read_prefix_field(fixed_bytes: &[u8], off: u32) -> Result<T> {
+        let s = off as usize;
+        let e = check_add_u32(off, T::SIZE)? as usize;
+        let sl = fixed_bytes.get(s..e).ok_or_else(|| {
+            err_at(
+                K::Truncated,
+                checked_u32(fixed_bytes.len()).unwrap_or(u32::MAX),
+            )
+        })?;
+        T::decode(sl).map_err(|err| err.rebase(16 + off))
+    }
+    #[inline(always)]
+    fn write_prefix_field(val: &T, fixed_dst: &mut [u8], off: u32) -> Result<()> {
+        let s = off as usize;
+        let e = check_add_u32(off, T::SIZE)? as usize;
+        let sl = fixed_dst
+            .get_mut(s..e)
+            .ok_or_else(|| err_at(K::Truncated, off))?;
+        val.encode_into(sl);
+        Ok(())
+    }
     #[inline(always)]
     fn read_struct_field<'a>(b: &'a [u8], base: u32, _: u32, _: u16, off: u32) -> FixedOut<T> {
         read_fixed_in::<T>(b, base, off)
@@ -329,11 +358,14 @@ impl<T: Fixed> FieldAccess for T {
 macro_rules! impl_var_field_access {
     ([$($gen:tt)*] $ty:ty => $ctor:expr) => {
         impl<$($gen)*> FieldAccess for $ty {
+            type PrefixField = crate::schema::Var;
             type ReadOut<'a> = Result<Self::Ref<'a>>;
             type RootMutOut<'a> = Self::Mut<'a>;
             type NestedMutOut<'a> = Result<Self::Mut<'a>>;
             type SetVal<'v> = Self::Init<'v>;
             type SetOut = Result<()>;
+            #[inline(always)] fn read_prefix_field(_: &[u8], _: u32) -> Result<crate::schema::Var> { Ok(crate::schema::Var) }
+            #[inline(always)] fn write_prefix_field(_: &crate::schema::Var, _: &mut [u8], _: u32) -> Result<()> { Ok(()) }
             #[inline(always)] fn read_struct_field<'a>(b: &'a [u8], base: u32, fl: u32, vc: u16, ord: u32) -> Result<Self::Ref<'a>> { read_struct_var_field::<Self>(b, base, fl, vc, ord as u16) }
             #[inline(always)] fn read_root_field<'a>(buf: &'a AccountEdit<'_>, vc: u16, ord: u32) -> Result<Self::Ref<'a>> { buf.read_var_field::<Self>(ord as u16, vc) }
             #[inline(always)] fn root_field_mut<'a>(buf: &'a mut AccountEdit<'_>, vc: u16, ord: u32) -> Self::Mut<'a> { $ctor(buf.var_region(ord as u16, vc)) }

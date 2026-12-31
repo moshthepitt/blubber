@@ -1,4 +1,4 @@
-//! Comprehensive SBF Pinocchio v2 lifecycle acceptance suite for Blubber v0.6.
+//! Comprehensive SBF Pinocchio lifecycle acceptance suite for Blubber.
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +25,11 @@ fn mollusk() -> Mollusk {
     let mut vm = Mollusk::default();
     vm.add_program(&OWNER, "blubber_borrow_resize");
     vm
+}
+
+fn open_checked(bytes: &[u8]) -> blubber::Result<blubber_borrow_resize::LifecycleVaultRef<'_>> {
+    LifecycleVault::verify(bytes)?;
+    LifecycleVault::open(bytes)
 }
 
 fn used_len(bytes: &[u8]) -> usize {
@@ -73,7 +78,7 @@ fn create_signer_canonical_pda_and_pda_payer() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     let st = res.get_account(&STATE).unwrap();
-    let v = LifecycleVault::open_verified(&st.data).unwrap();
+    let v = open_checked(&st.data).unwrap();
     assert_eq!(v.authority(), PAYER);
     assert_eq!(st.data.len(), used_len(&st.data) + 64);
 
@@ -99,7 +104,7 @@ fn create_signer_canonical_pda_and_pda_payer() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     assert_eq!(
-        LifecycleVault::open_verified(&res_pda.get_account(&pda_state).unwrap().data)
+        open_checked(&res_pda.get_account(&pda_state).unwrap().data)
             .unwrap()
             .authority(),
         PAYER
@@ -127,7 +132,7 @@ fn create_signer_canonical_pda_and_pda_payer() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     assert_eq!(
-        LifecycleVault::open_verified(&res_pp.get_account(&STATE).unwrap().data)
+        open_checked(&res_pp.get_account(&STATE).unwrap().data)
             .unwrap()
             .authority(),
         pda_payer
@@ -166,12 +171,12 @@ fn authorize_before_growth_does_zero_cpis_on_wrong_authority() {
 }
 
 #[test]
-fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
+fn reserve_prepaid_pda_and_trim_close_lifecycle() {
     let vm = mollusk();
     let data = seeded_bytes(PAYER, 32);
     let st = seeded_account(&vm, data);
 
-    // 1. Grow::None succeeds with 0 CPIs when spare covers
+    // 1. Handle::edit succeeds with 0 CPIs when spare covers
     let res = vm.process_and_validate_instruction(
         &Instruction {
             program_id: OWNER,
@@ -181,11 +186,11 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
         &[(STATE, st.clone())],
         &[Check::success(), Check::inner_instruction_count(0)],
     );
-    let v = LifecycleVault::open_verified(&res.get_account(&STATE).unwrap().data).unwrap();
+    let v = open_checked(&res.get_account(&STATE).unwrap().data).unwrap();
     assert_eq!(v.counter(), 1);
     assert_eq!(v.scores().unwrap().len(), Ok(2));
 
-    // 2. Grow::None fails with Capacity when spare is 0
+    // 2. Handle::edit fails with Capacity when spare is 0
     let tight = seeded_account(&vm, seeded_bytes(PAYER, 0));
     vm.process_and_validate_instruction(
         &Instruction {
@@ -212,7 +217,7 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
     );
     assert_eq!(rollback.resulting_accounts, vec![(STATE, st.clone())]);
 
-    // 4. Grow::Spare with Payer::Prepaid skips Rent::get(), so underfunded prepaid resizes
+    // 4. Handle::reserve with Payer::Prepaid skips Rent::get(), so underfunded prepaid resizes
     //    are caught at runtime commit (InsufficientFundsForRent / AccountNotRentExempt).
     let mut rent_vm = mollusk();
     rent_vm.config.panic = false;
@@ -235,7 +240,7 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
     );
     assert!(prepaid_underfunded.inner_instructions.is_empty());
 
-    // 5. Grow::Spare with Payer::Pda grows and pays rent via invoke_signed
+    // 5. Handle::reserve with Payer::Pda grows and pays rent via invoke_signed
     let (pda_payer, pbump) = Pubkey::find_program_address(&[b"treasury"], &OWNER);
     let res_pda = vm.process_and_validate_instruction(
         &Instruction {
@@ -257,7 +262,7 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
     let grown = res_pda.get_account(&STATE).unwrap().clone();
     assert!(grown.data.len() > used_len(&grown.data));
 
-    // 6. Explicit trim with RefundPolicy::Always shrinks to exact used_len and refunds surplus
+    // 6. Explicit trim(Some(recipient)) shrinks to exact used_len and refunds freed rent
     let trimmed = vm.process_and_validate_instruction(
         &Instruction {
             program_id: OWNER,
@@ -324,7 +329,7 @@ fn grow_none_spare_prepaid_pda_and_trim_close_lifecycle() {
 }
 
 #[test]
-fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
+fn cpi_reopen_cpi_lock_nested_edit_and_disjoint_transfer() {
     let vm = mollusk();
 
     // 1. Edit -> self-CPI verified read -> second edit in ONE instruction
@@ -351,7 +356,7 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
         &accounts,
         &[Check::success(), Check::inner_instruction_count(2)],
     );
-    let view = LifecycleVault::open_verified(&res.get_account(&STATE).unwrap().data).unwrap();
+    let view = open_checked(&res.get_account(&STATE).unwrap().data).unwrap();
     assert_eq!(view.counter(), 11);
     assert_eq!(view.notes().unwrap().len(), Ok(2));
 
@@ -378,7 +383,7 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
         ],
     );
 
-    // 3. edit_pair transfers counter across two distinct vaults and rejects duplicate accounts
+    // 3. Nested dual-handle edit transfers counter across two distinct vaults and rejects duplicate accounts
     let mut a_buf = seeded_bytes(PAYER, 0);
     LifecycleVault::edit(&mut a_buf, |mut v| {
         v.set_counter(50);
@@ -404,13 +409,13 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
         &[Check::success()],
     );
     assert_eq!(
-        LifecycleVault::open_verified(&pair_res.get_account(&STATE).unwrap().data)
+        open_checked(&pair_res.get_account(&STATE).unwrap().data)
             .unwrap()
             .counter(),
         30
     );
     assert_eq!(
-        LifecycleVault::open_verified(&pair_res.get_account(&STATE_B).unwrap().data)
+        open_checked(&pair_res.get_account(&STATE_B).unwrap().data)
             .unwrap()
             .counter(),
         20
@@ -446,7 +451,7 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
     )
     .unwrap() as usize;
     buf.truncate(used);
-    let res3 = vm.process_and_validate_instruction(
+    let disjoint_res = vm.process_and_validate_instruction(
         &Instruction {
             program_id: OWNER,
             accounts: vec![AccountMeta::new(STATE, false)],
@@ -455,15 +460,15 @@ fn cpi_reopen_cpi_lock_edit_pair_and_disjoint_transfer() {
         &[(STATE, seeded_account(&vm, buf))],
         &[Check::success(), Check::inner_instruction_count(0)],
     );
-    let v3 = LifecycleVault::open_verified(&res3.get_account(&STATE).unwrap().data).unwrap();
-    let bal = v3.balances().unwrap();
+    let vault = open_checked(&disjoint_res.get_account(&STATE).unwrap().data).unwrap();
+    let bal = vault.balances().unwrap();
     assert_eq!(bal.get(&a).unwrap(), Some(400));
     assert_eq!(bal.get(&b).unwrap(), Some(199));
     assert_eq!(bal.get(&c).unwrap(), Some(11));
 }
 
 #[test]
-fn dual_pda_create_edit_verified_and_refund_policies() {
+fn dual_pda_create_verify_edit_and_trim_refunds() {
     let vm = mollusk();
 
     // 1. Dual-PDA create: PDA state funded by PDA payer
@@ -487,10 +492,10 @@ fn dual_pda_create_edit_verified_and_refund_policies() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     let st_dual = res_dual.get_account(&pda_state).unwrap();
-    let v_dual = LifecycleVault::open_verified(&st_dual.data).unwrap();
+    let v_dual = open_checked(&st_dual.data).unwrap();
     assert_eq!(v_dual.authority(), pda_payer);
 
-    // 2. edit_verified + edit return computed values via return data
+    // 2. verify + edit return computed values via return data
     let res_with = vm.process_and_validate_instruction(
         &Instruction {
             program_id: OWNER,
@@ -505,33 +510,16 @@ fn dual_pda_create_edit_verified_and_refund_policies() {
     expected_ret[8..16].copy_from_slice(&7u64.to_le_bytes());
     assert_eq!(res_with.return_data, expected_ret);
     assert_eq!(
-        LifecycleVault::open_verified(&res_with.get_account(&pda_state).unwrap().data)
+        open_checked(&res_with.get_account(&pda_state).unwrap().data)
             .unwrap()
             .counter(),
         7
     );
 
-    // 3. RefundPolicy::Always to dust recipient -> RentShortfall
+    // 3. trim(Some(dust_recipient)) shrinks data and keeps dust surplus (zero bricking).
     let dust_recipient = Pubkey::new_from_array([42; 32]);
     let data_spare = seeded_bytes(PAYER, 32);
-    vm.process_and_validate_instruction(
-        &Instruction {
-            program_id: OWNER,
-            accounts: vec![
-                AccountMeta::new(STATE, false),
-                AccountMeta::new(dust_recipient, false),
-            ],
-            data: vec![10],
-        },
-        &[
-            (STATE, seeded_account(&vm, data_spare.clone())),
-            (dust_recipient, Account::new_with_data(0, vec![], &SYSTEM)),
-        ],
-        &[Check::err(Error::from(ErrorKind::RentShortfall).into())],
-    );
-
-    // 4. RefundPolicy::IfRentExempt to dust recipient -> trims data, keeps surplus!
-    let orig_acct = seeded_account(&vm, data_spare);
+    let orig_acct = seeded_account(&vm, data_spare.clone());
     let orig_lam = orig_acct.lamports;
     let if_res = vm.process_and_validate_instruction(
         &Instruction {
@@ -552,6 +540,89 @@ fn dual_pda_create_edit_verified_and_refund_policies() {
     assert_eq!(st_after.data.len(), used_len(&st_after.data));
     assert_eq!(st_after.lamports, orig_lam);
     assert_eq!(if_res.get_account(&dust_recipient).unwrap().lamports, 0);
+
+    // 4. Surplus preservation: trim(Some(funded_recipient)) ONLY refunds freed rent,
+    //    NEVER siphoning pre-existing +1_000_000 surplus SOL!
+    let mut rich_acct = seeded_account(&vm, data_spare);
+    let surplus_sol = 1_000_000u64;
+    rich_acct.lamports += surplus_sol;
+    let old_min = vm.sysvars.rent.minimum_balance(rich_acct.data.len());
+    let new_min = vm.sysvars.rent.minimum_balance(used_len(&rich_acct.data));
+    let expected_freed = old_min - new_min;
+    let cap_res = vm.process_and_validate_instruction(
+        &Instruction {
+            program_id: OWNER,
+            accounts: vec![
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(PAYER, false),
+            ],
+            data: vec![10],
+        },
+        &[
+            (STATE, rich_acct),
+            (PAYER, Account::new_with_data(BALANCE, vec![], &SYSTEM)),
+        ],
+        &[Check::success()],
+    );
+    assert_eq!(
+        cap_res.get_account(&PAYER).unwrap().lamports,
+        BALANCE + expected_freed
+    );
+    assert_eq!(
+        cap_res.get_account(&STATE).unwrap().lamports,
+        new_min + surplus_sol
+    );
+
+    // 4b. Repeat trim -> reserve(Prepaid) -> trim on a single handle MUST NOT
+    //     refund a second time from pre-existing surplus SOL (`initial_len` lowered on trim).
+    let mut rich_repeat = seeded_account(&vm, seeded_bytes(PAYER, 64));
+    rich_repeat.lamports += surplus_sol;
+    let old_min_64 = vm.sysvars.rent.minimum_balance(rich_repeat.data.len());
+    let new_min_64 = vm.sysvars.rent.minimum_balance(used_len(&rich_repeat.data));
+    let expected_first = old_min_64 - new_min_64;
+    let rep_res = vm.process_and_validate_instruction(
+        &Instruction {
+            program_id: OWNER,
+            accounts: vec![
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(PAYER, false),
+            ],
+            data: vec![21, 64, 0],
+        },
+        &[
+            (STATE, rich_repeat.clone()),
+            (PAYER, Account::new_with_data(BALANCE, vec![], &SYSTEM)),
+        ],
+        &[Check::success()],
+    );
+    let r1 = u64::from_le_bytes(rep_res.return_data[0..8].try_into().unwrap());
+    let r2 = u64::from_le_bytes(rep_res.return_data[8..16].try_into().unwrap());
+    assert_eq!(r1, expected_first, "first trim refunds exact freed rent");
+    assert_eq!(r2, 0, "second trim after prepaid regrow must refund 0");
+    assert_eq!(
+        rep_res.get_account(&STATE).unwrap().lamports,
+        new_min_64 + surplus_sol,
+        "surplus SOL must remain 100% intact"
+    );
+
+    // 4c. Duplicate AccountView ABA trim -> reserve(Prepaid) -> h2.trim MUST fail
+    //     with CpiLocked because resize bumps edit_gen monotonically.
+    vm.process_and_validate_instruction(
+        &Instruction {
+            program_id: OWNER,
+            accounts: vec![
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(STATE, false),
+                AccountMeta::new(PAYER, false),
+            ],
+            data: vec![22, 64, 0],
+        },
+        &[
+            (STATE, rich_repeat),
+            (PAYER, Account::new_with_data(BALANCE, vec![], &SYSTEM)),
+        ],
+        &[Check::err(Error::from(ErrorKind::CpiLocked).into())],
+    );
 
     // 5. close to dust recipient with tiny lamports -> RentShortfall
     let mut dust_state = seeded_account(&vm, seeded_bytes(PAYER, 0));
@@ -576,12 +647,12 @@ fn dual_pda_create_edit_verified_and_refund_policies() {
 #[test]
 fn migrate_covers_prepaid_signer_pda_reserve_and_tail_zeroing() {
     let vm = mollusk();
-    let make_legacy = |authority: Pubkey, counter: u64, fee0: u16, extra: usize, fill: u8| {
+    let make_legacy = |authority: Pubkey, counter: u64, base_fee: u16, extra: usize, fill: u8| {
         let mut data = vec![fill; 50 + extra];
         data[..8].copy_from_slice(b"LEGACY01");
         data[8..40].copy_from_slice(authority.as_ref());
         data[40..48].copy_from_slice(&counter.to_le_bytes());
-        data[48..50].copy_from_slice(&fee0.to_le_bytes());
+        data[48..50].copy_from_slice(&base_fee.to_le_bytes());
         data
     };
 
@@ -605,7 +676,7 @@ fn migrate_covers_prepaid_signer_pda_reserve_and_tail_zeroing() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     let st_signer = res_signer.get_account(&STATE).unwrap();
-    let v_signer = LifecycleVault::open_verified(&st_signer.data).unwrap();
+    let v_signer = open_checked(&st_signer.data).unwrap();
     let u_signer = used_len(&st_signer.data);
     assert_eq!(v_signer.authority(), PAYER);
     assert_eq!(v_signer.counter(), 42);
@@ -627,7 +698,7 @@ fn migrate_covers_prepaid_signer_pda_reserve_and_tail_zeroing() {
         &[Check::success(), Check::inner_instruction_count(0)],
     );
     let st_prepaid = res_prepaid.get_account(&STATE).unwrap();
-    let v_prepaid = LifecycleVault::open_verified(&st_prepaid.data).unwrap();
+    let v_prepaid = open_checked(&st_prepaid.data).unwrap();
     let u_prepaid = used_len(&st_prepaid.data);
     assert_eq!(st_prepaid.data.len(), orig_len);
     assert_eq!(v_prepaid.authority(), ATTACKER);
@@ -656,7 +727,7 @@ fn migrate_covers_prepaid_signer_pda_reserve_and_tail_zeroing() {
         &[Check::success(), Check::inner_instruction_count(1)],
     );
     let st_pda = res_pda.get_account(&STATE).unwrap();
-    let v_pda = LifecycleVault::open_verified(&st_pda.data).unwrap();
+    let v_pda = open_checked(&st_pda.data).unwrap();
     assert_eq!(v_pda.counter(), 7);
     assert_eq!(st_pda.data.len(), used_len(&st_pda.data) + 16);
 

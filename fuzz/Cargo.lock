@@ -10,7 +10,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "blubber"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "blubber-core",
  "blubber-derive",
@@ -20,14 +20,14 @@ dependencies = [
 
 [[package]]
 name = "blubber-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "vstd",
 ]
 
 [[package]]
 name = "blubber-derive"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -37,12 +37,24 @@ dependencies = [
 
 [[package]]
 name = "blubber-fuzz"
-version = "0.7.0"
+version = "0.8.0"
+dependencies = [
+ "blubber-fuzz-replay",
+ "libfuzzer-sys",
+]
+
+[[package]]
+name = "blubber-fuzz-replay"
+version = "0.8.0"
 dependencies = [
  "blubber",
  "blubber-core",
- "libfuzzer-sys",
+ "blubber-model",
 ]
+
+[[package]]
+name = "blubber-model"
+version = "0.8.0"
 
 [[package]]
 name = "cc"

@@ -1,4 +1,4 @@
-//! Stable v0.7 faults (all 33 contiguous variants) and lossless SDK error conversions.
+//! Stable v0.8 faults (all 33 contiguous variants) and lossless SDK error conversions.
 
 use blubber::{Error, ErrorKind};
 use solana_program_error::ProgramError;
@@ -66,7 +66,7 @@ fn error_codes_faults() {
     };
     assert_eq!(ProgramError::from(error), expected);
     assert_eq!(Error::from(kind_a), Error::new(kind_a, Error::NO_OFFSET));
-    kani::cover!(a == 32, "last v0.7 fault (CpiLocked=33) included");
+    kani::cover!(a == 32, "last v0.8 fault (CpiLocked=33) included");
 }
 
 #[kani::proof]

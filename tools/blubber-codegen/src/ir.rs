@@ -405,6 +405,7 @@ fn visit_type<'a>(
             let (mut prev, mut ns, mut wns) = (None, BTreeSet::new(), BTreeSet::new());
             for v in variants {
                 let ok = prev.is_none_or(|p| v.tag > p)
+                    && v.name != "__proto__"
                     && uniq(&mut ns, &mut wns, &v.name, &v.wire_name);
                 req(ok, "invalid or duplicate variant")?;
                 prev = Some(v.tag);

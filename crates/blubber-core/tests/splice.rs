@@ -57,7 +57,7 @@ fn splice_region_grow_shrink_and_ancestor_runs() {
     assert!(var[23..40].iter().all(|&b| b == 0xEE));
 
     // Shrink "ABCDE" -> "Z" (delta = -4) with count patch
-    let runs2 = [DirRun {
+    let shrink_runs = [DirRun {
         offset: 4,
         count: 2,
         stride: 4,
@@ -75,7 +75,7 @@ fn splice_region_grow_shrink_and_ancestor_runs() {
             offset: 0,
             new_count: 9,
         }),
-        &runs2,
+        &shrink_runs,
     )
     .unwrap();
     assert_eq!(new_used, 31);
@@ -125,7 +125,7 @@ fn splice_region_rejects_non_monotone_and_capacity_without_writes() {
 
     // Fix monotonicity, then exceed capacity -> ErrorKind::Capacity with 0 writes
     var[4..8].copy_from_slice(&6u32.to_le_bytes());
-    let before2 = var.clone();
+    let before_err = var.clone();
     let err = splice_region(
         &mut used,
         12,
@@ -144,7 +144,7 @@ fn splice_region_rejects_non_monotone_and_capacity_without_writes() {
         }
     ));
     assert_eq!(used, 28);
-    assert_eq!(var, before2);
+    assert_eq!(var, before_err);
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn splice_reserve_mixed_u32_stride8_and_u16_stride2_chunked_nested_at_mut() {
         DirRun::new_u32(12, 1, 8, list_used - 16, true),
         DirRun::new_u16(m0_after.inner_dir_off + 2, 1, m0_after.payload_len, true),
     ];
-    let slot2 = splice_reserve(
+    let slot_after = splice_reserve(
         &mut used,
         fixed_base,
         &mut var,
@@ -473,7 +473,7 @@ fn splice_reserve_mixed_u32_stride8_and_u16_stride2_chunked_nested_at_mut() {
         &runs_shrink,
     )
     .unwrap();
-    var[slot2.start as usize..slot2.end as usize].copy_from_slice(b"B");
+    var[slot_after.start as usize..slot_after.end as usize].copy_from_slice(b"B");
     list_used = used - fixed_base;
     assert_eq!(
         validate_chunked_list_structure(&var[..list_used as usize], 3),
@@ -711,10 +711,10 @@ fn patch_dir_runs_u32_and_u16_positive_negative_and_zero_writes() {
     // 8. Non-monotone u16 run -> Err(InvalidBoundary), 0 bytes written (run 0 untouched)!
     buf[20..22].copy_from_slice(&20u16.to_le_bytes());
     buf[22..24].copy_from_slice(&10u16.to_le_bytes());
-    let snap2 = buf.clone();
+    let snap_before_err = buf.clone();
     assert_eq!(
         patch_dir_runs(&mut buf, &runs, 1, 32),
         Err(Error::new(ErrorKind::InvalidBoundary, 22))
     );
-    assert_eq!(buf, snap2);
+    assert_eq!(buf, snap_before_err);
 }

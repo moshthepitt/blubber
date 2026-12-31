@@ -1,124 +1,130 @@
-//! Zero-heap backward/forward in-place migration and suffix transformation helpers.
+//! Zero-heap, Verus-verified in-place account migrations (stale-byte-proof).
 //!
-//! Every entry point validates all preconditions before writing byte 0 (zero writes on `Err`),
-//! shifts bytes through Verus-verified [`blubber_core::move_bytes`], allocates zero heap memory,
-//! and writes the 8-byte account discriminator **last**.
+//! Both functions enforce:
+//! - Rejection of closed tombstones, `FLAG_CLOSED`, and `FLAG_CPI_LOCK` before any mutation.
+//! - Overlap-safe tail shifting via [`blubber_core::move_bytes`].
+//! - Mandatory zero-fill of `[16 .. new_prefix_len)` (eliminating stale prefix bytes)
+//!   and `[new_used_len .. bytes.len())`.
+//! - Full `New::validate` over the migrated payload BEFORE publishing the new header.
+//! - Writing `New::DISCRIMINATOR` strictly **last** (`edit_gen++` for account migrations, `0` for legacy).
 
-use blubber_core::envelope::{
-    self as env, HEADER_LEN as HDR, TOMBSTONE_DISCRIMINATOR as TOMB, UNINIT_DISCRIMINATOR as UNINIT,
+use blubber_core::envelope::HEADER_LEN as HDR;
+use blubber_core::transform::{
+    preflight_migrate_account, preflight_migrate_legacy, prepare_migrate_bytes,
+    publish_migrated_header, MigratePlan,
 };
-use blubber_core::{checked_u32, move_bytes, Error, ErrorKind as K, Result, Span};
+use blubber_core::{checked_u32, Error, ErrorKind as K, Result};
 
+use crate::identity::wire_var_tail_eq;
 use crate::schema::{Account, Kind};
 
-struct S<'a>(u32, u32, u32, &'a [u8; 8], u32, bool);
-
-fn chk(ok: bool, k: K, o: u32) -> Result<()> {
-    ok.then_some(()).ok_or_else(|| Error::new(k, o))
+const fn is_fixed<A: Account>() -> bool {
+    matches!(A::KIND, Kind::Fixed)
 }
 
-fn add_u32(a: u32, b: u32) -> Result<u32> {
-    a.checked_add(b)
+#[inline(always)]
+fn add_hdr(prefix_len: usize) -> Result<u32> {
+    HDR.checked_add(checked_u32(prefix_len)?)
         .ok_or_else(|| Error::new(K::ArithmeticOverflow, Error::NO_OFFSET))
 }
 
-fn chk_schema(disc: &[u8; 8], min: u32) -> Result<()> {
-    let ok = *disc != UNINIT && *disc != TOMB && min >= HDR;
-    chk(ok, K::InvalidSchema, Error::NO_OFFSET)
-}
-
-fn chk_used(used: u32, min: u32, cap: usize, fixed: bool) -> Result<()> {
-    chk(used >= min && (!fixed || used == min), K::UsedLength, 8)?;
-    chk((used as usize) <= cap, K::Capacity, used)
-}
-
-fn publish(bytes: &mut [u8], disc: &[u8; 8], used: u32) {
-    bytes[8..12].copy_from_slice(&used.to_le_bytes());
-    bytes[12] = env::WIRE_VERSION;
-    bytes[13..16].fill(0);
-    bytes[0..8].copy_from_slice(disc);
-}
-
-fn preflight_transform(bytes: &[u8], s: &S<'_>) -> Result<u32> {
-    let S(old_p, old_u, new_p, disc, min, fixed) = *s;
-    chk_schema(disc, min)?;
-    chk(new_p >= HDR, K::InvalidSchema, Error::NO_OFFSET)?;
-    let cap = checked_u32(bytes.len())?;
-    chk(!(bytes.len() >= 8 && bytes[..8] == TOMB), K::Closed, 0)?;
-    chk(old_p <= old_u, K::InvalidBoundary, old_p)?;
-    chk(old_u <= cap, K::Truncated, old_u)?;
-    let used = add_u32(new_p, old_u - old_p)?;
-    chk_used(used, min, bytes.len(), fixed)?;
-    Ok(used)
-}
-
-fn commit_transform(
+fn finish_migrate<New: Account>(
     bytes: &mut [u8],
-    s: &S<'_>,
-    used: u32,
-    f: impl FnOnce(&mut [u8]),
-) -> Result<u32> {
-    let span = Span {
-        start: s.0,
-        end: s.1,
-    };
-    move_bytes(bytes, span, s.2)?;
-    f(&mut bytes[HDR as usize..s.2 as usize]);
-    publish(bytes, s.3, used);
-    Ok(used)
-}
-
-/// Transforms an account buffer in place with zero heap allocation and zero writes on error.
-///
-/// Replaces `[0 .. old_prefix_len)` with a 16-byte account header plus
-/// `new_prefix_len - 16` fixed bytes written by `write_fixed_prefix`, preserving
-/// `[old_prefix_len .. old_used_len)` at `new_prefix_len` via [`blubber_core::move_bytes`],
-/// and writing `new_disc` **last**.
-#[allow(clippy::too_many_arguments)]
-pub fn transform_in_place(
-    bytes: &mut [u8],
-    old_prefix_len: u32,
-    old_used_len: u32,
+    plan: MigratePlan,
     new_prefix_len: u32,
-    new_disc: &[u8; 8],
-    min_account_len: u32,
-    is_fixed: bool,
-    write_fixed_prefix: impl FnOnce(&mut [u8]),
+    new_prefix: &New::Prefix,
 ) -> Result<u32> {
-    let (op, ou, np) = (old_prefix_len, old_used_len, new_prefix_len);
-    let s = S(op, ou, np, new_disc, min_account_len, is_fixed);
-    let used = preflight_transform(bytes, &s)?;
-    commit_transform(bytes, &s, used, write_fixed_prefix)
+    prepare_migrate_bytes(bytes, plan)?;
+    New::write_prefix(
+        new_prefix,
+        &mut bytes[HDR as usize..new_prefix_len as usize],
+    )?;
+    New::validate(&bytes[HDR as usize..plan.new_used_len as usize]).map_err(|e| e.rebase(HDR))?;
+    publish_migrated_header(
+        bytes,
+        &New::DISCRIMINATOR,
+        New::MIN_ACCOUNT_LEN,
+        is_fixed::<New>(),
+        plan.new_used_len,
+        plan.next_edit_gen,
+    )?;
+    Ok(plan.new_used_len)
 }
 
-/// Migrates a same-PDA legacy prefix + preserved trailing payload in place into a Blubber
-/// [`Account`] `A` with zero heap allocation and zero writes on error.
-pub fn migrate_from_prefix<A: Account, T>(
+/// Migrates a live Blubber [`Account`] `Old` into `New` in place with zero heap allocation.
+///
+/// Enforces at compile time that `Old` and `New` have identical ordered variable-field tails
+/// (`wire_var_tail_eq`), passes `Old::Prefix` exhaustively to `map` to construct `New::Prefix`,
+/// shifts the variable tail via Verus-verified [`blubber_core::transform::prepare_migrate_bytes`]
+/// (zero-filling `[16 .. new_prefix_len)` and `[new_used_len ..)`), validates the complete `New`
+/// payload, increments `edit_gen`, and writes `New::DISCRIMINATOR` strictly **last**.
+///
+/// **Atomicity:** Any error during preflight, `Old::read_prefix`, or `map` leaves `bytes`
+/// completely untouched. If `New::write_prefix` or `New::validate` fails after in-place shifting,
+/// `bytes[0..8]` still holds `Old::DISCRIMINATOR` while `[16..]` has been rewritten; on-chain
+/// callers propagate `?` for atomic transaction rollback, and off-chain callers must discard the
+/// buffer on error.
+pub fn migrate<Old: Account, New: Account>(
     bytes: &mut [u8],
+    map: impl FnOnce(Old::Prefix) -> Result<New::Prefix>,
+) -> Result<u32> {
+    const {
+        assert!(
+            wire_var_tail_eq(Old::WIRE_DESCRIPTOR, New::WIRE_DESCRIPTOR),
+            "transform::migrate requires identical ordered variable-field tails between Old and New"
+        );
+    }
+    let old_prefix_len = add_hdr(Old::FIXED_PREFIX_LEN)?;
+    let new_prefix_len = add_hdr(New::FIXED_PREFIX_LEN)?;
+    let plan = preflight_migrate_account(
+        bytes,
+        &Old::DISCRIMINATOR,
+        Old::MIN_ACCOUNT_LEN,
+        is_fixed::<Old>(),
+        old_prefix_len,
+        &New::DISCRIMINATOR,
+        New::MIN_ACCOUNT_LEN,
+        is_fixed::<New>(),
+        new_prefix_len,
+    )?;
+    let old_prefix = Old::read_prefix(&bytes[HDR as usize..old_prefix_len as usize])?;
+    let new_prefix = map(old_prefix)?;
+    finish_migrate::<New>(bytes, plan, new_prefix_len, &new_prefix)
+}
+
+/// Migrates a legacy (non-Blubber) account into a Blubber [`Account`] `New` in place with zero
+/// heap allocation.
+///
+/// Verifies `legacy_disc` matches `bytes[0..8]` (rejecting tombstones `[0xFF; 8]`), parses the
+/// legacy fixed prefix `[0 .. old_prefix_len)` into `New::Prefix`, shifts the preserved trailing
+/// bytes `[old_prefix_len .. old_used_len)` to `16 + New::FIXED_PREFIX_LEN` while zero-filling
+/// `[16 .. new_prefix_len)` and `[new_used_len ..)`, validates the complete `New` payload, and
+/// publishes the Blubber header (`edit_gen = 0`, `New::DISCRIMINATOR` written strictly **last**).
+///
+/// **Atomicity:** Any error during preflight or `parse` leaves `bytes` completely untouched.
+/// If `New::write_prefix` or `New::validate` fails after in-place shifting, `bytes[0..8]` still
+/// holds `legacy_disc` while `[16..]` has been rewritten; on-chain callers propagate `?` for atomic
+/// transaction rollback, and off-chain callers must discard the buffer on error.
+pub fn migrate_legacy<New: Account>(
+    bytes: &mut [u8],
+    legacy_disc: &[u8; 8],
     old_prefix_len: u32,
     old_used_len: u32,
-    parse_legacy: impl FnOnce(&[u8]) -> Result<T>,
-    write_fixed: impl FnOnce(T, &mut [u8]),
+    parse: impl FnOnce(&[u8]) -> Result<New::Prefix>,
 ) -> Result<u32> {
-    let new_p = add_u32(HDR, checked_u32(A::FIXED_PREFIX_LEN)?)?;
-    let fixed = matches!(A::KIND, Kind::Fixed);
-    let (op, ou) = (old_prefix_len, old_used_len);
-    let s = S(op, ou, new_p, &A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, fixed);
-    let used = preflight_transform(bytes, &s)?;
-    let parsed = parse_legacy(&bytes[..op as usize])?;
-    commit_transform(bytes, &s, used, |d| write_fixed(parsed, d))
-}
-
-/// Encodes a fresh Blubber [`Account`] `A` over an existing/legacy slice `bytes`,
-/// validating preconditions up front and writing `A::DISCRIMINATOR` **last**.
-pub fn write_migrated_slice<A: Account>(bytes: &mut [u8], init: A::Init<'_>) -> Result<u32> {
-    chk_schema(&A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN)?;
-    chk(bytes.len() >= HDR as usize, K::Truncated, 0)?;
-    chk(bytes[..8] != TOMB, K::Closed, 0)?;
-    let used = add_u32(HDR, A::measure(&init)?)?;
-    let fixed = matches!(A::KIND, Kind::Fixed);
-    chk_used(used, A::MIN_ACCOUNT_LEN, bytes.len(), fixed)?;
-    A::encode(&init, &mut bytes[HDR as usize..used as usize])?;
-    publish(bytes, &A::DISCRIMINATOR, used);
-    Ok(used)
+    let new_prefix_len = add_hdr(New::FIXED_PREFIX_LEN)?;
+    let plan = preflight_migrate_legacy(
+        bytes,
+        old_prefix_len,
+        old_used_len,
+        &New::DISCRIMINATOR,
+        New::MIN_ACCOUNT_LEN,
+        is_fixed::<New>(),
+        new_prefix_len,
+    )?;
+    if &bytes[0..8] != legacy_disc {
+        return Err(Error::new(K::Discriminator, 0));
+    }
+    let new_prefix = parse(&bytes[..old_prefix_len as usize])?;
+    finish_migrate::<New>(bytes, plan, new_prefix_len, &new_prefix)
 }

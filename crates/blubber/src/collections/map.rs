@@ -6,6 +6,9 @@ use core::marker::PhantomData;
 
 use blubber_core::chunked_list::{self, DEFAULT_CHUNK_SIZE};
 use blubber_core::map_ops::{compare_lex_bytes, remove_sorted_fixed_entries};
+use blubber_core::strided::{
+    remove_sorted_wire_keys, validate_strided_keys as core_validate_strided,
+};
 use blubber_core::{checked_u32, read_u32, ErrorKind as K, Result, Span};
 
 use crate::codecs::{Fixed, FixedKey, Key};
@@ -13,29 +16,20 @@ use crate::handles::{check_add_u32 as add, AncestorRun, FixedMut, MutFromRegion,
 use crate::schema::{Kind, Map, Schema};
 
 use super::chunked::{
-    chunked_bsearch, chunked_map_entry_len, encode_chunked_items, encode_chunked_map_entry,
-    measure_chunked_items, split_chunked_map_entry, visit_chunked_items, ChunkCursor,
-    ChunkedSearch, KeySplit,
+    chunked_bsearch, chunked_edge_span, chunked_insert_miss, chunked_map_entry_len,
+    chunked_remove_at, chunked_replace_at, encode_chunked_items, encode_chunked_map_entry,
+    measure_chunked_items, split_chunked_map_entry, visit_chunked_items, ChunkedSearch, KeySplit,
 };
 use super::{
-    bsearch_strided, check_ord, check_sorted_any_keys, cmp_fixed_key_bytes, cp, disjoint_fixed,
-    err, err_at, exact_len, fill_strided, fixed_span, flat_search_key, madd, mul, open_at, sp,
-    validate_strided_keys, with_fixed_key, with_key_bytes, CHUNK_ITEM_OVERHEAD,
+    assert_fixed_key_size, bsearch_strided, check_next_fixed_wire_key, check_sorted_any_keys,
+    cmp_lex_fast, cp, disjoint_fixed, err, err_at, exact_len, fill_strided, fixed_span,
+    flat_pop_last_n, flat_search_key, madd, mul, open_at, sp, u32le, validate_strided_keys,
+    with_fixed_key, with_key_bytes, CollectionIterKind, CHUNK_ITEM_OVERHEAD,
 };
-
-impl<KeyT: FixedKey, V: Fixed> Map<KeyT, V> {
-    /// Exact spare bytes needed to insert `count` fixed `(K, V)` entries.
-    pub const fn insert_bytes(count: u32) -> Result<u32> {
-        match KeyT::SIZE.checked_add(V::SIZE) {
-            Some(s) => mul(count, s),
-            None => Err(err(K::ArithmeticOverflow)),
-        }
-    }
-}
 
 impl<KeyT: Key, V: Schema> Map<KeyT, V> {
     /// Worst-case spare bytes needed to insert one `(key, val)` entry of `(key_bytes, val_bytes)` bytes.
-    pub const fn insert_var_bytes(key_bytes: u32, val_bytes: u32) -> Result<u32> {
+    pub const fn entry_bytes(key_bytes: u32, val_bytes: u32) -> Result<u32> {
         match (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
             (Some(kw), Some(vw)) => add(kw, vw),
             (Some(kw), None) => match kw.checked_add(val_bytes) {
@@ -64,7 +58,15 @@ impl<KeyT: Key, V: Schema> Schema for Map<KeyT, V> {
     const KIND: Kind = Kind::Variable;
     const FIXED_SIZE: Option<u32> = None;
     const MIN_SIZE: u32 = 4;
-    const DEPTH: u8 = Self::WIRE_DESCRIPTOR.depth();
+    const DEPTH: u8 = {
+        if let Some(kw) = KeyT::FIXED_SIZE {
+            assert!(
+                kw <= crate::codecs::MAX_FIXED_KEY_BYTES,
+                "Map FixedKey exceeds MAX_FIXED_KEY_BYTES (1024)"
+            );
+        }
+        Self::WIRE_DESCRIPTOR.depth()
+    };
     const WIRE_DESCRIPTOR: &'static crate::identity::WireDescriptor = Self::WIRE_DESCRIPTOR;
     type Init<'a> = &'a [(KeyT::KeyInit<'a>, V::Init<'a>)];
     type Ref<'a> = MapRef<'a, KeyT, V>;
@@ -72,6 +74,7 @@ impl<KeyT: Key, V: Schema> Schema for Map<KeyT, V> {
 
     #[inline(always)]
     fn open_ref<'a>(bytes: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
+        let _ = Self::DEPTH;
         if bytes.len() < 4 {
             return Err(err_at(K::Truncated, base));
         }
@@ -83,6 +86,7 @@ impl<KeyT: Key, V: Schema> Schema for Map<KeyT, V> {
     }
 
     fn validate(bytes: &[u8]) -> Result<()> {
+        let _ = Self::DEPTH;
         if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
             let (len, c) = (checked_u32(bytes.len())?, read_u32(bytes, 0)?);
             let stride = add(kw, vw)?;
@@ -125,6 +129,7 @@ impl<KeyT: Key, V: Schema> Schema for Map<KeyT, V> {
     }
 
     fn measure(init: &Self::Init<'_>) -> Result<u32> {
+        let _ = Self::DEPTH;
         check_sorted_any_keys::<KeyT, _>(init, |(k, _)| KeyT::init_as_ref(k))?;
         if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
             return madd(4, checked_u32(init.len())?, add(kw, vw)?);
@@ -253,12 +258,42 @@ impl<'a, KeyT: Key, V: Schema> MapRef<'a, KeyT, V> {
         ))
     }
 
+    /// Binary searches for `key` in canonical wire-key order, returning `Ok(Ok(index))`
+    /// if present or `Ok(Err(insert_index))` if absent.
+    #[inline]
+    pub fn binary_search(&self, key: KeyT::KeyRef<'_>) -> Result<core::result::Result<u32, u32>> {
+        if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
+            let st = add(kw, vw)?;
+            let (_, idx, found) = flat_search_key::<KeyT>(self.bytes, self.base, kw, st, key)?;
+            return Ok(if found { Ok(idx) } else { Err(idx) });
+        }
+        let global = |chunk_idx: u32, local_idx: u16| -> Result<u32> {
+            let prev_cum = if chunk_idx == 0 {
+                0
+            } else {
+                u32le(self.bytes, 8 + ((chunk_idx - 1) as usize) * 8)
+            };
+            add(prev_cum, u32::from(local_idx))
+        };
+        match self.search_chunked(key)? {
+            ChunkedSearch::Empty => Ok(Err(0)),
+            ChunkedSearch::Found {
+                chunk_idx,
+                local_idx,
+                ..
+            } => Ok(Ok(global(chunk_idx, local_idx)?)),
+            ChunkedSearch::NotFound {
+                chunk_idx,
+                local_idx,
+            } => Ok(Err(global(chunk_idx, local_idx)?)),
+        }
+    }
+
     #[inline(always)]
     fn decode_flat_entry(
         &self,
         idx: u32,
         kw: u32,
-        _vw: u32,
         st: u32,
     ) -> Result<(KeyT::Borrow<'a>, V::Ref<'a>)> {
         let ks = 4 + idx * st;
@@ -284,16 +319,15 @@ impl<'a, KeyT: Key, V: Schema> MapRef<'a, KeyT, V> {
             if self.bytes.len() != madd(4, c, st)? as usize {
                 return Err(err_at(K::InvalidBoundary, self.base));
             }
-            return self.decode_flat_entry(index, kw, vw, st).map(Some);
+            return self.decode_flat_entry(index, kw, st).map(Some);
         }
         let loc = chunked_list::lookup_item(self.bytes, index, DEFAULT_CHUNK_SIZE)
             .map_err(|e| e.rebase(self.base))?;
         decode_chunked_map_item::<KeyT, V>(self.bytes, self.base, loc.item_span).map(Some)
     }
 
-    /// Reads the smallest-key `(K, V)` entry in `O(1)` time, or `Ok(None)` when empty.
     #[inline]
-    pub fn first_key_value(&self) -> Result<Option<(KeyT::Borrow<'a>, V::Ref<'a>)>> {
+    fn edge_entry(&self, last: bool) -> Result<Option<(KeyT::Borrow<'a>, V::Ref<'a>)>> {
         if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
             let c = self.len()?;
             if c == 0 {
@@ -303,64 +337,34 @@ impl<'a, KeyT: Key, V: Schema> MapRef<'a, KeyT, V> {
             if self.bytes.len() != madd(4, c, st)? as usize {
                 return Err(err_at(K::InvalidBoundary, self.base));
             }
-            return self.decode_flat_entry(0, kw, vw, st).map(Some);
+            return self
+                .decode_flat_entry(if last { c - 1 } else { 0 }, kw, st)
+                .map(Some);
         }
-        let (count, _) =
-            chunked_list::read_outer_header(self.bytes).map_err(|e| e.rebase(self.base))?;
-        if count == 0 {
+        let Some(sp_edge) = chunked_edge_span(self.bytes, self.base, last)? else {
             return Ok(None);
-        }
-        let meta = chunked_list::read_chunk_meta(self.bytes, DEFAULT_CHUNK_SIZE, 0)
-            .map_err(|e| e.rebase(self.base))?;
-        let sp0 =
-            chunked_list::chunk_item_span(self.bytes, meta, 0).map_err(|e| e.rebase(self.base))?;
-        decode_chunked_map_item::<KeyT, V>(self.bytes, self.base, sp0).map(Some)
+        };
+        decode_chunked_map_item::<KeyT, V>(self.bytes, self.base, sp_edge).map(Some)
+    }
+
+    /// Reads the smallest-key `(K, V)` entry in `O(1)` time, or `Ok(None)` when empty.
+    #[inline]
+    pub fn first_key_value(&self) -> Result<Option<(KeyT::Borrow<'a>, V::Ref<'a>)>> {
+        self.edge_entry(false)
     }
 
     /// Reads the largest-key `(K, V)` entry in `O(1)` time, or `Ok(None)` when empty.
     #[inline]
     pub fn last_key_value(&self) -> Result<Option<(KeyT::Borrow<'a>, V::Ref<'a>)>> {
-        if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-            let c = self.len()?;
-            if c == 0 {
-                return Ok(None);
-            }
-            let st = add(kw, vw)?;
-            if self.bytes.len() != madd(4, c, st)? as usize {
-                return Err(err_at(K::InvalidBoundary, self.base));
-            }
-            return self.decode_flat_entry(c - 1, kw, vw, st).map(Some);
-        }
-        let (count, cc) =
-            chunked_list::read_outer_header(self.bytes).map_err(|e| e.rebase(self.base))?;
-        if count == 0 {
-            return Ok(None);
-        }
-        let meta = chunked_list::read_chunk_meta(self.bytes, DEFAULT_CHUNK_SIZE, cc - 1)
-            .map_err(|e| e.rebase(self.base))?;
-        let sp_last = chunked_list::chunk_item_span(self.bytes, meta, meta.n_items - 1)
-            .map_err(|e| e.rebase(self.base))?;
-        decode_chunked_map_item::<KeyT, V>(self.bytes, self.base, sp_last).map(Some)
+        self.edge_entry(true)
     }
 
     #[inline(always)]
-    fn make_iter_kind(&self) -> Result<MapIterKind<'a>> {
+    fn make_iter_kind(&self) -> Result<CollectionIterKind<'a>> {
         if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-            let count = self.len()?;
-            let st = add(kw, vw)?;
-            if self.bytes.len() != madd(4, count, st)? as usize {
-                return Err(err_at(K::InvalidBoundary, self.base));
-            }
-            return Ok(MapIterKind::Flat {
-                rem: &self.bytes[4..],
-                base: self.base,
-                index: 0,
-                end: count,
-            });
+            return CollectionIterKind::new_flat(self.bytes, self.base, self.len()?, add(kw, vw)?);
         }
-        Ok(MapIterKind::Chunked(ChunkCursor::new(
-            self.bytes, self.base,
-        )?))
+        CollectionIterKind::new_chunked(self.bytes, self.base)
     }
 
     /// Returns an iterator yielding `(K::Borrow<'a>, V::Ref<'a>)` in ascending canonical key order.
@@ -391,245 +395,88 @@ impl<'a, KeyT: Key, V: Schema> MapRef<'a, KeyT, V> {
     }
 }
 
-enum MapIterKind<'a> {
-    Flat {
-        rem: &'a [u8],
-        base: u32,
-        index: u32,
-        end: u32,
-    },
-    Chunked(ChunkCursor<'a>),
-}
-
-impl<'a> MapIterKind<'a> {
-    #[inline(always)]
-    fn remaining(&self) -> usize {
-        match self {
-            Self::Flat { index, end, .. } => (*end - *index) as usize,
-            Self::Chunked(cur) => cur.remaining(),
-        }
+#[inline(always)]
+fn map_flat_stride<KeyT: Key, V: Schema>() -> Option<u32> {
+    match (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
+        (Some(kw), Some(vw)) => Some(kw.wrapping_add(vw)),
+        _ => None,
     }
 }
 
-macro_rules! impl_map_projection_iter {
-    (
-        name = $name:ident, item = $item:ty, doc = $doc:literal,
-        flat = |$slot:ident, $base:ident, $idx:ident, $kw:ident, $st:ident| $flat_body:expr,
-        chunk = |$bytes:ident, $cbase:ident, $span:ident| $chunk_body:expr
-    ) => {
-        #[doc = $doc]
-        pub struct $name<'a, KeyT: Key, V: Schema> {
-            kind: MapIterKind<'a>,
-            _marker: PhantomData<(KeyT, V)>,
-        }
-        impl<'a, KeyT: Key, V: Schema> Iterator for $name<'a, KeyT, V> {
-            type Item = Result<$item>;
-            #[inline(always)]
-            fn next(&mut self) -> Option<Self::Item> {
-                if let (Some($kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-                    let MapIterKind::Flat {
-                        rem, base, index, ..
-                    } = &mut self.kind
-                    else {
-                        return None;
-                    };
-                    let $st = $kw.wrapping_add(vw);
-                    let ($slot, tail) = rem.split_at_checked($st as usize)?;
-                    *rem = tail;
-                    let ($base, $idx) = (*base, *index);
-                    if KeyT::NEEDS_VALIDATION || V::NEEDS_VALIDATION {
-                        *index = $idx.wrapping_add(1);
-                    }
-                    return Some((|| -> Result<$item> { $flat_body })());
-                }
-                let MapIterKind::Chunked(cur) = &mut self.kind else {
-                    return None;
-                };
-                if cur.remaining() == 0 {
-                    return None;
-                }
-                let (s, e) = match cur.next_rel() {
-                    Ok(v) => v,
-                    Err(err) => {
-                        cur.exhaust();
-                        return Some(Err(err));
-                    }
-                };
-                let ($bytes, $cbase, $span) = (
-                    cur.bytes,
-                    cur.base,
-                    sp(
-                        (cur.payload_start + s) as u32,
-                        (cur.payload_start + e) as u32,
-                    ),
-                );
-                Some($chunk_body)
-            }
-            #[inline(always)]
-            fn size_hint(&self) -> (usize, Option<usize>) {
-                if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-                    let su = kw.wrapping_add(vw) as usize;
-                    let r = match &self.kind {
-                        MapIterKind::Flat { rem, .. } => rem.len() / su,
-                        MapIterKind::Chunked(_) => 0,
-                    };
-                    return (r, Some(r));
-                }
-                let r = self.kind.remaining();
-                (r, Some(r))
-            }
-            #[inline]
-            fn nth(&mut self, n: usize) -> Option<Self::Item> {
-                if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-                    let MapIterKind::Flat { rem, index, .. } = &mut self.kind else {
-                        return None;
-                    };
-                    let su = kw.wrapping_add(vw) as usize;
-                    if n >= rem.len() / su {
-                        *rem = &[];
-                        return None;
-                    }
-                    *rem = &rem[n.wrapping_mul(su)..];
-                    if KeyT::NEEDS_VALIDATION || V::NEEDS_VALIDATION {
-                        *index = index.wrapping_add(n as u32);
-                    }
-                    return self.next();
-                }
-                let MapIterKind::Chunked(cur) = &mut self.kind else {
-                    return None;
-                };
-                if n >= cur.remaining() {
-                    cur.exhaust();
-                    return None;
-                }
-                for _ in 0..n {
-                    if let Err(e) = cur.next_rel() {
-                        cur.exhaust();
-                        return Some(Err(e));
-                    }
-                }
-                self.next()
-            }
-        }
-        impl<'a, KeyT: Key, V: Schema> DoubleEndedIterator for $name<'a, KeyT, V> {
-            #[inline]
-            fn next_back(&mut self) -> Option<Self::Item> {
-                if let (Some($kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-                    let MapIterKind::Flat { rem, base, end, .. } = &mut self.kind else {
-                        return None;
-                    };
-                    let $st = $kw.wrapping_add(vw);
-                    let cut = rem.len().checked_sub($st as usize)?;
-                    let (head, $slot) = rem.split_at(cut);
-                    *rem = head;
-                    if KeyT::NEEDS_VALIDATION || V::NEEDS_VALIDATION {
-                        *end = end.wrapping_sub(1);
-                    }
-                    let ($base, $idx) = (*base, *end);
-                    return Some((|| -> Result<$item> { $flat_body })());
-                }
-                let MapIterKind::Chunked(cur) = &mut self.kind else {
-                    return None;
-                };
-                if cur.remaining() == 0 {
-                    return None;
-                }
-                match cur.next_back_span() {
-                    Ok($span) => {
-                        let ($bytes, $cbase) = (cur.bytes, cur.base);
-                        Some($chunk_body)
-                    }
-                    Err(e) => {
-                        cur.exhaust();
-                        Some(Err(e))
-                    }
-                }
-            }
-            #[inline]
-            fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-                if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-                    let MapIterKind::Flat { rem, end, .. } = &mut self.kind else {
-                        return None;
-                    };
-                    let su = kw.wrapping_add(vw) as usize;
-                    if n >= rem.len() / su {
-                        *rem = &[];
-                        return None;
-                    }
-                    *rem = &rem[..rem.len().wrapping_sub(n.wrapping_mul(su))];
-                    if KeyT::NEEDS_VALIDATION || V::NEEDS_VALIDATION {
-                        *end = end.wrapping_sub(n as u32);
-                    }
-                    return self.next_back();
-                }
-                let MapIterKind::Chunked(cur) = &mut self.kind else {
-                    return None;
-                };
-                if n >= cur.remaining() {
-                    cur.exhaust();
-                    return None;
-                }
-                cur.back_idx -= n as u32;
-                self.next_back()
-            }
-        }
-        impl<KeyT: Key, V: Schema> ExactSizeIterator for $name<'_, KeyT, V> {}
-    };
+#[inline(always)]
+fn decode_flat_map_key<'a, KeyT: Key>(
+    slot: &'a [u8],
+    base: u32,
+    idx: u32,
+    st: u32,
+) -> Result<KeyT::Borrow<'a>> {
+    let kwu = KeyT::FIXED_SIZE.unwrap_or(0) as usize;
+    if !KeyT::NEEDS_VALIDATION {
+        KeyT::decode_key(&slot[..kwu])
+    } else {
+        let ko = add(base, add(4, mul(idx, st)?)?)?;
+        KeyT::decode_key(&slot[..kwu]).map_err(|e| e.rebase(ko))
+    }
 }
 
-impl_map_projection_iter!(
-    name = MapIter,
+#[inline(always)]
+fn decode_flat_map_val<'a, KeyT: Key, V: Schema>(
+    slot: &'a [u8],
+    base: u32,
+    idx: u32,
+    st: u32,
+) -> Result<V::Ref<'a>> {
+    let kw = KeyT::FIXED_SIZE.unwrap_or(0);
+    let kwu = kw as usize;
+    if !V::NEEDS_VALIDATION {
+        V::open_ref(&slot[kwu..], 0)
+    } else {
+        let vo = add(base, add(add(4, mul(idx, st)?)?, kw)?)?;
+        V::open_ref(&slot[kwu..], vo)
+    }
+}
+
+impl_collection_iter!(
+    name = MapIter [KeyT: Key, V: Schema],
+    impl_gen = [KeyT: Key, V: Schema],
+    args = [KeyT, V],
+    marker = (KeyT, V),
     item = (KeyT::Borrow<'a>, V::Ref<'a>),
     doc = "Zero-allocation iterator yielding `(K::Borrow<'a>, V::Ref<'a>)` from a [`MapRef<'a, K, V>`].",
-    flat = |slot, base, idx, kw, st| {
-        let kwu = kw as usize;
-        let k = if !KeyT::NEEDS_VALIDATION {
-            KeyT::decode_key(&slot[..kwu])?
-        } else {
-            let ko = add(base, add(4, mul(idx, st)?)?)?;
-            KeyT::decode_key(&slot[..kwu]).map_err(|e| e.rebase(ko))?
-        };
-        let v = if !V::NEEDS_VALIDATION {
-            V::open_ref(&slot[kwu..], 0)?
-        } else {
-            let vo = add(base, add(add(4, mul(idx, st)?)?, kw)?)?;
-            V::open_ref(&slot[kwu..], vo)?
-        };
+    stride = map_flat_stride::<KeyT, V>(),
+    needs_idx = KeyT::NEEDS_VALIDATION || V::NEEDS_VALIDATION,
+    flat = |slot, base, idx, st| {
+        let k = decode_flat_map_key::<KeyT>(slot, base, idx, st)?;
+        let v = decode_flat_map_val::<KeyT, V>(slot, base, idx, st)?;
         Ok((k, v))
     },
-    chunk = |bytes, cbase, span| decode_chunked_map_item::<KeyT, V>(bytes, cbase, span)
+    chunk = |bytes, cbase, span| decode_chunked_map_item::<KeyT, V>(bytes, cbase, span),
 );
 
-impl_map_projection_iter!(
-    name = MapKeys,
+impl_collection_iter!(
+    name = MapKeys [KeyT: Key, V: Schema],
+    impl_gen = [KeyT: Key, V: Schema],
+    args = [KeyT, V],
+    marker = (KeyT, V),
     item = KeyT::Borrow<'a>,
     doc = "Zero-allocation iterator yielding keys `K::Borrow<'a>` from a [`MapRef<'a, K, V>`].",
-    flat = |slot, base, idx, kw, st| {
-        let kwu = kw as usize;
-        if !KeyT::NEEDS_VALIDATION {
-            KeyT::decode_key(&slot[..kwu])
-        } else {
-            let ko = add(base, add(4, mul(idx, st)?)?)?;
-            KeyT::decode_key(&slot[..kwu]).map_err(|e| e.rebase(ko))
-        }
-    },
-    chunk = |bytes, cbase, span| decode_chunked_map_key::<KeyT, V>(bytes, cbase, span)
+    stride = map_flat_stride::<KeyT, V>(),
+    needs_idx = KeyT::NEEDS_VALIDATION,
+    flat = |slot, base, idx, st| decode_flat_map_key::<KeyT>(slot, base, idx, st),
+    chunk = |bytes, cbase, span| decode_chunked_map_key::<KeyT, V>(bytes, cbase, span),
 );
 
-impl_map_projection_iter!(
-    name = MapValues,
+impl_collection_iter!(
+    name = MapValues [KeyT: Key, V: Schema],
+    impl_gen = [KeyT: Key, V: Schema],
+    args = [KeyT, V],
+    marker = (KeyT, V),
     item = V::Ref<'a>,
     doc = "Zero-allocation iterator yielding values `V::Ref<'a>` from a [`MapRef<'a, K, V>`].",
-    flat = |slot, base, idx, kw, st| {
-        let kwu = kw as usize;
-        if !V::NEEDS_VALIDATION {
-            V::open_ref(&slot[kwu..], 0)
-        } else {
-            let vo = add(base, add(add(4, mul(idx, st)?)?, kw)?)?;
-            V::open_ref(&slot[kwu..], vo)
-        }
-    },
-    chunk = |bytes, cbase, span| decode_chunked_map_val::<KeyT, V>(bytes, cbase, span)
+    stride = map_flat_stride::<KeyT, V>(),
+    needs_idx = V::NEEDS_VALIDATION,
+    flat = |slot, base, idx, st| decode_flat_map_val::<KeyT, V>(slot, base, idx, st),
+    chunk = |bytes, cbase, span| decode_chunked_map_val::<KeyT, V>(bytes, cbase, span),
 );
 
 pub(super) fn flat_fixed_insert_key<KeyT: Key>(
@@ -710,6 +557,11 @@ impl<'a, KeyT: Key, V: Schema> MapMut<'a, KeyT, V> {
         pub fn last_key_value(&self) -> Result<Option<(KeyT::Borrow<'_>, V::Ref<'_>)>>;
         /// Returns `true` if `key` is present.
         pub fn contains_key(&self, key: KeyT::KeyRef<'_>) -> Result<bool>;
+        /// Binary searches for `key` in canonical wire-key order (`Ok(idx)` or `Err(insert_idx)`).
+        pub fn binary_search(
+            &self,
+            key: KeyT::KeyRef<'_>,
+        ) -> Result<core::result::Result<u32, u32>>;
         /// Returns an iterator over all entries in ascending canonical key order.
         pub fn iter(&self) -> Result<MapIter<'_, KeyT, V>>;
         /// Returns an iterator over all keys in ascending order without decoding values.
@@ -750,57 +602,28 @@ impl<'a, KeyT: Key, V: Schema> MapMut<'a, KeyT, V> {
                 if !allow_upd {
                     return Ok(false);
                 }
-                let try_in_place = entry_len <= item_span.end - item_span.start;
-                self.region
-                    .edit_growable_in_place(try_in_place, |buf, used| {
-                        let (new_used, slot) = chunked_list::reserve_replace_chunk_item(
-                            buf,
-                            used,
-                            DEFAULT_CHUNK_SIZE,
-                            chunk_idx,
-                            local_idx,
-                            entry_len,
-                        )?;
-                        encode_chunked_map_entry::<KeyT, V>(
-                            key,
-                            kl,
-                            &value,
-                            &mut buf[slot.start as usize..slot.end as usize],
-                        )?;
-                        Ok((new_used, false))
-                    })
-            }
-            ChunkedSearch::Empty => self.region.edit_growable_in_place(false, |buf, used| {
-                let (new_used, slot) =
-                    chunked_list::reserve_push_item(buf, used, DEFAULT_CHUNK_SIZE, entry_len)?;
-                encode_chunked_map_entry::<KeyT, V>(
-                    key,
-                    kl,
-                    &value,
-                    &mut buf[slot.start as usize..slot.end as usize],
-                )?;
-                Ok((new_used, true))
-            }),
-            ChunkedSearch::NotFound {
-                chunk_idx,
-                local_idx,
-            } => self.region.edit_growable_in_place(false, |buf, used| {
-                let (new_used, slot) = chunked_list::reserve_insert_item_at(
-                    buf,
-                    used,
-                    DEFAULT_CHUNK_SIZE,
+                chunked_replace_at(
+                    &mut self.region,
                     chunk_idx,
                     local_idx,
+                    item_span.end - item_span.start,
                     entry_len,
+                    |d| encode_chunked_map_entry::<KeyT, V>(key, kl, &value, d),
                 )?;
-                encode_chunked_map_entry::<KeyT, V>(
-                    key,
-                    kl,
-                    &value,
-                    &mut buf[slot.start as usize..slot.end as usize],
-                )?;
-                Ok((new_used, true))
-            }),
+                Ok(false)
+            }
+            ChunkedSearch::Empty | ChunkedSearch::NotFound { .. } => {
+                let pos = match search {
+                    ChunkedSearch::NotFound {
+                        chunk_idx,
+                        local_idx,
+                    } => Some((chunk_idx, local_idx)),
+                    _ => None,
+                };
+                chunked_insert_miss(&mut self.region, pos, entry_len, |d| {
+                    encode_chunked_map_entry::<KeyT, V>(key, kl, &value, d)
+                })
+            }
         }
     }
 
@@ -809,25 +632,62 @@ impl<'a, KeyT: Key, V: Schema> MapMut<'a, KeyT, V> {
         if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
             return flat_fixed_remove_key::<KeyT>(&mut self.region, key, kw, vw);
         }
-        let search = self.as_ref()?.search_chunked(key)?;
         let ChunkedSearch::Found {
             chunk_idx,
             local_idx,
             ..
-        } = search
+        } = self.as_ref()?.search_chunked(key)?
         else {
             return Ok(false);
         };
-        self.region.edit_growable_in_place(true, |buf, used| {
-            let new_used = chunked_list::remove_chunk_item(
-                buf,
-                used,
-                DEFAULT_CHUNK_SIZE,
-                chunk_idx,
-                local_idx,
+        chunked_remove_at(&mut self.region, chunk_idx, local_idx)
+    }
+
+    #[inline]
+    fn descend_flat(self, s_start: u32, idx: u32, kw: u32, vw: u32, st: u32) -> Result<V::Mut<'a>>
+    where
+        V: MutFromRegion,
+    {
+        let pos = s_start
+            .wrapping_add(4)
+            .wrapping_add(idx.wrapping_mul(st))
+            .wrapping_add(kw);
+        V::from_var_region(
+            self.region
+                .descend_fixed_leaf(sp(pos, pos.wrapping_add(vw))),
+        )
+    }
+
+    #[inline]
+    fn descend_chunked(
+        self,
+        s: Span,
+        base: u32,
+        chunk_idx: u32,
+        local_idx: u16,
+        item_span: Span,
+    ) -> Result<V::Mut<'a>>
+    where
+        V: MutFromRegion,
+    {
+        let val_span = {
+            let active = &self.region.active_var()[s.start as usize..s.end as usize];
+            let abs_item = add(base, item_span.start)?;
+            let (_, vs_rel) = split_chunked_map_entry::<KeyT, V>(
+                &active[item_span.start as usize..item_span.end as usize],
+                abs_item,
             )?;
-            Ok((new_used, true))
-        })
+            sp(
+                s.start + item_span.start + vs_rel as u32,
+                s.start + item_span.end,
+            )
+        };
+        if V::FIXED_SIZE.is_some() {
+            return V::from_var_region(self.region.descend_fixed_leaf(val_span));
+        }
+        let vu = self.region.var_used();
+        let anc = AncestorRun::new_chunk(s.start, vu - s.end, chunk_idx, local_idx);
+        V::from_var_region(self.region.descend_chunk(val_span, anc)?)
     }
 
     /// Consumes `self` and descends into the value for `key` as `V::Mut<'a>`.
@@ -849,59 +709,100 @@ impl<'a, KeyT: Key, V: Schema> MapMut<'a, KeyT, V> {
             if !found {
                 return Err(err(K::MissingKey));
             }
-            let pos = s
-                .start
-                .wrapping_add(4)
-                .wrapping_add(idx.wrapping_mul(st))
-                .wrapping_add(kw);
-            return V::from_var_region(
-                self.region
-                    .descend_fixed_leaf(sp(pos, pos.wrapping_add(vw))),
-            );
+            return self.descend_flat(s.start, idx, kw, vw, st);
         }
-        let (chunk_idx, local_idx, val_span) = {
+        let found = {
             let active = &self.region.active_var()[s.start as usize..s.end as usize];
-            let found = with_key_bytes::<KeyT, ChunkedSearch>(key, |kb| {
+            with_key_bytes::<KeyT, ChunkedSearch>(key, |kb| {
                 chunked_bsearch(active, base, kb, KeySplit::for_map::<KeyT, V>())
-            })?;
-            let ChunkedSearch::Found {
-                chunk_idx,
-                local_idx,
-                item_span,
-            } = found
-            else {
-                return Err(err(K::MissingKey));
-            };
-            let abs_item = add(base, item_span.start)?;
-            let (_, vs_rel) = split_chunked_map_entry::<KeyT, V>(
-                &active[item_span.start as usize..item_span.end as usize],
-                abs_item,
-            )?;
-            let val_span = sp(
-                s.start + item_span.start + vs_rel as u32,
-                s.start + item_span.end,
-            );
-            (chunk_idx, local_idx, val_span)
+            })?
         };
-        if V::FIXED_SIZE.is_some() {
-            return V::from_var_region(self.region.descend_fixed_leaf(val_span));
+        let ChunkedSearch::Found {
+            chunk_idx,
+            local_idx,
+            item_span,
+        } = found
+        else {
+            return Err(err(K::MissingKey));
+        };
+        self.descend_chunked(s, base, chunk_idx, local_idx, item_span)
+    }
+
+    /// Consumes `self` and descends into the value at sorted position `index` as `V::Mut<'a>`.
+    pub fn at_mut_by_index(self, index: u32) -> Result<V::Mut<'a>>
+    where
+        V: MutFromRegion,
+    {
+        let s = self.region.span()?;
+        let base = add(self.region.fixed_base, s.start)?;
+        if let (Some(kw), Some(vw)) = (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
+            let st = add(kw, vw)?;
+            let (_, c) = fixed_span(&self.region, st)?;
+            if index >= c {
+                return Err(err(K::IndexOutOfBounds));
+            }
+            return self.descend_flat(s.start, index, kw, vw, st);
         }
-        let vu = self.region.var_used();
-        let anc = AncestorRun::new_chunk(s.start, vu - s.end, chunk_idx, local_idx);
-        V::from_var_region(self.region.descend_chunk(val_span, anc)?)
+        let loc = {
+            let active = &self.region.active_var()[s.start as usize..s.end as usize];
+            chunked_list::lookup_item(active, index, DEFAULT_CHUNK_SIZE)
+                .map_err(|e| e.rebase(base))?
+        };
+        self.descend_chunked(s, base, loc.chunk_idx, loc.item_in_chunk, loc.item_span)
     }
 }
 
-/// Shared sorted fixed-stride batch operations for `MapMut<K: FixedKey, V: Fixed>` and `SetMut<K: FixedKey>`.
-pub(super) fn fixed_sorted_pop_last_n(r: &mut VarRegion<'_>, stride: u32, n: u32) -> Result<u32> {
-    let (s, c) = fixed_span(r, stride)?;
-    let take = n.min(c);
-    if take == 0 {
-        return Ok(0);
+// Shared sorted fixed-stride batch operations for `MapMut<K: FixedKey, V: Fixed>` and `SetMut<K: FixedKey>`.
+
+#[cold]
+#[inline(never)]
+fn remove_wire_keys_large<KeyT: FixedKey>(
+    entries: &mut [u8],
+    mut cur: u32,
+    stride: u32,
+    keys: &[KeyT],
+) -> Result<u32> {
+    let kw = KeyT::SIZE as usize;
+    let su = stride as usize;
+    let mut total_removed = 0u32;
+    let mut scratch = [0u8; 512];
+    let per_batch = 512 / kw;
+    if per_batch >= 1 {
+        let mut i = 0usize;
+        while i < keys.len() {
+            let take = (keys.len() - i).min(per_batch);
+            for (j, k) in keys[i..i + take].iter().enumerate() {
+                k.encode_key(&mut scratch[j * kw..(j + 1) * kw]);
+            }
+            let rem = remove_sorted_wire_keys(
+                &mut entries[..(cur as usize) * su],
+                cur,
+                KeyT::SIZE,
+                stride,
+                &scratch[..take * kw],
+                take as u32,
+            )?;
+            cur -= rem;
+            total_removed += rem;
+            i += take;
+        }
+    } else {
+        for k in keys {
+            let rem = with_fixed_key(k, |kb| {
+                remove_sorted_wire_keys(
+                    &mut entries[..(cur as usize) * su],
+                    cur,
+                    KeyT::SIZE,
+                    stride,
+                    kb,
+                    1,
+                )
+            })?;
+            cur -= rem;
+            total_removed += rem;
+        }
     }
-    let shrink = mul(take, stride)?;
-    r.splice_reserve_subspan(sp(s.end - shrink, s.end), 0, cp(s.start, c - take), None)?;
-    Ok(take)
+    Ok(total_removed)
 }
 
 pub(super) fn fixed_sorted_remove_batch<KeyT: FixedKey>(
@@ -909,6 +810,7 @@ pub(super) fn fixed_sorted_remove_batch<KeyT: FixedKey>(
     stride: u32,
     keys: &[KeyT],
 ) -> Result<u32> {
+    assert_fixed_key_size::<KeyT>();
     let (s, c) = fixed_span(r, stride)?;
     if keys.is_empty() {
         return Ok(0);
@@ -919,12 +821,13 @@ pub(super) fn fixed_sorted_remove_batch<KeyT: FixedKey>(
         KeyT::SIZE as usize,
         stride as usize,
     );
-    let (mut matched, mut prev_key, mut prev_idx) = (0u32, None, None::<u32>);
+    let (mut matched, mut prev_key, mut prev_idx) = (0u32, None::<KeyT>, None::<u32>);
     let mut batch = [0u32; 64];
     {
         let slice = &r.active_var()[ps..pe];
         for key in keys {
-            check_ord(&mut prev_key, *key)?;
+            check_next_fixed_wire_key(&prev_key, key)?;
+            prev_key = Some(*key);
             let (idx, found) = with_fixed_key(key, |kb| Ok(bsearch_strided(slice, c, kw, su, kb)))?;
             if found {
                 if let Some(pi) = prev_idx {
@@ -942,6 +845,10 @@ pub(super) fn fixed_sorted_remove_batch<KeyT: FixedKey>(
                 matched += 1;
             }
         }
+        if (matched as usize) > batch.len() {
+            core_validate_strided(slice, c, KeyT::SIZE, stride)
+                .map_err(|e| e.rebase(r.fixed_base.saturating_add(s.start + 4)))?;
+        }
     }
     if matched == 0 {
         return Ok(0);
@@ -957,27 +864,8 @@ pub(super) fn fixed_sorted_remove_batch<KeyT: FixedKey>(
             &batch[..matched as usize],
         )?;
     } else {
-        let (mut cur, mut blen) = (c, 0usize);
-        for (ki, key) in keys.iter().enumerate() {
-            if let Some(idx) = with_fixed_key(key, |kb| {
-                let (i, ok) =
-                    bsearch_strided(&r.var[ps..ps + (cur as usize) * su], cur, kw, su, kb);
-                Ok(ok.then_some(i))
-            })? {
-                batch[blen] = idx;
-                blen += 1;
-            }
-            if blen == batch.len() || (ki + 1 == keys.len() && blen > 0) {
-                cur = remove_sorted_fixed_entries(
-                    &mut r.var[ps..pe],
-                    cur,
-                    KeyT::SIZE,
-                    stride,
-                    &batch[..blen],
-                )?;
-                blen = 0;
-            }
-        }
+        let removed = remove_wire_keys_large(&mut r.var[ps..pe], c, stride, keys)?;
+        debug_assert_eq!(removed, matched);
     }
     r.splice_reserve_subspan(sp(s.end - shrink, s.end), 0, patch, None)?;
     Ok(matched)
@@ -990,6 +878,7 @@ pub(super) fn fixed_sorted_extend_batch<KeyT: FixedKey, Item>(
     key_of: impl Fn(&Item) -> KeyT,
     write_val: impl Fn(&Item, &mut [u8]),
 ) -> Result<u32> {
+    assert_fixed_key_size::<KeyT>();
     let (s, c) = fixed_span(r, stride)?;
     if entries.is_empty() {
         return Ok(0);
@@ -1003,7 +892,8 @@ pub(super) fn fixed_sorted_extend_batch<KeyT: FixedKey, Item>(
     let grow = mul(add_n, stride)?;
     let (ps, pe) = ((s.start + 4) as usize, s.end as usize);
 
-    let mut prev_key = None;
+    let mut prev_key = None::<KeyT>;
+    let mut prev_ins = 0u32;
     let mut ins_cache = [0u32; 64];
     let mut all_tail = c == 0;
     {
@@ -1012,23 +902,35 @@ pub(super) fn fixed_sorted_extend_batch<KeyT: FixedKey, Item>(
             let last_off = (c as usize - 1) * su;
             let last_key = &slice[last_off..last_off + kw];
             let k0 = key_of(&entries[0]);
-            all_tail = with_fixed_key(&k0, |kb| {
-                Ok(cmp_fixed_key_bytes(last_key, kb) == Ordering::Less)
-            })?;
+            all_tail = with_fixed_key(&k0, |kb| Ok(cmp_lex_fast(last_key, kb) == Ordering::Less))?;
         }
         if all_tail {
             for item in entries {
-                check_ord(&mut prev_key, key_of(item))?;
+                let k = key_of(item);
+                check_next_fixed_wire_key(&prev_key, &k)?;
+                prev_key = Some(k);
             }
         } else {
+            if entries.len() > ins_cache.len() {
+                core_validate_strided(slice, c, KeyT::SIZE, stride)
+                    .map_err(|e| e.rebase(r.fixed_base.saturating_add(s.start + 4)))?;
+            }
             for (j, item) in entries.iter().enumerate() {
                 let k = key_of(item);
-                check_ord(&mut prev_key, k)?;
+                check_next_fixed_wire_key(&prev_key, &k)?;
+                prev_key = Some(k);
                 let (idx, found) =
                     with_fixed_key(&k, |kb| Ok(bsearch_strided(slice, c, kw, su, kb)))?;
                 if found {
                     return Err(err(K::DuplicateKey));
                 }
+                if idx < prev_ins {
+                    return Err(err_at(
+                        K::UnsortedKeys,
+                        add(r.fixed_base, s.start + 4 + idx * stride)?,
+                    ));
+                }
+                prev_ins = idx;
                 if j < ins_cache.len() {
                     ins_cache[j] = idx;
                 }
@@ -1079,7 +981,7 @@ pub(super) fn fixed_sorted_extend_batch<KeyT: FixedKey, Item>(
 impl<'a, KeyT: FixedKey, V: Fixed> MapMut<'a, KeyT, V> {
     /// Removes up to `n` largest-key entries from the tail in `O(1)` time (single splice).
     pub fn pop_last_n(&mut self, n: u32) -> Result<u32> {
-        fixed_sorted_pop_last_n(&mut self.region, add(KeyT::SIZE, V::SIZE)?, n)
+        flat_pop_last_n(&mut self.region, add(KeyT::SIZE, V::SIZE)?, n)
     }
 
     /// Removes a strictly ascending slice of keys in `O(k log n + moved_bytes)` via Verus-verified [`remove_sorted_fixed_entries`].

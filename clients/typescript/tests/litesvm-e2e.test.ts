@@ -38,7 +38,7 @@ const DEMO_PROGRAM_ID = address('B1ubberDemo11111111111111111111111111111111');
 const QUICKSTART_PROGRAM_ID = address('B1ubberQueue1111111111111111111111111111111');
 const OTHER_PROGRAM_ID = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 
-// Exact v0.7 schema mirrors for `blubber-quickstart` and `blubber-demo`
+// Exact v0.8 schema mirrors for `blubber-quickstart` and `blubber-demo`
 const Queue = b
   .account('Queue', {
     authority: b.address(),
@@ -125,7 +125,7 @@ function skipFor(paths: readonly [string, string | undefined][]): string | false
   return false;
 }
 
-describe('Live LiteSVM E2E: blubber_quickstart.so (v0.7 Init + Push + kitAccount)', () => {
+describe('Live LiteSVM E2E: blubber_quickstart.so (v0.8 Init + Push + kitAccount)', () => {
   const skipReason = skipFor([['BLUBBER_QUICKSTART_SO', QUICKSTART_SO]]);
 
   it(
@@ -292,10 +292,10 @@ describe('Live LiteSVM E2E: blubber_demo.so (Wire v2 tour + trim + cpi_locked + 
         client,
         payer,
         { programAddress: DEMO_PROGRAM_ID, accounts: demoAccounts(false), data: new Uint8Array([1]) },
-        'demo:read_verified',
+        'demo:verify_and_read',
       );
 
-      // 3. Opcode 2: Full Wire v2 edit tour + trim(RefundPolicy::IfRentExempt)
+      // 3. Opcode 2: Full Wire v2 edit tour + trim(Some(payer))
       await mustSendSvmIx(
         client,
         payer,
@@ -306,7 +306,7 @@ describe('Live LiteSVM E2E: blubber_demo.so (Wire v2 tour + trim + cpi_locked + 
       const afterTour = await demoKit.fetch(client, state);
       assert.ok(afterTour.blubber.usedLen < seedUsed, `expected tour to shrink usedLen (${afterTour.blubber.usedLen} < ${seedUsed})`);
       assert.equal(afterTour.blubber.spareLen, 0, 'trim must shrink account storage to exact usedLen');
-      assert.equal(afterTour.blubber.editGen, 1);
+      assert.equal(afterTour.blubber.editGen, 3);
       assert.equal(afterTour.data.counter, 1n);
       assert.deepEqual(afterTour.data.limits, { enabled: true, limit: 200 });
       assert.equal(afterTour.data.opt_code, 77);

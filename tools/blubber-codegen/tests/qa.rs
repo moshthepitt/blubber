@@ -415,13 +415,13 @@ fn cli_generates_and_detects_drift_with_check() {
 
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_blubber-codegen"));
 
-    // --version prints 0.7.0
+    // --version prints 0.8.0
     let ver = Command::new(&bin)
         .arg("--version")
         .output()
         .expect("version");
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.7.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).contains(env!("CARGO_PKG_VERSION")));
 
     // Generate all outputs
     let gen = Command::new(&bin)
@@ -671,7 +671,7 @@ fn rejects_invalid_ir_v3_documents() {
         assert!(load_schema_json(&v.to_string()).is_err());
     }
 
-    // 13. Invalid collection / array parameter bounds & removed v0.6 kinds
+    // 13. Invalid collection / array parameter bounds & removed legacy kinds
     for bad_ty in [
         serde_json::json!({ "kind": "array", "len": 0, "elem": { "kind": "u8" } }),
         serde_json::json!({ "kind": "array", "len": 2, "elem": { "kind": "str" } }),

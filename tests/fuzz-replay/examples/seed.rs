@@ -1,4 +1,4 @@
-//! Regenerates directed v0.6 Wire Format v2 fuzz corpus seeds without requiring libFuzzer.
+//! Regenerates directed Wire Format v2 fuzz corpus seeds without requiring libFuzzer.
 #![forbid(unsafe_code)]
 
 fn main() -> std::io::Result<()> {
@@ -13,7 +13,7 @@ fn main() -> std::io::Result<()> {
     ] {
         std::fs::create_dir_all(root.join(target))?;
         for (name, bytes) in seeds {
-            std::fs::write(root.join(target).join(format!("v06-{name}")), bytes)?;
+            std::fs::write(root.join(target).join(format!("seed-{name}")), bytes)?;
         }
     }
     Ok(())

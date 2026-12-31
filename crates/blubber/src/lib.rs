@@ -49,19 +49,19 @@ pub mod transform;
 /// The Pinocchio SDK used by the on-chain account runtime adapter.
 #[cfg(feature = "pinocchio")]
 pub use ::pinocchio as pinocchio_sdk;
+pub use blubber_core::envelope::EnvelopeHeader;
 pub use blubber_core::{Error, ErrorKind, Result, MAX_DEPTH};
 #[cfg(feature = "derive")]
 pub use blubber_derive::{account, newtype, record};
-pub use codecs::{__private, Fixed, FixedKey, FixedOption, Key};
+pub use codecs::{__private, Fixed, FixedKey, FixedOption, Key, WireAddress};
 #[cfg(all(feature = "alloc", not(target_os = "solana")))]
 pub use export::{export_schema_json, format_hex, namespace_to_pascal_ident, SCHEMA_IR_VERSION};
 #[cfg(not(target_os = "solana"))]
 pub use identity::AccountExport;
-pub use identity::{
-    account_discriminator, assert_valid_discriminator, EnumRule, EnumVariantDesc, OptionRule,
-    StructFieldDesc, WireDescriptor, IDENTITY_DOMAIN, WIRE_VERSION,
+pub use identity::{account_discriminator, WIRE_VERSION};
+pub use schema::{
+    Account, CpiLock, FixedMut, Kind, List, Map, OptionMut, Schema, Set, Str, StrMut, Var,
 };
-pub use schema::{Account, FixedMut, Kind, List, Map, OptionMut, Schema, Set, Str, StrMut};
 /// A 32-byte Solana account address, usable as a fixed scalar or map key.
 pub use solana_address::Address;
 

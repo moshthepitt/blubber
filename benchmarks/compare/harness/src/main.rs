@@ -165,7 +165,8 @@ fn blubber_verify(bytes: &[u8], d: &Data) {
     assert_eq!(bytes.len(), used_len, "blubber exact trim");
     match d {
         Data::List(wanted) => {
-            let view = Numbers::open_verified(bytes).expect("Numbers open_verified");
+            Numbers::verify(bytes).expect("Numbers verify");
+            let view = Numbers::open(bytes).expect("Numbers open");
             let got: Vec<u64> = view
                 .value()
                 .unwrap()
@@ -176,7 +177,8 @@ fn blubber_verify(bytes: &[u8], d: &Data) {
             assert_eq!(&got, wanted, "Numbers logical oracle");
         }
         Data::Map(wanted) => {
-            let view = PublicKeyMap::open_verified(bytes).expect("PublicKeyMap open_verified");
+            PublicKeyMap::verify(bytes).expect("PublicKeyMap verify");
+            let view = PublicKeyMap::open(bytes).expect("PublicKeyMap open");
             let got: BTreeMap<K, u64> = view
                 .value()
                 .unwrap()
@@ -190,7 +192,8 @@ fn blubber_verify(bytes: &[u8], d: &Data) {
             assert_eq!(&got, wanted, "PublicKeyMap logical oracle");
         }
         Data::Words(wanted) => {
-            let view = Words::open_verified(bytes).expect("Words open_verified");
+            Words::verify(bytes).expect("Words verify");
+            let view = Words::open(bytes).expect("Words open");
             let got: Vec<String> = view
                 .value()
                 .unwrap()
@@ -201,7 +204,8 @@ fn blubber_verify(bytes: &[u8], d: &Data) {
             assert_eq!(&got, wanted, "Words logical oracle");
         }
         Data::WordMap(wanted) => {
-            let view = KeyWords::open_verified(bytes).expect("KeyWords open_verified");
+            KeyWords::verify(bytes).expect("KeyWords verify");
+            let view = KeyWords::open(bytes).expect("KeyWords open");
             let got: BTreeMap<K, String> = view
                 .value()
                 .unwrap()

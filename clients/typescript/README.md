@@ -2,9 +2,9 @@
 
 Read, encode and lazily view [Blubber](https://github.com/moshthepitt/blubber) Solana accounts in TypeScript, and fetch them safely with `@solana/kit`.
 
-- **Tiny single JS/TS bundle:** `~9.9 KiB` gzipped (`10,197 B`, no `node:*` built-ins or `Buffer`; 2 audited pure-JS deps: `@noble/hashes` and `@scure/base`) for browser, Node, Bun and Deno. Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB gzipped each.
-- **Zero-drift codegen:** Generate `schema.ts` and `@solana/kit` helpers straight from Rust with `blubber-codegen`, with discriminator (8-byte account type tag) and layout checks baked in.
-- **Lazy views by default:** Read one field or map entry directly from raw account bytes in `O(1)` header time, validating each touched path on demand, or run a full upfront scan with `viewVerified`.
+- **Tiny single JS/TS bundle:** `~9.9 KiB` gzipped (`10,090 B`, no `node:*` built-ins or `Buffer`; 2 audited pure-JS deps: `@noble/hashes` and `@scure/base`) for browser, Node, Bun and Deno. Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB gzipped each.
+- **Zero-drift codegen:** Generate `schema.ts`, `@solana/kit` helpers, and Codama adapters straight from Rust with `blubber-codegen`, with discriminator and layout contracts baked in.
+- **Lazy views by default:** Read one field or map entry straight from raw account bytes in `O(1)` header time, validating each touched path on demand, or run a full upfront scan with `viewVerified`.
 
 ## Install
 
@@ -24,7 +24,7 @@ Export `blubber-schema.json` from a host test (`blubber::export_schema_json`, re
 blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json
 ```
 
-Every `blubber-client/kit` fetch and decode checks `programAddress`, `!executable`, `lamports > 0n`, format version, not closed (rejects the `[0xFF; 8]` permanent closed marker and `FLAG_CLOSED`), not CPI-locked, and copies bytes into a private snapshot, rejecting invalid or tampered accounts before returning data:
+Every `blubber-client/kit` fetch and decode checks `programAddress`, `!executable`, `lamports > 0n`, format version, not closed (filtering `[0xFF; 8]` tombstones and `FLAG_CLOSED` by default; pass `{ includeClosed: true }` to inspect tombstoned accounts), not CPI-locked, and copies bytes into a private snapshot before returning data:
 
 ```ts
 import { createSolanaRpc, address } from '@solana/kit';
@@ -36,10 +36,10 @@ const programAddress = address('<YOUR_PROGRAM_ADDRESS>');
 
 const queues = kitAccount(Queue, programAddress);
 const account = await queues.fetch(rpc, queueAddress);
-const headers = await queues.fetchProgramFixedPrefixes(rpc, { where: { authority: account.data.authority } }); // fixed prefix (fixed fields up front) only
+const headers = await queues.fetchProgramFixedPrefixes(rpc, { where: { authority: account.data.authority } }); // fixed prefix only
 
 const registry = kitRegistry(AccountsRegistry, programAddress);
-const all = await registry.fetchProgram(rpc, { onUnknown: 'skip' });
+const all = await registry.fetchProgram(rpc, { onUnknown: 'skip' }); // skips closed tombstones by default
 ```
 
 ### 2. Decode, encode and lazy-view raw account bytes
@@ -81,7 +81,7 @@ export type QueueData = Infer<typeof Queue>;
 | `u8`..`u32`, `i8`..`i32` | `b.u8()`..`b.i32()` | `number` |
 | `u64`, `u128`, `i64`, `i128` | `b.u64()`..`b.i128()` | `bigint` |
 | `bool`, `f32`, `f64` | `b.bool()`, `b.f32()`, `b.f64()` | `boolean`, `number` (normalised NaN) |
-| `Address` | `b.address()` | base58 `Address` string |
+| `Address`, `WireAddress` | `b.address()` | base58 `Address` string |
 | `[T; N]` (`N >= 1`) | `b.array(T, N)` | `readonly T[]` (accepts `Uint8Array` for `[u8; N]`) |
 | `#[blubber::newtype(repr = T)]` | `b.newtype(wireName, T, epoch?)` | same as `T` (distinct account identity) |
 | `Str` | `b.str()` | `string` (native `fatal: true` UTF-8) |
@@ -102,7 +102,7 @@ const jsonValue: InferJson<typeof Queue> = toJsonValue(Queue, data);
 const restored = fromJsonValue(Queue, JSON.parse(JSON.stringify(jsonValue)));
 ```
 
-Round-trips 64/128-bit integers as decimal strings, non-finite floats and `-0` as `'NaN' | 'Infinity' | '-Infinity' | '-0'`, maps as `[K, V][]`, and sets as `K[]`.
+Round-trips 64/128-bit integers as decimal strings, non-finite floats and `-0` as `'NaN' | 'Infinity' | '-Infinity' | '-0'`, maps in canonical sorted wire order as `[K, V][]`, and sets as `K[]`.
 
 ## Errors & Licence
 

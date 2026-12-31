@@ -5,14 +5,93 @@
 use core::marker::PhantomData;
 
 use blubber_core::envelope::{
-    self as env, HEADER_LEN as HDR, TOMBSTONE_DISCRIMINATOR as TOMB, UNINIT_DISCRIMINATOR as UNINIT,
+    self as env, EnvelopeHeader, HEADER_LEN as HDR, TOMBSTONE_DISCRIMINATOR as TOMB,
+    UNINIT_DISCRIMINATOR as UNINIT,
 };
 use blubber_core::{Error, ErrorKind as K, Result};
 
 use crate::codecs::{__private, check_exact_len, Fixed, FixedOut, Key};
 #[cfg(not(target_os = "solana"))]
 use crate::identity::AccountExport;
-use crate::identity::{OptionRule, WireDescriptor as W};
+use crate::identity::{wire_has_chunked, OptionRule, WireDescriptor as W};
+
+pub use blubber_core::codec::Var;
+
+/// Must-use CPI reentrancy lock witness (`12 B`) armed by [`Account::lock_for_cpi`].
+///
+/// Unlocking validates all 8 envelope invariants plus `expected_used` and `expected_gen`
+/// in `O(1)` (`~25 CU`) BEFORE clearing `FLAG_CPI_LOCK` via Verus-verified
+/// [`blubber_core::envelope::unlock_cpi_checked`]. Call [`Account::verify`] if
+/// full `O(n)` recursive payload re-validation is also desired.
+#[must_use = "CPI lock must be unlocked via `CpiLock::unlock` after CPI returns"]
+pub struct CpiLock<A: Account> {
+    expected_used: u32,
+    expected_gen: u16,
+    _marker: PhantomData<A>,
+}
+
+impl<A: Account> core::fmt::Debug for CpiLock<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CpiLock")
+            .field("expected_used", &self.expected_used)
+            .field("expected_gen", &self.expected_gen)
+            .finish()
+    }
+}
+
+impl<A: Account> CpiLock<A> {
+    /// Expected active byte length observed when the lock was armed.
+    #[inline(always)]
+    pub const fn expected_used(&self) -> u32 {
+        self.expected_used
+    }
+
+    /// Expected wrapping `edit_gen` observed when the lock was armed.
+    #[inline(always)]
+    pub const fn expected_gen(&self) -> u16 {
+        self.expected_gen
+    }
+
+    /// Validates all 8 locked-header invariants plus `expected_used` and `expected_gen`
+    /// without writing any bytes (Phase 1 of fail-closed unlock).
+    #[cfg(feature = "pinocchio")]
+    #[inline(always)]
+    pub(crate) const fn from_parts(expected_used: u32, expected_gen: u16) -> Self {
+        Self {
+            expected_used,
+            expected_gen,
+            _marker: PhantomData,
+        }
+    }
+
+    #[cfg(feature = "pinocchio")]
+    #[inline(always)]
+    pub(crate) const fn parts(&self) -> (u32, u16) {
+        (self.expected_used, self.expected_gen)
+    }
+
+    pub(crate) fn preflight_unlock(&self, bytes: &[u8]) -> Result<EnvelopeHeader> {
+        let fx = matches!(A::KIND, Kind::Fixed);
+        let hdr = env::parse_cpi_locked_header(bytes, &A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, fx)?;
+        if hdr.used_len != self.expected_used {
+            return Err(Error::new(K::UsedLength, 8));
+        }
+        if hdr.edit_gen != self.expected_gen {
+            return Err(Error::new(K::InvalidFlags, 14));
+        }
+        Ok(hdr)
+    }
+
+    /// Verifies all 8 envelope invariants plus `expected_used` and `expected_gen` in `O(1)`,
+    /// then atomically clears `FLAG_CPI_LOCK` (fail-closed: zero writes on any tamper).
+    #[inline]
+    pub fn unlock(self, bytes: &mut [u8]) -> Result<()> {
+        self.preflight_unlock(bytes)?;
+        let fx = matches!(A::KIND, Kind::Fixed);
+        env::unlock_cpi_checked(bytes, &A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, fx)?;
+        Ok(())
+    }
+}
 
 /// Whether a [`Schema`] occupies a constant fixed width or a variable parent-delimited region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,8 +147,11 @@ pub trait Schema: __private::MacroSealed + Sized + 'static {
     }
 }
 
-/// Top-level account trait backed by a 16-byte Blubber account header.
+/// Top-level account trait backed by a 16-byte Blubber account header (`7` orthogonal methods).
 pub trait Account: Schema {
+    /// Exhaustive `Copy` struct representing this account's fixed prefix (with [`Var`] placeholders
+    /// for variable fields), used by [`crate::transform::migrate`] and [`crate::transform::migrate_legacy`].
+    type Prefix: Copy + 'static;
     /// Layout-bound 8-byte SHA-256 account discriminator (neither `[0; 8]` nor `[0xFF; 8]`).
     const DISCRIMINATOR: [u8; 8];
     /// Application-controlled stable namespace.
@@ -80,38 +162,75 @@ pub trait Account: Schema {
     const FIXED_PREFIX_LEN: usize;
     /// Minimum valid account length in bytes (`16 + Self::MIN_SIZE`).
     const MIN_ACCOUNT_LEN: u32;
+    /// Worst-case per-item chunk metadata overhead (`74` when containing chunked collections, else `0`).
+    const CHUNK_OVERHEAD: u32 = if wire_has_chunked(Self::WIRE_DESCRIPTOR) {
+        74
+    } else {
+        0
+    };
     /// Pre-resolved metadata for off-chain schema JSON export (stripped on Solana SBF).
     #[cfg(not(target_os = "solana"))]
     const EXPORT: AccountExport;
 
-    /// Opens the root mutable handle over an already-parsed account buffer.
+    /// Opens the root mutable handle over an already-parsed account buffer (crate-sealed).
     #[doc(hidden)]
-    fn open_mut<'a>(bytes: &'a mut [u8], used_len: &'a mut u32) -> Result<Self::Mut<'a>>;
+    fn open_mut<'a>(
+        bytes: &'a mut [u8],
+        used_len: &'a mut u32,
+        seal: __private::Seal,
+    ) -> Result<Self::Mut<'a>>;
+
+    /// Reads this account's packed fixed prefix `[0 .. FIXED_PREFIX_LEN)` into `Self::Prefix`.
+    #[doc(hidden)]
+    fn read_prefix(fixed_bytes: &[u8]) -> Result<Self::Prefix>;
+
+    /// Encodes `prefix` into the packed fixed prefix slice `[0 .. FIXED_PREFIX_LEN)`.
+    #[doc(hidden)]
+    fn write_prefix(prefix: &Self::Prefix, dst: &mut [u8]) -> Result<()>;
+
     /// Validates preconditions, encodes `init` with a 16-byte account header, and returns `used_len`.
     fn init(bytes: &mut [u8], init: Self::Init<'_>) -> Result<u32> {
         init_account::<Self>(bytes, init)
+    }
+    /// Parses and returns the 16-byte [`EnvelopeHeader`] in `O(1)` time.
+    #[inline(always)]
+    fn header(bytes: &[u8]) -> Result<EnvelopeHeader> {
+        parse_header_fast::<Self>(bytes)
     }
     /// Lazy open (`O(1)`): validates the 16-byte account header and returns `Self::Ref<'a>`.
     #[inline(always)]
     fn open<'a>(bytes: &'a [u8]) -> Result<Self::Ref<'a>> {
         Self::open_ref(parse_payload::<Self>(bytes)?, HDR)
     }
-    /// Checked open (`O(n)`): validates the 16-byte account header and entire payload.
+    /// Full verification (`O(n)`): validates the 16-byte account header and entire recursive payload.
     #[inline]
-    fn open_verified<'a>(bytes: &'a [u8]) -> Result<Self::Ref<'a>> {
+    fn verify(bytes: &[u8]) -> Result<()> {
         let p = parse_payload::<Self>(bytes)?;
-        Self::validate(p).map_err(|e| e.rebase(HDR))?;
-        Self::open_ref(p, HDR)
+        Self::validate(p).map_err(|e| e.rebase(HDR))
     }
-    /// Lazy in-place edit: validates the 16-byte account header, runs `f`, persists `used_len`, and bumps `edit_gen`.
+    /// In-place edit: validates the 16-byte account header, runs `f`, persists `used_len`, and bumps `edit_gen`.
     #[inline(always)]
     fn edit<R>(bytes: &mut [u8], f: impl FnOnce(Self::Mut<'_>) -> Result<R>) -> Result<R> {
-        run_edit::<Self, R>(bytes, false, f)
+        run_edit::<Self, R>(bytes, f)
     }
-    /// Checked in-place edit: validates the 16-byte account header and full payload before running `f`.
-    #[inline(always)]
-    fn edit_verified<R>(bytes: &mut [u8], f: impl FnOnce(Self::Mut<'_>) -> Result<R>) -> Result<R> {
-        run_edit::<Self, R>(bytes, true, f)
+    /// Validates the live unlocked header and arms `FLAG_CPI_LOCK`, returning a [`CpiLock<Self>`].
+    #[inline]
+    fn lock_for_cpi(bytes: &mut [u8]) -> Result<CpiLock<Self>> {
+        let fx = matches!(Self::KIND, Kind::Fixed);
+        let h = parse_header_fast::<Self>(bytes)?;
+        env::set_cpi_lock(bytes, &Self::DISCRIMINATOR, Self::MIN_ACCOUNT_LEN, fx)?;
+        Ok(CpiLock {
+            expected_used: h.used_len,
+            expected_gen: h.edit_gen,
+            _marker: PhantomData,
+        })
+    }
+    /// Validates a live unlocked account, writes the permanent `[0xFF; 8]` tombstone + `FLAG_CLOSED`,
+    /// and zero-fills all payload/spare bytes `16..`.
+    #[inline]
+    fn close(bytes: &mut [u8]) -> Result<()> {
+        let fx = matches!(Self::KIND, Kind::Fixed);
+        env::tombstone_in_place(bytes, &Self::DISCRIMINATOR, Self::MIN_ACCOUNT_LEN, fx)
     }
 }
 
@@ -129,44 +248,14 @@ fn chk_used(used: u32, min: u32, cap: usize, fixed: bool) -> Result<()> {
     let ok = used >= min && (used as usize) <= cap && (!fixed || used == min);
     chk(ok, K::UsedLength, 8)
 }
-#[cold]
-#[inline(never)]
-fn parse_header_cold(
-    bytes: &[u8],
-    disc: &[u8; 8],
-    min_len: u32,
-    is_fixed: bool,
-) -> Result<env::EnvelopeHeader> {
-    env::parse_header(bytes, disc, min_len, is_fixed)
-}
 #[inline(always)]
 pub(crate) fn parse_header_fast<A: Account>(bytes: &[u8]) -> Result<env::EnvelopeHeader> {
-    let fx = matches!(A::KIND, Kind::Fixed);
-    let schema_ok =
-        A::DISCRIMINATOR != UNINIT && A::DISCRIMINATOR != TOMB && A::MIN_ACCOUNT_LEN >= HDR;
-    if schema_ok {
-        if let Some((hdr, _)) = bytes.split_first_chunk::<16>() {
-            let disc = u64::from_le_bytes([
-                hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[5], hdr[6], hdr[7],
-            ]);
-            let exp = u64::from_le_bytes(A::DISCRIMINATOR);
-            let ver_flags = u16::from_le_bytes([hdr[12], hdr[13]]);
-            let used_len = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]);
-            let used_ok = if fx {
-                used_len == A::MIN_ACCOUNT_LEN && (used_len as usize) <= bytes.len()
-            } else {
-                used_len >= A::MIN_ACCOUNT_LEN && (used_len as usize) <= bytes.len()
-            };
-            if disc == exp && ver_flags == u16::from(env::WIRE_VERSION) && used_ok {
-                return Ok(env::EnvelopeHeader {
-                    used_len,
-                    flags: 0,
-                    edit_gen: u16::from_le_bytes([hdr[14], hdr[15]]),
-                });
-            }
-        }
-    }
-    parse_header_cold(bytes, &A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, fx)
+    env::parse_header_fast(
+        bytes,
+        &A::DISCRIMINATOR,
+        A::MIN_ACCOUNT_LEN,
+        matches!(A::KIND, Kind::Fixed),
+    )
 }
 #[inline(always)]
 fn parse_payload<A: Account>(bytes: &[u8]) -> Result<&[u8]> {
@@ -190,16 +279,11 @@ fn init_account<A: Account>(bytes: &mut [u8], init: A::Init<'_>) -> Result<u32> 
 pub(crate) fn run_edit_parsed<A: Account, R, E: From<Error>>(
     bytes: &mut [u8],
     initial_used: u32,
-    verify: bool,
     f: impl FnOnce(A::Mut<'_>) -> core::result::Result<R, E>,
 ) -> core::result::Result<R, E> {
     let fx = matches!(A::KIND, Kind::Fixed);
-    if verify {
-        let p = &bytes[HDR as usize..initial_used as usize];
-        A::validate(p).map_err(|e| E::from(e.rebase(HDR)))?;
-    }
     let mut used = initial_used;
-    let res = f(A::open_mut(bytes, &mut used).map_err(E::from)?);
+    let res = f(A::open_mut(bytes, &mut used, __private::Seal(())).map_err(E::from)?);
     if used != initial_used {
         if chk_used(used, A::MIN_ACCOUNT_LEN, bytes.len(), fx).is_ok() {
             bytes[8..12].copy_from_slice(&used.to_le_bytes());
@@ -208,25 +292,13 @@ pub(crate) fn run_edit_parsed<A: Account, R, E: From<Error>>(
         }
     }
     let out = res?;
-    if let Some((hdr, _)) = bytes.split_first_chunk_mut::<16>() {
-        let b = u16::from_le_bytes([hdr[14], hdr[15]])
-            .wrapping_add(1)
-            .to_le_bytes();
-        hdr[14] = b[0];
-        hdr[15] = b[1];
-    } else {
-        let _ = env::bump_edit_gen(bytes).map_err(E::from)?;
-    }
+    env::bump_edit_gen(bytes).map_err(E::from)?;
     Ok(out)
 }
 #[inline(always)]
-fn run_edit<A: Account, R>(
-    bytes: &mut [u8],
-    verify: bool,
-    f: impl FnOnce(A::Mut<'_>) -> Result<R>,
-) -> Result<R> {
+fn run_edit<A: Account, R>(bytes: &mut [u8], f: impl FnOnce(A::Mut<'_>) -> Result<R>) -> Result<R> {
     let h = parse_header_fast::<A>(bytes)?;
-    run_edit_parsed::<A, R, Error>(bytes, h.used_len, verify, f)
+    run_edit_parsed::<A, R, Error>(bytes, h.used_len, f)
 }
 
 /// In-place mutable handle for any [`Fixed`] value inside an account buffer.
@@ -551,6 +623,7 @@ mod tests {
                 }
             }
             impl Account for $name {
+                type Prefix = ();
                 const DISCRIMINATOR: [u8; 8] = $disc;
                 const NAMESPACE: &'static str = stringify!($name);
                 const SEMANTIC_EPOCH: u32 = 0;
@@ -569,7 +642,13 @@ mod tests {
                     docs: &[],
                     descriptor: &W::Unsigned(1),
                 };
-                fn open_mut(_: &mut [u8], _: &mut u32) -> Result<()> {
+                fn open_mut(_: &mut [u8], _: &mut u32, _: __private::Seal) -> Result<()> {
+                    Ok(())
+                }
+                fn read_prefix(_: &[u8]) -> Result<()> {
+                    Ok(())
+                }
+                fn write_prefix(_: &(), _: &mut [u8]) -> Result<()> {
                     Ok(())
                 }
             }

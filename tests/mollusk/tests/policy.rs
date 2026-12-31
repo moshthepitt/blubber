@@ -71,13 +71,16 @@ fn encoded(workload: u8, n: usize) -> (Vec<u8>, u64) {
     // Strict host ingress stays a control, separate from the SBF policy under test.
     match workload {
         1 => {
-            let _ = Numbers::open_verified(&bytes).unwrap();
+            Numbers::verify(&bytes).unwrap();
+            let _ = Numbers::open(&bytes).unwrap();
         }
         2 => {
-            let _ = PublicKeyMap::open_verified(&bytes).unwrap();
+            PublicKeyMap::verify(&bytes).unwrap();
+            let _ = PublicKeyMap::open(&bytes).unwrap();
         }
         4 => {
-            let _ = KeyWords::open_verified(&bytes).unwrap();
+            KeyWords::verify(&bytes).unwrap();
+            let _ = KeyWords::open(&bytes).unwrap();
         }
         _ => unreachable!(),
     }
@@ -133,7 +136,7 @@ fn point_access_and_repeated_loads_match_full_byte_oracles() {
                                 .unwrap();
                             rows += 1;
                             if profile == 0 && n == 1000 && op != 0 && repeat == 1 {
-                                eprintln!("T4 W{workload} {name} eager={eager} CU={cu}");
+                                eprintln!("policy W{workload} {name} eager={eager} CU={cu}");
                             }
                             if !eager && policy == 1 && n == 1000 && op != 0 && repeat == 1 {
                                 let ceiling = match workload {

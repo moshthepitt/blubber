@@ -134,29 +134,32 @@ static CHUNK_OPS: ChunkOps = ChunkOps {
 };
 
 #[inline(always)]
-fn chunk_slot(
-    anc: Option<&Option<[AncestorRun; MAX_DEPTH]>>,
-    k: usize,
-) -> Result<Option<(u32, u32, u32, u8)>> {
-    let slots = anc
-        .and_then(|o| o.as_ref())
-        .ok_or_else(|| err(K::InvalidSchema))?;
-    Ok(match slots[k] {
-        AncestorRun::Chunk {
-            list_start,
-            list_tail,
-            chunk_idx,
-            local_idx,
-            ..
-        } => Some((list_start, list_tail, chunk_idx, local_idx)),
-        AncestorRun::Dir { .. } => None,
-    })
+fn anc_slots(anc: Option<&Option<[AncestorRun; MAX_DEPTH]>>) -> Result<&[AncestorRun; MAX_DEPTH]> {
+    anc.and_then(|o| o.as_ref())
+        .ok_or_else(|| err(K::InvalidSchema))
+}
+
+#[inline(always)]
+fn sum_dir_shift(anc: Option<&Option<[AncestorRun; MAX_DEPTH]>>, depth: usize) -> i16 {
+    let Some(slots) = anc.and_then(|o| o.as_ref()) else {
+        return 0;
+    };
+    let mut sum = 0i16;
+    let mut i = 0usize;
+    while i < depth {
+        if let AncestorRun::Chunk { dir_shift, .. } = slots[i] {
+            sum += dir_shift as i16;
+        }
+        i += 1;
+    }
+    sum
 }
 
 #[derive(Clone, Copy)]
 struct ChunkAncInfo {
     list_start: u32,
     list_end: u32,
+    chunk_idx: u32,
     abs_chunk_start: u32,
     n_items: u16,
     wide: bool,
@@ -263,6 +266,7 @@ fn read_chunk_anc_info(
     Ok(ChunkAncInfo {
         list_start,
         list_end,
+        chunk_idx,
         abs_chunk_start,
         n_items,
         wide,
@@ -404,6 +408,25 @@ enum VarPath {
     },
 }
 
+#[inline(always)]
+fn root_dir_run(ord: u16, count: u16, vu: u32) -> Result<Option<DirRun>> {
+    if count == 0 || ord >= count {
+        return Err(err(K::InvalidSchema));
+    }
+    if ord + 1 >= count {
+        return Ok(None);
+    }
+    let db = ((count - 1) as u32) * 4;
+    let plen = vu.checked_sub(db).ok_or_else(|| err_at(K::Truncated, vu))?;
+    Ok(Some(DirRun::new_u32(
+        (ord as u32) * 4,
+        (count - 1 - ord) as u32,
+        4,
+        plen,
+        true,
+    )))
+}
+
 fn struct_anc_run(
     vs: u32,
     ord: u16,
@@ -457,9 +480,7 @@ fn dispatch_nested<R>(
 ) -> Result<R> {
     let vu = (*used_len).wrapping_sub(fb);
     let mut out = [EMPTY_DR; MAX_RUNS];
-    let slots = anc
-        .and_then(|o| o.as_ref())
-        .ok_or_else(|| err(K::InvalidSchema))?;
+    let slots = anc_slots(anc)?;
     let n = collect_runs_prefix(
         var,
         vu,
@@ -486,9 +507,7 @@ fn dispatch_nested_ref<R>(
     f: impl FnOnce(&[DirRun]) -> Result<R>,
 ) -> Result<R> {
     let mut out = [EMPTY_DR; MAX_RUNS];
-    let slots = anc
-        .and_then(|o| o.as_ref())
-        .ok_or_else(|| err(K::InvalidSchema))?;
+    let slots = anc_slots(anc)?;
     let n = collect_runs_prefix(
         var,
         vu,
@@ -502,22 +521,12 @@ fn dispatch_nested_ref<R>(
     f(&out[..n])
 }
 
-fn rotate_suffix(buf: &mut [u8], end: usize, used: usize, parked: usize, park: bool) {
-    if parked >= used {
-        let (l, r) = buf.split_at_mut(parked);
-        l[end..used].swap_with_slice(r);
-    } else {
-        let (spare, tail) = (buf.len() - used, &mut buf[end..]);
-        if park {
-            tail.reverse();
-        }
-        tail[..spare].reverse();
-        tail[spare..].reverse();
-        if !park {
-            tail.reverse();
-        }
-    }
-}
+use blubber_core::struct_dir::{park_suffix, unpark_suffix};
+
+const _: () = assert!(
+    DEFAULT_CHUNK_SIZE <= 64,
+    "dir_shift: i8 assumes (DEFAULT_CHUNK_SIZE - 1) * 2 <= 126"
+);
 
 /// Covariant, reborrowable cursor over a variable-length region inside an account buffer.
 pub struct VarRegion<'a> {
@@ -640,29 +649,60 @@ impl<'a> VarRegion<'a> {
         &self.var[..self.var_used() as usize]
     }
     #[inline(always)]
-    fn sum_dir_shift(&self, depth: u8) -> i16 {
-        if self.chunk_ops.is_none() {
-            return 0;
-        }
-        let Some(slots) = self.ancestors.as_deref().and_then(|o| o.as_ref()) else {
-            return 0;
-        };
-        let mut sum = 0i16;
-        let mut i = 0usize;
-        while i < depth as usize {
-            if let AncestorRun::Chunk { dir_shift, .. } = slots[i] {
-                sum += dir_shift as i16;
-            }
-            i += 1;
-        }
-        sum
-    }
-    #[inline(always)]
     pub(super) fn live_shift(&self) -> i16 {
         match self.path {
-            VarPath::Nested { depth, .. } if self.chunk_ops.is_some() => self.sum_dir_shift(depth),
+            VarPath::Nested { depth, .. } if self.chunk_ops.is_some() => {
+                sum_dir_shift(self.ancestors.as_deref(), depth as usize)
+            }
             _ => 0,
         }
+    }
+    #[inline(always)]
+    fn record_chunk_dir_shift(&mut self, k: usize, d: usize, delta: i32) {
+        if let Some(Some(slots)) = self.ancestors.as_deref_mut() {
+            slots[k].add_dir_shift(delta);
+            for slot in &mut slots[k + 1..d] {
+                slot.shift_offset(delta as i64);
+            }
+        }
+    }
+    fn chunk_anc_info(&self, k: usize, vu: u32, check_wide: bool) -> Result<Option<ChunkAncInfo>> {
+        match anc_slots(self.ancestors.as_deref())?[k] {
+            AncestorRun::Chunk {
+                list_start,
+                list_tail,
+                chunk_idx,
+                local_idx,
+                ..
+            } => read_chunk_anc_info(
+                self.var, vu, list_start, list_tail, chunk_idx, local_idx, check_wide,
+            )
+            .map(Some)
+            .map_err(|e| rebase_var_err(e, self.fixed_base)),
+            AncestorRun::Dir { .. } => Ok(None),
+        }
+    }
+    #[inline(always)]
+    fn collect_prefix_into(
+        &self,
+        vu: u32,
+        end_k: usize,
+        check_wide: bool,
+        extra: Option<DirRun>,
+        out: &mut [DirRun; MAX_RUNS],
+    ) -> Result<usize> {
+        let slots = anc_slots(self.ancestors.as_deref())?;
+        collect_runs_prefix(
+            self.var,
+            vu,
+            &slots[..end_k],
+            self.chunk_ops,
+            check_wide,
+            None,
+            extra,
+            out,
+        )
+        .map_err(|e| rebase_var_err(e, self.fixed_base))
     }
     /// Resolves this cursor's current `var`-relative byte span.
     #[inline(always)]
@@ -696,7 +736,9 @@ impl<'a> VarRegion<'a> {
                 depth,
             } => {
                 let live_s = if self.chunk_ops.is_some() {
-                    let s = (start as i64) + ((self.sum_dir_shift(depth) - seen_shift) as i64);
+                    let s = (start as i64)
+                        + ((sum_dir_shift(self.ancestors.as_deref(), depth as usize) - seen_shift)
+                            as i64);
                     if s < 0 || s > vu as i64 {
                         return Err(rebase_var_err(
                             err_at(K::InvalidBoundary, start),
@@ -797,24 +839,7 @@ impl<'a> VarRegion<'a> {
         let fb = self.fixed_base;
         let res = match self.path {
             VarPath::Root { ord, count } => {
-                if count == 0 || ord >= count {
-                    return Err(err(K::InvalidSchema));
-                }
-                let vu = self.var_used();
-                let root = if ord + 1 >= count {
-                    None
-                } else {
-                    let db = ((count - 1) as u32) * 4;
-                    let plen = vu.checked_sub(db).ok_or_else(|| err_at(K::Truncated, vu))?;
-                    Some(DirRun::new_u32(
-                        (ord as u32) * 4,
-                        (count - 1 - ord) as u32,
-                        4,
-                        plen,
-                        true,
-                    ))
-                };
-                match (root, ex) {
+                match (root_dir_run(ord, count, self.var_used())?, ex) {
                     (None, None) => f(self.var, self.used_len, fb, &[]),
                     (Some(r), None) | (None, Some(r)) => f(self.var, self.used_len, fb, &[r]),
                     (Some(r), Some(e)) => f(self.var, self.used_len, fb, &[r, e]),
@@ -869,13 +894,7 @@ impl<'a> VarRegion<'a> {
         let mut total_growth = 0u32;
         for k in (0..d).rev() {
             inner_delta[k] = running_delta;
-            if let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            {
-                let info = read_chunk_anc_info(
-                    self.var, vu, list_start, list_tail, chunk_idx, local_idx, true,
-                )
-                .map_err(|e| rebase_var_err(e, fb))?;
+            if let Some(info) = self.chunk_anc_info(k, vu, true)? {
                 if !info.wide
                     && (info.payload_len as u64) + (running_delta as u64)
                         > NARROW_PAYLOAD_LIMIT as u64
@@ -884,7 +903,7 @@ impl<'a> VarRegion<'a> {
                         &self.var[info.list_start as usize..info.list_end as usize],
                         info.list_end - info.list_start,
                         DEFAULT_CHUNK_SIZE,
-                        chunk_idx,
+                        info.chunk_idx,
                     )
                     .map_err(|e| e.rebase(fb + info.list_start))?;
                     need[k] = true;
@@ -918,11 +937,7 @@ impl<'a> VarRegion<'a> {
         )
         .map_err(|e| rebase_var_err(e, fb))?;
         {
-            let slots = self
-                .ancestors
-                .as_deref()
-                .and_then(|o| o.as_ref())
-                .ok_or_else(|| err(K::InvalidSchema))?;
+            let slots = anc_slots(self.ancestors.as_deref())?;
             for k in 0..d {
                 match slots[k] {
                     AncestorRun::Dir {
@@ -944,37 +959,29 @@ impl<'a> VarRegion<'a> {
                         preflight_dir_runs(self.var, &[r], inner_delta[k] as i64, t.start, None)
                             .map_err(|e| rebase_var_err(e, fb))?;
                     }
-                    AncestorRun::Chunk {
-                        list_start,
-                        list_tail,
-                        chunk_idx,
-                        local_idx,
-                        ..
-                    } => {
-                        let info = read_chunk_anc_info(
-                            self.var, vu, list_start, list_tail, chunk_idx, local_idx, true,
-                        )
-                        .map_err(|e| rebase_var_err(e, fb))?;
-                        if let Some(or) = info.outer_run {
-                            preflight_dir_runs(
-                                self.var,
-                                &[or],
-                                outer_delta[k] as i64,
-                                t.start,
-                                None,
-                            )
-                            .map_err(|e| rebase_var_err(e, fb))?;
-                        }
-                        if !need[k] {
-                            if let Some(ir) = info.inner_run {
+                    AncestorRun::Chunk { .. } => {
+                        if let Some(info) = self.chunk_anc_info(k, vu, true)? {
+                            if let Some(or) = info.outer_run {
                                 preflight_dir_runs(
                                     self.var,
-                                    &[ir],
-                                    inner_delta[k] as i64,
+                                    &[or],
+                                    outer_delta[k] as i64,
                                     t.start,
                                     None,
                                 )
                                 .map_err(|e| rebase_var_err(e, fb))?;
+                            }
+                            if !need[k] {
+                                if let Some(ir) = info.inner_run {
+                                    preflight_dir_runs(
+                                        self.var,
+                                        &[ir],
+                                        inner_delta[k] as i64,
+                                        t.start,
+                                        None,
+                                    )
+                                    .map_err(|e| rebase_var_err(e, fb))?;
+                                }
                             }
                         }
                     }
@@ -992,39 +999,16 @@ impl<'a> VarRegion<'a> {
             if !need[k] {
                 continue;
             }
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let cur_vu = self.var_used();
+            let Some(info) = self.chunk_anc_info(k, cur_vu, true)? else {
                 continue;
             };
-            let cur_vu = self.var_used();
-            let info = read_chunk_anc_info(
-                self.var, cur_vu, list_start, list_tail, chunk_idx, local_idx, true,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             let dg = dir_g[k];
             let old_list_len = info.list_end - info.list_start;
 
             if dg > 0 {
                 let mut runs_buf = [EMPTY_DR; MAX_RUNS];
-                let rn = {
-                    let slots = self
-                        .ancestors
-                        .as_deref()
-                        .and_then(|o| o.as_ref())
-                        .ok_or_else(|| err(K::InvalidSchema))?;
-                    collect_runs_prefix(
-                        self.var,
-                        cur_vu,
-                        &slots[..k],
-                        self.chunk_ops,
-                        false,
-                        None,
-                        None,
-                        &mut runs_buf,
-                    )
-                    .map_err(|e| rebase_var_err(e, fb))?
-                };
+                let rn = self.collect_prefix_into(cur_vu, k, false, None, &mut runs_buf)?;
                 splice_reserve(
                     self.used_len,
                     fb,
@@ -1042,18 +1026,13 @@ impl<'a> VarRegion<'a> {
                 &mut self.var[info.list_start as usize..list_slice_end],
                 old_list_len,
                 DEFAULT_CHUNK_SIZE,
-                chunk_idx,
+                info.chunk_idx,
             )
             .map_err(|e| e.rebase(fb + info.list_start))?;
 
             if dg > 0 {
                 shifted += dg;
-                if let Some(Some(slots)) = self.ancestors.as_deref_mut() {
-                    slots[k].add_dir_shift(dg as i32);
-                    for slot in &mut slots[k + 1..d] {
-                        slot.shift_offset(dg as i64);
-                    }
-                }
+                self.record_chunk_dir_shift(k, d, dg as i32);
             }
         }
         debug_assert_eq!(shifted, total_growth);
@@ -1078,15 +1057,9 @@ impl<'a> VarRegion<'a> {
         let vu = self.var_used();
         let mut running_shrink = shrink_delta as u64;
         for k in (0..d).rev() {
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let Some(info) = self.chunk_anc_info(k, vu, true)? else {
                 continue;
             };
-            let info = read_chunk_anc_info(
-                self.var, vu, list_start, list_tail, chunk_idx, local_idx, true,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             if info.wide
                 && (info.payload_len as u64).saturating_sub(running_shrink)
                     <= NARROW_PAYLOAD_LIMIT as u64
@@ -1095,28 +1068,13 @@ impl<'a> VarRegion<'a> {
                     &self.var[info.list_start as usize..info.list_end as usize],
                     info.list_end - info.list_start,
                     DEFAULT_CHUNK_SIZE,
-                    chunk_idx,
+                    info.chunk_idx,
                 )
                 .map_err(|e| e.rebase(fb + info.list_start))?;
                 if sh > 0 {
                     running_shrink += sh as u64;
                     let mut runs_buf = [EMPTY_DR; MAX_RUNS];
-                    let slots = self
-                        .ancestors
-                        .as_deref()
-                        .and_then(|o| o.as_ref())
-                        .ok_or_else(|| err(K::InvalidSchema))?;
-                    let rn = collect_runs_prefix(
-                        self.var,
-                        vu,
-                        &slots[..k],
-                        self.chunk_ops,
-                        true,
-                        None,
-                        None,
-                        &mut runs_buf,
-                    )
-                    .map_err(|e| rebase_var_err(e, fb))?;
+                    let rn = self.collect_prefix_into(vu, k, true, None, &mut runs_buf)?;
                     let neg = i64::try_from(running_shrink)
                         .ok()
                         .and_then(i64::checked_neg)
@@ -1143,38 +1101,17 @@ impl<'a> VarRegion<'a> {
 
         // Bottom-up: shrinking an inner chunk further shrinks outer chunks!
         for k in (0..d).rev() {
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let cur_vu = self.var_used();
+            let Some(info) = self.chunk_anc_info(k, cur_vu, false)? else {
                 continue;
             };
-            let cur_vu = self.var_used();
-            let info = read_chunk_anc_info(
-                self.var, cur_vu, list_start, list_tail, chunk_idx, local_idx, false,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             if !info.wide || info.payload_len > NARROW_PAYLOAD_LIMIT {
                 continue;
             }
             let shrink = ((info.n_items - 1) as u32) * 2;
             let mut runs_buf = [EMPTY_DR; MAX_RUNS];
             let rn = if shrink > 0 {
-                let slots = self
-                    .ancestors
-                    .as_deref()
-                    .and_then(|o| o.as_ref())
-                    .ok_or_else(|| err(K::InvalidSchema))?;
-                let rn = collect_runs_prefix(
-                    self.var,
-                    cur_vu,
-                    &slots[..k],
-                    self.chunk_ops,
-                    false,
-                    None,
-                    None,
-                    &mut runs_buf,
-                )
-                .map_err(|e| rebase_var_err(e, fb))?;
+                let rn = self.collect_prefix_into(cur_vu, k, false, None, &mut runs_buf)?;
                 preflight_dir_runs(
                     self.var,
                     &runs_buf[..rn],
@@ -1193,7 +1130,7 @@ impl<'a> VarRegion<'a> {
                 &mut self.var[info.list_start as usize..info.list_end as usize],
                 old_list_len,
                 DEFAULT_CHUNK_SIZE,
-                chunk_idx,
+                info.chunk_idx,
             )
             .map_err(|e| e.rebase(fb + info.list_start))?;
             debug_assert_eq!(actual_shrink, shrink);
@@ -1211,12 +1148,7 @@ impl<'a> VarRegion<'a> {
                 .map_err(|e| rebase_var_err(e, fb))?;
 
                 total_shrunk += actual_shrink;
-                if let Some(Some(slots)) = self.ancestors.as_deref_mut() {
-                    slots[k].add_dir_shift(-(actual_shrink as i32));
-                    for slot in &mut slots[k + 1..d] {
-                        slot.shift_offset(-(actual_shrink as i64));
-                    }
-                }
+                self.record_chunk_dir_shift(k, d, -(actual_shrink as i32));
             }
         }
         Ok(total_shrunk)
@@ -1350,20 +1282,10 @@ impl<'a> VarRegion<'a> {
         let fb = self.fixed_base;
         let vu = self.var_used();
         let res = match self.path {
-            VarPath::Root { ord, count } => {
-                if count == 0 || ord >= count {
-                    return Err(err(K::InvalidSchema));
-                }
-                if ord + 1 >= count {
-                    preflight_dir_runs(self.var, &[], delta, lim, cp)
-                } else {
-                    let db = ((count - 1) as u32) * 4;
-                    let plen = vu.checked_sub(db).ok_or_else(|| err_at(K::Truncated, vu))?;
-                    let r =
-                        DirRun::new_u32((ord as u32) * 4, (count - 1 - ord) as u32, 4, plen, true);
-                    preflight_dir_runs(self.var, &[r], delta, lim, cp)
-                }
-            }
+            VarPath::Root { ord, count } => match root_dir_run(ord, count, vu)? {
+                None => preflight_dir_runs(self.var, &[], delta, lim, cp),
+                Some(r) => preflight_dir_runs(self.var, &[r], delta, lim, cp),
+            },
             VarPath::Span { .. } => preflight_dir_runs(self.var, &[], delta, lim, cp),
             VarPath::Nested { depth, .. } => {
                 if let Some(ops) = self.chunk_ops {
@@ -1433,19 +1355,22 @@ impl<'a> VarRegion<'a> {
         let mut max_widen = 0u32;
         let mut min_headroom = u32::MAX;
         for k in 0..d {
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let Some(info) = self.chunk_anc_info(k, vu, true)? else {
                 continue;
             };
-            let info = read_chunk_anc_info(
-                self.var, vu, list_start, list_tail, chunk_idx, local_idx, true,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             if !info.wide {
+                // Preflight narrow chunk structure & outer directory BEFORE parking or running `op`.
+                let list_len = info.list_end - info.list_start;
+                let dg = chunked_list::preflight_widen_chunk(
+                    &self.var[info.list_start as usize..info.list_end as usize],
+                    list_len,
+                    DEFAULT_CHUNK_SIZE,
+                    info.chunk_idx,
+                )
+                .map_err(|e| e.rebase(fb + info.list_start))?;
                 let room = NARROW_PAYLOAD_LIMIT.saturating_sub(info.payload_len);
                 min_headroom = min_headroom.min(room);
-                max_widen = max_widen.saturating_add(((info.n_items - 1) as u32) * 2);
+                max_widen = max_widen.saturating_add(dg);
             }
         }
         if max_widen == 0 || spare <= min_headroom {
@@ -1481,15 +1406,9 @@ impl<'a> VarRegion<'a> {
         let mut need = [false; MAX_DEPTH];
         let mut running_delta = delta as u64;
         for k in (0..d).rev() {
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let Some(info) = self.chunk_anc_info(k, vu, true)? else {
                 continue;
             };
-            let info = read_chunk_anc_info(
-                self.var, vu, list_start, list_tail, chunk_idx, local_idx, true,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             if !info.wide && (info.payload_len as u64) + running_delta > NARROW_PAYLOAD_LIMIT as u64
             {
                 need[k] = true;
@@ -1498,20 +1417,14 @@ impl<'a> VarRegion<'a> {
         }
 
         // Top-down: widen each chunk by shifting `[chunk_start + old_dir .. s_start + new]` right by `+dg`.
-        for k in 0..d {
-            if !need[k] {
+        for (k, &widen) in need.iter().enumerate().take(d) {
+            if !widen {
                 continue;
             }
-            let Some((list_start, list_tail, chunk_idx, local_idx)) =
-                chunk_slot(self.ancestors.as_deref(), k)?
-            else {
+            let cur_vu = self.var_used();
+            let Some(info) = self.chunk_anc_info(k, cur_vu, true)? else {
                 continue;
             };
-            let cur_vu = self.var_used();
-            let info = read_chunk_anc_info(
-                self.var, cur_vu, list_start, list_tail, chunk_idx, local_idx, true,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?;
             let n = info.n_items;
             let cs = info.abs_chunk_start;
             let old_dir = info.dir_bytes;
@@ -1520,24 +1433,8 @@ impl<'a> VarRegion<'a> {
 
             if dg > 0 {
                 let mut runs_buf = [EMPTY_DR; MAX_RUNS];
-                let rn = {
-                    let slots = self
-                        .ancestors
-                        .as_deref()
-                        .and_then(|o| o.as_ref())
-                        .ok_or_else(|| err(K::InvalidSchema))?;
-                    collect_runs_prefix(
-                        self.var,
-                        cur_vu,
-                        &slots[..k],
-                        self.chunk_ops,
-                        false,
-                        None,
-                        info.outer_run,
-                        &mut runs_buf,
-                    )
-                    .map_err(|e| rebase_var_err(e, fb))?
-                };
+                let rn =
+                    self.collect_prefix_into(cur_vu, k, false, info.outer_run, &mut runs_buf)?;
                 let next_used = check_add_u32(*self.used_len, dg)?;
                 preflight_dir_runs(self.var, &runs_buf[..rn], dg as i64, cs + old_dir, None)
                     .map_err(|e| rebase_var_err(e, fb))?;
@@ -1554,12 +1451,7 @@ impl<'a> VarRegion<'a> {
                     .map_err(|e| rebase_var_err(e, fb))?;
                 *self.used_len = next_used;
                 s_start += dg;
-                if let Some(Some(slots)) = self.ancestors.as_deref_mut() {
-                    slots[k].add_dir_shift(dg as i32);
-                    for slot in &mut slots[k + 1..d] {
-                        slot.shift_offset(dg as i64);
-                    }
-                }
+                self.record_chunk_dir_shift(k, d, dg as i32);
             }
             let wide_hdr = n | WIDE_CHUNK_FLAG;
             self.var[cs as usize..cs as usize + 2].copy_from_slice(&wide_hdr.to_le_bytes());
@@ -1574,24 +1466,7 @@ impl<'a> VarRegion<'a> {
         // Finally patch all (now wide!) ancestor runs by `+delta` via Verus-verified `patch_dir_runs`.
         let cur_vu = self.var_used();
         let mut runs_buf = [EMPTY_DR; MAX_RUNS];
-        let rn = {
-            let slots = self
-                .ancestors
-                .as_deref()
-                .and_then(|o| o.as_ref())
-                .ok_or_else(|| err(K::InvalidSchema))?;
-            collect_runs_prefix(
-                self.var,
-                cur_vu,
-                &slots[..d],
-                self.chunk_ops,
-                false,
-                None,
-                None,
-                &mut runs_buf,
-            )
-            .map_err(|e| rebase_var_err(e, fb))?
-        };
+        let rn = self.collect_prefix_into(cur_vu, d, false, None, &mut runs_buf)?;
         let next_used = check_add_u32(*self.used_len, delta)?;
         patch_dir_runs(self.var, &runs_buf[..rn], delta as i64, s_start)
             .map_err(|e| rebase_var_err(e, fb))?;
@@ -1606,10 +1481,11 @@ impl<'a> VarRegion<'a> {
     pub(crate) fn edit_growable_in_place<R>(
         &mut self,
         try_first: bool,
+        min_need: u32,
         mut op: impl FnMut(&mut [u8], u32) -> Result<(u32, R)>,
     ) -> Result<R> {
         let mut out: Option<R> = None;
-        self.edit_growable_dyn(try_first, &mut |buf, old| {
+        self.edit_growable_dyn(try_first, min_need, &mut |buf, old| {
             let (new, val) = op(buf, old)?;
             out = Some(val);
             Ok(new)
@@ -1621,6 +1497,7 @@ impl<'a> VarRegion<'a> {
     fn edit_growable_dyn(
         &mut self,
         try_first: bool,
+        min_need: u32,
         op: &mut dyn FnMut(&mut [u8], u32) -> Result<u32>,
     ) -> Result<()> {
         let s = self.span()?;
@@ -1670,12 +1547,8 @@ impl<'a> VarRegion<'a> {
             let op_end = (s.end + op_spare) as usize;
             let new =
                 op(&mut self.var[s.start as usize..op_end], old).map_err(|e| e.rebase(base))?;
-            if let Some(ops) = chunk_ops {
-                if new > old {
-                    (ops.commit_growable)(self, s.start, old, new, 0, cap, cap)?;
-                } else {
-                    self.adjust_tail(s.end, old, new)?;
-                }
+            if let (Some(ops), true) = (chunk_ops, new > old) {
+                (ops.commit_growable)(self, s.start, old, new, 0, cap, cap)?;
             } else {
                 self.adjust_tail(s.end, old, new)?;
             }
@@ -1695,34 +1568,30 @@ impl<'a> VarRegion<'a> {
                 Err(e) => return Err(e.rebase(base)),
             }
         }
-        let parked = cap - suffix;
-        rotate_suffix(self.var, s.end as usize, vu as usize, parked as usize, true);
+        if min_need > op_spare {
+            let need_total = check_add_u32(check_add_u32(fb, vu)?, min_need)?;
+            return Err(err_at(K::Capacity, need_total));
+        }
+        let parked = park_suffix(self.var, s.end, vu).map_err(|e| rebase_var_err(e, fb))?;
         let op_end = (s.end + op_spare) as usize;
         match op(&mut self.var[s.start as usize..op_end], old) {
             Ok(new) => {
-                if let Some(ops) = chunk_ops {
-                    if new > old {
-                        (ops.commit_growable)(self, s.start, old, new, suffix, parked, cap)?;
-                    } else {
-                        move_bytes(self.var, sp(parked, cap), s.start + new)
-                            .map_err(|e| rebase_var_err(e, fb))?;
-                        self.adjust_tail(vu, old, new)?;
+                if let (Some(ops), true) = (chunk_ops, new > old) {
+                    if let Err(e) =
+                        (ops.commit_growable)(self, s.start, old, new, suffix, parked, cap)
+                    {
+                        let _ = unpark_suffix(self.var, parked, s.end);
+                        return Err(e);
                     }
                 } else {
-                    move_bytes(self.var, sp(parked, cap), s.start + new)
+                    unpark_suffix(self.var, parked, s.start + new)
                         .map_err(|e| rebase_var_err(e, fb))?;
                     self.adjust_tail(vu, old, new)?;
                 }
                 Ok(())
             }
             Err(e) => {
-                rotate_suffix(
-                    self.var,
-                    s.end as usize,
-                    vu as usize,
-                    parked as usize,
-                    false,
-                );
+                let _ = unpark_suffix(self.var, parked, s.end);
                 Err(e.rebase(base))
             }
         }
@@ -1776,18 +1645,11 @@ impl<'a> VarRegion<'a> {
                 tail: vu - child.end,
             }
         } else {
-            let mut seen_shift = 0i16;
-            if ops.is_some() {
-                if let Some(slots) = self.ancestors.as_deref().and_then(|o| o.as_ref()) {
-                    let mut i = 0usize;
-                    while i < depth {
-                        if let AncestorRun::Chunk { dir_shift, .. } = slots[i] {
-                            seen_shift += dir_shift as i16;
-                        }
-                        i += 1;
-                    }
-                }
-            }
+            let seen_shift = if ops.is_some() {
+                sum_dir_shift(self.ancestors.as_deref(), depth)
+            } else {
+                0
+            };
             VarPath::Nested {
                 start: child.start,
                 tail: vu - child.end,

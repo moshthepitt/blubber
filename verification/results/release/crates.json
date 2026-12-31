@@ -1,11 +1,12 @@
 {
-  "cargo_lock_sha256": "b5ef77fa47dc3d3f7aa87d027ac31de718aed7eeb94a28d21c317a3b626cca67",
+  "cargo_lock_sha256": "51bd18189a3bb8abd5c22070c5d0623e1a88403d7fa66e91b3694e3f0cb38f86",
   "cold": true,
-  "git_commit": "45d864a66d49d78df12ac6d0d641f21f44ac366e",
-  "kani_harnesses": 100,
+  "git_commit": "d6d27b4605703274e77b629d49b9cc821ee9a4f8",
+  "kani_harnesses": 37,
   "lanes": [
     "forbid-unsafe",
-    "v07-cruft",
+    "zero-cruft",
+    "doc-hygiene",
     "fmt-clippy-doc",
     "host-matrix",
     "msrv-1.89.0",
@@ -19,13 +20,13 @@
     "semver-checks",
     "export-dryrun"
   ],
-  "lanes_passed": 14,
-  "run_id": "20261229T173631Z-72719fa7cefa",
+  "lanes_passed": 15,
+  "run_id": "20261231T085513Z-cf5c9d5d42bc",
   "sha256": {
-    "blubber": "6b2aa4f026931e0d845dd1fac1cc9ca65460cfd98b5062df99ec8d477d1c7c27",
-    "blubber-core": "945d0b92c2f10eac1a09be3d77b9b09e9148b8e773acba2589ca8ed28bccee68",
-    "blubber-derive": "30e0aee6f393da2e6f376b71c6078e634bb50236d978e1607a99f31d62e46f58"
+    "blubber": "19e8bad8cace076f179924ea62c33b3c1933ab81530e131dc602988b0870a92b",
+    "blubber-core": "146627bd46dafec97bb5da1a40104a0a525c9ddcd1df01ad7243af5b597eff15",
+    "blubber-derive": "9f8ac9cf15d5f4b4043f9d61ee7e6363f7ad6c8f2ce95c8c69faab53a4eac61b"
   },
-  "version": "0.7.0",
-  "verus_verified": 429
+  "version": "0.8.0",
+  "verus_verified": 827
 }

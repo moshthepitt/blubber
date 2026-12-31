@@ -134,6 +134,6 @@ describe('Identity v2: Exact SHA-256 preimage & WireDescriptor tags 1..=15 parit
 
     // Reject [0;8] and [0xFF;8]
     assert.throws(() => b.account('id:bad', { x: b.u8() }, { discriminator: new Uint8Array(8) }), (e) => isBlubberError(e, 'InvalidSchema'));
-    assert.throws(() => b.account('id:bad2', { x: b.u8() }, { discriminator: new Uint8Array(8).fill(0xff) }), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => b.account('id:tombstone', { x: b.u8() }, { discriminator: new Uint8Array(8).fill(0xff) }), (e) => isBlubberError(e, 'InvalidSchema'));
   });
 });

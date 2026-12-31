@@ -1,6 +1,6 @@
 # Specification
 
-Normative binary layout, validation, identity, editing, byte-splice, error-code and Pinocchio runtime contract for Blubber `0.7.0`. For choosing an open mode, see [`docs/trust-model.md#choose-an-open-mode`](docs/trust-model.md#choose-an-open-mode); for proof and test scope, see [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim). Source-level APIs are documented in rustdoc (`cargo doc --no-deps --workspace --all-features --locked`), [`crates/blubber-derive/src/lib.rs`](crates/blubber-derive/src/lib.rs) and [`crates/blubber/src/pinocchio.rs`](crates/blubber/src/pinocchio.rs).
+Normative binary layout, validation, identity, editing, byte-splice, error-code and Pinocchio runtime contract for Blubber `0.8.0`. For choosing an open mode, see [`docs/trust-model.md#choose-an-open-mode`](docs/trust-model.md#choose-an-open-mode); for proof and test scope, see [`ASSURANCE.md#find-a-claim`](ASSURANCE.md#find-a-claim). Source-level APIs are documented in rustdoc (`cargo doc --no-deps --workspace --all-features --locked`), [`crates/blubber-derive/src/lib.rs`](crates/blubber-derive/src/lib.rs) and [`crates/blubber/src/pinocchio.rs`](crates/blubber/src/pinocchio.rs).
 
 ## Find a contract
 
@@ -8,17 +8,17 @@ Normative binary layout, validation, identity, editing, byte-splice, error-code 
 | --- | --- |
 | Header, scalars, `[T; N]`, enums, unified `List`/`Map`/`Set` (`B = 32` chunked) and depth budget | [`#wire-formats`](#wire-formats), [`#schemas-and-generated-types`](#schemas-and-generated-types) |
 | Canonical `WireDescriptor` tags (`1..=15`), `wire_name` and SHA-256 discriminators | [`#layout-bound-identity`](#layout-bound-identity) |
-| Lazy and verified open modes | [`#reading-and-validation`](#reading-and-validation) |
+| Lazy open and explicit `verify` | [`#reading-and-validation`](#reading-and-validation) |
 | Split-borrow edits, `.rb()`, `EnumMut`, migrations and `splice` publication | [`#editing-and-failure-atomicity`](#editing-and-failure-atomicity), [`#physical-splice-and-publication`](#physical-splice-and-publication) |
 | Low-level byte primitives and sealed traits | [`#strict-raw-gateways`](#strict-raw-gateways) |
 | Error kinds, custom codes (`0xB101..=0xB121`) and byte offsets | [`#errors-and-offsets`](#errors-and-offsets) |
-| Pinocchio `create`, `account()`, `Grow::Spare`, `cpi_locked`, `trim`, `close` and ABI | [`#runtime-headroom-and-settlement`](#runtime-headroom-and-settlement) |
+| Pinocchio `create`, `open`, `Handle`, `edit_grow`, `cpi_locked`, `trim`, `close` and ABI | [`#runtime-headroom-and-settlement`](#runtime-headroom-and-settlement) |
 
 ## Crates and feature flags
 
-- **`blubber-core`**: `no_std`, allocation-free byte engine (`envelope`, `words`, `arithmetic`, `error`, `utf8`, `search`, `moves`, `splice`, `chunked_list`, `map_ops`, `disjoint`, `encode`). Compiles under Verus and Rust (including SBF v3/v0); no runtime layout interpreter.
+- **`blubber-core`**: `no_std`, allocation-free byte engine (`envelope`, `codec`, `transform`, `rent_math`, `struct_dir`, `strided`, `words`, `arithmetic`, `error`, `utf8`, `search`, `moves`, `splice`, `chunked_list`, `map_ops`, `disjoint`, `encode`). Compiles under Verus and Rust (including SBF v3/v0); no runtime layout interpreter.
 - **`blubber`**: Sealed codec traits (`Fixed`, `PodFixed`, `Key`, `FixedKey`), `Schema`/`Account`, unified collections (`List`, `Map`, `Set`), handles, SHA-256 identity, `blubber::transform`, `blubber::export_schema_json` (`alloc`), and optional `pinocchio` (`blubber::pinocchio`, `blubber::guard`, `blubber::entrypoint!`, `blubber::pinocchio_sdk`). Default feature: `derive`.
-- **`blubber-derive`**: `#[blubber::account]`, `#[blubber::record]` (`(fixed)`, `(fixed, padded)`), `#[blubber::newtype]`.
+- **`blubber-derive`**: `#[blubber::account([verus])]`, `#[blubber::record([fixed][, padded][, verus])]`, `#[blubber::newtype([verus])]`, plus `#[blubber(var[, min_size = N])]`.
 - **`tools/blubber-codegen` & `clients/typescript`**: Schema JSON (`SCHEMA_IR_VERSION = 3`) to TypeScript (`blubber-client`, `blubber-client/kit`) and Codama adapters.
 
 All published Rust crates and generated code enforce `#![forbid(unsafe_code)]`, route all variable byte shifts through `blubber_core::splice` / `chunked_list` / `move_bytes` (`0` `copy_within` calls outside `crates/blubber-core/`), never allocate hidden heap on-chain, and never mutate or resize in `Drop`.
@@ -174,28 +174,28 @@ Field and variant names hash via `wire_name` by default to catch semantic swaps;
 
 ## Reading and validation
 
-Blubber exposes two explicit open modes on both `&[u8]` / `&mut [u8]` (`Account`) and `blubber::pinocchio`:
+Blubber separates opening from full-buffer scanning with one orthogonal `verify` verb on both `&[u8]` / `&mut [u8]` (`Account`) and `blubber::pinocchio`:
 
-1. **Lazy open (`open`, `edit`, `.read`, `.edit`)**: Validates the 16-byte header (`discriminator`, `ver == 2`, `!FLAG_CLOSED`, `!FLAG_CPI_LOCK`, `MIN_ACCOUNT_LEN <= used_len <= len`) in `O(1)`. Touched paths are bounds- and domain-checked on access, never panic, and failed edits write zero bytes.
-2. **Verified open (`open_verified`, `edit_verified`, `.read_verified`, `.edit_verified`)**: Header check plus full `O(n)` recursive schema scan over `bytes[16..used_len]` before returning a handle or running your closure.
+1. **Lazy open (`A::open`, `A::edit`, `pinocchio::open`, `pinocchio::read`, `Handle::edit`)**: Validates the 16-byte header (`discriminator`, `ver == 2`, `!FLAG_CLOSED`, `!FLAG_CPI_LOCK`, `MIN_ACCOUNT_LEN <= used_len <= len`) in `O(1)`. Touched paths are bounds- and domain-checked on access, never panic, and failed core edits write zero bytes.
+2. **Explicit `verify` (`A::verify`, `pinocchio::verify`, `Handle::verify`)**: Header check plus full `O(n)` recursive schema scan over `bytes[16..used_len]`. Compose `A::verify(&bytes)?; A::open(&bytes)?` or `handle.verify()?` on untrusted bytes.
 
 ## Editing and failure atomicity
 
-Mutable sessions split `&mut [u8]` once at open into three non-overlapping slices: `envelope` (`&mut [u8; 16]`), `fixed` (`FIXED_PREFIX_LEN` bytes), and `var` (the variable-region slice `[16 + FIXED_PREFIX_LEN ..]`). On `Ok`, `edit` / `edit_verified` persists `used_len` and increments `edit_gen` (wrapping `u16`).
+Mutable sessions split `&mut [u8]` once at open into three non-overlapping slices: `envelope` (`&mut [u8; 16]`), `fixed` (`FIXED_PREFIX_LEN` bytes), and `var` (the variable-region slice `[16 + FIXED_PREFIX_LEN ..]`). On `Ok`, `edit` commits `used_len` and increments `edit_gen` (wrapping `u16`) via Verus-verified `blubber_core::envelope::commit_edit_header`.
 
 ### Handle borrowing and `.rb()`
 
 - **Terminal mutations take `&mut self`**: `push`, `set`, `insert`, `upsert`, `remove`, `append`, and `clear` allow sequential root edits without extra ceremony. `OptionMut::set` takes `Option<T::Init<'_>>` by value.
-- **Uniform `&key` access**: `Map` and `Set` lookups, edits, and removals take keys by reference (`&key` for fixed keys and `&str` for `Str` keys).
+- **Uniform `&key` access**: `Map` and `Set` lookups, edits, and removals take keys by reference (`&key` for fixed keys and `&str` for `Str` keys); fixed maps also expose `binary_search(&key)` and `at_mut_by_index(idx)`.
 - **Nested descent consumes `self`**: `at_mut`, `some_mut`, `as_<variant>_mut`, and nested variable accessors consume `self` to avoid `E0716`; call **`.rb()`** to reborrow before descending when the parent handle is needed afterwards.
 - **Disjoint fixed slots**: `ListMut<T: Fixed>::get_disjoint_mut([i, j, ...])` and `MapMut<K: FixedKey, V: Fixed>::get_disjoint_mut([&k1, &k2, ...])` return `Result<[FixedMut<'_, T>; N]>` with zero `unsafe`, rejecting duplicates with `DuplicateIndex`.
-- **Headroom helpers**: `List::{push_bytes, push_var_bytes}`, `Map::{insert_bytes, insert_var_bytes}`, `Set::{insert_bytes, insert_var_bytes}`, and `Str::delta_bytes` compute spare bytes for `Grow::Spare` (variable `*_var_bytes` helpers include the worst-case `74 B` chunk framing overhead covering inner offset, narrow-to-wide promotion, and chunk split).
+- **Headroom helpers**: `List::entry_bytes`, `Map::entry_bytes`, `Set::entry_bytes`, `Account::CHUNK_OVERHEAD`, and `Str::delta_bytes` compute exact worst-case spare bytes for `Handle::reserve` (or use `Handle::edit_grow` for automatic elastic growth).
 
 ### Failure atomicity and migrations
 
 - **Single-operation atomicity:** Every variable-region edit validates inputs, measures exact sizes, checks parent offset tables and verifies spare capacity before writing byte `0`. On `Err`, `used_len` and all bytes stay unchanged, and the handle never enters a locked error state.
 - **Multi-operation atomicity:** On Solana, propagate errors with `?` so runtime rollback reverts earlier steps; on host slices, earlier succeeded writes persist if a later step returns `Err`.
-- **In-place migrations (`blubber::transform`):** `transform_in_place` shifts a preserved suffix via `blubber_core::move_bytes`, runs `write_fixed_prefix`, and writes the discriminator **last**; `migrate_from_prefix::<A, T>` migrates a legacy prefix + suffix in place; `write_migrated_slice::<A>` encodes `A` over an existing slice and publishes `A::DISCRIMINATOR` **last**.
+- **Stale-byte-proof migrations (`blubber::transform`):** `migrate::<Old, New>` (and `Handle::migrate::<New>`) enforces compile-time `wire_var_tail_eq` and exhaustive `Old::Prefix` -> `New::Prefix` construction, rejects tombstones/`FLAG_CLOSED`/`FLAG_CPI_LOCK`, shifts preserved tails via Verus-verified `blubber_core::transform`, zero-fills `[16..new_fixed_bytes)` and trailing spare bytes, runs `New::validate`, bumps `edit_gen`, and writes `New::DISCRIMINATOR` **last**. `migrate_legacy::<New>` provides the same zero-fill, validate, discriminator-last contract for non-Blubber legacy accounts.
 
 ## Physical splice and publication
 
@@ -243,7 +243,7 @@ Every failure is `Error::Fault { kind: ErrorKind, offset: u32 }` (`offset == Err
 | `RentShortfall` | 20 | `0xB114` | State, payer or recipient lacks lamports for rent exemption |
 | `Unauthorized` | 21 | `0xB115` | Application authority check failed or state account is executable |
 | `InvalidPayer` | 22 | `0xB116` | Payer or System Program failed preflight checks |
-| `DuplicateAccount` | 23 | `0xB117` | Distinct accounts required (state/payer, recipient, or `edit_pair` targets) share an address |
+| `DuplicateAccount` | 23 | `0xB117` | Distinct accounts required (state/payer, recipient, `cpi_locked`, or `require_distinct` targets) share an address |
 | `AlreadyInitialized` | 24 | `0xB118` | `init` on non-zero `bytes[..8]`, or `pinocchio::create` on a non-System or non-empty account |
 | `Closed` | 25 | `0xB119` | Account has `0` lamports, `[0xFF; 8]` tombstone discriminator, or `FLAG_CLOSED` set |
 | `InvalidSchema` | 26 | `0xB11A` | Malformed descriptor, zero width, reserved discriminator (`[0x00; 8]` / `[0xFF; 8]`), or wrong kind |
@@ -258,17 +258,16 @@ Every failure is `Error::Fault { kind: ErrorKind, offset: u32 }` (`offset == Err
 <a id="runtime-headroom-and-settlement"></a>
 ## Runtime resizing and rent
 
-`blubber::pinocchio` provides explicit, zero-`Drop` Solana lifecycle operations returning `Result<R, ProgramError>` (`ProgramResult` when `R = ()`). Every builder closure (`.read`, `.read_verified`, `.authorize`, `.edit`, `.edit_verified`, `.edit_and_trim`, `.edit_verified_and_trim`, `.cpi_locked`, and `edit_pair`) returns `Result<R, ProgramError>` directly, so `?` converts both `blubber::Error` and `ProgramError` without manual closure return-type annotations:
+`blubber::pinocchio` provides explicit, zero-`Drop` Solana lifecycle operations returning `Result<R, ProgramError>` (`ProgramResult` when `R = ()`), so `?` converts both `blubber::Error` and `ProgramError` directly:
 
 - **`blubber::entrypoint!(process_instruction [, max_accounts])`**: Wraps Pinocchio 0.12's `program_entrypoint!`, `no_allocator!()` and `nostd_panic_handler!()`.
-- **`blubber::guard`**: Security guards (`require_signer`, `require_writable`, `require_signer_writable`, `require_authority`, `require_distinct`, `require_all_distinct`, `require_program`, `require_system_program`, `require_canonical_pda`, `require_pda_with_bump`, `check_spl_token_account`, `parse_spl_token_account_bytes`) and LE `IxCursor`.
-- **`pinocchio::create::<A>(state, owner, payer, reserve, auth, init)`**: Measures `init`, checks `space = 16 + payload_len + reserve` (rejects `reserve > 0` on fixed accounts), verifies `StateAuth::{Signer, CanonicalPda { seeds }, PdaWithBump { seeds_with_bump }}` (out-of-line bump derivation keeps caller stack small), funds via `Payer::{Prepaid, Signer, Pda}`, and writes header + payload atomically.
-- **`pinocchio::account::<A>(state, owner)`** (and `account_readonly`): Type-state builder enforcing auth before growth/mutation:
-  - Read-only: `.read`, `.read_verified`.
-  - Auth (runs in `O(1)` lazy mode before `Rent::get()`, transfer CPI, or `resize`): `.authorize`, `.authorize_pda`, or explicit `.skip_auth()`.
-  - Growth: `.grow(Grow::None)` (no `Rent::get()` / `resize`) or `.grow(Grow::Spare { bytes, payer })` (skips `Rent::get()` / `resize` when spare suffices; rolls back `resize` if transfer CPI fails).
-  - Edit / CPI / lifecycle: `.edit`, `.edit_verified`, `.edit_and_trim`, `.edit_verified_and_trim`; `.cpi_locked` (sets `FLAG_CPI_LOCK`, drops borrow, clears and runs `open_verified` on return, re-locking on tampering); `.trim(RefundPolicy::{Keep, Always(r), IfRentExempt(r)})`; `.close(r)` (writes `[0xFF; 8]` + `FLAG_CLOSED` before draining lamports).
-- **`pinocchio::edit_pair::<A, B>(a, b, owner, |mut a, mut b| ...)`**: Dual-account mutable open with `guard::require_distinct(a, b)` and full owner/liveness/tombstone/CPI-lock checks.
+- **`blubber::guard`**: 7 domain-agnostic guards (`require_signer`, `require_writable`, `require_authority`, `require_distinct(&[&Address])`, `require_program`, `require_pda`, `require_canonical_pda`) plus generic LE `IxCursor::take::<T: Fixed>()`.
+- **`pinocchio::create::<A>(state, owner, payer, reserve, pda_seeds, init) -> Result<Handle<'a, A>, ProgramError>`**: Measures `init`, checks `space = 16 + payload_len + reserve` (rejects `reserve > 0` on fixed accounts), verifies optional canonical PDA `pda_seeds` out-of-line, funds via `Payer::{Prepaid, Signer, Pda}`, writes header + payload atomically, and returns an authenticated `Handle<'a, A>`.
+- **`pinocchio::open::<A>(state, owner, auth) -> Result<Handle<'a, A>, ProgramError>`**: Runs owner/liveness/header validation and mandatory application `auth` closure upfront (no auth bypass), returning a persistent `40 B` `Handle<'a, A>` that latches `(data_len, edit_gen)` and `resize_ceiling`:
+  - Read / verify: `pinocchio::read`, `pinocchio::verify`, `handle.read`, `handle.verify`.
+  - Mutate: `handle.edit`, `handle.edit_grow` (elastic growth preserving pre-reserved spare capacity `orig_len.max(new_used)`), `handle.edit_bytes`, `handle.edit_grow_bytes` (for Verus `&mut [u8]` kernels).
+  - Capacity & lifecycle: `handle.reserve(spare, payer)` (eager funding check), `handle.trim(Option<&mut AccountView>) -> Result<u64, ProgramError>` (Verus-verified 2-band surplus-safe refund cap), `handle.migrate::<New>(payer, map_prefix)`, `handle.close(recipient)` and `handle.tombstone(recipient)` (writing `[0xFF; 8]` + `FLAG_CLOSED` before moving lamports).
+- **`pinocchio::cpi_locked(handles, f)`**: Accepts `1..=4` pairwise-distinct `&mut Handle`s, sets `FLAG_CPI_LOCK` and drops all borrows across the CPI, and executes a 2-phase fail-closed `O(1)` unlock on return (validating all 8 header/latch invariants across every handle before clearing any lock bit). Multi-account edits nest directly via `ha.edit(|ma| hb.edit(|mb| ...))`.
 
 ### Pinocchio 0.12 `RuntimeAccount.padding` ABI
 

@@ -1,20 +1,20 @@
 # Blubber
 
-> Safe-Rust (`#![forbid(unsafe_code)]`), Verus-verified library for growable `List<T>`, `Map<K, V>`, `Set<K>`, and `Str` inside Solana accounts (`&mut [u8]`), with an optional `no_std` heap-free Pinocchio 0.12 adapter, Rust-to-TypeScript schema export (`blubber-codegen`), and a TypeScript client (`blubber-client`, ~9.9 KiB gzipped, 2 pure-JS deps: `@noble/hashes` and `@scure/base`).
+> Safe-Rust (`#![forbid(unsafe_code)]`), Verus-verified library (`827` proofs under `--no-cheating`) for growable `List<T>`, `Map<K, V>`, `Set<K>`, and `Str` inside Solana accounts (`&mut [u8]`), with a zero-heap Pinocchio 0.12 adapter (`Handle`, `edit_grow`, `cpi_locked`), opt-in `#[blubber::account(verus)]` direct-byte proving, Rust-to-TypeScript codegen (`blubber-codegen`), and a TypeScript client (`blubber-client`, `10,090 B` gzipped, 2 pure-JS deps: `@noble/hashes` and `@scure/base`).
 
 ## Core documentation
 
 - Need an overview, install commands or quickstart -> [README.md](README.md)
-- Writing a Solana handler or checking 0.7 handler rules -> [docs/agents.md](docs/agents.md)
+- Writing a Solana handler or checking 0.8 API handler rules -> [docs/agents.md](docs/agents.md)
 - Defining your first Rust account, using the 3 unified collections (`List<T>`, `Map<K, V>`, `Set<K>`), sizing spare bytes or fixing Pinocchio version mismatches -> [docs/guide.md](docs/guide.md)
-- Looking up a recipe (Anchor `&mut [u8]`, PDA funding, `edit_and_trim`, `trim`, `close`, `cpi_locked`, `edit_pair`, `get_disjoint_mut`, Borsh migration, Rust indexers) -> [docs/recipes.md](docs/recipes.md)
-- Choosing lazy or verified open modes, authority checks, failure safety or schema migrations -> [docs/trust-model.md](docs/trust-model.md)
-- Checking exact binary byte layouts (16-byte header, packed flat and 32-item chunked collections, SHA-256 identity, `splice` rules, 33 error codes `0xB101`..`0xB121`, Pinocchio limits) -> [SPEC.md](SPEC.md)
-- Auditing Verus proofs (429 verified items under `--no-cheating`, end-to-end `splice` preservation), 100 Kani harnesses, 6-shard Miri, mutation testing, fuzzing, SBF v3/v0 stack bounds (`<= 1,792 B`, gate `<= 3,840 B`) or trust boundaries -> [ASSURANCE.md](ASSURANCE.md)
+- Looking up a recipe (Anchor `&mut [u8]`, PDA funding, `edit_grow`, `trim`, `close`, `cpi_locked`, `get_disjoint_mut`, Borsh migration, Rust indexers) -> [docs/recipes.md](docs/recipes.md)
+- Choosing lazy open vs explicit `verify`, authority checks, failure safety or stale-byte-proof migrations -> [docs/trust-model.md](docs/trust-model.md)
+- Checking exact binary byte layouts (16-byte header, packed flat and 32-item chunked collections, SHA-256 identity, `splice` rules, 33 error codes `0xB101`..`0xB121`, Pinocchio `Handle` ABI) -> [SPEC.md](SPEC.md)
+- Auditing Verus proofs (`827` verified items under `--no-cheating`, end-to-end `splice` & `chunked_list` preservation), `37` Kani harnesses, 6-shard Miri, mutation testing, fuzzing, SBF v3/v0 stack bounds (`<= 1,664 B`, gate `<= 3,840 B`) or trust boundaries -> [ASSURANCE.md](ASSURANCE.md)
 
 ## Off-chain TypeScript and codegen
 
-- Decoding, encoding, filtering or lazily viewing accounts in TypeScript (`blubber-client` 0.7.0: `b.list`, `b.map`, `b.set`, lazy `view`/`viewAccount`, `viewVerified`/`viewAccountVerified`, `@solana/kit`, `json`) -> [clients/typescript/README.md](clients/typescript/README.md)
+- Decoding, encoding, filtering or lazily viewing accounts in TypeScript (`blubber-client` 0.8.0: `b.list`, `b.map`, `b.set`, lazy `view`/`viewAccount`, `viewVerified`/`viewAccountVerified`, `@solana/kit`, `json`) -> [clients/typescript/README.md](clients/typescript/README.md)
 - Exporting `blubber-schema.json` (requires host `alloc`) and generating TypeScript or Codama adapters -> [tools/blubber-codegen/README.md](tools/blubber-codegen/README.md)
 
 ## Contributing, security and benchmarks
@@ -22,5 +22,5 @@
 - Working on Blubber itself or running local verification lanes -> [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
 - Reporting a security bug or checking supported versions -> [SECURITY.md](SECURITY.md)
 - Budgeting compute units (CU), heap and SBF v3/v0 stack frames (`benchmarks/budgets.toml`) -> [benchmarks/CU.md](benchmarks/CU.md)
-- Comparing Blubber v0.7 against 11 peer Solana serialisation and account libraries (15 benchmarked modes, including gaps) -> [benchmarks/COMPARE.md](benchmarks/COMPARE.md)
-- Reviewing 0.7.0 changes and release history -> [CHANGELOG.md](CHANGELOG.md)
+- Comparing Blubber against 11 peer Solana serialisation and account libraries (15 benchmarked modes) -> [benchmarks/COMPARE.md](benchmarks/COMPARE.md)
+- Reviewing 0.8.0 changes and release history -> [CHANGELOG.md](CHANGELOG.md)

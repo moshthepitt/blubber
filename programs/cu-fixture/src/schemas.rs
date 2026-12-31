@@ -1,4 +1,4 @@
-//! Account declarations shared by the v0.6 SBF CU fixture and host acceptance checks.
+//! Account declarations shared by the SBF CU fixture and host acceptance checks.
 use blubber::prelude::*;
 
 /// Fixed scalar fixture.

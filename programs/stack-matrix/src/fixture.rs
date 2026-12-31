@@ -1,7 +1,7 @@
 //! Depth-16 wide-value stack stress fixture running through the Wire v2 splice kernel.
 
 use super::*;
-use blubber::pinocchio::{self, Grow};
+use blubber::pinocchio;
 use blubber::prelude::*;
 
 #[cfg(feature = "wide")]
@@ -121,7 +121,7 @@ fn with_body(
 }
 
 #[inline(never)]
-fn family_1(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
+fn edit_scalar_text_option(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => {
             let next = body.rb().scalar() + 1;
@@ -140,7 +140,7 @@ fn family_1(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_2(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
+fn edit_fixed_list(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => body.rb().fixed()?.push(VALUE),
         1 => body.rb().fixed()?.set(0, VALUE),
@@ -168,7 +168,7 @@ fn family_2(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_3(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
+fn edit_var_list(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => body.rb().indexed()?.push("three"),
         1 => body.rb().indexed()?.set(0, "replaced"),
@@ -183,7 +183,7 @@ fn family_3(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_4(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
+fn edit_fixed_map(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => body.rb().fixed_map()?.insert(&3, VALUE),
         1 => {
@@ -215,7 +215,7 @@ fn family_4(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
 }
 
 #[inline(never)]
-fn family_5(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
+fn edit_var_map(body: &mut BodyMut<'_>, op: u8) -> Result<()> {
     match op {
         0 => body.rb().indexed_map()?.insert(&3, "three"),
         1 => {
@@ -244,21 +244,18 @@ pub fn run(id: &Address, accounts: &mut [AccountView], ix: &[u8]) -> ProgramResu
     };
     match *ix {
         [0] => initialize(state, id).map_err(Into::into),
-        [6, 0] => pinocchio::account_readonly::<Root>(state, id).read_verified(|_| Ok(())),
-        [family, op] => pinocchio::account::<Root>(state, id)
-            .skip_auth()
-            .grow(Grow::None)?
-            .edit(|mut root| {
-                with_body(&mut root, |body| match family {
-                    1 => family_1(body, op),
-                    2 => family_2(body, op),
-                    3 => family_3(body, op),
-                    4 => family_4(body, op),
-                    5 => family_5(body, op),
-                    _ => Err(ErrorKind::InvalidBoundary.into()),
-                })?;
-                Ok(())
-            }),
+        [6, 0] => pinocchio::verify::<Root>(state, id),
+        [family, op] => pinocchio::open::<Root>(state, id, |_| Ok(()))?.edit(|mut root| {
+            with_body(&mut root, |body| match family {
+                1 => edit_scalar_text_option(body, op),
+                2 => edit_fixed_list(body, op),
+                3 => edit_var_list(body, op),
+                4 => edit_fixed_map(body, op),
+                5 => edit_var_map(body, op),
+                _ => Err(ErrorKind::InvalidBoundary.into()),
+            })?;
+            Ok(())
+        }),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }

@@ -1,8 +1,8 @@
 # `blubber-codegen`
 
-Generate [`blubber-client`](https://www.npmjs.com/package/blubber-client) (`0.7.0`) TypeScript schemas, `@solana/kit` helpers (`kitAccount` / `kitRegistry`), and Codama custom-account-data adapters straight from your Rust program with no manual syncing.
+Generate [`blubber-client`](https://www.npmjs.com/package/blubber-client) (`0.8.0`) TypeScript schemas, `@solana/kit` helpers (`kitAccount` / `kitRegistry`), and Codama custom-account-data adapters straight from your Rust program with zero manual syncing.
 
-Every account's discriminator (8-byte account type tag), minimum length, fixed prefix (fixed fields up front), depth, and field graph come straight from `rustc` via `blubber::export_schema_json` (requires `alloc` on the host). `blubber-codegen` validates the JSON and writes matching TypeScript without duplicating layout maths.
+Every account's discriminator (8-byte account type tag), minimum length, fixed prefix, depth, and field graph come straight from `rustc` via `blubber::export_schema_json` (requires `alloc` on the host). `blubber-codegen` validates the JSON and writes matching TypeScript without duplicating layout maths.
 
 ## Install
 

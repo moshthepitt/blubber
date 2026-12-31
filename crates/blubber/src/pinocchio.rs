@@ -1,10 +1,10 @@
 //! Pinocchio 0.12 adapter for Blubber accounts.
 //!
-//! - Compile-time authorize-before-grow builder ([`account`]: `Unchecked -> Authorized -> Grown`)
-//! - Atomic [`create`] with out-of-line `StateAuth::CanonicalPda` bump derivation
-//! - Dual-account [`edit_pair`] with built-in distinctness check
-//! - Reentrancy-safe [`AccountOp::cpi_locked`] using Blubber binary format `FLAG_CPI_LOCK`
-//! - Safe [`RefundPolicy`] trimming and permanent `[0xFF; 8]` tombstone closing
+//! - Persistent [`Handle<'a, A>`] (`40 B`) with monotonic `(data_len, edit_gen)` latch
+//! - Mandatory authorization closure on [`open`]; single-step atomic [`create`] with optional canonical PDA seeds
+//! - Two crisp orthogonal pairs: [`Handle::edit`] / [`Handle::edit_grow`] (mutation) and [`Handle::reserve`] / [`Handle::trim`] (persistent capacity)
+//! - Verus-verified 2-band `u64` capped rent refund (`blubber_core::rent_math`) preventing surplus/CPI-deposit siphoning
+//! - Heterogeneous 1..=4 handle [`cpi_locked`] via sealed [`CpiLockSet`] with pairwise distinctness and 2-phase fail-closed `O(1)` unlock
 //! - Zero-heap `#![no_std]` [`entrypoint!`] macro for Pinocchio 0.12
 
 use core::marker::PhantomData;
@@ -15,13 +15,14 @@ use ::pinocchio::cpi::{Seed, Signer};
 use ::pinocchio::sysvars::{rent::Rent, Sysvar};
 use ::pinocchio::{error::ProgramError as Pe, AccountView as View, Address, Resize as _};
 use blubber_core::envelope::{self, HEADER_LEN as HDR_LEN};
+use blubber_core::rent_math::{self, TrimRefundPlan};
 use blubber_core::{Error, ErrorKind as Ek};
 use pinocchio_system::instructions::{
     CreateAccount, CreateAccountAllowPrefund, Funding as SysFunding, Transfer,
 };
 
 use crate::guard;
-use crate::schema::{Account, Kind};
+use crate::schema::{Account, CpiLock, Kind};
 
 type Res<T = ()> = Result<T, Pe>;
 type PdaSigner<'a> = (&'a [&'a [u8]], Option<&'a [u8; 1]>);
@@ -29,7 +30,7 @@ type PayerParts<'a> = (&'a View, &'a View, Option<&'a [&'a [u8]]>);
 type SeedBuf<'a> = ([Seed<'a>; MAX_SEEDS], usize);
 
 /// Maximum Solana account data length in bytes (10 MiB).
-pub const MAX_ACCOUNT_DATA_LEN: usize = 10_485_760;
+pub const MAX_ACCOUNT_DATA_LEN: usize = rent_math::MAX_ACCOUNT_DATA_LEN as usize;
 
 #[cold]
 #[inline(never)]
@@ -58,14 +59,14 @@ const fn is_fixed<A: Account>() -> bool {
     A::FIXED_SIZE.is_some() || matches!(A::KIND, Kind::Fixed)
 }
 
-/// Rent-funding party for account creation or capacity growth.
+/// Rent-funding party for account creation, capacity reservation, elastic growth, or migration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Payer<'a> {
     /// The state account already holds sufficient lamports to cover rent.
     ///
-    /// On [`AccountOp::grow`] (`Grow::Spare`), skips `Rent::get()` (`-220 CU`) and relies on
-    /// Solana's runtime end-of-transaction rent-exemption check; on [`create`], checks
-    /// rent-exemption eagerly and returns `Err(ErrorKind::RentShortfall)` if underfunded.
+    /// On [`Handle::reserve`] / [`Handle::edit_grow`], skips `Rent::get()` (`0 CU` funding check)
+    /// and relies on Solana's runtime end-of-transaction rent-exemption check; on [`create`],
+    /// checks rent-exemption eagerly and returns `Err(ErrorKind::RentShortfall)` if underfunded.
     #[default]
     Prepaid,
     /// A writable System-owned signer funds any net rent deficit.
@@ -103,416 +104,513 @@ impl<'a> Payer<'a> {
     }
 }
 
-/// Capacity growth policy for [`AccountOp::grow`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Grow<'a> {
-    /// Never resize and never call `Rent::get()`. Edits must fit within existing spare bytes.
-    #[default]
-    None,
-    /// Ensure at least `bytes` of spare capacity beyond `used_len` before editing.
-    Spare {
-        /// Minimum spare bytes required beyond current `used_len`.
-        bytes: u32,
-        /// Payer covering any net rent deficit if resizing is needed.
-        payer: Payer<'a>,
-    },
+struct AccountMeta {
+    disc: &'static [u8; 8],
+    min_len: u32,
+    fixed: bool,
 }
 
-/// Authorization proof for the target state account in [`create`] and [`AccountOp::authorize_pda`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StateAuth<'a> {
-    /// The state account itself signed the transaction.
-    #[default]
-    Signer,
-    /// The state account is the canonical PDA for `seeds` under `owner` (bump derived out-of-line).
-    CanonicalPda {
-        /// Seed slices excluding the canonical bump.
-        seeds: &'a [&'a [u8]],
-    },
-    /// The state account is a PDA whose full signer seeds (including bump) are already supplied.
-    PdaWithBump {
-        /// Complete seed slices including the bump seed as the final element.
-        seeds_with_bump: &'a [&'a [u8]],
-    },
+trait AccountMetaExt: Account {
+    const META: AccountMeta = AccountMeta {
+        disc: &Self::DISCRIMINATOR,
+        min_len: Self::MIN_ACCOUNT_LEN,
+        fixed: is_fixed::<Self>(),
+    };
 }
 
-/// Lamport refund policy for [`AccountOp::trim`].
-#[derive(Debug, Default)]
-pub enum RefundPolicy<'a> {
-    /// Shrink account data length without transferring surplus lamports (skips `Rent::get()`).
-    #[default]
-    Keep,
-    /// Always transfer surplus lamports, failing if the recipient would end below rent-exemption.
-    Always(&'a mut View),
-    /// Transfer surplus lamports only if the recipient ends rent-exempt; otherwise keep surplus.
-    IfRentExempt(&'a mut View),
-}
+impl<A: Account> AccountMetaExt for A {}
 
-/// Planned lamport transfer computed by [`decide_trim_refund`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrimRefundPlan {
-    /// Leave all lamports in the state account.
-    NoTransfer,
-    /// Transfer surplus lamports from state to recipient.
-    Transfer {
-        /// Resulting state account lamports after refund.
-        state_lamports: u64,
-        /// Resulting recipient account lamports after refund.
-        recipient_lamports: u64,
-    },
-}
-
-/// Witness passed to [`AccountOp::cpi_locked`] proving `FLAG_CPI_LOCK` is active and data is unborrowed.
-#[derive(Debug)]
-pub struct CpiLockToken(());
-
-/// Compile-time state marker: account has not yet been authorized for growth or mutation.
-#[derive(Clone, Copy, Debug)]
-pub struct Unchecked;
-
-/// Compile-time state marker: caller authorization succeeded; growth or mutation is now permitted.
-#[derive(Clone, Copy, Debug)]
-pub struct Authorized;
-
-/// Compile-time state marker: capacity growth step completed; mutation, trim, close, or CPI lock may run.
-#[derive(Clone, Copy, Debug)]
-pub struct Grown;
-
-mod sealed {
-    pub trait Sealed {}
-    impl Sealed for super::Authorized {}
-    impl Sealed for super::Grown {}
-}
-
-/// Sealed marker trait for [`AccountOp`] states permitted to mutate, trim, close, or CPI-lock.
-pub trait CanMutate: sealed::Sealed {}
-impl CanMutate for Authorized {}
-impl CanMutate for Grown {}
-
-/// Read-only builder for opening a Blubber account without mutable access.
-#[must_use = "readonly account operations do nothing unless finalized with a read call"]
-pub struct ReadonlyOp<'a, A: Account>(&'a View, &'a Address, PhantomData<A>);
-
-/// Fluent builder enforcing authorise-before-grow (`Unchecked -> Authorized -> Grown`).
-#[must_use = "account operations do nothing unless finalized with a read, edit, trim, close, or cpi_locked call"]
-pub struct AccountOp<'a, A: Account, S = Unchecked>(
-    &'a mut View,
-    &'a Address,
-    Option<u32>,
-    PhantomData<(A, S)>,
-);
-
-/// Begins a checked operation on a mutable Blubber account.
 #[inline(always)]
-pub fn account<'a, A: Account>(s: &'a mut View, owner: &'a Address) -> AccountOp<'a, A> {
-    AccountOp(s, owner, None, PhantomData)
+const fn meta<A: Account>() -> &'static AccountMeta {
+    &A::META
 }
 
-/// Begins a read-only operation on an immutable Blubber account reference.
 #[inline(always)]
-pub fn account_readonly<'a, A: Account>(s: &'a View, owner: &'a Address) -> ReadonlyOp<'a, A> {
-    ReadonlyOp(s, owner, PhantomData)
+const fn make_tail(edit_gen: u16) -> u32 {
+    (envelope::WIRE_VERSION as u32) | ((edit_gen as u32) << 16)
 }
 
-/// Enforces Solana's payer post-transfer rent rule: remaining balance must be `0` or `>= min_balance`.
-pub fn check_payer_post_balance(balance: u64, deficit: u64, min_balance: u64) -> Res {
-    let rem = ok_or(balance.checked_sub(deficit), Ek::RentShortfall)?;
-    ensure(rem == 0 || rem >= min_balance, Ek::RentShortfall)
+struct HandleInner<'a> {
+    view: &'a mut View,
+    owner: &'a Address,
+    funded_lamports: u64,
+    initial_len: u32,
+    expected_len: u32,
+    resize_ceiling: u32,
+    expected_tail: u32,
 }
 
-/// Computes total creation size (`16 + payload_len + reserve`), rejecting `reserve > 0` on fixed accounts.
-pub fn check_create_space(payload_len: u32, reserve: u32, is_fixed: bool) -> Res<u32> {
-    ensure(!(is_fixed && reserve > 0), Ek::GrowthLimit)?;
-    let used = ok_or(payload_len.checked_add(HDR_LEN), Ek::ArithmeticOverflow)?;
-    ok_or(used.checked_add(reserve), Ek::ArithmeticOverflow)
-}
-
-fn check_growth_bounds(target: usize, increase: usize) -> Res {
-    ensure(target <= MAX_ACCOUNT_DATA_LEN, Ek::Capacity)?;
-    ensure(increase <= MAX_PERMITTED_DATA_INCREASE, Ek::GrowthLimit)
-}
-
-/// Validates that an account creation size fits both Solana's 10 MiB cap and single-CPI limit.
-pub fn check_creation_space(space: u32) -> Res {
-    check_growth_bounds(space as usize, space as usize)
-}
-
-/// Computes target length for [`Grow::Spare`], returning `Ok(None)` when spare bytes suffice.
-#[inline(always)]
-pub fn check_spare_growth(cur: usize, used: u32, bytes: u32, fixed: bool) -> Res<Option<usize>> {
-    if cur.saturating_sub(used as usize) >= bytes as usize {
-        return Ok(None);
-    }
-    ensure(!fixed, Ek::GrowthLimit)?;
-    let target = ok_or(used.checked_add(bytes), Ek::ArithmeticOverflow)? as usize;
-    check_growth_bounds(target, target.saturating_sub(cur))?;
-    Ok(Some(target))
-}
-
-/// Computes the surplus refund plan for [`RefundPolicy::Always`] and [`RefundPolicy::IfRentExempt`].
-pub fn decide_trim_refund(s: u64, sm: u64, r: u64, rm: u64, always: bool) -> Res<TrimRefundPlan> {
-    let surplus = ok_or(s.checked_sub(sm), Ek::RentShortfall)?;
-    if surplus == 0 {
-        return Ok(TrimRefundPlan::NoTransfer);
-    }
-    let next = ok_or(r.checked_add(surplus), Ek::ArithmeticOverflow)?;
-    if next < rm {
-        ensure(!always, Ek::RentShortfall)?;
-        return Ok(TrimRefundPlan::NoTransfer);
-    }
-    Ok(TrimRefundPlan::Transfer {
-        state_lamports: sm,
-        recipient_lamports: next,
-    })
-}
-
-/// Packs up to [`MAX_SEEDS`] byte slices into a stack-allocated Pinocchio [`Seed`] array.
-pub fn build_signer_seeds<'a>(seeds: &[&'a [u8]]) -> Res<SeedBuf<'a>> {
-    pack_seeds(seeds, None)
-}
-
-fn pack_seeds<'a>(s: &[&'a [u8]], bump: Option<&'a [u8; 1]>) -> Res<SeedBuf<'a>> {
-    let total = s.len().saturating_add(usize::from(bump.is_some()));
-    if total > MAX_SEEDS {
-        return Err(Pe::InvalidSeeds);
-    }
-    let mut out = core::array::from_fn(|_| Seed::from(&[][..]));
-    let it = s.iter().copied().chain(bump.map(<[u8; 1]>::as_slice));
-    for (dst, b) in out.iter_mut().zip(it) {
-        *dst = Seed::from(b);
-    }
-    Ok((out, total))
-}
-
-/// Clears `FLAG_CPI_LOCK`, runs `A::open_verified`, and re-locks fail-closed if tampering is detected.
+/// Persistent authenticated handle (`40 B`) to a writable Blubber account.
 ///
-/// Always executes even when `cpi_res` is `Err`, so recoverable CPI failures do not brick the account
-/// while any post-CPI validation failure overrides `cpi_res` and re-arms `FLAG_CPI_LOCK`.
-pub fn finish_cpi_lock_bytes<A: Account, R>(bytes: &mut [u8], cpi_res: Res<R>) -> Res<R> {
-    envelope::clear_cpi_lock(bytes, &A::DISCRIMINATOR)?;
-    if let Err(e) = A::open_verified(bytes) {
-        if let Some(flags) = bytes.get_mut(13) {
-            *flags |= envelope::FLAG_CPI_LOCK;
-        }
-        return Err(e.into());
-    }
-    cpi_res
+/// Tracks `initial_len`, `expected_len`, `resize_ceiling`, `funded_lamports`, and `edit_gen`
+/// across the instruction lifetime to enforce monotonic `(data_len, edit_gen)` consistency,
+/// prevent rent surplus/CPI-deposit siphoning, and bound Pinocchio realloc ceilings.
+pub struct Handle<'a, A: Account> {
+    inner: HandleInner<'a>,
+    _marker: PhantomData<A>,
 }
 
-/// Creates a new Solana account and initializes it with 16-byte account header + `A::encode` atomically.
+impl<'a, A: Account> Handle<'a, A> {
+    #[inline(always)]
+    fn new(
+        view: &'a mut View,
+        owner: &'a Address,
+        cur_len: u32,
+        resize_ceiling: u32,
+        expected_tail: u32,
+    ) -> Self {
+        Self {
+            inner: HandleInner {
+                view,
+                owner,
+                funded_lamports: 0,
+                initial_len: cur_len,
+                expected_len: cur_len,
+                resize_ceiling,
+                expected_tail,
+            },
+            _marker: PhantomData,
+        }
+    }
+
+    /// Returns the account's public key address.
+    #[inline(always)]
+    pub fn address(&self) -> &Address {
+        self.inner.view.address()
+    }
+
+    /// Returns the active byte length (`used_len`, including the 16-byte envelope header).
+    #[inline(always)]
+    pub fn used_len(&self) -> Res<u32> {
+        let g = self.inner.view.try_borrow()?;
+        check_latch(&g, self.inner.expected_len, self.inner.expected_tail)
+    }
+
+    /// Returns unused trailing capacity (`data_len - used_len`) available without resizing.
+    #[inline(always)]
+    pub fn spare_len(&self) -> Res<u32> {
+        Ok(self.inner.expected_len.saturating_sub(self.used_len()?))
+    }
+
+    /// Returns the handle's tracked wrapping `edit_gen` counter.
+    #[inline(always)]
+    pub const fn edit_gen(&self) -> u16 {
+        (self.inner.expected_tail >> 16) as u16
+    }
+
+    /// Opens an `O(1)` lazy immutable view over the account payload.
+    #[inline(always)]
+    pub fn read<R>(&self, f: impl FnOnce(A::Ref<'_>) -> Res<R>) -> Res<R> {
+        let g = self.inner.view.try_borrow()?;
+        let used = check_latch(&g, self.inner.expected_len, self.inner.expected_tail)?;
+        let view = A::open_ref(&g[HDR_LEN as usize..used as usize], HDR_LEN)?;
+        f(view)
+    }
+
+    /// Performs full `O(n)` recursive validation of the envelope and entire active payload.
+    #[inline(always)]
+    pub fn verify(&mut self) -> Res {
+        if !A::NEEDS_VALIDATION && is_fixed::<A>() {
+            let g = self.inner.view.try_borrow_mut()?;
+            let _ = check_latch_min(
+                &g,
+                self.inner.expected_len,
+                self.inner.expected_tail,
+                A::MIN_ACCOUNT_LEN,
+            )?;
+            return Ok(());
+        }
+        self.verify_cold()
+    }
+
+    #[inline]
+    fn verify_cold(&mut self) -> Res {
+        let g = self.inner.view.try_borrow_mut()?;
+        let used = check_latch(&g, self.inner.expected_len, self.inner.expected_tail)?;
+        A::validate(&g[HDR_LEN as usize..used as usize]).map_err(|e| Pe::from(e.rebase(HDR_LEN)))
+    }
+
+    /// Runs an in-place mutation within existing capacity (`0` payer, `0` resize).
+    #[inline(always)]
+    pub fn edit<R>(&mut self, f: impl FnOnce(A::Mut<'_>) -> Res<R>) -> Res<R> {
+        let mut g = self.inner.view.try_borrow_mut()?;
+        let used = if is_fixed::<A>() {
+            let u = check_latch_min(
+                &g,
+                self.inner.expected_len,
+                self.inner.expected_tail,
+                A::MIN_ACCOUNT_LEN,
+            )?;
+            ensure(u == A::MIN_ACCOUNT_LEN, Ek::UsedLength)?;
+            A::MIN_ACCOUNT_LEN
+        } else {
+            check_latch(&g, self.inner.expected_len, self.inner.expected_tail)?
+        };
+        let out = crate::schema::run_edit_parsed::<A, R, Pe>(&mut g, used, f)?;
+        self.inner.expected_tail = self.inner.expected_tail.wrapping_add(0x0001_0000);
+        Ok(out)
+    }
+
+    /// Runs an elastic mutation that temporarily expands up to `resize_ceiling` (up to `+10 KiB`),
+    /// settles to `orig_len.max(new_used)` (preserving pre-reserved spare), and funds any net rent
+    /// deficit from `payer`.
+    ///
+    /// **Atomicity:** Propagate `?` on error (including `RentShortfall` during post-mutation
+    /// settlement) so the Solana runtime rolls back the entire instruction atomically.
+    #[inline]
+    pub fn edit_grow<R>(
+        &mut self,
+        payer: Payer<'_>,
+        f: impl FnOnce(A::Mut<'_>) -> Res<R>,
+    ) -> Res<R> {
+        self.edit_grow_inner(payer, |buf, initial_used| {
+            let out = crate::schema::run_edit_parsed::<A, R, Pe>(buf, initial_used, f)?;
+            let new_used = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+            let new_gen = u16::from_le_bytes([buf[14], buf[15]]);
+            Ok((out, new_used, new_gen))
+        })
+    }
+
+    /// Runs a raw verified-kernel mutation directly over `(&mut [u8], &mut u32)` within existing
+    /// capacity, committing `used_len` and bumping `edit_gen` via Verus-verified `commit_edit_header`.
+    #[inline(always)]
+    pub fn edit_bytes<R>(&mut self, f: impl FnOnce(&mut [u8], &mut u32) -> Res<R>) -> Res<R> {
+        let mut g = self.inner.view.try_borrow_mut()?;
+        let mut used = check_latch(&g, self.inner.expected_len, self.inner.expected_tail)?;
+        let out = f(&mut g, &mut used)?;
+        let next_gen =
+            envelope::commit_edit_header(&mut g, A::MIN_ACCOUNT_LEN, is_fixed::<A>(), used)?;
+        self.inner.expected_tail = make_tail(next_gen);
+        Ok(out)
+    }
+
+    /// Runs a raw verified-kernel mutation directly over `(&mut [u8], &mut u32)` with elastic
+    /// growth up to `resize_ceiling`, settling to `orig_len.max(new_used)` and funding any rent deficit.
+    #[inline]
+    pub fn edit_grow_bytes<R>(
+        &mut self,
+        payer: Payer<'_>,
+        f: impl FnOnce(&mut [u8], &mut u32) -> Res<R>,
+    ) -> Res<R> {
+        self.edit_grow_inner(payer, |buf, initial_used| {
+            let mut used = initial_used;
+            let out = f(buf, &mut used)?;
+            let next_gen =
+                envelope::commit_edit_header(buf, A::MIN_ACCOUNT_LEN, is_fixed::<A>(), used)?;
+            Ok((out, used, next_gen))
+        })
+    }
+
+    #[inline]
+    fn edit_grow_inner<R>(
+        &mut self,
+        payer: Payer<'_>,
+        run: impl FnOnce(&mut [u8], u32) -> Res<(R, u32, u16)>,
+    ) -> Res<R> {
+        let (orig_len, initial_used, expanded_len) =
+            self.inner.edit_grow_prep(meta::<A>(), payer)?;
+        let res = {
+            let mut g = self.inner.view.try_borrow_mut()?;
+            run(&mut g, initial_used)
+        };
+        match res {
+            Err(e) => {
+                if expanded_len != orig_len {
+                    self.inner.edit_grow_rollback_cold(orig_len, expanded_len);
+                }
+                Err(e)
+            }
+            Ok((out, new_used, new_gen)) => {
+                self.inner.expected_tail = make_tail(new_gen);
+                self.inner
+                    .edit_grow_settle_cold(orig_len, expanded_len, new_used, payer)?;
+                Ok(out)
+            }
+        }
+    }
+
+    /// Ensures at least `spare` unused bytes beyond `used_len`, eagerly validating `payer`
+    /// even on a spare hit (`Payer::Prepaid` is a `0 CU` fast path).
+    #[inline(always)]
+    pub fn reserve(&mut self, spare: u32, payer: Payer<'_>) -> Res {
+        if matches!(payer, Payer::Prepaid) && !is_fixed::<A>() {
+            return self.inner.reserve_prepaid(spare);
+        }
+        self.inner.reserve(meta::<A>(), spare, payer)
+    }
+
+    /// Shrinks account length to `used_len`.
+    ///
+    /// - `None`: shrinks without calling `Rent::get()`, returning `Ok(0)`.
+    /// - `Some(recipient)`: computes the Verus-verified 2-band capped refund,
+    ///   leaving surplus SOL and CPI deposits untouched, keeping recipient rent-exempt,
+    ///   and returning the exact lamports transferred.
+    #[inline(always)]
+    pub fn trim(&mut self, refund_to: Option<&mut View>) -> Res<u64> {
+        match refund_to {
+            None => self.inner.trim_no_refund(),
+            Some(recipient) => self.inner.trim_with_refund(recipient),
+        }
+    }
+
+    /// Consumes this handle and atomically migrates the account in place from `A` to `New`
+    /// via Verus-verified [`crate::transform::migrate`], growing via `payer` if `New` has a
+    /// larger fixed prefix.
+    #[inline]
+    pub fn migrate<New: Account>(
+        mut self,
+        payer: Payer<'_>,
+        map: impl FnOnce(A::Prefix) -> crate::Result<New::Prefix>,
+    ) -> Res<Handle<'a, New>> {
+        self.inner.migrate_grow(
+            meta::<A>(),
+            A::FIXED_PREFIX_LEN,
+            New::FIXED_PREFIX_LEN,
+            payer,
+        )?;
+        let next_gen = {
+            let mut g = self.inner.view.try_borrow_mut()?;
+            crate::transform::migrate::<A, New>(&mut g, map)?;
+            u16::from_le_bytes([g[14], g[15]])
+        };
+        self.inner.expected_tail = make_tail(next_gen);
+        Ok(Handle {
+            inner: self.inner,
+            _marker: PhantomData,
+        })
+    }
+
+    /// Consumes this handle, writes the permanent `[0xFF; 8]` tombstone + `FLAG_CLOSED`,
+    /// zero-fills payload bytes, transfers all lamports to `recipient`, and closes the account.
+    #[inline(always)]
+    pub fn close(mut self, recipient: &mut View) -> Res {
+        self.inner.close(meta::<A>(), recipient)
+    }
+
+    /// Consumes this handle, writes the permanent 16-byte `[0xFF; 8]` + `FLAG_CLOSED` tombstone,
+    /// shrinks data to 16 bytes (preventing re-initialization forever), and refunds excess lamports
+    /// above the 16-byte rent-exempt minimum to `recipient`.
+    #[inline(always)]
+    pub fn tombstone(mut self, recipient: &mut View) -> Res<u64> {
+        self.inner.tombstone(meta::<A>(), recipient)
+    }
+}
+
+/// Creates a new Solana account, initializes its 16-byte Blubber header + payload atomically,
+/// and returns a persistent [`Handle<'a, A>`].
+///
+/// - `pda_seeds = None`: requires `state` itself to be a transaction signer.
+/// - `pda_seeds = Some(seeds)`: derives the canonical PDA for `seeds` under `owner` and signs the CPI.
 pub fn create<'a, A: Account>(
-    state: &mut View,
-    owner: &Address,
-    payer: Payer<'a>,
+    state: &'a mut View,
+    owner: &'a Address,
+    payer: Payer<'_>,
     reserve: u32,
-    auth: StateAuth<'a>,
+    pda_seeds: Option<&[&[u8]]>,
     init: A::Init<'_>,
-) -> Res {
+) -> Res<Handle<'a, A>> {
     let (d, m, f) = (&A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, is_fixed::<A>());
     let ok_d = *d != envelope::UNINIT_DISCRIMINATOR && *d != envelope::TOMBSTONE_DISCRIMINATOR;
     ensure(ok_d && m >= HDR_LEN, Ek::InvalidSchema)?;
-    let space = check_create_space(A::measure(&init)?, reserve, f)?;
+    let space = rent_math::check_create_space(A::measure(&init)?, reserve, f)?;
     let used = space - reserve;
     ensure(used >= m && (!f || used == m), Ek::UsedLength)?;
-    create_account_cpi(state, owner, space, payer, auth)?;
-    let mut g = state.try_borrow_mut()?;
-    let payload = ok_or(g.get_mut(HDR_LEN as usize..used as usize), Ek::UsedLength)?;
-    A::encode(&init, payload)?;
-    envelope::init_header(&mut g, d, used, m, f)?;
-    Ok(())
+    create_account_cpi(state, owner, space, payer, pda_seeds)?;
+    {
+        let mut g = state.try_borrow_mut()?;
+        let payload = ok_or(g.get_mut(HDR_LEN as usize..used as usize), Ek::UsedLength)?;
+        A::encode(&init, payload)?;
+        envelope::init_header(&mut g, d, used, m, f)?;
+    }
+    Ok(Handle::new(
+        state,
+        owner,
+        space,
+        MAX_PERMITTED_DATA_INCREASE as u32,
+        make_tail(0),
+    ))
 }
 
-macro_rules! impl_reads {
-    (@m $($(#[$doc:meta])+ $name:ident => $open:path,)+) => {$(
-        $(#[$doc])+
-        #[inline(always)]
-        pub fn $name<R>(&self, f: impl FnOnce(A::Ref<'_>) -> Res<R>) -> Res<R> {
-            authenticate(self.0, self.1)?;
-            f($open(&self.0.try_borrow()?)?)
-        }
-    )+};
-    ($($ty:ty $([$s:ident])?),+) => {$(
-        impl<'a, A: Account $(, $s)?> $ty {
-            impl_reads!(@m
-                /// Opens a lazy (`O(1)`) immutable view over the account.
-                read => A::open,
-                /// Opens a checked (`O(n)`) immutable view over the account.
-                read_verified => A::open_verified,
-            );
-        }
-    )+};
+/// Authenticates owner/liveness/writability/envelope, runs mandatory `auth` on an `O(1)` view,
+/// and returns a persistent [`Handle<'a, A>`].
+///
+/// Uses `try_borrow_mut()` so LLVM GVN+DSE folds `open + edit` to `116 CU`.
+#[inline(always)]
+pub fn open<'a, A: Account>(
+    state: &'a mut View,
+    owner: &'a Address,
+    auth: impl FnOnce(A::Ref<'_>) -> Res,
+) -> Res<Handle<'a, A>> {
+    ensure(state.owned_by(owner), Ek::WrongOwner)?;
+    ensure(!state.executable(), Ek::Unauthorized)?;
+    ensure(state.lamports() != 0, Ek::Closed)?;
+    ensure(state.is_writable(), Ek::NotWritable)?;
+    let g = state.try_borrow_mut()?;
+    ensure(g.len() <= MAX_ACCOUNT_DATA_LEN, Ek::Capacity)?;
+    let hdr = crate::schema::parse_header_fast::<A>(&g)?;
+    let payload_end = if is_fixed::<A>() {
+        A::MIN_ACCOUNT_LEN as usize
+    } else {
+        hdr.used_len as usize
+    };
+    let view = A::open_ref(&g[HDR_LEN as usize..payload_end], HDR_LEN)?;
+    auth(view)?;
+    let cur_len = g.len() as u32;
+    let tail = u32::from_le_bytes([g[12], g[13], g[14], g[15]]);
+    drop(g);
+    let ceiling = cur_len
+        .saturating_add(MAX_PERMITTED_DATA_INCREASE as u32)
+        .min(MAX_ACCOUNT_DATA_LEN as u32);
+    Ok(Handle::new(state, owner, cur_len, ceiling, tail))
 }
 
-macro_rules! impl_edits {
-    ($($(#[$doc:meta])+ $name:ident, $(#[$tdoc:meta])+ $tname:ident => $verify:expr,)+) => {$(
-        $(#[$doc])+
-        #[inline(always)]
-        pub fn $name<R>(mut self, f: impl FnOnce(A::Mut<'_>) -> Res<R>) -> Res<R> {
-            let (out, _, _) = self.edit_inner($verify, f)?;
-            Ok(out)
-        }
-        $(#[$tdoc])+
-        #[inline(always)]
-        pub fn $tname<R>(
-            mut self,
-            refund: RefundPolicy<'_>,
-            f: impl FnOnce(A::Mut<'_>) -> Res<R>,
-        ) -> Res<R> {
-            let (out, used, cur) = self.edit_inner($verify, f)?;
-            apply_trim(self.0, used, cur, refund)?;
-            Ok(out)
-        }
-    )+};
-}
-
-impl_reads!(ReadonlyOp<'a, A>, AccountOp<'a, A, S> [S]);
-
-impl<'a, A: Account> AccountOp<'a, A, Unchecked> {
-    /// Authenticates owner/liveness/writability, opens a lazy view, and runs `check`
-    /// BEFORE any growth, rent transfer, or mutation is permitted.
-    #[inline(always)]
-    pub fn authorize(self, f: impl FnOnce(A::Ref<'_>) -> Res) -> Res<AccountOp<'a, A, Authorized>> {
-        check_writable_auth(self.0, self.1)?;
-        let g = self.0.try_borrow()?;
-        let h = crate::schema::parse_header_fast::<A>(&g)?;
-        let view = A::open_ref(&g[HDR_LEN as usize..h.used_len as usize], HDR_LEN)?;
-        f(view)?;
-        drop(g);
-        Ok(AccountOp(self.0, self.1, Some(h.used_len), PhantomData))
-    }
-
-    /// Authenticates owner/liveness/writability/envelope and verifies [`StateAuth`] BEFORE growth.
-    #[inline(always)]
-    pub fn authorize_pda(self, auth: StateAuth<'_>) -> Res<AccountOp<'a, A, Authorized>> {
-        check_writable_auth(self.0, self.1)?;
-        let (used, _) = borrow_envelope::<A>(self.0)?;
-        verify_auth(self.0, self.1, auth, &mut [0])?;
-        Ok(AccountOp(self.0, self.1, Some(used), PhantomData))
-    }
-
-    /// Explicitly opts out of caller authorization for permissionless cranks (auditable by grep).
-    #[inline(always)]
-    pub fn skip_auth(self) -> AccountOp<'a, A, Authorized> {
-        AccountOp(self.0, self.1, None, PhantomData)
-    }
-}
-
-impl<'a, A: Account> AccountOp<'a, A, Authorized> {
-    /// Ensures spare capacity according to `grow` AFTER authorization has succeeded.
-    #[inline(always)]
-    pub fn grow(self, grow: Grow<'_>) -> Res<AccountOp<'a, A, Grown>> {
-        let mut cached = self.2;
-        if let Grow::Spare { bytes, payer } = grow {
-            let (used, cur) = match cached {
-                Some(u) => (u, self.0.data_len()),
-                None => {
-                    check_writable_auth_no_borrow(self.0, self.1)?;
-                    let g = self.0.try_borrow_mut()?;
-                    let u = crate::schema::parse_header_fast::<A>(&g)?.used_len;
-                    let c = g.len();
-                    drop(g);
-                    (u, c)
-                }
-            };
-            if let Some(target) = check_spare_growth(cur, used, bytes, is_fixed::<A>())? {
-                let cpi_ran = grow_and_fund(self.0, self.1, cur, target, payer)?;
-                cached = if cpi_ran { None } else { Some(used) };
-            } else {
-                cached = Some(used);
-            }
-        }
-        Ok(AccountOp(self.0, self.1, cached, PhantomData))
-    }
-}
-
-impl<'a, A: Account, S: CanMutate> AccountOp<'a, A, S> {
-    #[inline(always)]
-    fn edit_inner<R>(
-        &mut self,
-        verify: bool,
-        f: impl FnOnce(A::Mut<'_>) -> Res<R>,
-    ) -> Res<(R, u32, usize)> {
-        let mut g = match self.2 {
-            Some(_) => self.0.try_borrow_mut()?,
-            None => {
-                check_writable_auth_no_borrow(self.0, self.1)?;
-                self.0.try_borrow_mut()?
-            }
-        };
-        let initial_used = match self.2 {
-            Some(u) => u,
-            None => crate::schema::parse_header_fast::<A>(&g)?.used_len,
-        };
-        let out = crate::schema::run_edit_parsed::<A, R, Pe>(&mut g, initial_used, verify, f)?;
-        let used = u32::from_le_bytes([g[8], g[9], g[10], g[11]]);
-        let cur = g.len();
-        Ok((out, used, cur))
-    }
-
-    impl_edits! {
-        /// Opens a lazy mutable edit session, committing `used_len` and bumping `edit_gen` on `Ok`.
-        edit,
-        /// Runs a lazy mutable edit session and trims trailing spare bytes in one pass.
-        edit_and_trim => false,
-        /// Opens a checked (`O(n)`) mutable edit session, committing `used_len` and bumping `edit_gen` on `Ok`.
-        edit_verified,
-        /// Runs a checked (`O(n)`) mutable edit session and trims trailing spare bytes in one pass.
-        edit_verified_and_trim => true,
-    }
-
-    /// Runs `cpi` with `FLAG_CPI_LOCK` set and data unborrowed, then always clears the lock and
-    /// runs `A::open_verified` (re-locking fail-closed on tampering).
-    pub fn cpi_locked<R>(self, cpi: impl FnOnce(&mut View, CpiLockToken) -> Res<R>) -> Res<R> {
-        if self.2.is_none() {
-            check_writable_auth_no_borrow(self.0, self.1)?;
-        }
-        let (d, m, f) = (&A::DISCRIMINATOR, A::MIN_ACCOUNT_LEN, is_fixed::<A>());
-        envelope::set_cpi_lock(&mut self.0.try_borrow_mut()?, d, m, f)?;
-        let cpi_res = cpi(self.0, CpiLockToken(()));
-        check_writable_auth_no_borrow(self.0, self.1)?;
-        finish_cpi_lock_bytes::<A, R>(&mut self.0.try_borrow_mut()?, cpi_res)
-    }
-
-    /// Shrinks account length to `used_len` and refunds surplus per [`RefundPolicy`] (`Keep` skips `Rent::get()`).
-    #[inline(always)]
-    pub fn trim(self, refund: RefundPolicy<'_>) -> Res<u32> {
-        let (u, cur) = match self.2 {
-            Some(u) => (u, self.0.data_len()),
-            None => {
-                check_writable_auth_no_borrow(self.0, self.1)?;
-                let g = self.0.try_borrow_mut()?;
-                let u = crate::schema::parse_header_fast::<A>(&g)?.used_len;
-                let c = g.len();
-                drop(g);
-                (u, c)
-            }
-        };
-        apply_trim(self.0, u, cur, refund)?;
-        Ok(u)
-    }
-
-    /// Writes the permanent `[0xFF; 8]` tombstone + `FLAG_CLOSED` before draining lamports and closing.
-    pub fn close(self, recipient: &mut View) -> Res {
-        close_inner::<A>(self.0, self.1, recipient)
-    }
-}
-
-/// Atomically opens two distinct Blubber accounts mutably after authenticating both.
-pub fn edit_pair<A: Account, B: Account, R>(
-    a: &mut View,
-    b: &mut View,
+/// Opens an `O(1)` read-only view over a Blubber account without requiring writability.
+#[inline(always)]
+pub fn read<A: Account, R>(
+    state: &View,
     owner: &Address,
-    f: impl FnOnce(A::Mut<'_>, B::Mut<'_>) -> Res<R>,
+    f: impl FnOnce(A::Ref<'_>) -> Res<R>,
 ) -> Res<R> {
-    check_distinct(a, b)?;
-    check_writable_auth_no_borrow(a, owner)?;
-    check_writable_auth_no_borrow(b, owner)?;
-    let (mut ga, mut gb) = (a.try_borrow_mut()?, b.try_borrow_mut()?);
-    let ha = crate::schema::parse_header_fast::<A>(&ga)?;
-    let hb = crate::schema::parse_header_fast::<B>(&gb)?;
-    crate::schema::run_edit_parsed::<A, R, Pe>(&mut ga, ha.used_len, false, |ma| {
-        crate::schema::run_edit_parsed::<B, R, Pe>(&mut gb, hb.used_len, false, |mb| f(ma, mb))
-    })
+    authenticate(state, owner)?;
+    f(A::open(&state.try_borrow()?)?)
+}
+
+/// Performs full `O(n)` recursive validation of a Blubber account's envelope and payload.
+#[inline(never)]
+pub fn verify<A: Account>(state: &View, owner: &Address) -> Res {
+    authenticate(state, owner)?;
+    A::verify(&state.try_borrow()?).map_err(Pe::from)
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Sealed set of `1..=4` heterogeneous mutable [`Handle`]s locked across a CPI via [`cpi_locked`].
+pub trait CpiLockSet<const N: usize>: sealed::Sealed {
+    #[doc(hidden)]
+    type Locks;
+    #[doc(hidden)]
+    fn addresses(&self) -> [&Address; N];
+    #[doc(hidden)]
+    fn views(&self) -> [&View; N];
+    #[doc(hidden)]
+    fn lock_all(&mut self) -> Res<Self::Locks>;
+    #[doc(hidden)]
+    fn preflight_unlock_all(&self, locks: &Self::Locks) -> Res;
+    #[doc(hidden)]
+    fn unlock_all(&mut self, locks: Self::Locks) -> Res;
+}
+
+#[inline(always)]
+fn lock_handle<A: Account>(h: &mut Handle<'_, A>) -> Res<CpiLock<A>> {
+    let (used, edit_gen) = h.inner.lock_cpi(meta::<A>())?;
+    Ok(CpiLock::from_parts(used, edit_gen))
+}
+
+#[inline(always)]
+fn preflight_handle_unlock<A: Account>(h: &Handle<'_, A>, lock: &CpiLock<A>) -> Res {
+    let (used, edit_gen) = lock.parts();
+    h.inner.preflight_unlock_cpi(meta::<A>(), used, edit_gen)
+}
+
+#[inline(always)]
+fn unlock_handle<A: Account>(h: &mut Handle<'_, A>, lock: CpiLock<A>) -> Res {
+    let (used, edit_gen) = lock.parts();
+    h.inner.unlock_cpi(meta::<A>(), used, edit_gen)
+}
+
+impl<A: Account> sealed::Sealed for &mut Handle<'_, A> {}
+impl<A: Account> CpiLockSet<1> for &mut Handle<'_, A> {
+    type Locks = CpiLock<A>;
+    #[inline(always)]
+    fn addresses(&self) -> [&Address; 1] {
+        [self.inner.view.address()]
+    }
+    #[inline(always)]
+    fn views(&self) -> [&View; 1] {
+        [&*self.inner.view]
+    }
+    #[inline]
+    fn lock_all(&mut self) -> Res<Self::Locks> {
+        lock_handle(self)
+    }
+    #[inline]
+    fn preflight_unlock_all(&self, lock: &Self::Locks) -> Res {
+        preflight_handle_unlock(self, lock)
+    }
+    #[inline]
+    fn unlock_all(&mut self, lock: Self::Locks) -> Res {
+        unlock_handle(self, lock)
+    }
+}
+
+macro_rules! cpi_lock_step {
+    ($self:ident, [], $ret:expr, [$(($li:tt, $lv:ident)),*]) => {
+        Ok($ret)
+    };
+    ($self:ident, [($idx:tt, $var:ident) $(, $rest:tt)*], $ret:expr, [$(($li:tt, $lv:ident)),*]) => {
+        match lock_handle($self.$idx) {
+            Ok($var) => cpi_lock_step!($self, [$($rest),*], $ret, [($idx, $var) $(, ($li, $lv))*]),
+            Err(e) => {
+                $(let _ = unlock_handle($self.$li, $lv);)*
+                Err(e)
+            }
+        }
+    };
+}
+
+macro_rules! impl_cpi_lock_tuple {
+    ($n:literal; $(($ty:ident, $idx:tt, $var:ident)),+) => {
+        impl<$($ty: Account),+> sealed::Sealed for ($(&mut Handle<'_, $ty>),+) {}
+        impl<$($ty: Account),+> CpiLockSet<$n> for ($(&mut Handle<'_, $ty>),+) {
+            type Locks = ($(CpiLock<$ty>),+);
+            #[inline(always)]
+            fn addresses(&self) -> [&Address; $n] {
+                [$(self.$idx.inner.view.address()),+]
+            }
+            #[inline(always)]
+            fn views(&self) -> [&View; $n] {
+                [$(&*self.$idx.inner.view),+]
+            }
+            #[inline]
+            fn lock_all(&mut self) -> Res<Self::Locks> {
+                cpi_lock_step!(self, [$(($idx, $var)),+], ($($var),+), [])
+            }
+            #[inline]
+            fn preflight_unlock_all(&self, locks: &Self::Locks) -> Res {
+                $(preflight_handle_unlock(self.$idx, &locks.$idx)?;)+
+                Ok(())
+            }
+            #[inline]
+            fn unlock_all(&mut self, locks: Self::Locks) -> Res {
+                $(unlock_handle(self.$idx, locks.$idx)?;)+
+                Ok(())
+            }
+        }
+    };
+}
+
+impl_cpi_lock_tuple!(2; (A, 0, la), (B, 1, lb));
+impl_cpi_lock_tuple!(3; (A, 0, la), (B, 1, lb), (C, 2, lc));
+impl_cpi_lock_tuple!(4; (A, 0, la), (B, 1, lb), (C, 2, lc), (D, 3, ld));
+
+/// Arms `FLAG_CPI_LOCK` on `1..=4` pairwise-distinct [`Handle`]s, drops all data borrows,
+/// executes `f` with concrete `[&View; N]`, and runs a 2-phase fail-closed `O(1)` unlock.
+///
+/// If any locked account was tampered with during `f`, ZERO locks are cleared (all remain
+/// fail-closed locked) and the tamper error overrides `f`'s return value.
+#[inline]
+pub fn cpi_locked<const N: usize, S: CpiLockSet<N>, R>(
+    mut handles: S,
+    f: impl FnOnce([&View; N]) -> Res<R>,
+) -> Res<R> {
+    guard::require_distinct(&handles.addresses())?;
+    let locks = handles.lock_all()?;
+    let cpi_res = f(handles.views());
+    handles.preflight_unlock_all(&locks)?;
+    handles.unlock_all(locks)?;
+    cpi_res
 }
 
 /// Declares a Pinocchio 0.12 `#![no_std]` zero-heap Solana program entrypoint.
@@ -541,21 +639,9 @@ macro_rules! entrypoint {
 
 pub use crate::entrypoint;
 
-#[inline(always)]
-fn apply_trim(state: &mut View, used: u32, cur: usize, refund: RefundPolicy<'_>) -> Res {
-    match refund {
-        RefundPolicy::Keep if (used as usize) < cur => state.resize(used as usize),
-        RefundPolicy::Keep => Ok(()),
-        RefundPolicy::Always(r) => trim_with_recipient(state, used, cur, r, true),
-        RefundPolicy::IfRentExempt(r) => trim_with_recipient(state, used, cur, r, false),
-    }
-}
-
-#[inline(always)]
-fn borrow_envelope<A: Account>(s: &View) -> Res<(u32, usize)> {
-    let g = s.try_borrow()?;
-    Ok((crate::schema::parse_header_fast::<A>(&g)?.used_len, g.len()))
-}
+// ============================================================================
+// Internal non-generic cold helpers (stack- & CU-friendly)
+// ============================================================================
 
 #[inline(always)]
 fn check_distinct(a: &View, b: &View) -> Res {
@@ -577,37 +663,30 @@ fn check_writable_auth_no_borrow(s: &View, o: &Address) -> Res {
 }
 
 #[inline(always)]
-fn check_writable_auth(s: &View, o: &Address) -> Res {
-    check_writable_auth_no_borrow(s, o)?;
-    s.check_borrow_mut()
+fn check_writable_non_sys(a: &View) -> Res {
+    let is_sys = address_eq(a.address(), &pinocchio_system::ID);
+    ensure(!is_sys, Ek::DuplicateAccount)?;
+    ensure(a.is_writable(), Ek::NotWritable)?;
+    ensure(!a.executable(), Ek::Unauthorized)?;
+    a.check_borrow_mut()
 }
 
-fn verify_auth<'a>(
-    s: &View,
-    o: &Address,
-    a: StateAuth<'a>,
-    b: &'a mut [u8; 1],
-) -> Res<Option<PdaSigner<'a>>> {
-    Ok(match a {
-        StateAuth::Signer => {
-            guard::require_signer(s)?;
-            None
-        }
-        StateAuth::CanonicalPda { seeds } => {
-            b[0] = guard::require_canonical_pda(s, o, seeds)?;
-            Some((seeds, Some(&*b)))
-        }
-        StateAuth::PdaWithBump { seeds_with_bump } => {
-            guard::verify_pda_address(s.address(), o, seeds_with_bump)?;
-            Some((seeds_with_bump, None))
-        }
-    })
-}
-
+#[inline(always)]
 fn check_funding(s: &View, o: &Address, payer: Payer<'_>) -> Res {
     let Some((from, sys, seeds)) = payer.parts() else {
         return Ok(());
     };
+    check_funding_cold(s, o, from, sys, seeds)
+}
+
+#[inline(never)]
+fn check_funding_cold(
+    s: &View,
+    o: &Address,
+    from: &View,
+    sys: &View,
+    seeds: Option<&[&[u8]]>,
+) -> Res {
     check_distinct(s, from)?;
     check_distinct(s, sys)?;
     check_distinct(from, sys)?;
@@ -625,27 +704,437 @@ fn check_funding(s: &View, o: &Address, payer: Payer<'_>) -> Res {
     })
 }
 
-#[inline(always)]
-fn check_writable_non_sys(a: &View) -> Res {
-    let is_sys = address_eq(a.address(), &pinocchio_system::ID);
-    ensure(!is_sys, Ek::DuplicateAccount)?;
-    ensure(a.is_writable(), Ek::NotWritable)?;
-    ensure(!a.executable(), Ek::Unauthorized)?;
-    a.check_borrow_mut()
+#[inline(never)]
+fn pack_seeds<'a>(s: &[&'a [u8]], bump: Option<&'a [u8; 1]>) -> Res<SeedBuf<'a>> {
+    let n = s.len();
+    let total = n.saturating_add(usize::from(bump.is_some()));
+    if total > MAX_SEEDS {
+        return Err(Pe::InvalidSeeds);
+    }
+    let mut out = core::array::from_fn(|_| Seed::from(&[][..]));
+    let mut i = 0;
+    while i < n {
+        out[i] = Seed::from(s[i]);
+        i += 1;
+    }
+    if let Some(b) = bump {
+        out[n] = Seed::from(b.as_slice());
+    }
+    Ok((out, total))
 }
 
-fn rent_deficit(s: &View, o: &Address, len: usize, p: Payer<'_>, check_p: bool) -> Res<u64> {
+fn rent_deficit(s: &View, len: usize, p: Payer<'_>) -> Res<u64> {
     let rent = Rent::get()?;
     let deficit = rent.try_minimum_balance(len)?.saturating_sub(s.lamports());
     if deficit > 0 {
         let (from, _, _) = ok_or(p.parts(), Ek::RentShortfall)?;
-        if check_p {
-            check_funding(s, o, p)?;
-        }
         let min = rent.try_minimum_balance(from.data_len())?;
-        check_payer_post_balance(from.lamports(), deficit, min)?;
+        rent_math::check_payer_post_balance(from.lamports(), deficit, min)?;
     }
     Ok(deficit)
+}
+
+#[cold]
+#[inline(never)]
+fn transfer_signed(from: &View, to: &View, lamports: u64, seeds: &[&[u8]]) -> Res {
+    let (buf, len) = pack_seeds(seeds, None)?;
+    Transfer { from, to, lamports }.invoke_signed(&[Signer::from(&buf[..len])])
+}
+
+#[inline(never)]
+fn resize_up_with_fallback(view: &mut View, cur: u32, ceiling: u32) -> Res<u32> {
+    if ceiling <= cur {
+        return Ok(cur);
+    }
+    match view.resize(ceiling as usize) {
+        Ok(()) => Ok(ceiling),
+        Err(Pe::InvalidRealloc) => {
+            let (mut lo, mut hi) = (cur, ceiling);
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                match view.resize(mid as usize) {
+                    Ok(()) => lo = mid,
+                    Err(Pe::InvalidRealloc) => hi = mid - 1,
+                    Err(e) => return Err(e),
+                }
+            }
+            if view.data_len() != lo as usize {
+                view.resize(lo as usize)?;
+            }
+            Ok(lo)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[inline(always)]
+fn resize_exact_checked(view: &mut View, target: u32) -> Res {
+    view.resize(target as usize).map_err(|e| {
+        if e == Pe::InvalidRealloc {
+            err(Ek::GrowthLimit)
+        } else {
+            e
+        }
+    })
+}
+
+#[inline(always)]
+fn invoke_rent_transfer(p: Payer<'_>, to: &View, lamports: u64) -> Res {
+    let (from, _, seeds) = ok_or(p.parts(), Ek::RentShortfall)?;
+    match seeds {
+        Some(sd) => transfer_signed(from, to, lamports, sd),
+        None => Transfer { from, to, lamports }.invoke(),
+    }
+}
+
+#[inline(never)]
+fn fund_growth(to: &mut View, target: u32, p: Payer<'_>) -> Res<u64> {
+    if matches!(p, Payer::Prepaid) {
+        return Ok(0);
+    }
+    let lamports = rent_deficit(to, target as usize, p)?;
+    if lamports == 0 {
+        return Ok(0);
+    }
+    invoke_rent_transfer(p, to, lamports)?;
+    Ok(lamports)
+}
+
+#[inline(never)]
+fn grow_and_fund_exact(to: &mut View, cur: u32, target: u32, p: Payer<'_>) -> Res<u64> {
+    if matches!(p, Payer::Prepaid) {
+        resize_exact_checked(to, target)?;
+        return Ok(0);
+    }
+    let lamports = rent_deficit(to, target as usize, p)?;
+    resize_exact_checked(to, target)?;
+    if lamports == 0 {
+        return Ok(0);
+    }
+    let res = invoke_rent_transfer(p, to, lamports);
+    if res.is_err() {
+        let _ = to.resize(cur as usize);
+    }
+    res.map(|()| lamports)
+}
+
+#[inline(always)]
+fn check_latch_min(bytes: &[u8], expected_len: u32, expected_tail: u32, min_len: u32) -> Res<u32> {
+    ensure(bytes.len() == expected_len as usize, Ek::UsedLength)?;
+    let min = if min_len > HDR_LEN { min_len } else { HDR_LEN };
+    ensure(bytes.len() >= min as usize, Ek::Truncated)?;
+    let Some((hdr, _)) = bytes.split_first_chunk::<16>() else {
+        return Err(err(Ek::Truncated));
+    };
+    let tail = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
+    ensure(tail == expected_tail, Ek::CpiLocked)?;
+    let used = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]);
+    ensure(used >= min && used <= expected_len, Ek::UsedLength)?;
+    Ok(used)
+}
+
+#[inline(always)]
+fn check_latch(bytes: &[u8], expected_len: u32, expected_tail: u32) -> Res<u32> {
+    check_latch_min(bytes, expected_len, expected_tail, HDR_LEN)
+}
+
+#[inline(never)]
+fn check_header_slice(
+    bytes: &[u8],
+    expected_len: u32,
+    expected_tail: u32,
+    m: &AccountMeta,
+) -> Res<u32> {
+    ensure(bytes.len() == expected_len as usize, Ek::UsedLength)?;
+    let hdr = envelope::parse_header_fast(bytes, m.disc, m.min_len, m.fixed)?;
+    ensure(make_tail(hdr.edit_gen) == expected_tail, Ek::CpiLocked)?;
+    Ok(hdr.used_len)
+}
+
+impl HandleInner<'_> {
+    #[inline(always)]
+    fn check_latch_mut(&mut self) -> Res<u32> {
+        let g = self.view.try_borrow_mut()?;
+        check_latch(&g, self.expected_len, self.expected_tail)
+    }
+
+    #[inline(always)]
+    fn check_header(&mut self, m: &AccountMeta) -> Res<u32> {
+        let g = self.view.try_borrow_mut()?;
+        check_header_slice(&g, self.expected_len, self.expected_tail, m)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn bump_gen(&mut self) -> Res {
+        let next_gen = {
+            let mut g = self.view.try_borrow_mut()?;
+            envelope::bump_edit_gen(&mut g)?
+        };
+        self.expected_tail = make_tail(next_gen);
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn reserve_prepaid(&mut self, spare: u32) -> Res {
+        let cur = self.expected_len;
+        let used = self.check_latch_mut()?;
+        let Some(target) =
+            rent_math::check_spare_growth(cur, used, spare, false, self.resize_ceiling)?
+        else {
+            return Ok(());
+        };
+        resize_exact_checked(self.view, target)?;
+        self.expected_len = target;
+        self.bump_gen()
+    }
+
+    #[inline(never)]
+    fn edit_grow_prep(&mut self, m: &AccountMeta, payer: Payer<'_>) -> Res<(u32, u32, u32)> {
+        check_funding(self.view, self.owner, payer)?;
+        let initial_used = self.check_latch_mut()?;
+        let orig_len = self.expected_len;
+        let expanded_len = if !m.fixed && orig_len < self.resize_ceiling {
+            let actual = resize_up_with_fallback(self.view, orig_len, self.resize_ceiling)?;
+            self.resize_ceiling = actual;
+            actual
+        } else {
+            orig_len
+        };
+        Ok((orig_len, initial_used, expanded_len))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn edit_grow_rollback_cold(&mut self, orig_len: u32, expanded_len: u32) {
+        let dirty_used = self
+            .view
+            .try_borrow_mut()
+            .ok()
+            .filter(|g| g.len() >= HDR_LEN as usize)
+            .map_or(orig_len, |g| u32::from_le_bytes([g[8], g[9], g[10], g[11]]));
+        let restore = orig_len.max(dirty_used).min(expanded_len);
+        let _ = self.view.resize(restore as usize);
+        self.expected_len = self.view.data_len() as u32;
+        if self.expected_len != orig_len {
+            let _ = self.bump_gen();
+        }
+    }
+
+    #[inline(never)]
+    fn edit_grow_settle_cold(
+        &mut self,
+        orig_len: u32,
+        expanded_len: u32,
+        new_used: u32,
+        payer: Payer<'_>,
+    ) -> Res {
+        let final_len = orig_len.max(new_used);
+        if final_len != expanded_len {
+            if let Err(e) = self.view.resize(final_len as usize) {
+                self.expected_len = self.view.data_len() as u32;
+                return Err(e);
+            }
+        }
+        self.expected_len = final_len;
+        if final_len > orig_len {
+            let transferred = fund_growth(self.view, final_len, payer)?;
+            self.funded_lamports = self.funded_lamports.saturating_add(transferred);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn reserve(&mut self, m: &AccountMeta, spare: u32, payer: Payer<'_>) -> Res {
+        check_funding(self.view, self.owner, payer)?;
+        let cur = self.expected_len;
+        let used = self.check_latch_mut()?;
+        let Some(target) =
+            rent_math::check_spare_growth(cur, used, spare, m.fixed, self.resize_ceiling)?
+        else {
+            return Ok(());
+        };
+        let transferred = grow_and_fund_exact(self.view, cur, target, payer)?;
+        self.funded_lamports = self.funded_lamports.saturating_add(transferred);
+        self.expected_len = target;
+        self.bump_gen()
+    }
+
+    #[inline(never)]
+    fn trim_no_refund(&mut self) -> Res<u64> {
+        let cur = self.expected_len;
+        let used = self.check_latch_mut()?;
+        if used < cur {
+            self.view.resize(used as usize)?;
+            self.expected_len = used;
+            if used <= self.initial_len {
+                self.initial_len = used;
+                self.funded_lamports = 0;
+            }
+            self.bump_gen()?;
+        }
+        Ok(0)
+    }
+
+    #[inline(never)]
+    fn trim_with_refund(&mut self, recipient: &mut View) -> Res<u64> {
+        let cur = self.expected_len;
+        let used = self.check_latch_mut()?;
+        check_distinct(self.view, recipient)?;
+        check_writable_non_sys(recipient)?;
+        if used >= cur {
+            if used <= self.initial_len {
+                self.funded_lamports = 0;
+            }
+            return Ok(0);
+        }
+        let rent = Rent::get()?;
+        let new_min = rent.try_minimum_balance(used as usize)?;
+        let old_min = rent.try_minimum_balance(cur as usize)?;
+        let wm_min = if self.initial_len == cur {
+            old_min
+        } else {
+            rent.try_minimum_balance(self.initial_len as usize)?
+        };
+        let r_min = rent.try_minimum_balance(recipient.data_len())?;
+        let plan = rent_math::decide_trim_refund_capped(
+            self.view.lamports(),
+            new_min,
+            old_min,
+            wm_min,
+            self.funded_lamports,
+            recipient.lamports(),
+            r_min,
+        )?;
+        self.view.resize(used as usize)?;
+        self.expected_len = used;
+        let lowered_watermark = used <= self.initial_len;
+        if lowered_watermark {
+            self.initial_len = used;
+        }
+        self.bump_gen()?;
+        match plan {
+            TrimRefundPlan::NoTransfer => {
+                if lowered_watermark {
+                    self.funded_lamports = 0;
+                }
+                Ok(0)
+            }
+            TrimRefundPlan::Transfer {
+                amount,
+                state_lamports,
+                recipient_lamports,
+                new_funded_lamports,
+            } => {
+                self.view.set_lamports(state_lamports);
+                recipient.set_lamports(recipient_lamports);
+                self.funded_lamports = new_funded_lamports;
+                Ok(amount)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn migrate_grow(
+        &mut self,
+        m: &AccountMeta,
+        old_prefix: usize,
+        new_prefix: usize,
+        payer: Payer<'_>,
+    ) -> Res {
+        check_funding(self.view, self.owner, payer)?;
+        let cur = self.expected_len;
+        let used = self.check_header(m)?;
+        let extra = new_prefix.saturating_sub(old_prefix);
+        let needed = ok_or(
+            used.checked_add(ok_or(u32::try_from(extra).ok(), Ek::ArithmeticOverflow)?),
+            Ek::ArithmeticOverflow,
+        )?;
+        if needed > cur {
+            ensure(needed <= MAX_ACCOUNT_DATA_LEN as u32, Ek::Capacity)?;
+            ensure(needed <= self.resize_ceiling, Ek::GrowthLimit)?;
+            ensure(
+                needed - cur <= MAX_PERMITTED_DATA_INCREASE as u32,
+                Ek::GrowthLimit,
+            )?;
+            let transferred = grow_and_fund_exact(self.view, cur, needed, payer)?;
+            self.funded_lamports = self.funded_lamports.saturating_add(transferred);
+            self.expected_len = needed;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn lock_cpi(&mut self, m: &AccountMeta) -> Res<(u32, u16)> {
+        let mut g = self.view.try_borrow_mut()?;
+        let used = check_header_slice(&g, self.expected_len, self.expected_tail, m)?;
+        envelope::set_cpi_lock(&mut g, m.disc, m.min_len, m.fixed)?;
+        Ok((used, (self.expected_tail >> 16) as u16))
+    }
+
+    #[inline(never)]
+    fn preflight_unlock_cpi(&self, m: &AccountMeta, expected_used: u32, expected_gen: u16) -> Res {
+        check_writable_auth_no_borrow(self.view, self.owner)?;
+        let g = self.view.try_borrow()?;
+        ensure(g.len() == self.expected_len as usize, Ek::UsedLength)?;
+        let hdr = envelope::parse_cpi_locked_header(&g, m.disc, m.min_len, m.fixed)?;
+        ensure(hdr.used_len == expected_used, Ek::UsedLength)?;
+        ensure(hdr.edit_gen == expected_gen, Ek::InvalidFlags)
+    }
+
+    #[inline(never)]
+    fn unlock_cpi(&mut self, m: &AccountMeta, expected_used: u32, expected_gen: u16) -> Res {
+        let mut g = self.view.try_borrow_mut()?;
+        let hdr = envelope::parse_cpi_locked_header(&g, m.disc, m.min_len, m.fixed)?;
+        ensure(hdr.used_len == expected_used, Ek::UsedLength)?;
+        ensure(hdr.edit_gen == expected_gen, Ek::InvalidFlags)?;
+        envelope::unlock_cpi_checked(&mut g, m.disc, m.min_len, m.fixed)?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn close(&mut self, m: &AccountMeta, r: &mut View) -> Res {
+        check_distinct(self.view, r)?;
+        check_writable_non_sys(r)?;
+        let _ = self.check_header(m)?;
+        let next = ok_or(
+            r.lamports().checked_add(self.view.lamports()),
+            Ek::ArithmeticOverflow,
+        )?;
+        let ok = next == 0 || next >= Rent::get()?.try_minimum_balance(r.data_len())?;
+        ensure(ok, Ek::RentShortfall)?;
+        envelope::tombstone_in_place(&mut self.view.try_borrow_mut()?, m.disc, m.min_len, m.fixed)?;
+        self.view.set_lamports(0);
+        r.set_lamports(next);
+        self.view.close()
+    }
+
+    #[inline(never)]
+    fn tombstone(&mut self, m: &AccountMeta, r: &mut View) -> Res<u64> {
+        check_distinct(self.view, r)?;
+        check_writable_non_sys(r)?;
+        let _ = self.check_header(m)?;
+        let rent = Rent::get()?;
+        let tomb_min = rent.try_minimum_balance(HDR_LEN as usize)?;
+        let r_min = rent.try_minimum_balance(r.data_len())?;
+        let surplus = ok_or(
+            self.view.lamports().checked_sub(tomb_min),
+            Ek::RentShortfall,
+        )?;
+        let next_r = ok_or(r.lamports().checked_add(surplus), Ek::ArithmeticOverflow)?;
+        if surplus > 0 {
+            ensure(next_r >= r_min, Ek::RentShortfall)?;
+        }
+        envelope::tombstone_in_place(&mut self.view.try_borrow_mut()?, m.disc, m.min_len, m.fixed)?;
+        if self.expected_len > HDR_LEN {
+            self.view.resize(HDR_LEN as usize)?;
+        }
+        if surplus > 0 {
+            self.view.set_lamports(tomb_min);
+            r.set_lamports(next_r);
+        }
+        Ok(surplus)
+    }
 }
 
 struct CreateCtx<'a>(&'a View, Option<&'a View>, &'a Address, u64, u32);
@@ -677,31 +1166,46 @@ impl CreateCtx<'_> {
     #[cold]
     #[inline(never)]
     fn invoke_pda(&self, first: PdaSigner<'_>, second: Option<&[&[u8]]>) -> Res {
-        let (b1, n1) = pack_seeds(first.0, first.1)?;
+        let (first_buf, first_len) = pack_seeds(first.0, first.1)?;
         match second {
-            Some(s2) => self.invoke_dual_pda(&b1[..n1], s2),
-            None => self.invoke(&[Signer::from(&b1[..n1])]),
+            Some(second_seeds) => self.invoke_dual_pda(&first_buf[..first_len], second_seeds),
+            None => self.invoke(&[Signer::from(&first_buf[..first_len])]),
         }
     }
 
     #[cold]
     #[inline(never)]
     fn invoke_dual_pda(&self, first: &[Seed], second: &[&[u8]]) -> Res {
-        let (b2, n2) = pack_seeds(second, None)?;
-        self.invoke(&[Signer::from(first), Signer::from(&b2[..n2])])
+        let (second_buf, second_len) = pack_seeds(second, None)?;
+        self.invoke(&[Signer::from(first), Signer::from(&second_buf[..second_len])])
     }
 }
 
 #[inline(never)]
-fn create_account_cpi(s: &View, o: &Address, sp: u32, p: Payer<'_>, a: StateAuth<'_>) -> Res {
+fn create_account_cpi(
+    s: &View,
+    o: &Address,
+    sp: u32,
+    p: Payer<'_>,
+    pda_seeds: Option<&[&[u8]]>,
+) -> Res {
     check_funding(s, o, p)?;
     check_writable_non_sys(s)?;
     let fresh = s.owned_by(&pinocchio_system::ID) && s.is_data_empty();
     ensure(fresh, Ek::AlreadyInitialized)?;
-    check_creation_space(sp)?;
+    rent_math::check_creation_space(sp)?;
     let mut bump = [0u8; 1];
-    let state_s = verify_auth(s, o, a, &mut bump)?;
-    let lam = rent_deficit(s, o, sp as usize, p, false)?;
+    let state_s: Option<PdaSigner<'_>> = match pda_seeds {
+        None => {
+            guard::require_signer(s)?;
+            None
+        }
+        Some(seeds) => {
+            bump[0] = guard::require_canonical_pda(s.address(), o, seeds)?;
+            Some((seeds, Some(&bump)))
+        }
+    };
+    let lam = rent_deficit(s, sp as usize, p)?;
     let (pv, ps) = p.parts().map_or((None, None), |(v, _, sd)| {
         (Some(v), sd.filter(|_| lam != 0))
     });
@@ -711,71 +1215,4 @@ fn create_account_cpi(s: &View, o: &Address, sp: u32, p: Payer<'_>, a: StateAuth
         (Some(st), py) => ctx.invoke_pda(st, py),
         (None, Some(py)) => ctx.invoke_pda((py, None), None),
     }
-}
-
-#[cold]
-#[inline(never)]
-fn transfer_signed(from: &View, to: &View, lamports: u64, seeds: &[&[u8]]) -> Res {
-    let (buf, len) = pack_seeds(seeds, None)?;
-    Transfer { from, to, lamports }.invoke_signed(&[Signer::from(&buf[..len])])
-}
-
-#[inline(never)]
-fn grow_and_fund(to: &mut View, o: &Address, cur: usize, target: usize, p: Payer<'_>) -> Res<bool> {
-    if matches!(p, Payer::Prepaid) {
-        to.resize(target)?;
-        return Ok(false);
-    }
-    let lamports = rent_deficit(to, o, target, p, true)?;
-    to.resize(target)?;
-    if lamports == 0 {
-        return Ok(false);
-    }
-    let (from, _, seeds) = ok_or(p.parts(), Ek::RentShortfall)?;
-    let res = match seeds {
-        Some(sd) => transfer_signed(from, to, lamports, sd),
-        None => Transfer { from, to, lamports }.invoke(),
-    };
-    if res.is_err() {
-        let _ = to.resize(cur);
-    }
-    res.map(|()| true)
-}
-
-#[inline]
-fn trim_with_recipient(s: &mut View, u: u32, cur: usize, r: &mut View, always: bool) -> Res {
-    check_distinct(s, r)?;
-    check_writable_non_sys(r)?;
-    let rent = Rent::get()?;
-    let s_min = rent.try_minimum_balance(u as usize)?;
-    let r_min = rent.try_minimum_balance(r.data_len())?;
-    let plan = decide_trim_refund(s.lamports(), s_min, r.lamports(), r_min, always)?;
-    if (u as usize) < cur {
-        s.resize(u as usize)?;
-    }
-    if let TrimRefundPlan::Transfer {
-        state_lamports: sl,
-        recipient_lamports: rl,
-    } = plan
-    {
-        s.set_lamports(sl);
-        r.set_lamports(rl);
-    }
-    Ok(())
-}
-
-#[inline(never)]
-fn close_inner<A: Account>(s: &mut View, o: &Address, r: &mut View) -> Res {
-    check_writable_auth(s, o)?;
-    check_distinct(s, r)?;
-    check_writable_non_sys(r)?;
-    let _ = borrow_envelope::<A>(s)?;
-    let sum = r.lamports().checked_add(s.lamports());
-    let next = ok_or(sum, Ek::ArithmeticOverflow)?;
-    let ok = next == 0 || next >= Rent::get()?.try_minimum_balance(r.data_len())?;
-    ensure(ok, Ek::RentShortfall)?;
-    envelope::write_tombstone(&mut s.try_borrow_mut()?)?;
-    s.set_lamports(0);
-    r.set_lamports(next);
-    s.close()
 }

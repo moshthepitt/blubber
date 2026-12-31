@@ -145,7 +145,7 @@ fn bytes(finished: bool) -> Vec<u8> {
     let val = value(finished);
     let len = HEADER_LEN + schema.encode(&val).unwrap().len();
     schema
-        .encode_account(disc(), &val, len, u16::from(finished))
+        .encode_account(disc(), &val, len, if finished { 3 } else { 0 })
         .unwrap()
 }
 
@@ -231,7 +231,7 @@ impl Case {
         assert_eq!(state.data, bytes(finished), "complete canonical allocation");
         let decoded = schema().decode_account(disc(), &state.data).unwrap();
         assert_eq!(decoded.value, value(finished));
-        assert_eq!(decoded.edit_gen, u16::from(finished));
+        assert_eq!(decoded.edit_gen, if finished { 3 } else { 0 });
     }
 }
 

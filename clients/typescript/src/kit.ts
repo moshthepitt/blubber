@@ -31,13 +31,17 @@ export interface KitProgramConfig<F extends FieldMap = FieldMap> {
 }
 export interface KitRegistryProgramConfig {
   readonly abortSignal?: AbortSignal; readonly commitment?: Commitment; readonly minContextSlot?: Slot;
-  readonly filters?: readonly GetProgramAccountsMemcmpFilter[]; readonly onUnknown?: 'throw' | 'skip'; readonly maxDepth?: number;
+  readonly filters?: readonly GetProgramAccountsMemcmpFilter[]; readonly onUnknown?: 'throw' | 'skip'; readonly includeClosed?: boolean; readonly maxDepth?: number;
 }
 
 const BASE64_ENC = /* @__PURE__ */ getBase64Encoder();
 const unwrapRpc = <T>(r: RpcOrClient<T>): Rpc<T> => ('rpc' in r ? r.rpc : r);
 const unwrapAddr = <T extends string>(a: AddressLike<T>): KitAddress<T> => (typeof a === 'string' ? a : a.address);
 const dopts = (maxDepth?: number): DecodeOptions | undefined => (maxDepth === undefined ? undefined : { maxDepth });
+const meta = (r: { readonly usedLen: number; readonly storageLen: number; readonly spareLen: number; readonly editGen: number }): BlubberAccountMeta =>
+  ({ usedLen: r.usedLen, storageLen: r.storageLen, spareLen: r.spareLen, editGen: r.editGen });
+const isTombstone = (d: ArrayLike<number>, known: boolean): boolean =>
+  d.length >= 16 && ((known && d[12] === 2 && (d[13]! & 253) === 1) || (d[0] === 255 && d[1] === 255 && d[2] === 255 && d[3] === 255 && d[4] === 255 && d[5] === 255 && d[6] === 255 && d[7] === 255));
 
 function assertFailClosed(encoded: EncodedAccount, expectedProgram: KitAddress): Uint8Array {
   if (encoded.programAddress !== expectedProgram) throw new BlubberError('WrongOwner', null, `expected ${expectedProgram}, got ${encoded.programAddress}`);
@@ -88,6 +92,60 @@ function maybeMap<TAddress extends string, TOut extends object>(
   return fn(encoded, assertFailClosed(encoded, expected));
 }
 
+function makeFetchers<
+  TData extends object,
+  TExtra extends { readonly blubber: BlubberAccountMeta },
+>(decode: {
+  <A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): Account<TData, A> & TExtra;
+  <A extends string = string>(
+    e: MaybeEncodedAccount<A>,
+    o?: DecodeOptions,
+  ): { readonly address: KitAddress<A>; readonly exists: false } | (Account<TData, A> & TExtra & { readonly exists: true });
+}) {
+  return {
+    async fetchMaybe<Addr extends string = string>(
+      rpc: RpcOrClient<GetAccountInfoApi>,
+      addr: AddressLike<Addr>,
+      c?: KitFetchConfig,
+    ): Promise<
+      | { readonly address: KitAddress<Addr>; readonly exists: false }
+      | (Account<TData, Addr> & TExtra & { readonly exists: true })
+    > {
+      return decode(await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c)), dopts(c?.maxDepth));
+    },
+    async fetch<Addr extends string = string>(
+      rpc: RpcOrClient<GetAccountInfoApi>,
+      addr: AddressLike<Addr>,
+      c?: KitFetchConfig,
+    ): Promise<Account<TData, Addr> & TExtra> {
+      const m = await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c));
+      assertAccountExists(m);
+      return decode(m, dopts(c?.maxDepth));
+    },
+    async fetchAllMaybe(
+      rpc: RpcOrClient<GetMultipleAccountsApi>,
+      addrs: readonly AddressLike[],
+      c?: KitFetchAllConfig,
+    ): Promise<
+      (
+        | { readonly address: KitAddress; readonly exists: false }
+        | (Account<TData> & TExtra & { readonly exists: true })
+      )[]
+    > {
+      return (await fetchChunked(rpc, addrs, c)).map((m) => decode(m, dopts(c?.maxDepth)));
+    },
+    async fetchAll(
+      rpc: RpcOrClient<GetMultipleAccountsApi>,
+      addrs: readonly AddressLike[],
+      c?: KitFetchAllConfig,
+    ): Promise<(Account<TData> & TExtra)[]> {
+      const rows = await fetchChunked(rpc, addrs, c);
+      assertAccountsExist(rows);
+      return rows.map((e) => decode(e, dopts(c?.maxDepth)));
+    },
+  };
+}
+
 /**
  * Bind a Blubber `AccountSchema` to its owning `programAddress` with fail-closed `@solana/kit` guards
  * (`programAddress`, `!executable`, `lamports > 0n`, `ver === 2`, `!FLAG_CLOSED`, `!FLAG_CPI_LOCK`, `disc !== [0xFF; 8]`, owned buffer snapshot).
@@ -98,19 +156,19 @@ export function kitAccount<Namespace extends string, F extends FieldMap>(schema:
   function decode<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<StructOut<F>, A>;
   function decode<A extends string = string>(e: MaybeEncodedAccount<A>, o?: DecodeOptions): MaybeBlubberAccount<StructOut<F>, A>;
   function decode<A extends string = string>(e: EncodedAccount<A> | MaybeEncodedAccount<A>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const r = schema.decodeEnvelope(snap, o); return wrap(a, r.data, { usedLen: r.usedLen, storageLen: r.storageLen, spareLen: r.spareLen, editGen: r.editGen }); });
+    return maybeMap(e, expected, (a, snap) => { const r = schema.decodeEnvelope(snap, o); return wrap(a, r.data, meta(r)); });
   }
 
   function view<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<AccountView<F>, A>;
   function view<A extends string = string>(e: MaybeEncodedAccount<A>, o?: DecodeOptions): MaybeBlubberAccount<AccountView<F>, A>;
   function view<A extends string = string>(e: EncodedAccount<A> | MaybeEncodedAccount<A>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const v = schema.view(snap, o); return wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }); });
+    return maybeMap(e, expected, (a, snap) => { const v = schema.view(snap, o); return wrap(a, v, meta(v)); });
   }
 
   function viewVerified<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<AccountView<F>, A>;
   function viewVerified<A extends string = string>(e: MaybeEncodedAccount<A>, o?: DecodeOptions): MaybeBlubberAccount<AccountView<F>, A>;
   function viewVerified<A extends string = string>(e: EncodedAccount<A> | MaybeEncodedAccount<A>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const v = schema.viewVerified(snap, o); return wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }); });
+    return maybeMap(e, expected, (a, snap) => { const v = schema.viewVerified(snap, o); return wrap(a, v, meta(v)); });
   }
 
   function decodeFixedPrefix<A extends string = string>(e: EncodedAccount<A>, o?: DecodeOptions): BlubberAccount<FixedFieldsOut<F>, A>;
@@ -127,22 +185,7 @@ export function kitAccount<Namespace extends string, F extends FieldMap>(schema:
 
   return {
     schema, programAddress: expected, decode, view, viewVerified, decodeFixedPrefix,
-    async fetchMaybe<A extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<A>, c?: KitFetchConfig): Promise<MaybeBlubberAccount<StructOut<F>, A>> {
-      return decode(await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c)), dopts(c?.maxDepth));
-    },
-    async fetch<A extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<A>, c?: KitFetchConfig): Promise<BlubberAccount<StructOut<F>, A>> {
-      const m = await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c));
-      assertAccountExists(m);
-      return decode(m, dopts(c?.maxDepth));
-    },
-    async fetchAllMaybe(rpc: RpcOrClient<GetMultipleAccountsApi>, addrs: readonly AddressLike[], c?: KitFetchAllConfig): Promise<MaybeBlubberAccount<StructOut<F>>[]> {
-      return (await fetchChunked(rpc, addrs, c)).map((m) => decode(m, dopts(c?.maxDepth)));
-    },
-    async fetchAll(rpc: RpcOrClient<GetMultipleAccountsApi>, addrs: readonly AddressLike[], c?: KitFetchAllConfig): Promise<BlubberAccount<StructOut<F>>[]> {
-      const rows = await fetchChunked(rpc, addrs, c);
-      assertAccountsExist(rows);
-      return rows.map((e) => decode(e, dopts(c?.maxDepth)));
-    },
+    ...makeFetchers<StructOut<F>, { readonly blubber: BlubberAccountMeta }>(decode),
     async fetchFixedPrefix(rpc: RpcOrClient<GetMultipleAccountsApi>, addresses: readonly AddressLike[], c?: KitFetchAllConfig): Promise<MaybeBlubberAccount<FixedFieldsOut<F>>[]> {
       c?.abortSignal?.throwIfAborted();
       const r = unwrapRpc(rpc), addrs = addresses.map(unwrapAddr), out: MaybeBlubberAccount<FixedFieldsOut<F>>[] = [];
@@ -175,42 +218,34 @@ export function kitRegistry<const A extends readonly AnyAccountSchema[]>(reg: Ac
   function decode<Addr extends string = string>(e: EncodedAccount<Addr>, o?: DecodeOptions): BlubberRegistryAccount<A, Addr>;
   function decode<Addr extends string = string>(e: MaybeEncodedAccount<Addr>, o?: DecodeOptions): MaybeBlubberRegistryAccount<A, Addr>;
   function decode<Addr extends string = string>(e: EncodedAccount<Addr> | MaybeEncodedAccount<Addr>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const d = reg.decode(snap, o); return { ...wrap(a, d.data, { usedLen: d.usedLen, storageLen: d.storageLen, spareLen: d.spareLen, editGen: d.editGen }), namespace: d.namespace }; });
+    return maybeMap(e, expected, (a, snap) => { const d = reg.decode(snap, o); return { ...wrap(a, d.data, meta(d)), namespace: d.namespace }; });
   }
 
   function view<Addr extends string = string>(e: EncodedAccount<Addr>, o?: DecodeOptions): BlubberRegistryViewAccount<A, Addr>;
   function view<Addr extends string = string>(e: MaybeEncodedAccount<Addr>, o?: DecodeOptions): MaybeBlubberRegistryViewAccount<A, Addr>;
   function view<Addr extends string = string>(e: EncodedAccount<Addr> | MaybeEncodedAccount<Addr>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const r = reg.view(snap, o), v = r.view; return { ...wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }), namespace: r.namespace }; });
+    return maybeMap(e, expected, (a, snap) => { const r = reg.view(snap, o), v = r.view; return { ...wrap(a, v, meta(v)), namespace: r.namespace }; });
   }
 
   function viewVerified<Addr extends string = string>(e: EncodedAccount<Addr>, o?: DecodeOptions): BlubberRegistryViewAccount<A, Addr>;
   function viewVerified<Addr extends string = string>(e: MaybeEncodedAccount<Addr>, o?: DecodeOptions): MaybeBlubberRegistryViewAccount<A, Addr>;
   function viewVerified<Addr extends string = string>(e: EncodedAccount<Addr> | MaybeEncodedAccount<Addr>, o?: DecodeOptions) {
-    return maybeMap(e, expected, (a, snap) => { const r = reg.viewVerified(snap, o), v = r.view; return { ...wrap(a, v, { usedLen: v.usedLen, storageLen: v.storageLen, spareLen: v.spareLen, editGen: v.editGen }), namespace: r.namespace }; });
+    return maybeMap(e, expected, (a, snap) => { const r = reg.viewVerified(snap, o), v = r.view; return { ...wrap(a, v, meta(v)), namespace: r.namespace }; });
   }
 
   return {
     registry: reg, programAddress: expected, decode, view, viewVerified,
-    async fetchMaybe<Addr extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<Addr>, c?: KitFetchConfig): Promise<MaybeBlubberRegistryAccount<A, Addr>> {
-      return decode(await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c)), dopts(c?.maxDepth));
-    },
-    async fetch<Addr extends string = string>(rpc: RpcOrClient<GetAccountInfoApi>, addr: AddressLike<Addr>, c?: KitFetchConfig): Promise<BlubberRegistryAccount<A, Addr>> {
-      const m = await fetchEncodedAccount(unwrapRpc(rpc), unwrapAddr(addr), toFetchCfg(c));
-      assertAccountExists(m);
-      return decode(m, dopts(c?.maxDepth));
-    },
-    async fetchAllMaybe(rpc: RpcOrClient<GetMultipleAccountsApi>, addrs: readonly AddressLike[], c?: KitFetchAllConfig): Promise<MaybeBlubberRegistryAccount<A>[]> {
-      return (await fetchChunked(rpc, addrs, c)).map((m) => decode(m, dopts(c?.maxDepth)));
-    },
-    async fetchAll(rpc: RpcOrClient<GetMultipleAccountsApi>, addrs: readonly AddressLike[], c?: KitFetchAllConfig): Promise<BlubberRegistryAccount<A>[]> {
-      const rows = await fetchChunked(rpc, addrs, c);
-      assertAccountsExist(rows);
-      return rows.map((e) => decode(e, dopts(c?.maxDepth)));
-    },
+    ...makeFetchers<
+      RegistryDecoded<A[number]>['data'],
+      { readonly namespace: RegistryDecoded<A[number]>['namespace']; readonly blubber: BlubberAccountMeta }
+    >(decode),
     async fetchProgram(rpc: RpcOrClient<GetProgramAccountsApi>, c?: KitRegistryProgramConfig): Promise<BlubberRegistryAccount<A>[]> {
       const rows = await fetchProgramRows(rpc, expected, c?.filters, undefined, c), skip = (c?.onUnknown ?? 'throw') === 'skip', out: BlubberRegistryAccount<A>[] = [];
-      for (const e of rows) if (!skip || reg.identify(e.data) !== null) out.push(decode(e, dopts(c?.maxDepth)));
+      for (const e of rows) {
+        const known = reg.identify(e.data) !== null;
+        if (!c?.includeClosed && isTombstone(e.data, known)) continue;
+        if (!skip || known) out.push(decode(e, dopts(c?.maxDepth)));
+      }
       return out;
     },
   };

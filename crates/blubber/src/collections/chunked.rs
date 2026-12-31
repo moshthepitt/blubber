@@ -6,7 +6,7 @@ use blubber_core::chunked_list::{self, CHUNK_COUNT_MASK, DEFAULT_CHUNK_SIZE, WID
 use blubber_core::{checked_u32, ErrorKind as K, Result, Span};
 
 use crate::codecs::Key;
-use crate::handles::check_add_u32 as add;
+use crate::handles::{check_add_u32 as add, VarRegion};
 use crate::schema::Schema;
 
 use super::{cmp_lex_fast, count_hdr, err, err_at, exact_len, madd, sp, u16le, u32le};
@@ -373,47 +373,10 @@ pub(super) fn split_chunked_map_entry<KeyT: Key, V: Schema>(
     item: &[u8],
     base: u32,
 ) -> Result<(usize, usize)> {
-    match (KeyT::FIXED_SIZE, V::FIXED_SIZE) {
-        (Some(kw), None) => {
-            let kwu = kw as usize;
-            if item.len() < kwu {
-                return Err(err_at(K::Truncated, add(base, checked_u32(item.len())?)?));
-            }
-            Ok((0, kwu))
-        }
-        (None, Some(vw)) => {
-            let vwu = vw as usize;
-            if item.len() < vwu {
-                return Err(err_at(K::Truncated, add(base, checked_u32(item.len())?)?));
-            }
-            Ok((0, item.len() - vwu))
-        }
-        (None, None) => {
-            let Some(&b0) = item.first() else {
-                return Err(err_at(K::Truncated, base));
-            };
-            let (hdr, klen) = if b0 < 0xFF {
-                (1usize, b0 as usize)
-            } else {
-                if item.len() < 5 {
-                    return Err(err_at(K::Truncated, add(base, item.len() as u32)?));
-                }
-                let k = u32le(item, 1) as usize;
-                if k < 255 {
-                    return Err(err_at(K::InvalidBoundary, base));
-                }
-                (5usize, k)
-            };
-            let val_start = hdr
-                .checked_add(klen)
-                .ok_or_else(|| err(K::ArithmeticOverflow))?;
-            if val_start > item.len() {
-                return Err(err_at(K::InvalidBoundary, base));
-            }
-            Ok((hdr, val_start))
-        }
-        (Some(_), Some(_)) => Err(err(K::InvalidSchema)),
+    if KeyT::FIXED_SIZE.is_some() && V::FIXED_SIZE.is_some() {
+        return Err(err(K::InvalidSchema));
     }
+    KeySplit::for_map::<KeyT, V>().split(item, base)
 }
 
 #[inline(always)]
@@ -459,6 +422,15 @@ pub(super) enum KeySplit {
     VarVar,
 }
 
+#[cold]
+#[inline(never)]
+fn truncated_at_len(base: u32, len: usize) -> crate::Error {
+    match checked_u32(len).and_then(|n| add(base, n)) {
+        Ok(off) => err_at(K::Truncated, off),
+        Err(e) => e,
+    }
+}
+
 impl KeySplit {
     #[inline(always)]
     pub(super) const fn for_map<KeyT: Key, V: Schema>() -> Self {
@@ -470,50 +442,142 @@ impl KeySplit {
     }
 
     #[inline(always)]
-    fn extract(self, item: &[u8], item_abs: u32) -> Result<&[u8]> {
+    fn split_key(self, item: &[u8], base: u32) -> Result<(usize, usize, &[u8])> {
         match self {
-            Self::Whole => Ok(item),
+            Self::Whole => Ok((0, item.len(), item)),
             Self::Prefix(kw) => {
                 let k = kw as usize;
-                if item.len() < k {
-                    return Err(err_at(K::Truncated, add(item_abs, item.len() as u32)?));
-                }
-                Ok(&item[..k])
+                let Some(key) = item.get(..k) else {
+                    return Err(truncated_at_len(base, item.len()));
+                };
+                Ok((0, k, key))
             }
             Self::Suffix(vw) => {
                 let v = vw as usize;
-                if item.len() < v {
-                    return Err(err_at(K::Truncated, add(item_abs, item.len() as u32)?));
-                }
-                Ok(&item[..item.len() - v])
+                let Some(k) = item.len().checked_sub(v) else {
+                    return Err(truncated_at_len(base, item.len()));
+                };
+                Ok((0, k, &item[..k]))
             }
             Self::VarVar => {
-                if item.is_empty() {
-                    return Err(err_at(K::Truncated, item_abs));
-                }
-                let b0 = item[0];
+                let Some(&b0) = item.first() else {
+                    return Err(err_at(K::Truncated, base));
+                };
                 let (hdr, klen) = if b0 < 0xFF {
                     (1usize, b0 as usize)
                 } else {
                     if item.len() < 5 {
-                        return Err(err_at(K::Truncated, add(item_abs, item.len() as u32)?));
+                        return Err(truncated_at_len(base, item.len()));
                     }
                     let k = u32le(item, 1) as usize;
                     if k < 255 {
-                        return Err(err_at(K::InvalidBoundary, item_abs));
+                        return Err(err_at(K::InvalidBoundary, base));
                     }
                     (5usize, k)
                 };
                 let val_start = hdr
                     .checked_add(klen)
-                    .ok_or_else(|| err_at(K::ArithmeticOverflow, item_abs))?;
-                if val_start > item.len() {
-                    return Err(err_at(K::InvalidBoundary, item_abs));
-                }
-                Ok(&item[hdr..val_start])
+                    .ok_or_else(|| err(K::ArithmeticOverflow))?;
+                let Some(key) = item.get(hdr..val_start) else {
+                    return Err(err_at(K::InvalidBoundary, base));
+                };
+                Ok((hdr, val_start, key))
             }
         }
     }
+
+    #[inline(always)]
+    pub(super) fn split(self, item: &[u8], base: u32) -> Result<(usize, usize)> {
+        let (ks, vs, _) = self.split_key(item, base)?;
+        Ok((ks, vs))
+    }
+
+    #[inline(always)]
+    fn extract(self, item: &[u8], base: u32) -> Result<&[u8]> {
+        Ok(self.split_key(item, base)?.2)
+    }
+}
+
+/// Returns the first (`last = false`) or last (`last = true`) item span in a chunked collection.
+#[inline]
+pub(super) fn chunked_edge_span(bytes: &[u8], base: u32, last: bool) -> Result<Option<Span>> {
+    let (count, cc) = chunked_list::read_outer_header(bytes).map_err(|e| e.rebase(base))?;
+    if count == 0 {
+        return Ok(None);
+    }
+    let chunk_idx = if last { cc - 1 } else { 0 };
+    let meta = chunked_list::read_chunk_meta(bytes, DEFAULT_CHUNK_SIZE, chunk_idx)
+        .map_err(|e| e.rebase(base))?;
+    let local_idx = if last { meta.n_items - 1 } else { 0 };
+    chunked_list::chunk_item_span(bytes, meta, local_idx)
+        .map_err(|e| e.rebase(base))
+        .map(Some)
+}
+
+/// Inserts a new sorted chunked item after a `ChunkedSearch::{Empty, NotFound}` miss.
+#[inline]
+pub(super) fn chunked_insert_miss(
+    region: &mut VarRegion<'_>,
+    pos: Option<(u32, u16)>,
+    item_len: u32,
+    mut encode: impl FnMut(&mut [u8]) -> Result<()>,
+) -> Result<bool> {
+    let min_need = item_len.saturating_add(if pos.is_none() { 6 } else { 2 });
+    region.edit_growable_in_place(false, min_need, |buf, used| {
+        let (new_used, slot) = match pos {
+            None => chunked_list::reserve_push_item(buf, used, DEFAULT_CHUNK_SIZE, item_len)?,
+            Some((chunk_idx, local_idx)) => chunked_list::reserve_insert_item_at(
+                buf,
+                used,
+                DEFAULT_CHUNK_SIZE,
+                chunk_idx,
+                local_idx,
+                item_len,
+            )?,
+        };
+        encode(&mut buf[slot.start as usize..slot.end as usize])?;
+        Ok((new_used, true))
+    })
+}
+
+/// Replaces an existing chunked item at `(chunk_idx, local_idx)` in place.
+#[inline]
+pub(super) fn chunked_replace_at(
+    region: &mut VarRegion<'_>,
+    chunk_idx: u32,
+    local_idx: u16,
+    old_item_len: u32,
+    new_item_len: u32,
+    mut encode: impl FnMut(&mut [u8]) -> Result<()>,
+) -> Result<()> {
+    let try_in_place = new_item_len <= old_item_len;
+    let min_need = new_item_len.saturating_sub(old_item_len);
+    region.edit_growable_in_place(try_in_place, min_need, |buf, used| {
+        let (new_used, slot) = chunked_list::reserve_replace_chunk_item(
+            buf,
+            used,
+            DEFAULT_CHUNK_SIZE,
+            chunk_idx,
+            local_idx,
+            new_item_len,
+        )?;
+        encode(&mut buf[slot.start as usize..slot.end as usize])?;
+        Ok((new_used, ()))
+    })
+}
+
+/// Removes a chunked item at `(chunk_idx, local_idx)`.
+#[inline]
+pub(super) fn chunked_remove_at(
+    region: &mut VarRegion<'_>,
+    chunk_idx: u32,
+    local_idx: u16,
+) -> Result<bool> {
+    region.edit_growable_in_place(true, 0, |buf, used| {
+        let new_used =
+            chunked_list::remove_chunk_item(buf, used, DEFAULT_CHUNK_SIZE, chunk_idx, local_idx)?;
+        Ok((new_used, true))
+    })
 }
 
 /// Zero-separator-key `O(log M + log B)` binary search over a sorted chunked collection.
@@ -612,14 +676,33 @@ pub(super) fn chunked_bsearch(
             local_idx: 0,
         });
     };
-    let (mut ilo, mut ihi) = (1u16, n);
-    if !wide {
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn inner_bsearch<const WIDE: bool>(
+        bytes: &[u8],
+        base: u32,
+        target_key: &[u8],
+        split: KeySplit,
+        chunk_idx: u32,
+        cs: usize,
+        n: u16,
+        ps: usize,
+        plen: usize,
+    ) -> Result<ChunkedSearch> {
+        let w = if WIDE { 4 } else { 2 };
+        let (mut ilo, mut ihi) = (1u16, n);
         while ilo < ihi {
             let imid = ilo + ((ihi - ilo) >> 1);
             let iu = imid as usize;
-            let prev = u16le(bytes, cs + 2 + (iu - 1) * 2) as usize;
+            let prev = if WIDE {
+                u32le(bytes, cs + 2 + (iu - 1) * 4) as usize
+            } else {
+                u16le(bytes, cs + 2 + (iu - 1) * 2) as usize
+            };
             let end = if imid + 1 == n {
                 plen
+            } else if WIDE {
+                u32le(bytes, cs + 2 + iu * 4) as usize
             } else {
                 u16le(bytes, cs + 2 + iu * 2) as usize
             };
@@ -627,7 +710,7 @@ pub(super) fn chunked_bsearch(
                 let err_idx = if imid + 1 == n { iu - 1 } else { iu };
                 return Err(err_at(
                     K::InvalidBoundary,
-                    base.wrapping_add((cs + 2 + err_idx * 2) as u32),
+                    base.wrapping_add((cs + 2 + err_idx * w) as u32),
                 ));
             }
             let k = split.extract(
@@ -646,42 +729,15 @@ pub(super) fn chunked_bsearch(
                 Ordering::Greater => ihi = imid,
             }
         }
-    } else {
-        while ilo < ihi {
-            let imid = ilo + ((ihi - ilo) >> 1);
-            let iu = imid as usize;
-            let prev = u32le(bytes, cs + 2 + (iu - 1) * 4) as usize;
-            let end = if imid + 1 == n {
-                plen
-            } else {
-                u32le(bytes, cs + 2 + iu * 4) as usize
-            };
-            if prev > end || end > plen {
-                let err_idx = if imid + 1 == n { iu - 1 } else { iu };
-                return Err(err_at(
-                    K::InvalidBoundary,
-                    base.wrapping_add((cs + 2 + err_idx * 4) as u32),
-                ));
-            }
-            let k = split.extract(
-                &bytes[ps + prev..ps + end],
-                base.wrapping_add((ps + prev) as u32),
-            )?;
-            match cmp_lex_fast(k, target_key) {
-                Ordering::Equal => {
-                    return Ok(ChunkedSearch::Found {
-                        chunk_idx,
-                        local_idx: imid,
-                        item_span: sp((ps + prev) as u32, (ps + end) as u32),
-                    });
-                }
-                Ordering::Less => ilo = imid + 1,
-                Ordering::Greater => ihi = imid,
-            }
-        }
+        Ok(ChunkedSearch::NotFound {
+            chunk_idx,
+            local_idx: ilo,
+        })
     }
-    Ok(ChunkedSearch::NotFound {
-        chunk_idx,
-        local_idx: ilo,
-    })
+
+    if !wide {
+        inner_bsearch::<false>(bytes, base, target_key, split, chunk_idx, cs, n, ps, plen)
+    } else {
+        inner_bsearch::<true>(bytes, base, target_key, split, chunk_idx, cs, n, ps, plen)
+    }
 }

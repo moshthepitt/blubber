@@ -1,6 +1,6 @@
 //! Canonical Identity v2 WireDescriptor digests, read dynamically on host and SBF.
+use blubber::identity::WireDescriptor;
 use blubber::prelude::*;
-use blubber::WireDescriptor;
 
 #[allow(dead_code)]
 #[path = "../../blubber-demo/src/state.rs"]

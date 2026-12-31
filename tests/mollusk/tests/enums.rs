@@ -1,4 +1,4 @@
-//! SBF enum compute rows with exact state and checksum assertions on Blubber v0.6.
+//! SBF enum compute rows with exact state and checksum assertions on Blubber.
 
 #![forbid(unsafe_code)]
 
@@ -153,7 +153,8 @@ fn variable_enum_rows() {
     ] {
         let actual = execute(&vm, label, op, before, 0);
         assert_edited_eq(&actual, after, label);
-        let _ = OrderBook::open_verified(&actual).unwrap();
+        OrderBook::verify(&actual).unwrap();
+        let _ = OrderBook::open(&actual).unwrap();
     }
 }
 
@@ -186,10 +187,8 @@ fn fixed_enum_rows() {
     );
     let root = execute(&vm, "fixed_root_switch", 14, &standalone, 0);
     assert_edited_eq(&root, &scalar(opaque), "fixed_root_switch");
-    assert_eq!(
-        RouteRoot::open_verified(&root).unwrap().route().unwrap(),
-        opaque
-    );
+    RouteRoot::verify(&root).unwrap();
+    assert_eq!(RouteRoot::open(&root).unwrap().route().unwrap(), opaque);
 }
 
 #[test]
@@ -203,7 +202,8 @@ fn wide_enum_dispatch() {
         let used = WideAccount::init(&mut bytes, wide_init(last)).unwrap();
         bytes.truncate(used as usize);
         let actual = execute(&vm, label, 15, &bytes, 0);
-        let loaded = WideAccount::open_verified(&actual).unwrap();
+        WideAccount::verify(&actual).unwrap();
+        let loaded = WideAccount::open(&actual).unwrap();
         let items = wide_items(loaded).unwrap();
         assert_eq!(
             items

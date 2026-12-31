@@ -22,14 +22,16 @@ jobs:
       - run: bash scripts/reproduce.sh docs
       - run: cargo test --locked -p blubber --no-default-features --lib
       - run: cargo test --locked -p blubber --no-default-features --doc
+      - run: cargo test --locked -p blubber --all-features --doc
       - run: cargo test --locked -p blubber-core -p blubber-derive -p blubber-model
       - run: cargo test --locked -p blubber --features alloc,derive
-      - run: cargo test --locked -p blubber --all-features --lib --test traits_identity --test handles_collections --test pinocchio --test guard --test derive_e2e --test ts_parity
-      - run: cargo test --locked -p blubber-fuzz-replay -p blubber-doc-examples -p blubber-ide-consumer
+      - run: cargo test --locked -p blubber --all-features --lib --test traits_identity --test handles_collections --test pinocchio --test guard --test derive_e2e --test ts_parity --test regressions
+      - run: cargo test --locked -p blubber-fuzz-replay -p blubber-doc-examples -p blubber-ide-consumer -p blubber-verus-consumer
       - name: Check minimum Rust
         run: |
           rustup toolchain install 1.89.0 --profile minimal
           cargo +1.89.0 check --locked -p blubber-core -p blubber-derive -p blubber --all-features
+          cargo +1.89.0 check --locked -p blubber-verus-consumer
       - name: Package library crates
         run: |
           cargo package --locked -p blubber-core
@@ -130,6 +132,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERUS_VERSION: 0.2026.10.18.7d82994
+      RUSTUP_TOOLCHAIN: 1.99.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -30,7 +30,7 @@ import type { InferJson, NonFiniteFloatJson } from 'blubber-client/json';
 type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <_T extends true>() => {};
 
-describe('TypeScript v0.7 type inference & @solana/kit compatibility', () => {
+describe('TypeScript v0.8 type inference & @solana/kit compatibility', () => {
   it('infers exact output, input, view, JSON, and Kit types across all unified Wire v2 combinators', () => {
     const OrderId = b.newtype('OrderId', b.u64(), 0);
     const Status = b.enum([
@@ -80,14 +80,20 @@ describe('TypeScript v0.7 type inference & @solana/kit compatibility', () => {
     const _kit = kitAccount(Acct, '11111111111111111111111111111111' as KitAddress);
     const _reg = kitRegistry(b.registry([Acct]), '11111111111111111111111111111111' as KitAddress);
 
+    type LitAddr = '11111111111111111111111111111111';
+    assertType<AssertEqual<Awaited<ReturnType<typeof _kit.fetch<LitAddr>>>['address'], KitAddress<LitAddr>>>();
+    assertType<AssertEqual<Awaited<ReturnType<typeof _kit.fetchMaybe<LitAddr>>>['address'], KitAddress<LitAddr>>>();
+    assertType<AssertEqual<Awaited<ReturnType<typeof _reg.fetch<LitAddr>>>['address'], KitAddress<LitAddr>>>();
+    assertType<AssertEqual<Awaited<ReturnType<typeof _reg.fetchMaybe<LitAddr>>>['address'], KitAddress<LitAddr>>>();
+
     const _checkKit = (e: EncodedAccount, m: MaybeEncodedAccount) => {
       const a = _kit.decode(e);
-      const b1 = _kit.decode(m);
+      const maybe = _kit.decode(m);
       const v: View = _kit.view(e).data;
       const vv: View = _kit.viewVerified(e).data;
       const r = _reg.decode(e);
       const rv = _reg.viewVerified(e);
-      return [a, b1, v, vv, r, rv];
+      return [a, maybe, v, vv, r, rv];
     };
 
     assert.ok(_dec && _enc && _codec && _slice && _filters);

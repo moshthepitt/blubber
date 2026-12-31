@@ -1,15 +1,14 @@
 //! In-place Borsh-to-Blubber `Queue` migration (`Opcode 2`).
 
-use crate::Queue;
+use crate::{Queue, QueuePrefix};
 use blubber::guard;
-use blubber::pinocchio::check_payer_post_balance;
 use blubber::pinocchio_sdk::{
     error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult, Resize as _,
 };
 use blubber::prelude::*;
-use blubber::transform::migrate_from_prefix;
+use blubber::transform::migrate_legacy;
 use pinocchio_system::instructions::Transfer;
 
 // First eight bytes of SHA-256("account:Queue") in the legacy Borsh format.
@@ -69,15 +68,22 @@ pub(crate) fn run(
         .try_minimum_balance(new_len)?
         .saturating_sub(state.lamports());
     if deficit > 0 {
-        guard::require_all_distinct(&[state, payer, system_program])?;
-        guard::require_system_program(system_program)?;
-        guard::require_signer_writable(payer)?;
+        guard::require_distinct(&[state.address(), payer.address(), system_program.address()])?;
+        guard::require_program(system_program, &pinocchio_system::ID)?;
+        let _ = guard::require_signer(payer)?;
+        guard::require_writable(payer)?;
         if !payer.owned_by(&pinocchio_system::ID) || !payer.is_data_empty() || payer.executable() {
             return Err(Error::from(ErrorKind::InvalidPayer).into());
         }
         payer.check_borrow_mut()?;
         let payer_min = rent.try_minimum_balance(payer.data_len())?;
-        check_payer_post_balance(payer.lamports(), deficit, payer_min)?;
+        let rem = payer
+            .lamports()
+            .checked_sub(deficit)
+            .ok_or_else(|| ProgramError::from(Error::from(ErrorKind::RentShortfall)))?;
+        if rem != 0 && rem < payer_min {
+            return Err(Error::from(ErrorKind::RentShortfall).into());
+        }
     }
 
     state.resize(new_len)?;
@@ -97,19 +103,16 @@ pub(crate) fn run(
     let mut data = state.try_borrow_mut()?;
     let old_used = u32::try_from(old_len)
         .map_err(|_| ProgramError::from(Error::from(ErrorKind::ArithmeticOverflow)))?;
-    migrate_from_prefix::<Queue, [u8; 32]>(
-        &mut data,
-        40,
-        old_used,
-        |prefix| {
-            let (_, auth_slice) = prefix.split_at(8);
-            let (auth_bytes, _) = auth_slice
-                .split_first_chunk::<32>()
-                .ok_or_else(|| Error::from(ErrorKind::Truncated))?;
-            Ok(*auth_bytes)
-        },
-        |auth_bytes, dst| dst.copy_from_slice(&auth_bytes),
-    )?;
+    migrate_legacy::<Queue>(&mut data, &BORSH_QUEUE, 40, old_used, |prefix| {
+        let (_, auth_slice) = prefix.split_at(8);
+        let (auth_bytes, _) = auth_slice
+            .split_first_chunk::<32>()
+            .ok_or_else(|| Error::from(ErrorKind::Truncated))?;
+        Ok(QueuePrefix {
+            authority: Address::new_from_array(*auth_bytes),
+            values: Var,
+        })
+    })?;
     Ok(())
 }
 // docs:end borsh-migrate

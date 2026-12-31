@@ -5,7 +5,7 @@
 
 use blubber_core::{Error, ErrorKind as K, Result, Span, MAX_DEPTH};
 
-use crate::codecs::{Fixed, FixedOut, ReadMode};
+use crate::codecs::{__private, Fixed, FixedOut, ReadMode};
 use crate::schema::{Account, Schema};
 
 mod fields;
@@ -79,37 +79,21 @@ fn rebase_var_err(error: Error, fb: u32) -> Error {
     }
 }
 
-/// Resolves entry `idx` out of `count` in a prefix-offset directory (`struct`).
-#[inline(never)]
-fn var_dir_span(
-    b: &[u8],
-    db: u32,
-    cnt: u32,
-    st: u32,
-    eo: u32,
-    imp_last: bool,
-    idx: u32,
-) -> Result<Span> {
-    let len = checked_u32(b.len())?;
-    let ps = check_add_u32(
-        db,
-        (if imp_last { cnt - 1 } else { cnt })
-            .checked_mul(st)
-            .ok_or_else(|| err(K::ArithmeticOverflow))?,
-    )?;
+/// Resolves variable field `ord` out of `vc >= 2` in a struct prefix-offset directory.
+#[inline]
+fn struct_var_span_slow(var: &[u8], ord: u16, vc: u16) -> Result<Span> {
+    let len = checked_u32(var.len())?;
+    let ps = ((vc - 1) as u32) * 4;
     if len < ps {
         return Err(err_at(K::Truncated, len));
     }
     let plen = len - ps;
-    let po = if idx == 0 {
-        0
-    } else {
-        db + (idx - 1) * st + eo
-    };
-    let rs = if idx == 0 { 0 } else { read_u32(b, po)? };
-    let imp = imp_last && idx + 1 == cnt;
-    let co = if imp { ps } else { db + idx * st + eo };
-    let re = if imp { plen } else { read_u32(b, co)? };
+    let idx = ord as u32;
+    let po = if idx == 0 { 0 } else { (idx - 1) * 4 };
+    let rs = if idx == 0 { 0 } else { read_u32(var, po)? };
+    let imp = ord + 1 == vc;
+    let co = if imp { ps } else { idx * 4 };
+    let re = if imp { plen } else { read_u32(var, co)? };
     if rs > plen {
         return Err(err_at(K::InvalidBoundary, po));
     }
@@ -127,7 +111,7 @@ fn struct_var_span(var: &[u8], ord: u16, vc: u16) -> Result<Span> {
     if vc == 0 || ord >= vc {
         return Err(err(K::InvalidSchema));
     }
-    var_dir_span(var, 0, vc as u32, 4, 0, true, ord as u32)
+    struct_var_span_slow(var, ord, vc)
 }
 
 #[inline(always)]
@@ -137,15 +121,6 @@ fn read_var_span_in(var: &[u8], fb: u32, ord: u16, vc: u16) -> Result<(&[u8], u3
         &var[s.start as usize..s.end as usize],
         check_add_u32(fb, s.start)?,
     ))
-}
-
-#[inline(always)]
-fn open_hdr<A: Account>(b: &[u8], verify: bool) -> Result<u32> {
-    let h = crate::schema::parse_header_fast::<A>(b)?;
-    if verify {
-        A::validate(&b[16..h.used_len as usize]).map_err(|e| e.rebase(16))?;
-    }
-    Ok(h.used_len)
 }
 
 #[inline(always)]
@@ -169,147 +144,37 @@ fn check_acct_bounds<A: Account>(
 }
 
 // ============================================================================
-// 1. RawAccountRef<'a> & AccountEdit<'a>
+// 1. AccountEdit<'a> (no Drop, no Owned UsedLen, crate-sealed constructor)
 // ============================================================================
 
-/// Zero-copy immutable split-borrow view over a validated Blubber account.
-#[derive(Clone, Copy, Debug)]
-pub struct RawAccountRef<'a> {
-    envelope: &'a [u8; 16],
-    fixed: &'a [u8],
-    var: &'a [u8],
-    fixed_base: u32,
-}
-
-impl<'a> RawAccountRef<'a> {
-    /// Opens an account slice lazily (`O(1)` 16-byte account header check).
-    pub fn open<A: Account>(b: &'a [u8]) -> Result<Self> {
-        Self::open_mode::<A>(b, false)
-    }
-    /// Opens an account slice with full `O(n)` recursive schema validation.
-    pub fn open_verified<A: Account>(b: &'a [u8]) -> Result<Self> {
-        Self::open_mode::<A>(b, true)
-    }
-    fn open_mode<A: Account>(b: &'a [u8], verify: bool) -> Result<Self> {
-        let used = open_hdr::<A>(b, verify)?;
-        let (env, rest) = b
-            .split_first_chunk::<16>()
-            .ok_or_else(|| err_at(K::Truncated, 0))?;
-        let fb = check_acct_bounds::<A>(b.len(), rest.len(), used, false)?;
-        let (fixed, var) = rest.split_at(A::FIXED_PREFIX_LEN);
-        Ok(Self {
-            envelope: env,
-            fixed,
-            var,
-            fixed_base: fb,
-        })
-    }
-    /// Returns the 8-byte account discriminator.
-    pub fn discriminator(&self) -> &[u8] {
-        &self.envelope[..8]
-    }
-    /// Returns active account byte length including the 16-byte account header.
-    pub fn used_len(&self) -> u32 {
-        u32::from_le_bytes([
-            self.envelope[8],
-            self.envelope[9],
-            self.envelope[10],
-            self.envelope[11],
-        ])
-    }
-    /// Returns the wrapping `edit_gen` mutation counter from header bytes `14..16`.
-    pub fn edit_gen(&self) -> u16 {
-        u16::from_le_bytes([self.envelope[14], self.envelope[15]])
-    }
-    /// Returns unused spare bytes available after `used_len`.
-    pub fn spare_len(&self) -> u32 {
-        spare_of(
-            self.var.len(),
-            self.used_len().saturating_sub(self.fixed_base),
-        )
-    }
-    /// Returns the packed fixed-prefix slice (`bytes[16 .. fixed_base]`).
-    pub const fn fixed(&self) -> &'a [u8] {
-        self.fixed
-    }
-    /// Returns the active variable-region slice (`bytes[fixed_base .. used_len]`).
-    pub fn active_var(&self) -> &'a [u8] {
-        &self.var[..(self.used_len().saturating_sub(self.fixed_base) as usize).min(self.var.len())]
-    }
-    /// Reads a [`Fixed`] field at relative byte `offset`.
-    #[inline(always)]
-    pub fn read_fixed<T: Fixed>(&self, off: u32) -> FixedOut<T> {
-        read_fixed_in::<T>(self.fixed, 16, off)
-    }
-    /// Resolves root variable field `ord` out of `var_count` in `O(1)` time.
-    pub fn read_var_span(&self, ord: u16, vc: u16) -> Result<(&'a [u8], u32)> {
-        read_var_span_in(self.active_var(), self.fixed_base, ord, vc)
-    }
-}
-
-enum UsedLen<'a> {
-    Owned(u32),
-    Borrowed(&'a mut u32),
-}
-impl UsedLen<'_> {
-    #[inline(always)]
-    fn get(&self) -> u32 {
-        match *self {
-            Self::Owned(v) => v,
-            Self::Borrowed(ref v) => **v,
-        }
-    }
-    #[inline(always)]
-    fn as_mut(&mut self) -> &mut u32 {
-        match self {
-            Self::Owned(v) => v,
-            Self::Borrowed(v) => v,
-        }
-    }
-}
-
 /// Split-borrow mutable account buffer backed by a 16-byte account header slice.
+///
+/// Constructed exclusively by [`Account::edit`] (via sealed [`__private::Seal`]),
+/// ensuring `used_len` persistence and `edit_gen++` commit through Verus-verified
+/// [`blubber_core::envelope::commit_edit_header`].
 pub struct AccountEdit<'a> {
     envelope: &'a mut [u8; 16],
     fixed: &'a mut [u8],
     var: &'a mut [u8],
-    used_len: UsedLen<'a>,
+    used_len: &'a mut u32,
     fixed_base: u32,
     ancestors: Option<[AncestorRun; MAX_DEPTH]>,
 }
 
-impl Drop for AccountEdit<'_> {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if let UsedLen::Owned(u) = self.used_len {
-            self.envelope[8..12].copy_from_slice(&u.to_le_bytes());
-        }
-    }
-}
-
 impl<'a> AccountEdit<'a> {
-    /// Opens an account slice mutably in lazy mode (`O(1)` 16-byte account header check).
+    /// Constructs a split-borrow root edit buffer from [`Account::open_mut`] arguments (sealed).
+    #[doc(hidden)]
     #[inline(always)]
-    pub fn open<A: Account>(b: &'a mut [u8]) -> Result<Self> {
-        Self::build::<A>(b, UsedLen::Owned(open_hdr::<A>(b, false)?))
-    }
-    /// Opens an account slice mutably in checked mode (`O(n)` schema validation).
-    #[inline]
-    pub fn open_verified<A: Account>(b: &'a mut [u8]) -> Result<Self> {
-        Self::build::<A>(b, UsedLen::Owned(open_hdr::<A>(b, true)?))
-    }
-    /// Constructs a split-borrow root edit buffer from [`Account::open_mut`] arguments.
-    #[inline(always)]
-    pub fn open_mut<A: Account>(b: &'a mut [u8], used_len: &'a mut u32) -> Result<Self> {
-        Self::build::<A>(b, UsedLen::Borrowed(used_len))
-    }
-    #[inline(always)]
-    fn build<A: Account>(b: &'a mut [u8], used_len: UsedLen<'a>) -> Result<Self> {
+    pub fn open_mut<A: Account>(
+        b: &'a mut [u8],
+        used_len: &'a mut u32,
+        _seal: __private::Seal,
+    ) -> Result<Self> {
         let tot = b.len();
         let (env, rest) = b
             .split_first_chunk_mut::<16>()
             .ok_or_else(|| err_at(K::Truncated, 0))?;
-        let fb = check_acct_bounds::<A>(tot, rest.len(), used_len.get(), true)?;
+        let fb = check_acct_bounds::<A>(tot, rest.len(), *used_len, true)?;
         let (fixed, var) = rest.split_at_mut(A::FIXED_PREFIX_LEN);
         Ok(Self {
             envelope: env,
@@ -327,7 +192,7 @@ impl<'a> AccountEdit<'a> {
             envelope: &mut *self.envelope,
             fixed: &mut *self.fixed,
             var: &mut *self.var,
-            used_len: UsedLen::Borrowed(self.used_len.as_mut()),
+            used_len: &mut *self.used_len,
             fixed_base: self.fixed_base,
             ancestors: None,
         }
@@ -335,12 +200,12 @@ impl<'a> AccountEdit<'a> {
     /// Returns active account byte length (including the 16-byte envelope).
     #[inline(always)]
     pub fn used_len(&self) -> u32 {
-        self.used_len.get()
+        *self.used_len
     }
     /// Returns active variable-region byte length (`used_len - fixed_base`).
     #[inline(always)]
     pub fn var_used(&self) -> u32 {
-        self.used_len.get().wrapping_sub(self.fixed_base)
+        (*self.used_len).wrapping_sub(self.fixed_base)
     }
     /// Returns unused spare bytes available for in-place growth.
     #[inline(always)]
@@ -351,12 +216,6 @@ impl<'a> AccountEdit<'a> {
     #[inline(always)]
     pub fn edit_gen(&self) -> u16 {
         u16::from_le_bytes([self.envelope[14], self.envelope[15]])
-    }
-    /// Wrapping-increments envelope `edit_gen` and returns the new counter.
-    pub fn bump_edit_gen(&mut self) -> u16 {
-        let n = self.edit_gen().wrapping_add(1);
-        self.envelope[14..16].copy_from_slice(&n.to_le_bytes());
-        n
     }
     /// Reads a [`Fixed`] field at relative byte `offset` inside the packed fixed prefix.
     #[inline(always)]
@@ -388,7 +247,7 @@ impl<'a> AccountEdit<'a> {
     pub fn var_region(&mut self, ord: u16, vc: u16) -> VarRegion<'_> {
         VarRegion::from_root(
             &mut *self.var,
-            self.used_len.as_mut(),
+            &mut *self.used_len,
             self.fixed_base,
             &mut self.ancestors,
             ord,
@@ -399,8 +258,8 @@ impl<'a> AccountEdit<'a> {
     pub fn fixed_slice(&self) -> &[u8] {
         self.fixed
     }
-    /// Borrows the packed fixed-prefix slice mutably.
-    pub fn fixed_slice_mut(&mut self) -> &mut [u8] {
+    /// Borrows the packed fixed-prefix slice mutably (crate-internal).
+    pub(crate) fn fixed_slice_mut(&mut self) -> &mut [u8] {
         self.fixed
     }
 }

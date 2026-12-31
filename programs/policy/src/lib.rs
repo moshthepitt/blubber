@@ -108,12 +108,12 @@ fn point<const POLICY: u8, const REPEAT: usize, const WORKLOAD: u8>(
     let key = middle_key(n);
     let mut checksum = 0u64;
     macro_rules! load {
-        ($schema:ty) => {
-            match POLICY {
-                2 => <$schema>::open_verified(bytes)?,
-                _ => <$schema>::open(bytes)?,
+        ($schema:ty) => {{
+            if POLICY == 2 {
+                <$schema>::verify(bytes)?;
             }
-        };
+            <$schema>::open(bytes)?
+        }};
     }
     for _ in 0..REPEAT {
         checksum += match WORKLOAD {

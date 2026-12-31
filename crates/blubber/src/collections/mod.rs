@@ -41,8 +41,8 @@ macro_rules! impl_collection_common {
         #[doc = $mdoc]
         pub struct $mut_ty<'a, $($mparam)*> { region: crate::handles::VarRegion<'a>, _marker: core::marker::PhantomData<$marker> }
         impl<'a, $($igen)*> $mut_ty<'a, $($arg),*> {
-            /// Wraps a [`VarRegion<'a>`] cursor as this mutable collection handle.
-            #[inline(always)] pub const fn from_region(region: crate::handles::VarRegion<'a>) -> Self { Self { region, _marker: core::marker::PhantomData } }
+            /// Wraps a [`VarRegion<'a>`] cursor as this mutable collection handle (crate-sealed).
+            #[inline(always)] pub(crate) const fn from_region(region: crate::handles::VarRegion<'a>) -> Self { Self { region, _marker: core::marker::PhantomData } }
             /// Reborrows this handle for a shorter lifetime.
             #[inline(always)] pub fn rb(&mut self) -> $mut_ty<'_, $($arg),*> { $mut_ty::from_region(self.region.rb()) }
             /// Returns an immutable view over the current bytes.
@@ -67,8 +67,204 @@ macro_rules! impl_collection_common {
 }
 
 macro_rules! fwd_mut {
-    ($($(#[$m:meta])* pub fn $name:ident(&self $(, $a:ident: $t:ty)*) -> $ret:ty;)*) => {
+    ($($(#[$m:meta])* pub fn $name:ident(&self $(, $a:ident: $t:ty)* $(,)?) -> $ret:ty;)*) => {
         $($(#[$m])* #[inline] pub fn $name(&self $(, $a: $t)*) -> $ret { self.as_ref()?.$name($($a),*) })*
+    };
+}
+
+macro_rules! impl_collection_iter {
+    (
+        name = $name:ident [$($param:tt)*],
+        impl_gen = [$($igen:tt)*],
+        args = [$($arg:tt),*],
+        marker = $marker:ty,
+        item = $item:ty,
+        doc = $doc:literal,
+        stride = $stride:expr,
+        needs_idx = $needs_idx:expr,
+        $(str_batch = ($is_str:expr, |$s:ident| $str_decode:expr),)?
+        flat = |$slot:ident, $base:ident, $idx:ident, $st:ident| $flat_body:expr,
+        chunk = |$bytes:ident, $cbase:ident, $span:ident| $chunk_body:expr $(,)?
+    ) => {
+        #[doc = $doc]
+        pub struct $name<'a, $($param)*> {
+            kind: super::CollectionIterKind<'a>,
+            _marker: core::marker::PhantomData<$marker>,
+        }
+        impl<'a, $($igen)*> $name<'a, $($arg),*> {
+            #[inline(always)]
+            fn decode_flat(
+                $slot: &'a [u8],
+                $base: u32,
+                $idx: u32,
+                $st: u32,
+            ) -> blubber_core::Result<$item> {
+                $flat_body
+            }
+        }
+        impl<'a, $($igen)*> Iterator for $name<'a, $($arg),*> {
+            type Item = blubber_core::Result<$item>;
+            #[inline(always)]
+            fn next(&mut self) -> Option<Self::Item> {
+                if let Some(st) = $stride {
+                    let super::CollectionIterKind::Flat {
+                        rem, base, index, ..
+                    } = &mut self.kind
+                    else {
+                        return None;
+                    };
+                    let (slot, tail) = rem.split_at_checked(st as usize)?;
+                    *rem = tail;
+                    let (base, idx) = (*base, *index);
+                    if $needs_idx {
+                        *index = idx.wrapping_add(1);
+                    }
+                    return Some(Self::decode_flat(slot, base, idx, st));
+                }
+                let super::CollectionIterKind::Chunked(cur) = &mut self.kind else {
+                    return None;
+                };
+                if cur.remaining() == 0 {
+                    return None;
+                }
+                $(
+                    if $is_str {
+                        return Some(match cur.next_str_batched() {
+                            Ok($s) => $str_decode,
+                            Err(e) => {
+                                cur.exhaust();
+                                Err(e)
+                            }
+                        });
+                    }
+                )?
+                let (s, e) = match cur.next_rel() {
+                    Ok(v) => v,
+                    Err(err) => {
+                        cur.exhaust();
+                        return Some(Err(err));
+                    }
+                };
+                let ($bytes, $cbase, $span) = (
+                    cur.bytes,
+                    cur.base,
+                    super::sp(
+                        (cur.payload_start + s) as u32,
+                        (cur.payload_start + e) as u32,
+                    ),
+                );
+                Some($chunk_body)
+            }
+            #[inline(always)]
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                if let Some(st) = $stride {
+                    let r = match &self.kind {
+                        super::CollectionIterKind::Flat { rem, .. } => rem.len() / (st as usize),
+                        super::CollectionIterKind::Chunked(_) => 0,
+                    };
+                    return (r, Some(r));
+                }
+                let r = match &self.kind {
+                    super::CollectionIterKind::Flat { index, end, .. } => (*end - *index) as usize,
+                    super::CollectionIterKind::Chunked(cur) => cur.remaining(),
+                };
+                (r, Some(r))
+            }
+            #[inline]
+            fn nth(&mut self, n: usize) -> Option<Self::Item> {
+                if let Some(st) = $stride {
+                    let super::CollectionIterKind::Flat { rem, index, .. } = &mut self.kind else {
+                        return None;
+                    };
+                    let su = st as usize;
+                    if n >= rem.len() / su {
+                        *rem = &[];
+                        return None;
+                    }
+                    *rem = &rem[n.wrapping_mul(su)..];
+                    if $needs_idx {
+                        *index = index.wrapping_add(n as u32);
+                    }
+                    return self.next();
+                }
+                let super::CollectionIterKind::Chunked(cur) = &mut self.kind else {
+                    return None;
+                };
+                if n >= cur.remaining() {
+                    cur.exhaust();
+                    return None;
+                }
+                for _ in 0..n {
+                    if let Err(e) = cur.next_rel() {
+                        cur.exhaust();
+                        return Some(Err(e));
+                    }
+                }
+                self.next()
+            }
+        }
+        impl<'a, $($igen)*> DoubleEndedIterator for $name<'a, $($arg),*> {
+            #[inline]
+            fn next_back(&mut self) -> Option<Self::Item> {
+                if let Some(st) = $stride {
+                    let super::CollectionIterKind::Flat { rem, base, end, .. } = &mut self.kind
+                    else {
+                        return None;
+                    };
+                    let cut = rem.len().checked_sub(st as usize)?;
+                    let (head, slot) = rem.split_at(cut);
+                    *rem = head;
+                    if $needs_idx {
+                        *end = end.wrapping_sub(1);
+                    }
+                    return Some(Self::decode_flat(slot, *base, *end, st));
+                }
+                let super::CollectionIterKind::Chunked(cur) = &mut self.kind else {
+                    return None;
+                };
+                if cur.remaining() == 0 {
+                    return None;
+                }
+                match cur.next_back_span() {
+                    Ok($span) => {
+                        let ($bytes, $cbase) = (cur.bytes, cur.base);
+                        Some($chunk_body)
+                    }
+                    Err(e) => {
+                        cur.exhaust();
+                        Some(Err(e))
+                    }
+                }
+            }
+            #[inline]
+            fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+                if let Some(st) = $stride {
+                    let super::CollectionIterKind::Flat { rem, end, .. } = &mut self.kind else {
+                        return None;
+                    };
+                    let su = st as usize;
+                    if n >= rem.len() / su {
+                        *rem = &[];
+                        return None;
+                    }
+                    *rem = &rem[..rem.len().wrapping_sub(n.wrapping_mul(su))];
+                    if $needs_idx {
+                        *end = end.wrapping_sub(n as u32);
+                    }
+                    return self.next_back();
+                }
+                let super::CollectionIterKind::Chunked(cur) = &mut self.kind else {
+                    return None;
+                };
+                if n >= cur.remaining() {
+                    cur.exhaust();
+                    return None;
+                }
+                cur.back_idx -= n as u32;
+                self.next_back()
+            }
+        }
+        impl<$($igen)*> ExactSizeIterator for $name<'_, $($arg),*> {}
     };
 }
 
@@ -90,7 +286,7 @@ const CHUNK_ITEM_OVERHEAD: u32 = 74;
 const FAST_SCRATCH: usize = 256;
 const LARGE_SCRATCH: usize = 1024;
 
-enum ListIterKind<'a> {
+enum CollectionIterKind<'a> {
     Flat {
         rem: &'a [u8],
         base: u32,
@@ -98,6 +294,26 @@ enum ListIterKind<'a> {
         end: u32,
     },
     Chunked(ChunkCursor<'a>),
+}
+
+impl<'a> CollectionIterKind<'a> {
+    #[inline(always)]
+    fn new_flat(bytes: &'a [u8], base: u32, count: u32, stride: u32) -> Result<Self> {
+        if bytes.len() != madd(4, count, stride)? as usize {
+            return Err(err_at(K::InvalidBoundary, base));
+        }
+        Ok(Self::Flat {
+            rem: &bytes[4..],
+            base,
+            index: 0,
+            end: count,
+        })
+    }
+
+    #[inline(always)]
+    fn new_chunked(bytes: &'a [u8], base: u32) -> Result<Self> {
+        Ok(Self::Chunked(ChunkCursor::new(bytes, base)?))
+    }
 }
 
 #[inline(always)]
@@ -267,15 +483,23 @@ fn with_fixed_key<KeyT: FixedKey, R>(key: &KeyT, f: impl FnOnce(&[u8]) -> Result
 }
 
 #[inline(always)]
-fn check_ord<K2: Ord>(prev: &mut Option<K2>, cur: K2) -> Result<()> {
-    if let Some(p) = prev.as_ref() {
-        match p.cmp(&cur) {
-            Ordering::Less => {}
-            Ordering::Equal => return Err(err(K::DuplicateKey)),
-            Ordering::Greater => return Err(err(K::UnsortedKeys)),
-        }
+fn assert_fixed_key_size<KeyT: FixedKey>() {
+    const {
+        assert!(
+            KeyT::SIZE <= crate::codecs::MAX_FIXED_KEY_BYTES,
+            "fixed key exceeds MAX_FIXED_KEY_BYTES (1024)"
+        );
     }
-    *prev = Some(cur);
+}
+
+#[inline(always)]
+fn check_next_fixed_wire_key<KeyT: FixedKey>(prev: &Option<KeyT>, cur: &KeyT) -> Result<()> {
+    assert_fixed_key_size::<KeyT>();
+    if let Some(p) = prev {
+        with_fixed_key(p, |pb| {
+            with_fixed_key(cur, |cb| blubber_core::strided::check_next_wire_key(pb, cb))
+        })?;
+    }
     Ok(())
 }
 
@@ -302,7 +526,7 @@ fn check_sorted_any_keys<'a, KeyT: Key, Item>(
                         return Err(err(K::UnsortedKeys));
                     }
                     if let Some(pb) = KeyT::as_wire_key_bytes(&prev) {
-                        match cmp_fixed_key_bytes(pb, cb) {
+                        match cmp_lex_fast(pb, cb) {
                             Ordering::Less => {
                                 prev = cur;
                                 continue;
@@ -374,11 +598,6 @@ fn cmp_lex_fast(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 #[inline(always)]
-fn cmp_fixed_key_bytes(a: &[u8], b: &[u8]) -> Ordering {
-    cmp_lex_fast(a, b)
-}
-
-#[inline(always)]
 fn bsearch_strided(
     entries: &[u8],
     count: u32,
@@ -441,7 +660,7 @@ fn bsearch_strided(
     while lo < hi {
         let mid = lo.wrapping_add(hi.wrapping_sub(lo) >> 1);
         let off = mid.wrapping_mul(stride);
-        match cmp_fixed_key_bytes(&entries[off..off.wrapping_add(kw)], target) {
+        match cmp_lex_fast(&entries[off..off.wrapping_add(kw)], target) {
             Ordering::Less => lo = mid.wrapping_add(1),
             Ordering::Greater => hi = mid,
             Ordering::Equal => return (mid as u32, true),
@@ -470,30 +689,25 @@ fn flat_search_key<KeyT: Key>(
         return Err(err_at(K::InvalidBoundary, base));
     }
     let entries = &bytes[4..];
-    let (idx, found) = if let Some(kb) = KeyT::as_wire_key_bytes(&key) {
-        bsearch_strided(entries, count, kw as usize, stride as usize, kb)
-    } else if (kw as usize) <= 32 {
-        let mut kb = [0u8; 32];
-        KeyT::encode_key_into(key, &mut kb[..kw as usize])?;
-        bsearch_strided(
-            entries,
-            count,
-            kw as usize,
-            stride as usize,
-            &kb[..kw as usize],
-        )
-    } else {
-        with_key_bytes::<KeyT, (u32, bool)>(key, |kb| {
-            Ok(bsearch_strided(
-                entries,
-                count,
-                kw as usize,
-                stride as usize,
-                kb,
-            ))
-        })?
-    };
-    Ok((count, idx, found))
+    let kwu = kw as usize;
+    if let Some(raw) = KeyT::as_wire_key_bytes(&key) {
+        let (idx, found) = bsearch_strided(entries, count, kwu, stride as usize, raw);
+        return Ok((count, idx, found));
+    }
+    if kwu <= 32 {
+        let mut buf = [0u8; 32];
+        KeyT::encode_key_into(key, &mut buf[..kwu])?;
+        let (idx, found) = bsearch_strided(entries, count, kwu, stride as usize, &buf[..kwu]);
+        return Ok((count, idx, found));
+    }
+    with_temp(
+        kwu,
+        |d| KeyT::encode_key_into(key, d),
+        |kb| {
+            let (idx, found) = bsearch_strided(entries, count, kwu, stride as usize, kb);
+            Ok((count, idx, found))
+        },
+    )
 }
 
 fn validate_strided_keys<KeyT: Key>(
@@ -627,6 +841,17 @@ fn fixed_span(r: &VarRegion<'_>, stride: u32) -> Result<(Span, u32)> {
     let (s, c) = count_span(r)?;
     check_fixed_span(r, s, c, stride)?;
     Ok((s, c))
+}
+
+fn flat_pop_last_n(r: &mut VarRegion<'_>, stride: u32, n: u32) -> Result<u32> {
+    let (s, c) = fixed_span(r, stride)?;
+    let take = n.min(c);
+    if take == 0 {
+        return Ok(0);
+    }
+    let shrink = mul(take, stride)?;
+    r.splice_reserve_subspan(sp(s.end - shrink, s.end), 0, cp(s.start, c - take), None)?;
+    Ok(take)
 }
 
 fn disjoint_fixed<'a, T: Fixed, const N: usize>(

@@ -1,0 +1,19 @@
+[package]
+name = "blubber-verus-consumer"
+description = "Downstream consumer verification gate for #[blubber::account(verus)], #[blubber::record(fixed, verus)], and #[blubber::newtype(verus)]."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+blubber-core = { path = "../../crates/blubber-core", default-features = false }
+blubber = { path = "../../crates/blubber", default-features = false, features = ["derive"] }
+vstd.workspace = true
+
+[lints]
+workspace = true

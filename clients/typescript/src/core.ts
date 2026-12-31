@@ -144,7 +144,7 @@ const cmpLex = (a: Uint8Array, ao: number, al: number, b: Uint8Array, bo: number
   for (let i = 0, n = al < bl ? al : bl; i < n; i++) if (a[ao + i] !== b[bo + i]) return a[ao + i]! < b[bo + i]! ? -1 : 1;
   return al - bl;
 };
-const cmpU8 = (a: Uint8Array, b: Uint8Array): number => cmpLex(a, 0, a.length, b, 0, b.length);
+export const cmpU8 = (a: Uint8Array, b: Uint8Array): number => cmpLex(a, 0, a.length, b, 0, b.length);
 const bsearch = (n: number, cmp: (i: number) => number): readonly [number, boolean] => {
   let lo = 0, hi = n;
   while (lo < hi) { const m = lo + ((hi - lo) >>> 1), c = cmp(m); if (!c) return [m, true]; if (c < 0) lo = m + 1; else hi = m; }
@@ -168,9 +168,12 @@ export function parseEnvelope(b: Uint8Array, disc: Uint8Array, minLen: number, i
 
 // --- Shared Blubber Directory & Chunked (B = 32) Primitives ---
 
+const rdW = (b: Uint8Array, o: number, w: boolean): number => (w ? u32 : u16)(b, o);
+const dirAt = (b: Uint8Array, s: number, i: number, n: number, plen: number, w: boolean): number =>
+  i === n - 1 ? plen : rdW(b, s + i * (w ? 4 : 2), w);
 const valEnds = (b: Uint8Array, s: number, n: number, lim: number, abs: number, w = true): number => {
   let p = 0;
-  for (let at = s, st = w ? 4 : 2; n--; at += st) { const e = w ? u32(b, at) : u16(b, at); req(e >= p && e <= lim, 'InvalidBoundary', abs + at); p = e; }
+  for (let at = s, st = w ? 4 : 2; n--; at += st) { const e = rdW(b, at, w); req(e >= p && e <= lim, 'InvalidBoundary', abs + at); p = e; }
   return p;
 };
 const elidedAt = (b: Uint8Array, dir: number, i: number, n: number, ps: number, plen: number, abs: number, st = 4): readonly [number, number] => {
@@ -216,14 +219,17 @@ const reqAsc = (b: Uint8Array, po: number, pl: number, co: number, cl: number, a
   const c = cmpLex(b, po, pl, b, co, cl); req(c < 0, c ? 'UnsortedKeys' : 'DuplicateKey', abs + co);
 };
 
-function* iterChunkedSpans(b: Uint8Array, count: number, abs: number): Generator<readonly [number, number]> {
+function* iterChunkedSpans(b: Uint8Array, count: number, abs: number, utf8 = false): Generator<readonly [number, number]> {
   if (!count) { reqLen(b.length, 4, abs); return; }
   const [cc, cbase, tot] = chunkHdr(b, count, abs);
   for (let c = 0; c < cc; c++) {
     const [, cs, n, w, ps, plen] = chunkStep(b, c, cc, count, cbase, tot, abs);
     valEnds(b, cs + 2, n - 1, plen, abs, w);
+    let ok = false;
+    if (utf8) try { DEC.decode(sub(b, ps, ps + plen)); ok = true; } catch {}
     for (let i = 0, p = 0; i < n; i++) {
-      const e = i === n - 1 ? plen : w ? u32(b, cs + 2 + i * 4) : u16(b, cs + 2 + i * 2);
+      const e = dirAt(b, cs + 2, i, n, plen, w);
+      if (ok && i < n - 1 && e > 0 && e < plen) req((b[ps + e]! & 0xc0) !== 0x80, 'InvalidUtf8', abs + ps + e);
       yield [ps + p, ps + e];
       p = e;
     }
@@ -262,7 +268,7 @@ function* iterAssoc(
     }
     return;
   }
-  for (const [s0, e0] of iterChunkedSpans(b, len, abs)) {
+  for (const [s0, e0] of iterChunkedSpans(b, len, abs, isSet && (ks as any).t === 5)) {
     const [ks0, vs0] = isSet ? [s0, e0] : splitMapEntry(b, s0, e0, kw, vw, abs), kl = vs0 - ks0;
     const k = decodeNode(ks, sub(b, ks0, vs0), abs + ks0, d, true);
     if (idx++) reqAsc(b, po, pl, ks0, kl, abs);
@@ -271,6 +277,10 @@ function* iterAssoc(
   }
 }
 
+export const envMeta = (h: EnvelopeHeader, sl: number | null) => ({
+  usedLen: h.usedLen, storageLen: sl, spareLen: sl === null ? null : sl - h.usedLen, editGen: h.editGen,
+});
+
 // --- Unified Blubber Decoder ---
 
 export function decodeFixedFields(ff: readonly (readonly [string, AnySchema, number])[], b: Uint8Array, base: number, abs: number, d: number): Record<string, unknown> {
@@ -278,31 +288,6 @@ export function decodeFixedFields(ff: readonly (readonly [string, AnySchema, num
   let seg = '';
   try { for (const [n, fs, rel] of ff) { seg = n; out[n] = decodeNode(fs, sub(b, base + rel, base + rel + fs.fixedWidth!), abs + rel, d); } }
   catch (e) { prependErrorPath(e, seg); }
-  return out;
-}
-
-function decodeChunkedStrings(b: Uint8Array, count: number, abs: number, d: number, sorted: boolean): string[] {
-  req(d > 0, 'DepthExceeded');
-  const [cc, cbase, tot] = chunkHdr(b, count, abs), out: string[] = [];
-  let po = 0, pl = 0;
-  try {
-    for (let c = 0; c < cc; c++) {
-      const [, cs, n, w, ps, plen] = chunkStep(b, c, cc, count, cbase, tot, abs);
-      valEnds(b, cs + 2, n - 1, plen, abs, w);
-      const pay = sub(b, ps, ps + plen);
-      let whole: string | undefined;
-      try { whole = DEC.decode(pay); } catch {}
-      for (let i = 0, p = 0, asc = whole?.length === plen; i < n; i++) {
-        const e = i === n - 1 ? plen : w ? u32(b, cs + 2 + i * 4) : u16(b, cs + 2 + i * 2);
-        if (whole && i < n - 1 && e > 0 && e < plen) req((pay[e]! & 0xc0) !== 0x80, 'InvalidUtf8', abs + ps + e);
-        const s = asc ? whole!.slice(p, e) : decodeUtf8(sub(pay, p, e), abs + ps + p);
-        if (sorted && out.length) reqAsc(b, po, pl, ps + p, e - p, abs);
-        po = ps + p; pl = e - p;
-        out.push(s);
-        p = e;
-      }
-    }
-  } catch (e) { prependErrorPath(e, out.length); }
   return out;
 }
 
@@ -334,12 +319,12 @@ export function decodeNode(s: AnySchema, b: Uint8Array, abs: number, depth: numb
     req(len >= 4, 'Truncated', abs);
     const count = u32(b, 0), elem = a.elem as AnySchema, ew = elem.fixedWidth;
     if (!count) return reqLen(len, 4, abs), [];
-    if (ew === null && (elem as any).t === 5) return decodeChunkedStrings(b, count, abs, d, false);
     if (ew !== null) { reqLen(len, chk32(4 + chk32(count * ew)), abs, 4); req(d > 0, 'DepthExceeded'); }
+    else req(d > 0, 'DepthExceeded');
     const out: unknown[] = [];
     try {
       if (ew !== null) for (let i = 0; i < count; i++) out.push(at(elem, 4 + i * ew, 4 + (i + 1) * ew));
-      else for (const [s0, e0] of iterChunkedSpans(b, count, abs)) out.push(at(elem, s0, e0));
+      else for (const [s0, e0] of iterChunkedSpans(b, count, abs, (elem as any).t === 5)) out.push(at(elem, s0, e0));
     } catch (e) { prependErrorPath(e, out.length); }
     return out;
   }
@@ -348,7 +333,6 @@ export function decodeNode(s: AnySchema, b: Uint8Array, abs: number, depth: numb
     const isSet = t === 15, count = u32(b, 0), ks = a.key as AnySchema, vs = isSet ? null : (a.value as AnySchema);
     const wrap = (o: unknown[]) => a.as === 'set' ? new Set(o) : a.as === 'map' ? new Map(o as [unknown, unknown][]) : o;
     if (!count) return reqLen(len, 4, abs), wrap([]);
-    if (isSet && ks.fixedWidth === null) return wrap(decodeChunkedStrings(b, count, abs, d, true));
     const out: unknown[] = [];
     try {
       for (const [k, v0, v1] of iterAssoc(b, count, ks, vs, abs, d, isSet)) out.push(isSet ? k : [k, at(vs!, v0, v1)]);
@@ -409,6 +393,8 @@ function packChunks(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+const isU8Buf = (elem: any, val: unknown): val is Uint8Array => elem.t === 1 && elem.width === 1 && val instanceof Uint8Array;
+
 export function enc(s: AnySchema, val: unknown, depth: number, strict: boolean, ko = false): Uint8Array<ArrayBuffer> {
   req(depth > 0, 'DepthExceeded');
   const a = s as any, t = a.t as number, fw = s.fixedWidth, d = depth - 1;
@@ -431,7 +417,7 @@ export function enc(s: AnySchema, val: unknown, depth: number, strict: boolean, 
     return FU.slice(0, fw!);
   }
   if (t === 12) {
-    req((Array.isArray(val) || (a.elem.t === 1 && a.elem.width === 1 && val instanceof Uint8Array)) && (val as ArrayLike<unknown>).length === a.len, 'InvalidBoundary');
+    req((Array.isArray(val) || isU8Buf(a.elem, val)) && (val as ArrayLike<unknown>).length === a.len, 'InvalidBoundary');
     const arr = val as ArrayLike<unknown>, ew = a.elem.fixedWidth as number, out = U8(fw!);
     let i = 0;
     try { for (; i < a.len; i++) out.set(enc(a.elem, arr[i], d, strict, ko), i * ew); }
@@ -446,7 +432,7 @@ export function enc(s: AnySchema, val: unknown, depth: number, strict: boolean, 
   }
   if (t === 7) {
     const elem = a.elem as AnySchema;
-    const items = Array.isArray(val) ? val : (elem as any).t === 1 && (elem as any).width === 1 && val instanceof Uint8Array ? val : fail('InvalidSchema');
+    const items = Array.isArray(val) || isU8Buf(elem, val) ? val : fail('InvalidSchema');
     const n = chk32(items.length);
     if (!n) return U8(4);
     const parts: Uint8Array[] = [];
@@ -528,9 +514,10 @@ export function encodeAccountInto<F extends FieldMap>(acct: AccountSchema<string
 
 // --- Unified View Engine (Lazy-by-Default `viewAccount` + Full-Scan `viewAccountVerified`) ---
 
-function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number): unknown {
+function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number, verified?: boolean): unknown {
   req(depth > 0, 'DepthExceeded');
   const a = s as any, t = a.t as number, dec = () => decodeNode(s, b, abs, depth), val = () => { dec(); };
+  const pre = verified ? dec() : 0;
   const subV = (fs: AnySchema, x: number, y: number, seg?: PathSegment) => {
     try { return viewNode(fs, sub(b, x, y), abs + x, depth - 1); } catch (e) { prependErrorPath(e, seg); }
   };
@@ -602,16 +589,14 @@ function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number): unkn
       keys, values: () => iter(1), entries, [Symbol.iterator]: entries, toEntries: arr,
     });
   }
-  return dec();
+  return verified ? pre : dec();
 }
 
 const openV = (s: AnySchema, input: ReadonlyUint8Array | Uint8Array, verified: boolean, o?: DecodeOptions, acct?: AccountSchema<any, any>): any => {
   const b = asBytes(input).slice(), d = checkDepth(o?.maxDepth ?? acct?.maxDepth ?? 16, s.depth); chk32(b.length);
   const h = acct && parseEnvelope(b, acct.discriminator, acct.minAccountLen, s.fixedWidth !== null, b.length);
-  const pay = h ? sub(b, 16, h.usedLen) : b, off = h ? 16 : 0;
-  if (verified) decodeNode(s, pay, off, d);
-  const v = viewNode(s, pay, off, d);
-  return h ? { ...(v as object), usedLen: h.usedLen, storageLen: b.length, spareLen: b.length - h.usedLen, editGen: h.editGen } : v;
+  const v = viewNode(s, h ? sub(b, 16, h.usedLen) : b, h ? 16 : 0, d, verified);
+  return h ? { ...(v as object), ...envMeta(h, b.length) } : v;
 };
 
 /** Open a lazy view over a standalone Blubber value (validates on demand; call `.validate()` for full scan). */

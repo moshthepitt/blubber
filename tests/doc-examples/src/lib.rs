@@ -29,7 +29,8 @@
 //!     let _ = ledger.balances().upsert(&authority, 250)?;
 //!     Ok(())
 //! })?;
-//! let view = Ledger::open_verified(&data)?;
+//! Ledger::verify(&data)?;
+//! let view = Ledger::open(&data)?;
 //! assert_eq!(view.notes()?.get(1)?, Some("next"));
 //! assert_eq!(view.balances()?.get(&authority)?, Some(250));
 //! # Ok(())
@@ -90,7 +91,8 @@ mod tests {
         let runtime_spare = 2;
         assert_eq!(growth - runtime_spare, 3);
 
-        let notes = Notes::open_verified(&bytes)?;
+        Notes::verify(&bytes)?;
+        let notes = Notes::open(&bytes)?;
         assert_eq!(notes.messages()?.get(1)?, Some("new"));
         assert_eq!(notes.following()?, "keep");
         Ok(())
@@ -117,7 +119,8 @@ mod tests {
             Err::<(), blubber::Error>(ErrorKind::InvalidBoundary.into())
         });
         assert_eq!(edit, Err(ErrorKind::InvalidBoundary.into()));
-        let notes = Notes::open_verified(&bytes)?;
+        Notes::verify(&bytes)?;
+        let notes = Notes::open(&bytes)?;
         assert_eq!(notes.messages()?.get(0)?, Some("written"));
         Ok(())
     }

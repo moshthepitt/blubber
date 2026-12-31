@@ -32,7 +32,7 @@ export type InferJson<S> =
   S extends { readonly kind: 'enum'; readonly [TYPE_BRAND]?: { readonly variants: readonly (infer V)[] } } ? VariantJson<V> : never;
 
 type JsonTarget = AnySchema | AnyAccountSchema;
-const { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, m: getMeta, p: prependErrorPath } = _j;
+const { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, c: cmpU8, e: encKey, m: getMeta, p: prependErrorPath } = _j;
 function fail(k: Parameters<typeof _j.f>[0], d?: string): never { return _j.f(k, null, d); }
 function req(c: unknown, k: Parameters<typeof _j.f>[0] = 'InvalidSchema', d?: string): asserts c { if (!c) fail(k, d); }
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object';
@@ -83,20 +83,24 @@ function walk(schema: AnySchema, val: unknown, depth: number, toJson: boolean): 
   if (k === 'set' || k === 'map') {
     const isSet = k === 'set';
     req(toJson ? isObj(val) && Symbol.iterator in val : Array.isArray(val));
-    const out: unknown[] = [], seen = new Set<string>();
+    const rows: [Uint8Array | null, unknown][] = [], seen = new Set<string>();
     let i = 0, col: number | undefined;
     try {
       for (const item of val as Iterable<unknown>) {
         col = undefined;
         if (!isSet) req(Array.isArray(item) && item.length === 2);
         col = isSet ? undefined : 0;
-        const kv = walk(schema.key, isSet ? item : (item as unknown[])[0], sub, toJson);
+        const rawK = isSet ? item : (item as unknown[])[0];
+        const kv = walk(schema.key, rawK, sub, toJson);
+        const kb = toJson ? encKey(schema.key, rawK, sub, false, true) : null;
         const id = dedupId(kv); req(!seen.has(id), 'DuplicateKey'); seen.add(id);
-        if (isSet) out.push(kv);
-        else { col = 1; out.push([kv, walk((schema as any).value, (item as unknown[])[1], sub, toJson)]); }
+        if (isSet) rows.push([kb, kv]);
+        else { col = 1; rows.push([kb, [kv, walk((schema as any).value, (item as unknown[])[1], sub, toJson)]]); }
         i++;
       }
     } catch (e) { prependErrorPath(e, i, col); }
+    if (toJson) rows.sort((a, b) => cmpU8(a[0]!, b[0]!));
+    const out = rows.map((r) => r[1]);
     if (!toJson) return isSet ? (schema.as === 'set' ? new Set(out) : out) : schema.as === 'map' ? new Map(out as [unknown, unknown][]) : out;
     return out;
   }

@@ -242,7 +242,7 @@ fn splice_region_stride4_list_str_grow_and_shrink_validates() {
         check_monotone: true,
         is_u16: false,
     }];
-    let new_used2 = splice_region(
+    let after_used = splice_region(
         &mut used,
         fixed_base,
         &mut var,
@@ -252,13 +252,13 @@ fn splice_region_stride4_list_str_grow_and_shrink_validates() {
         &runs_shrink,
     )
     .unwrap();
-    let var_used2 = (new_used2 - fixed_base) as usize;
-    check_var_list_str(&var[..var_used2]);
+    let after_var_used = (after_used - fixed_base) as usize;
+    check_var_list_str(&var[..after_var_used]);
     for (i, expected) in [&b""[..], b"BETA_LONG_STRING", b"gamma", b"delta"]
         .iter()
         .enumerate()
     {
-        let s = var_list_element(&var[..var_used2], i as u32);
+        let s = var_list_element(&var[..after_var_used], i as u32);
         assert_eq!(&var[s.start as usize..s.end as usize], *expected);
     }
     assert!(var[var_used..].iter().all(|&b| b == 0xE5));
@@ -317,8 +317,8 @@ fn splice_region_stride36_map_address_str_keys_untouched_and_validates() {
     assert!(var[var_used..].iter().all(|&b| b == 0xD3));
 
     // Shrink entry 1 ("VAL1_EXPANDED_15" -> "x", delta = -15) with stride = 36
-    let vspan2 = var_map_value(&var[..var_used], 32, 1);
-    let runs2 = [DirRun {
+    let shrink_span = var_map_value(&var[..var_used], 32, 1);
+    let shrink_runs = [DirRun {
         offset: (4 + 36 + 32) as u32,
         count: 4,
         stride: 36,
@@ -326,16 +326,27 @@ fn splice_region_stride36_map_address_str_keys_untouched_and_validates() {
         check_monotone: true,
         is_u16: false,
     }];
-    let new_used2 =
-        splice_region(&mut used, fixed_base, &mut var, vspan2, b"x", None, &runs2).unwrap();
-    let var_used2 = (new_used2 - fixed_base) as usize;
-    check_var_map_str(&var[..var_used2], 32);
-    let expected_vals2: [&[u8]; 5] = [b"v0", b"x", b"value_2", b"v3", b"final4"];
+    let after_used = splice_region(
+        &mut used,
+        fixed_base,
+        &mut var,
+        shrink_span,
+        b"x",
+        None,
+        &shrink_runs,
+    )
+    .unwrap();
+    let after_var_used = (after_used - fixed_base) as usize;
+    check_var_map_str(&var[..after_var_used], 32);
+    let expected_after_shrink: [&[u8]; 5] = [b"v0", b"x", b"value_2", b"v3", b"final4"];
     for i in 0..5 {
-        let ks = var_map_key(&var[..var_used2], 32, i as u32);
+        let ks = var_map_key(&var[..after_var_used], 32, i as u32);
         assert_eq!(&var[ks.start as usize..ks.end as usize], keys[i].as_slice());
-        let vs = var_map_value(&var[..var_used2], 32, i as u32);
-        assert_eq!(&var[vs.start as usize..vs.end as usize], expected_vals2[i]);
+        let vs = var_map_value(&var[..after_var_used], 32, i as u32);
+        assert_eq!(
+            &var[vs.start as usize..vs.end as usize],
+            expected_after_shrink[i]
+        );
     }
     assert!(var[var_used..].iter().all(|&b| b == 0xD3));
 }
@@ -443,7 +454,7 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
     assert!(var[var_used..].iter().all(|&b| b == 0x99));
 
     // Remove index 1 ("INS!") back out -> must restore exact original bytes!
-    let new_used2 = splice_indexed(
+    let after_used = splice_indexed(
         &mut used,
         fixed_base,
         &mut var,
@@ -473,9 +484,9 @@ fn splice_indexed_stride4_nested_var_list_insert_remove_validates() {
         }),
     )
     .unwrap();
-    let var_used2 = (new_used2 - fixed_base) as usize;
-    check_two_var_struct(&var[..var_used2], check_var_list_str);
-    assert_eq!(&var[..var_used2], initial.as_slice());
+    let after_var_used = (after_used - fixed_base) as usize;
+    check_two_var_struct(&var[..after_var_used], check_var_list_str);
+    assert_eq!(&var[..after_var_used], initial.as_slice());
 }
 
 fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
@@ -563,7 +574,7 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
 
     // Now remove (k1, b"MIDDLE_VAL") back out via splice_indexed -> exact original bytes!
     let new_payload_start = 8 + 4 * stride;
-    let new_used2 = splice_indexed(
+    let after_used = splice_indexed(
         &mut used,
         fixed_base,
         &mut var,
@@ -599,9 +610,9 @@ fn run_nested_var_map_indexed_roundtrip(key_width: usize) {
         }),
     )
     .unwrap();
-    let var_used2 = (new_used2 - fixed_base) as usize;
-    check_two_var_struct(&var[..var_used2], |m| check_var_map_str(m, key_width));
-    assert_eq!(&var[..var_used2], initial.as_slice());
+    let after_var_used = (after_used - fixed_base) as usize;
+    check_two_var_struct(&var[..after_var_used], |m| check_var_map_str(m, key_width));
+    assert_eq!(&var[..after_var_used], initial.as_slice());
 }
 
 #[test]

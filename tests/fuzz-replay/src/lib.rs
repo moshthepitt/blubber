@@ -1,7 +1,7 @@
-//! Replayable Wire Format v2 differential validation and edit oracles for Blubber v0.7.
+//! Replayable Wire Format v2 differential validation and edit oracles for Blubber v0.8.
 //!
 //! - [`validate`] checks exact accept/reject parity between `blubber::Schema::validate` /
-//!   `Account::open_verified` and the independent `blubber-model` oracle across representative
+//!   `Account::verify` + `Account::open` and the independent `blubber-model` oracle across representative
 //!   Wire Format v2 schemas (scalars, arrays, newtypes, `FixedOption`, `Option`, unified
 //!   `List`, `Map`, `Set`, fixed/padded/variable enums, and full 16-byte Envelope v2 accounts).
 //! - [`edit`] runs both valid-root differential editing (checking byte-for-byte agreement with
@@ -81,7 +81,7 @@ pub enum FuzzVarEnum {
     } = 7,
 }
 
-/// Comprehensive v0.7 account exercising all unified Wire Format v2 collection families.
+/// Comprehensive v0.8 account exercising all unified Wire Format v2 collection families.
 #[blubber::account]
 pub struct FuzzAccount {
     /// Constrained bool in fixed prefix.
@@ -293,7 +293,7 @@ pub fn validate(data: &[u8]) {
         18 => check_schema::<FuzzEqFixed>(&eq_enum_model_schema(), payload),
         _ => {
             let model = account_model_schema();
-            let prod = FuzzAccount::open_verified(payload);
+            let prod = FuzzAccount::verify(payload);
             let ref_acc = model.decode_account(FuzzAccount::DISCRIMINATOR, payload);
             assert_eq!(
                 prod.is_ok(),
@@ -484,7 +484,7 @@ fn ascii_str(seed: u8, len: usize) -> String {
 
 fn fuzz_corrupt_root(data: &[u8]) {
     let mut buf = data.to_vec();
-    let _ = FuzzAccount::open_verified(&buf);
+    let _ = FuzzAccount::verify(&buf);
     if let Ok(view) = FuzzAccount::open(&buf) {
         let _ = view.flag();
         let _ = view.opt_val();
@@ -714,7 +714,7 @@ pub fn edit(data: &[u8]) {
                     .expect("model decodes valid post-edit buffer");
                 assert_eq!(decoded.value, oracle.to_value(), "logical state parity");
                 assert_eq!(decoded.edit_gen, oracle.edit_gen, "edit_gen parity");
-                let _ = FuzzAccount::open_verified(&buf).expect("open_verified after edit");
+                FuzzAccount::verify(&buf).expect("verify after edit");
             }
             Err(_) => {
                 assert_eq!(buf, before, "Theorem A violated on valid-root Err op={op}");

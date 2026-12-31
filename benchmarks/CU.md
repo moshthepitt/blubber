@@ -1,35 +1,35 @@
 # Compute-unit budgets
 
-This page documents Blubber `0.7.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 11 peer Solana libraries, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy and verified open modes, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
+This page documents Blubber `0.8.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 11 peer Solana libraries, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy open and explicit `verify`, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
 
-## v0.7.0 headline budgets (SBF v3)
+## v0.8.0 headline budgets (SBF v3)
 
 Measured by the `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1, platform-tools v1.53). Each ceiling in [`benchmarks/budgets.toml`](budgets.toml) is enforced at +5% above measured whole CU (rounded up):
 
 | Scenario | Measured whole CU | Budget ceiling |
 |---|---:|---:|
-| `scalar` | 103 | 109 |
-| `string_same8` | 211 | 222 |
-| `string_grow32` | 468 | 492 |
-| `string_shrink1` | 326 | 343 |
-| `list100_push` | 534 | 561 |
-| `pubkey100_append` | 731 | 768 |
-| `pubkey100_middle` | 804 | 845 |
-| `pubkey100_front` | 831 | 873 |
-| `pubkey100_common_prefix` | 887 | 932 |
-| `validated_scalar` | 101 | 107 |
-| `validated_string_same8` | 268 | 282 |
-| `map1000_fixed_mut_get_set` | 308 | 324 |
-| `map1000_disjoint3` | 829 | 871 |
-| `list1000_swap_remove_mid` | 393 | 413 |
-| `list1000_fixed_mut_set` | 182 | 192 |
-| `list1000_extend16` | 525 | 552 |
+| `scalar` | 116 | 122 |
+| `string_same8` | 220 | 231 |
+| `string_grow32` | 464 | 488 |
+| `string_shrink1` | 333 | 350 |
+| `list100_push` | 540 | 567 |
+| `pubkey100_append` | 738 | 775 |
+| `pubkey100_middle` | 811 | 852 |
+| `pubkey100_front` | 838 | 880 |
+| `pubkey100_common_prefix` | 894 | 939 |
+| `validated_scalar` | 136 | 143 |
+| `validated_string_same8` | 296 | 311 |
+| `map1000_fixed_mut_get_set` | 314 | 330 |
+| `map1000_disjoint3` | 831 | 873 |
+| `list1000_swap_remove_mid` | 397 | 417 |
+| `list1000_fixed_mut_set` | 191 | 201 |
+| `list1000_extend16` | 523 | 550 |
 | `prefix1000_read_unchecked` | 254 | 267 |
-| `pda_shard_insert_256` | 840 | 882 |
-| `grow_spare_prepaid_same` | 415 | 436 |
-| `grow_spare_topup_200` | 2,005 | 2,106 |
-| `trim_refund_64` | 351 | 369 |
-| `tour` | 70,050 | 73,553 |
+| `pda_shard_insert_256` | 851 | 894 |
+| `grow_spare_prepaid_same` | 430 | 452 |
+| `grow_spare_topup_200` | 2,045 | 2,148 |
+| `trim_refund_64` | 489 | 514 |
+| `tour` | 71,544 | 75,122 |
 
 ## Budgeting your handler
 

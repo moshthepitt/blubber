@@ -1,4 +1,4 @@
-//! Consumer of local generated v0.6 methods without extension-trait imports.
+//! Consumer of local generated Blubber methods without extension-trait imports.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -65,7 +65,8 @@ pub fn edit(mut account: AccountMut<'_>) -> wire::Result<()> {
 
 /// Loads an aliased account and uses its generated getters and application helper.
 pub fn inspect(bytes: &[u8]) -> wire::Result<&str> {
-    let account = Account::open_verified(bytes)?;
+    Account::verify(bytes)?;
+    let account = Account::open(bytes)?;
     account.rows()?.get(0)?.unwrap().display_name()
 }
 
@@ -86,12 +87,13 @@ mod tests {
             },
         )?;
         Account::edit(&mut room, edit)?;
-        let view = Account::open_verified(&room)?;
+        Account::verify(&room)?;
+        let view = Account::open(&room)?;
         assert_eq!(first_name(&view)?, Some("renamed record!"));
-        let r0 = view.rows()?.get(0)?.unwrap();
-        assert_eq!(r0.meta()?.id, RowId(1));
-        assert_eq!(r0.tags()?.get(0)?, Some(9));
-        assert_eq!(r0.tags()?.get(1)?, Some(10));
+        let first_row = view.rows()?.get(0)?.unwrap();
+        assert_eq!(first_row.meta()?.id, RowId(1));
+        assert_eq!(first_row.tags()?.get(0)?, Some(9));
+        assert_eq!(first_row.tags()?.get(1)?, Some(10));
         assert_eq!(view.rows()?.get(1)?.unwrap().name()?, "second!");
         assert_eq!(view.notes()?.get(0)?, Some("note-1"));
         assert_eq!(view.labels()?.get(&1)?, Some("label value"));

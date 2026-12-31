@@ -1,8 +1,8 @@
 //! Identity v2 vectors shared by host and SBF fixtures.
 #![forbid(unsafe_code)]
 
+use blubber::identity::WireDescriptor;
 use blubber::prelude::*;
-use blubber::WireDescriptor;
 
 /// Source-independent Identity v2 vector exported as ordinary constant data.
 pub struct Vector {

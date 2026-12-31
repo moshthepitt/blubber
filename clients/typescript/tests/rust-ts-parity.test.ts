@@ -288,7 +288,7 @@ describe('Rust↔TS Parity: Identity vectors (verification/identity-vectors.json
 // ============================================================================
 
 describe('Rust↔TS Parity: Valid Wire v2 codec vectors (verification/codec-vectors.json)', () => {
-  it('decodes, views, JSON-roundtrips, and re-encodes every Rust v0.7 vector bit-for-bit', () => {
+  it('decodes, views, JSON-roundtrips, and re-encodes every Rust v0.8 vector bit-for-bit', () => {
     assert.equal(CODEC_VECTORS.format_version, 3);
     assert.equal(CODEC_VECTORS.wire_version, 2);
     assert.ok(CODEC_VECTORS.valid.length >= 12);

@@ -6,10 +6,13 @@ use blubber::codecs::{
     Combine, CombinedMode, Constrained, Pod, PodFixed, CANONICAL_F32_NAN_BITS,
     CANONICAL_F64_NAN_BITS,
 };
+use blubber::identity::{
+    assert_valid_discriminator, EnumRule, EnumVariantDesc, OptionRule, StructFieldDesc,
+    WireDescriptor,
+};
 use blubber::{
-    account_discriminator, assert_valid_discriminator, Account, Address, EnumRule, EnumVariantDesc,
-    Error, ErrorKind, Fixed, FixedKey, FixedMut, FixedOption, Key, Kind, List, Map, Result, Schema,
-    Set, Str, StructFieldDesc, WireDescriptor,
+    __private, account_discriminator, Account, Address, Error, ErrorKind, Fixed, FixedKey,
+    FixedMut, FixedOption, Key, Kind, List, Map, Result, Schema, Set, Str,
 };
 use blubber_core::envelope;
 
@@ -373,8 +376,8 @@ fn identity_v2_zero_collisions_and_wire_name_semantics() {
 
 #[cfg(feature = "alloc")]
 #[test]
-fn streaming_const_sha256_matches_materialized_preimage_across_all_14_tags() {
-    use blubber::{OptionRule, MAX_DEPTH, WIRE_VERSION};
+fn streaming_const_sha256_matches_materialized_preimage_across_all_15_tags() {
+    use blubber::{MAX_DEPTH, WIRE_VERSION};
     use sha2::{Digest, Sha256};
 
     const ORDER_ID: WireDescriptor = WireDescriptor::Newtype {
@@ -543,6 +546,7 @@ impl Schema for CounterAccount {
 }
 
 impl Account for CounterAccount {
+    type Prefix = (u64, bool);
     const DISCRIMINATOR: [u8; 8] = account_discriminator("test:Counter", 1, &COUNTER_DESC);
     const NAMESPACE: &'static str = "test:Counter";
     const SEMANTIC_EPOCH: u32 = 1;
@@ -562,8 +566,25 @@ impl Account for CounterAccount {
         descriptor: &COUNTER_DESC,
     };
 
-    fn open_mut<'a>(bytes: &'a mut [u8], _used_len: &'a mut u32) -> Result<CounterMut<'a>> {
+    fn open_mut<'a>(
+        bytes: &'a mut [u8],
+        _used_len: &'a mut u32,
+        _seal: __private::Seal,
+    ) -> Result<CounterMut<'a>> {
         Ok(CounterMut { bytes })
+    }
+
+    fn read_prefix(fixed_bytes: &[u8]) -> Result<(u64, bool)> {
+        Ok((
+            u64::decode(&fixed_bytes[0..8])?,
+            bool::decode(&fixed_bytes[8..9])?,
+        ))
+    }
+
+    fn write_prefix(prefix: &(u64, bool), dst: &mut [u8]) -> Result<()> {
+        prefix.0.encode_into(&mut dst[0..8]);
+        prefix.1.encode_into(&mut dst[8..9]);
+        Ok(())
     }
 }
 
@@ -585,11 +606,11 @@ fn single_account_trait_header_lifecycle() {
     );
     assert_eq!(buf, snap);
 
-    // Safe lazy open and verified open both succeed.
+    // Safe lazy open and full verify both succeed.
     let r = CounterAccount::open(&buf).unwrap();
     assert_eq!(r.count(), 100);
     assert_eq!(r.active(), Ok(true));
-    assert_eq!(CounterAccount::open_verified(&buf).unwrap().count(), 100);
+    assert_eq!(CounterAccount::verify(&buf), Ok(()));
 
     // Edit mutates in place and bumps edit_gen.
     CounterAccount::edit(&mut buf, |mut m| {
@@ -608,15 +629,11 @@ fn single_account_trait_header_lifecycle() {
     );
     envelope::clear_cpi_lock(&mut buf, &CounterAccount::DISCRIMINATOR).unwrap();
 
-    // Corrupted bool detected by open_verified / edit_verified with exact rebased offset (16 + 8 = 24).
+    // Corrupted bool detected by verify with exact rebased offset (16 + 8 = 24).
     buf[24] = 9;
     assert_eq!(
-        CounterAccount::open_verified(&buf).err(),
-        Some(Error::new(ErrorKind::InvalidBool, 24))
-    );
-    assert_eq!(
-        CounterAccount::edit_verified(&mut buf, |_| Ok(())).err(),
-        Some(Error::new(ErrorKind::InvalidBool, 24))
+        CounterAccount::verify(&buf),
+        Err(Error::new(ErrorKind::InvalidBool, 24))
     );
     buf[24] = 1;
 

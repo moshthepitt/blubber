@@ -946,7 +946,7 @@ pub(crate) proof fn lemma_map_key_not_in_dir_run(
         let k = key_idx - first_idx - 1;
         let off = p - (base + 4 + key_idx * stride);
         assert(k >= 0 && 0 <= off < key_width);
-        assert(p - run.offset as int == k * stride + (4 + off)) by(nonlinear_arith)
+        assert(p - run.offset as int == stride * k + (4 + off)) by(nonlinear_arith)
             requires
                 stride == key_width + 4,
                 k == key_idx - first_idx - 1,
