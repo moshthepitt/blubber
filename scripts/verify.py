@@ -770,6 +770,7 @@ def check_verus(use_cache: bool = True) -> int:
     run_cmd(["cargo", "clean", "-p", "blubber-core", "-p", "blubber-verus-consumer"], env=env, capture=True)
     res = run_cmd(
         ["cargo", "verus", "verify", "-p", "blubber-core", "--locked",
+         "--fwd-verus-args-to", "roots",
          "--", "--no-cheating", "--rlimit", "60"],
         env=env,
         capture=True,

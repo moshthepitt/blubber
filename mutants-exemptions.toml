@@ -15,3 +15,31 @@ line = 239
 function = "exact_len_error"
 replacement = "<="
 reason = "exact_len_error is only called by check_exact_len after bytes.len() != expected, so actual < expected and actual <= expected are mathematically identical."
+
+[[exemptions]]
+file = "crates/blubber/src/schema.rs"
+line = 70
+function = "CpiLock<A>::parts"
+replacement = "(0, 0)"
+reason = "pub(crate) pinocchio-only accessor exercised by SBF Mollusk pinocchio_lifecycle tests; AccountView cannot be constructed on host under #![forbid(unsafe_code)]."
+
+[[exemptions]]
+file = "crates/blubber/src/schema.rs"
+line = 70
+function = "CpiLock<A>::parts"
+replacement = "(0, 1)"
+reason = "pub(crate) pinocchio-only accessor exercised by SBF Mollusk pinocchio_lifecycle tests; AccountView cannot be constructed on host under #![forbid(unsafe_code)]."
+
+[[exemptions]]
+file = "crates/blubber/src/schema.rs"
+line = 70
+function = "CpiLock<A>::parts"
+replacement = "(1, 0)"
+reason = "pub(crate) pinocchio-only accessor exercised by SBF Mollusk pinocchio_lifecycle tests; AccountView cannot be constructed on host under #![forbid(unsafe_code)]."
+
+[[exemptions]]
+file = "crates/blubber/src/schema.rs"
+line = 70
+function = "CpiLock<A>::parts"
+replacement = "(1, 1)"
+reason = "pub(crate) pinocchio-only accessor exercised by SBF Mollusk pinocchio_lifecycle tests; AccountView cannot be constructed on host under #![forbid(unsafe_code)]."

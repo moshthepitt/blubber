@@ -212,6 +212,8 @@ fn header_cpi_lock_fail_closed_and_close_tombstone_round_trip() {
     let lock = CounterAccount::lock_for_cpi(&mut buf).expect("lock");
     assert_eq!(lock.expected_used(), CounterAccount::MIN_ACCOUNT_LEN);
     assert_eq!(lock.expected_gen(), 1);
+    let dbg = format!("{lock:?}");
+    assert!(dbg.contains("CpiLock") && dbg.contains("expected_gen: 1"));
     assert_eq!(
         CounterAccount::open(&buf),
         Err(Error::new(ErrorKind::CpiLocked, 13))
@@ -235,6 +237,7 @@ fn header_cpi_lock_fail_closed_and_close_tombstone_round_trip() {
         let mut fresh = [0u8; 64];
         CounterAccount::init(&mut fresh, 99).unwrap();
         let l = CounterAccount::lock_for_cpi(&mut fresh).unwrap();
+        assert_eq!(l.expected_gen(), 0);
         l.unlock(&mut fresh).expect("clean unlock");
         assert_eq!(fresh[13] & envelope::FLAG_CPI_LOCK, 0);
         assert_eq!(CounterAccount::open(&fresh), Ok(99));
