@@ -15,7 +15,7 @@
 //!
 //! let mut bytes = [0u8; 128];
 //! let _used = Scores::init(&mut bytes, ScoresInit { values: &[3, 4] })?;
-//! Scores::edit(&mut bytes, |mut s| s.values().push(5))?;
+//! Scores::edit(&mut bytes, |mut scores| scores.values().push(5))?;
 //! let view = Scores::open(&bytes)?;
 //! assert_eq!(view.values()?.get(2)?, Some(5));
 //! # Ok(())
@@ -55,7 +55,10 @@ pub use blubber_core::{Error, ErrorKind, Result, MAX_DEPTH};
 pub use blubber_derive::{account, newtype, record};
 pub use codecs::{__private, Fixed, FixedKey, FixedOption, Key, WireAddress};
 #[cfg(all(feature = "alloc", not(target_os = "solana")))]
-pub use export::{export_schema_json, format_hex, namespace_to_pascal_ident, SCHEMA_IR_VERSION};
+pub use export::{
+    export_schema_json, export_schema_json_with_types, format_hex, namespace_to_pascal_ident,
+    SCHEMA_IR_VERSION,
+};
 #[cfg(not(target_os = "solana"))]
 pub use identity::AccountExport;
 pub use identity::{account_discriminator, WIRE_VERSION};

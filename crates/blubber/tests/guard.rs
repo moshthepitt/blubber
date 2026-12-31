@@ -3,7 +3,7 @@
 #![cfg(feature = "pinocchio")]
 
 use blubber::guard::{
-    require_authority, require_canonical_pda, require_distinct, require_pda, IxCursor,
+    decode_ix, require_authority, require_canonical_pda, require_distinct, require_pda, IxCursor,
 };
 use blubber::pinocchio_sdk::error::ProgramError;
 use blubber::{Address, Error, ErrorKind, FixedOption, WireAddress};
@@ -244,5 +244,83 @@ fn pda_address_helpers_validate_canonical_and_bump() {
     assert_eq!(
         require_canonical_pda(&pda, &program_id, &oversized),
         Err(ProgramError::InvalidSeeds)
+    );
+}
+
+#[cfg(all(feature = "derive", feature = "alloc"))]
+#[test]
+fn decode_ix_validates_typed_enum_and_maps_all_faults_to_invalid_instruction_data() {
+    use blubber::prelude::*;
+
+    #[blubber::record]
+    #[repr(u8)]
+    enum DemoIx {
+        Close = 0,
+        Deposit(u64) = 1,
+        Update {
+            flag: bool,
+            memo: Str,
+            payload: List<u8>,
+        } = 2,
+    }
+
+    let b0 = DemoIx::encode_vec(&DemoIxInit::Close).unwrap();
+    assert!(matches!(decode_ix::<DemoIx>(&b0), Ok(DemoIxRef::Close)));
+
+    let b1 = DemoIx::encode_vec(&DemoIxInit::Deposit(99)).unwrap();
+    assert!(matches!(
+        decode_ix::<DemoIx>(&b1),
+        Ok(DemoIxRef::Deposit(99))
+    ));
+
+    let b2 = DemoIx::encode_vec(&DemoIxInit::Update {
+        flag: true,
+        memo: "ok",
+        payload: &[1, 2, 3],
+    })
+    .unwrap();
+    match decode_ix::<DemoIx>(&b2).unwrap() {
+        DemoIxRef::Update {
+            flag,
+            memo,
+            payload,
+        } => {
+            assert!(flag);
+            assert_eq!(memo, "ok");
+            assert_eq!(payload.as_slice().unwrap(), &[1, 2, 3]);
+        }
+        _ => panic!("wrong variant"),
+    }
+
+    // Empty, bad tag, trailing byte on unit, invalid bool, invalid UTF-8, truncated list -> InvalidInstructionData
+    assert_eq!(
+        decode_ix::<DemoIx>(&[]).err(),
+        Some(ProgramError::InvalidInstructionData)
+    );
+    assert_eq!(
+        decode_ix::<DemoIx>(&[99]).err(),
+        Some(ProgramError::InvalidInstructionData)
+    );
+    assert_eq!(
+        decode_ix::<DemoIx>(&[0, 0]).err(),
+        Some(ProgramError::InvalidInstructionData)
+    );
+    let mut bad_bool = b2.clone();
+    bad_bool[1] = 2;
+    assert_eq!(
+        decode_ix::<DemoIx>(&bad_bool).err(),
+        Some(ProgramError::InvalidInstructionData)
+    );
+    let mut bad_utf8 = b2.clone();
+    bad_utf8[6] = 0xFF;
+    assert_eq!(
+        decode_ix::<DemoIx>(&bad_utf8).err(),
+        Some(ProgramError::InvalidInstructionData)
+    );
+    let mut trunc = b2.clone();
+    trunc.pop();
+    assert_eq!(
+        decode_ix::<DemoIx>(&trunc).err(),
+        Some(ProgramError::InvalidInstructionData)
     );
 }

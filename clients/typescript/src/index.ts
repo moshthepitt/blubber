@@ -1,7 +1,7 @@
 import { checkDepth, checkIntRange, cmpU8, enc, encodeAddress, encodeBase58, fail, getMeta } from './core.js';
 import { prependErrorPath } from './errors.js';
 
-/** @internal Shared helpers for subpath exports (`blubber-client/json`). */
+/** @internal Shared helpers for subpath exports (`blubber-client/kit` and `blubber-client/json`). */
 export const _j = { d: checkDepth, i: checkIntRange, a: encodeAddress, b: encodeBase58, c: cmpU8, e: enc, f: fail, m: getMeta, p: prependErrorPath };
 
 export {
@@ -30,7 +30,9 @@ export {
   type DataSlice, type EnumOptions, type EnumSchema, type FieldMap, type FixedFieldKeys,
   type FixedFieldMap, type FixedFieldsIn, type FixedFieldsOut, type Infer, type InferInput,
   type ListSchema, type MapMode, type MapSchema, type MemcmpFilter, type MemcmpOptions,
-  type NewtypeSchema, type PrimitiveKeySchema, type RegistryDecoded, type RegistryViewed,
-  type Schema, type SetMode, type SetSchema, type Simplify, type StructIn,
-  type StructOptions, type StructOut, type StructSchema, type TaggedOption,
+  type MultiTupleVariant, type NamedVariant, type NewtypeSchema, type PrimitiveKeySchema,
+  type RegistryDecoded, type RegistryViewed, type ResolvedVariantDef, type Schema,
+  type SchemaMethods, type SetMode, type SetSchema, type Simplify, type StructIn,
+  type StructOptions, type StructOut, type StructSchema, type TaggedOption, type TupleFields,
+  type TupleVariant, type UnitVariant, type VariantDef,
 } from './schema.js';

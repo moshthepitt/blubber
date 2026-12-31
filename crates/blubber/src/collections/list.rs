@@ -1,4 +1,4 @@
-//! Unified `List<T>` (packed flat for fixed `T`; chunked `B = 32` for variable `T`).
+//! Growable `List<T>` (packed flat for fixed types; 32-item chunks for variable types).
 
 use core::marker::PhantomData;
 
@@ -141,6 +141,18 @@ impl<'a, T: Schema> ListRef<'a, T> {
             kind,
             _marker: PhantomData,
         })
+    }
+}
+
+impl<'a> ListRef<'a, u8> {
+    /// Returns the list's raw bytes as `&[u8]` without copying, after checking the 4-byte length header.
+    #[inline(always)]
+    pub fn as_slice(&self) -> Result<&'a [u8]> {
+        let count = self.len()?;
+        if self.bytes.len() != add(4, count)? as usize {
+            return Err(err_at(K::InvalidBoundary, self.base));
+        }
+        Ok(&self.bytes[4..])
     }
 }
 
@@ -366,12 +378,20 @@ impl<'a, T: Fixed> ListMut<'a, T> {
         fill_strided(slice, T::SIZE as usize, 0, value);
         Ok(())
     }
-    /// Simultaneously borrows `N` pairwise-disjoint fixed element handles in place.
+    /// Borrows `N` distinct fixed element handles in place (returns `DuplicateIndex` if any two indices match).
     pub fn get_disjoint_mut<const N: usize>(
         &mut self,
         indices: [u32; N],
     ) -> Result<[FixedMut<'_, T>; N]> {
         let (s, c) = fixed_span(&self.region, T::SIZE)?;
         disjoint_fixed(self.region.var, s, c, &indices, T::SIZE as usize, 0)
+    }
+}
+
+impl<'a> ListMut<'a, u8> {
+    /// Returns the list's raw bytes as `&[u8]` without copying, after checking the 4-byte length header.
+    #[inline]
+    pub fn as_slice(&self) -> Result<&[u8]> {
+        self.as_ref()?.as_slice()
     }
 }

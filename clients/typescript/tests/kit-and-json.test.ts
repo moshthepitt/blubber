@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { address, lamports, type EncodedAccount, type MaybeEncodedAccount } from '@solana/kit';
+import { AccountRole, address, lamports, type EncodedAccount, type MaybeEncodedAccount } from '@solana/kit';
 import { b, FLAG_CLOSED, FLAG_CPI_LOCK, isBlubberError, none, some } from 'blubber-client';
-import { kitAccount, kitRegistry } from 'blubber-client/kit';
+import { kitAccount, kitInstruction, kitRegistry } from 'blubber-client/kit';
 import { fromJsonValue, toJsonValue } from 'blubber-client/json';
 
 const PROG_A = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
@@ -194,6 +194,81 @@ describe('blubber-client/kit: fail-closed kitAccount & kitRegistry', () => {
     assert.equal(decoded.body, 'abc');
     assert.equal(endOff, 10 + 16 + 8 + 32 + 3);
   });
+
+  it('supports standalone Schema methods, frozen null-proto SCHEMA_PROTO, composable fixed codec.read, and fail-closed kitInstruction', () => {
+    const Ix = b.enum([
+      b.unit('Close', 0),
+      b.tuple('Deposit', 1, b.u64()),
+      b.variant('Update', 2, { active: b.bool(), memo: b.str(), payload: b.list(b.u8()) }),
+    ]);
+    const Pair = b.fixedStruct({ a: b.u32(), b: b.u64() });
+
+    // Frozen null-prototype SCHEMA_PROTO blocks global prototype pollution
+    const proto = Object.getPrototypeOf(Ix);
+    assert.equal(Object.getPrototypeOf(proto), null);
+    assert.equal(Object.isFrozen(proto), true);
+    assert.throws(() => { (proto as any).encode = () => new Uint8Array(); }, TypeError);
+
+    // Direct Schema.encode / decode / tryDecode / codec
+    const raw = Ix.encode({ __kind: 'Update', active: true, memo: 'hi', payload: new Uint8Array([1, 2, 3]) });
+    assert.deepEqual(Ix.decode(raw), { __kind: 'Update', active: true, memo: 'hi', payload: [1, 2, 3] });
+    const okRes = Ix.tryDecode(raw);
+    assert.equal(okRes.ok, true);
+    const badRes = Ix.tryDecode(new Uint8Array([99]));
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) assert.equal(badRes.error.kind, 'InvalidTag');
+
+    // Fixed schema codec.decode rejects trailing bytes; codec.read slices exact fixedWidth for Codama composition!
+    const pairBytes = Pair.encode({ a: 7, b: 99n });
+    assert.deepEqual(Pair.codec.decode(pairBytes), { a: 7, b: 99n });
+    const withTrailing = new Uint8Array(pairBytes.length + 4);
+    withTrailing.set(pairBytes, 2);
+    withTrailing[pairBytes.length + 2] = 0xAB;
+    assert.throws(() => Pair.codec.decode(withTrailing, 2), (e) => isBlubberError(e, 'InvalidBoundary'));
+    const [pairVal, pairNext] = Pair.codec.read(withTrailing, 2);
+    assert.deepEqual(pairVal, { a: 7, b: 99n });
+    assert.equal(pairNext, 2 + 12);
+    assert.throws(() => Pair.codec.read(pairBytes, 4), (e) => isBlubberError(e, 'Truncated') && e.offset === 0);
+    assert.throws(() => b.variant('BadArr', 0, [b.u8()] as any), (e) => isBlubberError(e, 'InvalidSchema'));
+
+    // codec.write enforces Theorem A (zero partial writes on Capacity)
+    const small = new Uint8Array(8).fill(0xEE);
+    assert.throws(() => Pair.codec.write({ a: 1, b: 2n }, small, 0), (e) => isBlubberError(e, 'Capacity'));
+    assert.deepEqual(small, new Uint8Array(8).fill(0xEE));
+    const exact = new Uint8Array(14);
+    assert.equal(Pair.codec.write({ a: 7, b: 99n }, exact, 2), 14);
+    assert.equal(Pair.codec.getSizeFromValue({ a: 7, b: 99n }), 12);
+
+    // kitInstruction: bind-time address validation (incl. null/undefined & non-string Uint8Array(32)) + decode/tryDecode
+    assert.throws(() => kitInstruction(Ix, null as any), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => kitInstruction(Ix, undefined as any), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => kitInstruction(Ix, 'not-a-valid-address' as any), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => kitInstruction(Ix, { address: new Uint8Array(32) } as any), (e) => isBlubberError(e, 'InvalidSchema'));
+    const ixKit = kitInstruction(Ix, PROG_A);
+    const built = ixKit.build([{ address: ACCT_1, role: AccountRole.WRITABLE }], { __kind: 'Deposit', value: 42n });
+    assert.equal(built.programAddress, PROG_A);
+    assert.deepEqual(ixKit.decode(built), { __kind: 'Deposit', value: 42n });
+    const parsedOk = ixKit.tryDecode(built);
+    assert.equal(parsedOk.ok, true);
+
+    assert.throws(() => ixKit.decode(null as any), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(() => ixKit.decode({ ...built, programAddress: PROG_B }), (e) => isBlubberError(e, 'WrongOwner'));
+    assert.throws(() => ixKit.decode({ programAddress: PROG_A }), (e) => isBlubberError(e, 'Truncated'));
+    assert.throws(() => ixKit.decode({ programAddress: PROG_A, data: 'abc' as any }), (e) => isBlubberError(e, 'InvalidSchema'));
+    assert.throws(
+      () => ixKit.decode({ ...built, data: new Uint8Array([...built.data, 0]) }),
+      (e) => isBlubberError(e, 'InvalidBoundary'),
+    );
+    const badIx = ixKit.tryDecode({ ...built, programAddress: PROG_B });
+    assert.equal(badIx.ok, false);
+    if (!badIx.ok) assert.equal(badIx.error.kind, 'WrongOwner');
+    const nullProtoAddr = ixKit.tryDecode({ ...built, programAddress: Object.create(null) } as any);
+    assert.equal(nullProtoAddr.ok, false);
+    if (!nullProtoAddr.ok) assert.equal(nullProtoAddr.error.kind, 'WrongOwner');
+    const symAddr = ixKit.tryDecode({ ...built, programAddress: Symbol('x') } as any);
+    assert.equal(symAddr.ok, false);
+    if (!symAddr.ok) assert.equal(symAddr.error.kind, 'WrongOwner');
+  });
 });
 
 describe('blubber-client/json: lossless Wire v2 JSON roundtrips', () => {
@@ -203,7 +278,10 @@ describe('blubber-client/json: lossless Wire v2 JSON roundtrips', () => {
       b.unit('Zero', 0),
       b.tuple('One', 1, b.u128()),
       b.variant('Two', 2, { a: b.i128(), b: b.f64() }),
+      b.tuple('Three', 3, b.i64(), b.u64()),
     ]);
+    const multiTuple = { __kind: 'Three' as const, 0: -7n, 1: 42n };
+    assert.deepEqual(fromJsonValue(E, JSON.parse(JSON.stringify(toJsonValue(E, multiTuple)))), multiTuple);
     const Acct = b.account('json:Full', {
       id: Nt,
       big: b.u128(),

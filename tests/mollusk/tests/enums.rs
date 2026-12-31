@@ -5,7 +5,7 @@
 use blubber::prelude::*;
 use blubber_cu_fixture_enums::{
     wide_init, wide_items, OrderBook, OrderBookInit, OrderStateInit, Route, RouteRoot,
-    RouteRootInit, Routes, RoutesInit, WideAccount,
+    RouteRootInit, Routes, RoutesInit, TypedIx, TypedIxInit, WideAccount, WideIxParamsInit,
 };
 use mollusk_svm::{result::Check, Mollusk};
 use solana_account::Account;
@@ -212,6 +212,78 @@ fn wide_enum_dispatch() {
                 .collect::<blubber::Result<Vec<_>>>()
                 .unwrap(),
             [first, "after"]
+        );
+    }
+}
+
+#[test]
+fn typed_ix_16_variant_dispatch_on_sbf() {
+    let vm = Mollusk::new(&OWNER, "blubber_cu_fixture_enums");
+    let run_ix = |label: &str, init: &TypedIxInit<'_>, expected: u64| {
+        let mut buf = [0u8; 256];
+        buf[0] = 16;
+        let n = TypedIx::encode_slice(init, &mut buf[1..]).unwrap();
+        let result = vm.process_and_validate_instruction(
+            &Instruction {
+                program_id: OWNER,
+                accounts: vec![],
+                data: buf[..1 + n].to_vec(),
+            },
+            &[],
+            &[Check::success(), Check::inner_instruction_count(0)],
+        );
+        assert_eq!(result.return_data, expected.to_le_bytes(), "{label}");
+        println!("typed_ix {label}: {} CU", result.compute_units_consumed);
+    };
+
+    run_ix("unit", &TypedIxInit::Op0, 0);
+    run_ix("u64", &TypedIxInit::Op1(42), 42);
+    run_ix(
+        "str_opt",
+        &TypedIxInit::Op3 {
+            title: "Launch",
+            tag: Some("v0.8.1"),
+        },
+        12,
+    );
+    run_ix(
+        "list_u8_as_slice",
+        &TypedIxInit::Op4 {
+            payload: &[10, 20, 30, 40],
+        },
+        100,
+    );
+    run_ix(
+        "wide_wrapped",
+        &TypedIxInit::Op6(WideIxParamsInit {
+            a: Pubkey::new_from_array([3; 32]),
+            b: Pubkey::new_from_array([4; 32]),
+            hash: [5; 32],
+            label: "hi",
+        }),
+        3 + 4 + 5 + u64::from(b'h') + u64::from(b'i'),
+    );
+
+    // Malformed payloads MUST fail closed with InvalidInstructionData!
+    for bad in [
+        &[][..],
+        &[99][..],
+        &[0, 0][..],
+        &[7, 2][..],
+        &[14, 0xFF][..],
+    ] {
+        let mut data = vec![16];
+        data.extend_from_slice(bad);
+        vm.process_and_validate_instruction(
+            &Instruction {
+                program_id: OWNER,
+                accounts: vec![],
+                data,
+            },
+            &[],
+            &[Check::err(
+                blubber::pinocchio_sdk::error::ProgramError::InvalidInstructionData,
+            )],
         );
     }
 }

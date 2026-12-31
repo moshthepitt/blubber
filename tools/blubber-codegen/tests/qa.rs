@@ -323,11 +323,15 @@ fn emits_all_v3_wire_tags_collections_enums_wire_names_kit_and_codama() {
     assert!(!ts.contains("decodeBlubberAccount"));
     assert!(!ts.contains("fetchProgramVaults"));
 
-    // Codama adapter
+    // Codama adapter (covers both `doc.types` and `doc.accounts`)
     let codama = emit_codama_adapter(&doc, "./schema.js");
+    assert!(codama.contains("OrderIdSchema, type OrderId, type OrderIdInput"));
     assert!(codama.contains(
-        "import { Vault, type VaultData, type VaultInput, Counter, type CounterData, type CounterInput } from './schema.js';"
+        "Vault, type VaultData, type VaultInput, Counter, type CounterData, type CounterInput"
     ));
+    assert!(codama.contains("export type OrderIdArgs = OrderIdInput;"));
+    assert!(codama.contains("export const getOrderIdCodec = () => OrderIdSchema.codec;"));
+    assert!(codama.contains("export const getOrderStatusDecoder = () => OrderStatusSchema.codec;"));
     assert!(codama.contains("export const getVaultDataCodec = () => Vault.codec;"));
     assert!(codama.contains("export const getCounterDataDecoder = () => Counter.decoder;"));
 }
@@ -795,4 +799,180 @@ fn emits_tagged_true_for_newtype_wrapped_nested_options() {
         ts.contains("inline_nt_opt: b.option(b.newtype('Wrap', b.fixedOption(b.u16()), 1), { tagged: true }),"),
         "expected tagged option for inline Newtype(FixedOption):\n{ts}"
     );
+}
+
+#[test]
+fn emits_inline_enum_variants_types_only_and_codama_types() {
+    let json = serde_json::json!({
+        "version": 3,
+        "max_depth": 16,
+        "types": [
+            {
+                "name": "NamedPayload",
+                "fixed": true,
+                "fixed_bytes": 8,
+                "kind": {
+                    "type": "struct",
+                    "fields": [
+                        { "name": "amount", "wire_name": "amount", "fixed_offset": 0, "ty": { "kind": "u64" } }
+                    ]
+                }
+            },
+            {
+                "name": "ProgramIx",
+                "fixed": false,
+                "kind": {
+                    "type": "enum",
+                    "rule": "variable",
+                    "variants": [
+                        { "name": "Close", "wire_name": "Close", "tag": 0, "payload": null },
+                        { "name": "Deposit", "wire_name": "Deposit", "tag": 1, "payload": { "kind": "ref", "name": "NamedPayload" } },
+                        {
+                            "name": "AddTask",
+                            "wire_name": "AddTask",
+                            "tag": 2,
+                            "payload": null,
+                            "fields": [
+                                { "name": "due_at", "wire_name": "due_ts", "var_ordinal": 0, "ty": { "kind": "option", "child": { "kind": "i64" } } },
+                                { "name": "body", "wire_name": "body", "var_ordinal": 1, "ty": { "kind": "str" } }
+                            ]
+                        },
+                        {
+                            "name": "Adjust",
+                            "wire_name": "Adjust",
+                            "tag": 3,
+                            "payload": null,
+                            "fields": [
+                                { "name": "0", "wire_name": "0", "fixed_offset": 0, "ty": { "kind": "i64" } },
+                                { "name": "1", "wire_name": "1", "fixed_offset": 8, "ty": { "kind": "u64" } }
+                            ]
+                        },
+                        {
+                            "name": "RenamedTuple",
+                            "wire_name": "RenamedTuple",
+                            "tag": 4,
+                            "payload": null,
+                            "fields": [
+                                { "name": "0", "wire_name": "lo", "fixed_offset": 0, "ty": { "kind": "u32" } },
+                                { "name": "1", "wire_name": "1", "fixed_offset": 4, "ty": { "kind": "u32" } }
+                            ]
+                        }
+                    ]
+                }
+            }
+        ]
+    })
+    .to_string();
+
+    let doc = load_schema_json(&json).expect("types-only IR v3 with inline variants");
+    assert!(doc.accounts.is_empty());
+
+    // `--kit` with empty accounts must NOT emit unused `kitAccount` import,
+    // and with `--program-id` must type `PROGRAM_ADDRESS as AddressLike` for `kitInstruction`.
+    let ts = emit_typescript(
+        &doc,
+        &TsEmitOptions {
+            emit_kit_helpers: true,
+            program_id: Some("11111111111111111111111111111111".into()),
+        },
+    );
+    assert!(!ts.contains("kitAccount"));
+    assert!(ts.contains("import type { AddressLike } from 'blubber-client/kit';"));
+    assert!(ts.contains(
+        "export const PROGRAM_ADDRESS = '11111111111111111111111111111111' as AddressLike;"
+    ));
+    assert!(ts.contains("b.unit('Close', 0),"));
+    assert!(ts.contains("b.tuple('Deposit', 1, NamedPayloadSchema),"));
+    assert!(ts.contains("b.variant('AddTask', 2, {"));
+    assert!(ts.contains("due_at: b.option(b.i64()),"));
+    assert!(ts.contains("}, { wireNames: { due_at: 'due_ts' } }),"));
+    assert!(ts.contains("b.tuple('Adjust', 3, b.i64(), b.u64()),"));
+    assert!(ts.contains("b.variant('RenamedTuple', 4, {"));
+    assert!(ts.contains("}, { wireNames: { '0': 'lo' } }),"));
+
+    let codama = emit_codama_adapter(&doc, "./schema.js");
+    assert!(codama.contains("export type ProgramIxArgs = ProgramIxInput;"));
+    assert!(codama.contains("export const getProgramIxCodec = () => ProgramIxSchema.codec;"));
+
+    // Invalid inline variants: both payload+fields, `__kind` field, variable field in fixed enum, empty accounts+types.
+    let bad_cases = [
+        serde_json::json!({
+            "version": 3, "types": [], "accounts": []
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "Both", "fixed": false,
+                "kind": {
+                    "type": "enum", "rule": "variable",
+                    "variants": [{
+                        "name": "A", "tag": 0, "payload": { "kind": "u8" },
+                        "fields": [{ "name": "x", "ty": { "kind": "u8" } }]
+                    }]
+                }
+            }]
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "BadKind", "fixed": false,
+                "kind": {
+                    "type": "enum", "rule": "variable",
+                    "variants": [{
+                        "name": "A", "tag": 0, "payload": null,
+                        "fields": [{ "name": "__kind", "ty": { "kind": "u8" } }]
+                    }]
+                }
+            }]
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "BadFixed", "fixed": true, "fixed_bytes": 5,
+                "kind": {
+                    "type": "enum", "rule": "equalFixed",
+                    "variants": [{
+                        "name": "A", "tag": 0, "payload": null,
+                        "fields": [{ "name": "s", "ty": { "kind": "str" } }]
+                    }]
+                }
+            }]
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "BadFixedPayload", "fixed": true, "fixed_bytes": 5,
+                "kind": {
+                    "type": "enum", "rule": "equalFixed",
+                    "variants": [{ "name": "A", "tag": 0, "payload": { "kind": "str" } }]
+                }
+            }]
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "TooWideFixed", "fixed": true, "fixed_bytes": 129,
+                "kind": {
+                    "type": "enum", "rule": "equalFixed",
+                    "variants": [{ "name": "A", "tag": 0, "payload": { "kind": "u8" } }]
+                }
+            }]
+        }),
+        serde_json::json!({
+            "version": 3,
+            "types": [{
+                "name": "MissingFixedBytes", "fixed": true,
+                "kind": {
+                    "type": "enum", "rule": "equalFixed",
+                    "variants": [{ "name": "A", "tag": 0, "payload": { "kind": "u8" } }]
+                }
+            }]
+        }),
+    ];
+    for bad in bad_cases {
+        assert!(
+            load_schema_json(&bad.to_string()).is_err(),
+            "expected invalid IR rejection for {bad}"
+        );
+    }
 }

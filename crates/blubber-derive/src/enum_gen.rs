@@ -6,7 +6,8 @@ use syn::{Fields, Ident, ItemEnum, Type};
 
 use super::wire_emit::{
     emit_field_access_impl, emit_fixed_codec_loops, emit_nested_mut_accessors, emit_struct_codecs,
-    emit_struct_desc_fields, emit_struct_layout_expr, locals_for, parse_named_specs, FieldSpec,
+    emit_struct_desc_fields, emit_struct_header_check, emit_struct_layout_expr, locals_for,
+    parse_named_specs, FieldSpec,
 };
 use super::{
     check_unique_wire_names, err, has_repr_u8, parse_uint, parse_wire_name,
@@ -152,7 +153,18 @@ fn parse_variants<'a>(item: &'a ItemEnum, mac: &str) -> syn::Result<Vec<Variant<
             Fields::Named(n) if n.named.is_empty() => {
                 return Err(err(&v.ident, "empty struct variant unsupported"))
             }
-            Fields::Named(n) => Shape::Multi(true, parse_named_specs(n, "variant field", false)?),
+            Fields::Named(n) => {
+                let specs = parse_named_specs(n, "variant field", false)?;
+                for f in &specs {
+                    if f.rust_name == "__kind" {
+                        return Err(err(
+                            f.ident.unwrap(),
+                            "enum struct variant field cannot be named `__kind` (reserved for TypeScript discriminant)",
+                        ));
+                    }
+                }
+                Shape::Multi(true, specs)
+            }
         };
         out.push(Variant {
             ident: &v.ident,
@@ -181,7 +193,7 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
     let (mut init_vs, mut ref_vs, mut desc_vs) = (Vec::new(), Vec::new(), Vec::new());
     let (mut layouts, mut extra_muts, mut as_muts) = (Vec::new(), Vec::new(), Vec::new());
     let (mut val_arms, mut meas_arms, mut enc_arms) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut ref_arms, mut min_exprs) = (Vec::new(), Vec::new());
+    let (mut ref_arms, mut dec_arms, mut min_exprs) = (Vec::new(), Vec::new(), Vec::new());
     let rest_id = Ident::new("__blubber_rest", Span::mixed_site());
     let dst_rest = Ident::new("__blubber_dst_rest", Span::mixed_site());
 
@@ -190,14 +202,19 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
         let as_fn = format_ident!("as_{}_mut", v.snake_name, span = vid.span());
         match &v.shape {
             Shape::Unit => {
+                let unit_rest = |off: TokenStream, ok_val: TokenStream| quote!(if #rest_id.is_empty() { ::core::result::Result::Ok(#ok_val) } else { ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidBoundary, #off)) });
                 init_vs.push(quote!(#vid));
                 ref_vs.push(quote!(#vid));
                 desc_vs.push(v_desc(blubber, v, quote!(::core::option::Option::None)));
                 min_exprs.push(quote!(1u32));
-                val_arms.push(quote!(#tag => if #rest_id.is_empty() { ::core::result::Result::Ok(()) } else { ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidBoundary, 1)) }));
+                let val_u = unit_rest(quote!(1), quote!(()));
+                let ref_u = unit_rest(quote!(__base.saturating_add(1)), quote!(#ref_id::#vid));
+                let dec_u = unit_rest(quote!(1), quote!(#ref_id::#vid));
+                val_arms.push(quote!(#tag => #val_u));
                 meas_arms.push(quote!(#init_id::#vid => ::core::result::Result::Ok(1u32)));
                 enc_arms.push(quote!(#init_id::#vid => { #blubber::handles::check_exact_len(__dst, 1)?; __dst[0] = #tag; ::core::result::Result::Ok(()) }));
-                ref_arms.push(quote!(#tag => if #rest_id.is_empty() { ::core::result::Result::Ok(#ref_id::#vid) } else { ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidBoundary, __base.saturating_add(1))) }));
+                ref_arms.push(quote!(#tag => #ref_u));
+                dec_arms.push(quote!(#tag => #dec_u));
                 as_muts.push(quote!(#[inline(always)] pub fn #as_fn(self) -> #blubber::Result<::core::option::Option<()>> { self.__blubber_inner.as_variant_unit(#tag) }));
             }
             Shape::Single(ty) => {
@@ -218,14 +235,14 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
                     <#ty as #blubber::Schema>::encode(__v, &mut __dst[1..])
                 }));
                 ref_arms.push(quote!(#tag => ::core::result::Result::Ok(#ref_id::#vid(<#ty as #blubber::Schema>::open_ref(#rest_id, #blubber::handles::check_add_u32(__base, 1)?)?))));
+                dec_arms.push(quote!(#tag => ::core::result::Result::Ok(#ref_id::#vid(<#ty as #blubber::Schema>::decode_slice(#rest_id).map_err(|__e| __e.rebase(1))?))));
                 as_muts.push(quote!(#[inline(always)] pub fn #as_fn(self) -> #blubber::Result<::core::option::Option<<#ty as #blubber::Schema>::Mut<'a>>> { self.__blubber_inner.as_variant_payload::<#ty>(#tag) }));
             }
             Shape::Multi(is_struct, specs) => {
-                let (n, lc, v_mut, v_sn) = (
+                let (n, lc, v_mut) = (
                     specs.len(),
                     format_ident!("__BLUBBER_V{vi}_LAYOUT"),
                     format_ident!("{ident}{vid}Mut"),
-                    format!("{name_str}{rn}"),
                 );
                 let lp = quote!(#ident::#lc);
                 let (le, df) = (
@@ -234,7 +251,7 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
                 );
                 layouts
                     .push(quote!(#[doc(hidden)] const #lc: (u32, u16, [u32; #n], u32, u32) = #le;));
-                desc_vs.push(v_desc(blubber, v, quote!(::core::option::Option::Some(&#blubber::identity::WireDescriptor::Struct { name: #v_sn, fixed_bytes: #lp.0, fields: #df }))));
+                desc_vs.push(v_desc(blubber, v, quote!(::core::option::Option::Some(&#blubber::identity::WireDescriptor::Struct { name: "", fixed_bytes: #lp.0, fields: #df }))));
                 min_exprs.push(quote!(1u32 + #lp.4));
                 init_vs.push(v_decl(blubber, vid, *is_struct, specs, &init_assoc, true));
                 ref_vs.push(v_decl(blubber, vid, *is_struct, specs, &ref_assoc, false));
@@ -274,6 +291,36 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
                     #(#rreads)*
                     ::core::result::Result::Ok(#rctor)
                 }));
+                let dec_inits = specs.iter().zip(&locals).map(|(f, l)| {
+                    let ty = f.ty;
+                    quote!(let mut #l: ::core::option::Option<<#ty as #blubber::Schema>::Ref<'a>> = ::core::option::Option::None;)
+                });
+                let dec_fixed = specs.iter().zip(&locals).enumerate().map(|(i, (f, l))| {
+                    let ty = f.ty;
+                    quote!(if let ::core::option::Option::Some(__w) = <#ty as #blubber::Schema>::FIXED_SIZE {
+                        let __o = #lp.2[#i];
+                        #l = ::core::option::Option::Some(<#ty as #blubber::Schema>::decode_slice(&#rest_id[__o as usize..(__o + __w) as usize]).map_err(|__e| __e.rebase(__o))?);
+                    })
+                });
+                let dec_var = specs.iter().zip(&locals).enumerate().map(|(i, (f, l))| {
+                    let ty = f.ty;
+                    quote!(if <#ty as #blubber::Schema>::FIXED_SIZE.is_none() {
+                        let (__sl, __s) = #blubber::handles::next_struct_var_slice(#rest_id, __fl, __ps, __pl, __vc, #lp.2[#i], &mut __prev)?;
+                        #l = ::core::option::Option::Some(<#ty as #blubber::Schema>::decode_slice(__sl).map_err(|__e| __e.rebase(__s))?);
+                    })
+                });
+                let dec_unwrap = locals.iter().map(|l| {
+                    quote!(let ::core::option::Option::Some(#l) = #l else { return ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidSchema, #blubber::Error::NO_OFFSET)); };)
+                });
+                let dec_hdr = emit_struct_header_check(blubber, &rest_id, &lp);
+                dec_arms.push(quote!(#tag => (|| -> #blubber::Result<#ref_id<'a>> {
+                    #dec_hdr
+                    #(#dec_inits)*
+                    #(#dec_fixed)*
+                    if __vc > 0 { let (__pl, mut __prev) = (__tot - __ps, 0u32); #(#dec_var)* }
+                    #(#dec_unwrap)*
+                    ::core::result::Result::Ok(#rctor)
+                })().map_err(|__e| __e.rebase(1))));
                 let vacc = emit_nested_mut_accessors(blubber, specs, vid.span(), false, &lp);
                 let doc_vm = format!("Mutable handle for `{name_str}::{rn}`.");
                 extra_muts.push(quote! {
@@ -334,6 +381,10 @@ pub(crate) fn expand_var_enum(item: ItemEnum, blubber: &TokenStream) -> syn::Res
                     let (&__t, #rest_id) = __b.split_first().ok_or_else(|| #blubber::Error::new(#blubber::ErrorKind::Truncated, __base))?;
                     match __t { #(#ref_arms,)* _ => ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidTag, __base)) }
                 }
+                fn decode_slice<'a>(__b: &'a [u8]) -> #blubber::Result<Self::Ref<'a>> {
+                    let (&__t, #rest_id) = __b.split_first().ok_or_else(|| #blubber::Error::new(#blubber::ErrorKind::Truncated, 0))?;
+                    match __t { #(#dec_arms,)* _ => ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::InvalidTag, 0)) }
+                }
             }
             impl #blubber::handles::MutFromRegion for #ident {
                 #[inline(always)] fn from_var_region<'a>(r: #blubber::handles::VarRegion<'a>) -> #blubber::Result<Self::Mut<'a>> { ::core::result::Result::Ok(#mut_id::from_region(r)) }
@@ -356,7 +407,7 @@ pub(crate) fn expand_fixed_enum(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
     for v in &variants {
-        let (vid, tag, rn) = (v.ident, v.tag, &v.rust_name);
+        let (vid, tag) = (v.ident, v.tag);
         match &v.shape {
             Shape::Unit => {
                 ws.push(quote!(0u32));
@@ -397,11 +448,8 @@ pub(crate) fn expand_fixed_enum(
                 let (dec_loop, enc_loop) = emit_fixed_codec_loops(blubber, &tys, &locs, &lvals);
                 let w = quote!({ 0u32 #(+ <#tys as #blubber::Fixed>::SIZE)* });
                 ws.push(w.clone());
-                let (v_sn, df) = (
-                    format!("{name_str}{rn}"),
-                    emit_struct_desc_fields(blubber, specs, true),
-                );
-                desc_vs.push(v_desc(blubber, v, quote!(::core::option::Option::Some(&#blubber::identity::WireDescriptor::Struct { name: #v_sn, fixed_bytes: #w, fields: #df }))));
+                let df = emit_struct_desc_fields(blubber, specs, true);
+                desc_vs.push(v_desc(blubber, v, quote!(::core::option::Option::Some(&#blubber::identity::WireDescriptor::Struct { name: "", fixed_bytes: #w, fields: #df }))));
                 let ctor = v_expr(&quote!(Self), vid, *is_struct, specs, &locs);
                 dec_arms.push(quote!(#tag => { let mut __o: u32 = 1; #dec_loop #blubber::handles::check_trailing_zero_padding(__b, __o)?; ::core::result::Result::Ok(#ctor) }));
                 enc_arms.push(quote!(#ctor => { __d[0] = #tag; let mut __o: u32 = 1; #enc_loop if (__o as usize) < __d.len() { __d[__o as usize..].fill(0); } }));

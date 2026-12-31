@@ -25,8 +25,8 @@ cargo add blubber                        # Anchor or plain &mut [u8] handlers
 ```
 
 - **`derive` (default):** `#[blubber::account([verus])]`, `#[blubber::record([fixed][, padded][, verus])]`, `#[blubber::newtype([verus])]`.
-- **`pinocchio`:** Pinocchio 0.12 adapter (`blubber::pinocchio::{create, open, read, verify, cpi_locked}`, persistent `Handle`, `Payer`), domain-agnostic `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
-- **`alloc`:** host-side `blubber::export_schema_json` for `blubber-codegen`.
+- **`pinocchio`:** Pinocchio 0.12 adapter (`blubber::pinocchio::{create, open, read, verify, cpi_locked}`, persistent `Handle`, `Payer`), domain-agnostic `blubber::guard` (including `guard::decode_ix`), `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
+- **`alloc`:** host-side `blubber::export_schema_json`, `blubber::export_schema_json_with_types`, and `Schema::encode_vec`.
 
 ## Try it on the host
 

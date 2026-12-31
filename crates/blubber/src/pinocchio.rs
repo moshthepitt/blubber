@@ -2,9 +2,9 @@
 //!
 //! - Persistent [`Handle<'a, A>`] (`40 B`) with monotonic `(data_len, edit_gen)` latch
 //! - Mandatory authorization closure on [`open`]; single-step atomic [`create`] with optional canonical PDA seeds
-//! - Two crisp orthogonal pairs: [`Handle::edit`] / [`Handle::edit_grow`] (mutation) and [`Handle::reserve`] / [`Handle::trim`] (persistent capacity)
-//! - Verus-verified 2-band `u64` capped rent refund (`blubber_core::rent_math`) preventing surplus/CPI-deposit siphoning
-//! - Heterogeneous 1..=4 handle [`cpi_locked`] via sealed [`CpiLockSet`] with pairwise distinctness and 2-phase fail-closed `O(1)` unlock
+//! - Editing and sizing methods: [`Handle::edit`] / [`Handle::edit_grow`] and [`Handle::reserve`] / [`Handle::trim`]
+//! - Verus-proved rent refund cap (`blubber_core::rent_math`) so surplus SOL and CPI deposits are never siphoned
+//! - [`cpi_locked`] for 1 to 4 handles (same or different account types), checking distinctness and re-validating every header before unlocking
 //! - Zero-heap `#![no_std]` [`entrypoint!`] macro for Pinocchio 0.12
 
 use core::marker::PhantomData;
@@ -342,7 +342,7 @@ impl<'a, A: Account> Handle<'a, A> {
     /// Shrinks account length to `used_len`.
     ///
     /// - `None`: shrinks without calling `Rent::get()`, returning `Ok(0)`.
-    /// - `Some(recipient)`: computes the Verus-verified 2-band capped refund,
+    /// - `Some(recipient)`: refunds only the rent freed by shrinking (proved in Verus),
     ///   leaving surplus SOL and CPI deposits untouched, keeping recipient rent-exempt,
     ///   and returning the exact lamports transferred.
     #[inline(always)]
@@ -486,7 +486,7 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// Sealed set of `1..=4` heterogeneous mutable [`Handle`]s locked across a CPI via [`cpi_locked`].
+/// Sealed set of `1..=4` mutable [`Handle`]s (same or different account types) locked across a CPI via [`cpi_locked`].
 pub trait CpiLockSet<const N: usize>: sealed::Sealed {
     #[doc(hidden)]
     type Locks;
@@ -595,11 +595,11 @@ impl_cpi_lock_tuple!(2; (A, 0, la), (B, 1, lb));
 impl_cpi_lock_tuple!(3; (A, 0, la), (B, 1, lb), (C, 2, lc));
 impl_cpi_lock_tuple!(4; (A, 0, la), (B, 1, lb), (C, 2, lc), (D, 3, ld));
 
-/// Arms `FLAG_CPI_LOCK` on `1..=4` pairwise-distinct [`Handle`]s, drops all data borrows,
-/// executes `f` with concrete `[&View; N]`, and runs a 2-phase fail-closed `O(1)` unlock.
+/// Locks `1..=4` distinct [`Handle`]s with `FLAG_CPI_LOCK`, drops all data borrows,
+/// runs `f` with `[&View; N]`, and re-checks every header in `O(1)` before clearing any lock.
 ///
-/// If any locked account was tampered with during `f`, ZERO locks are cleared (all remain
-/// fail-closed locked) and the tamper error overrides `f`'s return value.
+/// If any locked account was tampered with during `f`, zero locks are cleared and the tamper
+/// error overrides `f`'s return value.
 #[inline]
 pub fn cpi_locked<const N: usize, S: CpiLockSet<N>, R>(
     mut handles: S,

@@ -60,7 +60,9 @@ describe('Package smoke, bundle hygiene, and portable runtime checks', () => {
     const esmKit = await import('blubber-client/kit');
     const cjsKit = require('blubber-client/kit');
     assert.equal(typeof esmKit.kitAccount, 'function');
+    assert.equal(typeof esmKit.kitInstruction, 'function');
     assert.equal(typeof cjsKit.kitRegistry, 'function');
+    assert.equal(typeof cjsKit.kitInstruction, 'function');
 
     const esmJson = await import('blubber-client/json');
     const cjsJson = require('blubber-client/json');

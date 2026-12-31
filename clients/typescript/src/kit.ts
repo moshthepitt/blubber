@@ -1,13 +1,15 @@
 import {
   assertAccountExists, assertAccountsExist, fetchEncodedAccount, fetchEncodedAccounts, getBase64Encoder,
-  type Account, type Address as KitAddress, type Commitment, type DataSlice, type EncodedAccount,
-  type FetchAccountConfig, type FetchAccountsConfig, type GetAccountInfoApi, type GetMultipleAccountsApi,
-  type GetProgramAccountsApi, type GetProgramAccountsMemcmpFilter, type MaybeEncodedAccount, type Rpc, type Slot,
+  type Account, type AccountMeta, type AccountSignerMeta, type Address as KitAddress, type Commitment,
+  type DataSlice, type EncodedAccount, type FetchAccountConfig, type FetchAccountsConfig,
+  type GetAccountInfoApi, type GetMultipleAccountsApi, type GetProgramAccountsApi,
+  type GetProgramAccountsMemcmpFilter, type Instruction, type MaybeEncodedAccount, type Rpc, type Slot,
 } from '@solana/kit';
 import {
-  BlubberError,
-  type AccountRegistry, type AccountSchema, type AccountView, type AnyAccountSchema, type DecodeOptions,
-  type FieldMap, type FixedFieldsIn, type FixedFieldsOut, type RegistryDecoded, type RegistryViewed, type StructOut,
+  _j, BlubberError,
+  type AccountRegistry, type AccountSchema, type AccountView, type AnyAccountSchema, type AnySchema,
+  type DecodeOptions, type DecodeResult, type EncodeOptions, type FieldMap, type FixedFieldsIn,
+  type FixedFieldsOut, type Infer, type InferInput, type RegistryDecoded, type RegistryViewed, type StructOut,
 } from './index.js';
 
 /** 16-byte Blubber account header metadata attached to every decoded Kit account. */
@@ -36,7 +38,7 @@ export interface KitRegistryProgramConfig {
 
 const BASE64_ENC = /* @__PURE__ */ getBase64Encoder();
 const unwrapRpc = <T>(r: RpcOrClient<T>): Rpc<T> => ('rpc' in r ? r.rpc : r);
-const unwrapAddr = <T extends string>(a: AddressLike<T>): KitAddress<T> => (typeof a === 'string' ? a : a.address);
+const unwrapAddr = <T extends string>(a: AddressLike<T>): KitAddress<T> => (typeof a === 'string' ? a : a && typeof a === 'object' ? a.address : (undefined as never));
 const dopts = (maxDepth?: number): DecodeOptions | undefined => (maxDepth === undefined ? undefined : { maxDepth });
 const meta = (r: { readonly usedLen: number; readonly storageLen: number; readonly spareLen: number; readonly editGen: number }): BlubberAccountMeta =>
   ({ usedLen: r.usedLen, storageLen: r.storageLen, spareLen: r.spareLen, editGen: r.editGen });
@@ -147,7 +149,7 @@ function makeFetchers<
 }
 
 /**
- * Bind a Blubber `AccountSchema` to its owning `programAddress` with fail-closed `@solana/kit` guards
+ * Bind a Blubber `AccountSchema` to its owning `programAddress` with `@solana/kit` owner and header checks
  * (`programAddress`, `!executable`, `lamports > 0n`, `ver === 2`, `!FLAG_CLOSED`, `!FLAG_CPI_LOCK`, `disc !== [0xFF; 8]`, owned buffer snapshot).
  */
 export function kitAccount<Namespace extends string, F extends FieldMap>(schema: AccountSchema<Namespace, F>, programAddress: AddressLike) {
@@ -210,7 +212,7 @@ export function kitAccount<Namespace extends string, F extends FieldMap>(schema:
 }
 
 /**
- * Bind a multi-account `AccountRegistry` to its owning `programAddress` with fail-closed `@solana/kit` guards.
+ * Bind a multi-account `AccountRegistry` to its owning `programAddress` with `@solana/kit` owner and header checks.
  */
 export function kitRegistry<const A extends readonly AnyAccountSchema[]>(reg: AccountRegistry<A>, programAddress: AddressLike) {
   const expected = unwrapAddr(programAddress);
@@ -248,5 +250,45 @@ export function kitRegistry<const A extends readonly AnyAccountSchema[]>(reg: Ac
       }
       return out;
     },
+  };
+}
+
+/**
+ * Bind a standalone Blubber value schema (such as a `#[blubber::record]` instruction enum)
+ * to `programAddress` to build `@solana/kit` instructions and decode them after checking `programAddress`.
+ */
+export function kitInstruction<S extends AnySchema, TProgram extends string = string>(
+  schema: S,
+  programAddress: AddressLike<TProgram>,
+) {
+  const expected = unwrapAddr(programAddress);
+  if (typeof expected !== 'string') _j.f('InvalidSchema');
+  _j.a(expected);
+  const decode = (ix: Instruction, o?: DecodeOptions): Infer<S> => {
+    if (!ix || typeof ix !== 'object') return _j.f('InvalidSchema', null, 'expected instruction');
+    if (ix.programAddress !== expected) {
+      const got = typeof ix.programAddress === 'string' ? ix.programAddress : typeof ix.programAddress;
+      return _j.f('WrongOwner', null, `expected ${expected}, got ${got}`);
+    }
+    if (ix.data === undefined) return _j.f('Truncated', 0, 'missing instruction data');
+    if (!(ix.data instanceof Uint8Array)) return _j.f('InvalidSchema', null, 'invalid instruction data');
+    return schema.decode(ix.data, o) as Infer<S>;
+  };
+  const tryDecode = (ix: Instruction, o?: DecodeOptions): DecodeResult<Infer<S>> => {
+    try { return { ok: true, value: decode(ix, o) }; }
+    catch (e) { if (e instanceof BlubberError) return { ok: false, error: e }; throw e; }
+  };
+  return {
+    schema,
+    programAddress: expected,
+    build<const TAccounts extends readonly (AccountMeta | AccountSignerMeta)[] = readonly (AccountMeta | AccountSignerMeta)[]>(
+      accounts: TAccounts,
+      value: InferInput<S>,
+      o?: EncodeOptions,
+    ): Instruction<TProgram, TAccounts> & { readonly accounts: TAccounts; readonly data: Uint8Array<ArrayBuffer> } {
+      return { programAddress: expected, accounts, data: schema.encode(value as never, o) };
+    },
+    decode,
+    tryDecode,
   };
 }

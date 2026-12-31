@@ -10,13 +10,13 @@ Calling `blubber-core` primitives directly means upholding their bounds, header 
 
 `blubber-core` is `#![no_std]` and `#![forbid(unsafe_code)]`, with no runtime layout interpreter. Every core operation compiles directly to static Rust calls and verifies under Verus:
 
-- **Account envelope (`envelope`)**: 16-byte header parse/init, permanent closed tombstone (`[0xFF; 8]` + `FLAG_CLOSED`), 2-phase fail-closed CPI lock (`FLAG_CPI_LOCK`), and wrapping `edit_gen` commits.
+- **Account envelope (`envelope`)**: 16-byte header parse/init, permanent closed tombstone (`[0xFF; 8]` + `FLAG_CLOSED`), CPI lock (`FLAG_CPI_LOCK`), and wrapping `edit_gen` commits.
 - **Verified codecs (`codec`)**: Unaligned LE codecs, canonical NaN `f32`/`f64`, `WireAddress`, `FixedOption<T>`, and offset-indexed `WireFixed` / `WireKey` traits backing `#[blubber::account(verus)]`.
 - **Overlap-safe byte splicing (`moves`, `splice`, `struct_dir`)**: `vstd`-verified `slice::copy_within` mover, recursive narrow/wide directory patching, `sol_memmove` struct-directory parking, and unbounded-depth schema preservation proofs (`proofs/preservation.rs`).
 - **32-item chunked collections (`chunked_list`, `utf8`)**: Compact 2-byte inner offsets auto-widening to 4-byte offsets past 32,767 B, chunk-batched UTF-8 checks, and full 2-layer item-preservation framing across every mutator.
-- **Sorted fixed collections, migrations & rent maths (`strided`, `map_ops`, `transform`, `rent_math`, `disjoint`, `search`, `words`, `encode`, `arithmetic`, `error`)**: Canonical wire-key strided `List`/`Map`/`Set` operations, stale-byte-proof zero-filling account migrations, 2-band surplus-safe rent refund caps, disjoint index checks, and 33 contiguous `ErrorKind` codes (`0xB101..=0xB121`).
+- **Sorted fixed collections, migrations & rent maths (`strided`, `map_ops`, `transform`, `rent_math`, `disjoint`, `search`, `words`, `encode`, `arithmetic`, `error`)**: Canonical wire-key strided `List`/`Map`/`Set` operations, stale-byte-proof zero-filling account migrations, surplus-safe rent refund caps, disjoint index checks, and 33 contiguous `ErrorKind` codes (`0xB101..=0xB121`).
 
-See the [crate rustdoc](https://docs.rs/blubber-core/0.8.0/blubber_core/) for module-level API examples.
+See the [crate rustdoc](https://docs.rs/blubber-core/0.8.1/blubber_core/) for module-level API examples.
 
 ## Auditor scope
 

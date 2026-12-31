@@ -78,7 +78,7 @@ pub fn append_prepaid(program_id: &Address, state: &mut AccountView, state_seeds
 
 ## Trim and refund rent
 
-Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Call `handle.trim(None)` to shrink without calling `Rent::get()`, or `handle.trim(Some(recipient))` for a Verus-verified 2-band capped refund that protects surplus SOL and CPI deposits and keeps dust recipients rent-exempt:
+Shrinking a collection only lowers `used_len`, turning freed space into spare bytes. Call `handle.trim(None)` to shrink without calling `Rent::get()`, or `handle.trim(Some(recipient))` to refund only the rent freed by shrinking (proved in Verus), keeping surplus SOL and CPI deposits untouched and keeping dust recipients rent-exempt:
 
 ```rust,no_run
 use blubber::{guard, pinocchio, pinocchio_sdk::{AccountView, ProgramResult}, prelude::*};
@@ -212,8 +212,8 @@ fn main() -> blubber::Result<()> {
         book.scores().extend(&[50, 60])?;
         {
             let mut scores = book.scores();
-            let [mut a, mut b, mut c] = scores.get_disjoint_mut([0, 2, 5])?;
-            a.set(a.get() + 1); b.set(b.get() + 2); c.set(c.get() + 3);
+            let [mut first, mut third, mut sixth] = scores.get_disjoint_mut([0, 2, 5])?;
+            first.set(first.get() + 1); third.set(third.get() + 2); sixth.set(sixth.get() + 3);
         }
         book.labels().upsert("bid", 65)?;
         book.tag().set_some("live")?;
@@ -242,9 +242,9 @@ fn main() -> blubber::Result<()> {
 
 ## Call another program
 
-Wrap cross-program calls in `pinocchio::cpi_locked(&mut handle, |[state]| ...)` (or a tuple of 2–4 heterogeneous `&mut Handle`s): Blubber checks pairwise distinctness, sets `FLAG_CPI_LOCK` (`bytes[13] |= 0x02`) and drops borrows, rejects re-entrant opens with `ErrorKind::CpiLocked`, and performs a 2-phase fail-closed `O(1)` unlock on return.
+Wrap cross-program calls in `pinocchio::cpi_locked(&mut handle, |[state]| ...)` (or a tuple of 2 to 4 `&mut Handle` values of different account types). Blubber checks that no two handles share an address, sets `FLAG_CPI_LOCK` (`bytes[13] |= 0x02`) and drops borrows during the CPI, rejects re-entrant opens with `ErrorKind::CpiLocked`, and re-checks every account header before unlocking any handle on return.
 
-To edit two Blubber accounts in one instruction, check `guard::require_distinct(&[a.address(), b.address()])?`, open both handles, and nest `ha.edit(|mut first| hb.edit(|mut second| ...))`. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
+To edit two Blubber accounts in one instruction, check `guard::require_distinct(&[first.address(), second.address()])?`, open both handles, and nest `first_handle.edit(|mut first| second_handle.edit(|mut second| ...))`. Closing, trimming or calling a CPI never resets Solana's 10,240-byte per-instruction growth cap.
 
 ## Migrate a Borsh account
 
@@ -288,3 +288,69 @@ pub fn decode_queue(owner: &Address, program_id: &Address, executable: bool, dat
 ```
 
 For TypeScript frontends and `@solana/kit`, export `&[Queue::EXPORT]` with `blubber::export_schema_json` (host `alloc`), generate `schema.ts` with [`blubber-codegen`](../tools/blubber-codegen/README.md) (`blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json`), and decode with [`blubber-client`](../clients/typescript/README.md#quickstart).
+
+## Typed instruction payloads with `#[blubber::record]`
+
+Define your program's instructions once as a `#[blubber::record]` `#[repr(u8)]` enum (reusing account state records and newtypes directly). Blubber encodes them as `[tag: u8][payload...]` with no 16-byte account header, zero heap allocation, and zero `unsafe`:
+
+```rust
+use blubber::prelude::*;
+
+#[blubber::record(fixed)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Side {
+    Bid = 0,
+    Ask = 1,
+}
+
+/// Put wide payloads (> 48 B) in a variable `#[blubber::record]` struct so
+/// `MarketIxRef<'a>` stays small (`<= 40 B`) on Solana's 4 KiB SBF stack.
+#[blubber::record]
+pub struct OrderParams {
+    pub market: Address,
+    pub side: Side,
+    pub price: u64,
+    pub qty: u64,
+    pub memo: Str,
+}
+
+#[blubber::record]
+#[repr(u8)]
+pub enum MarketIx {
+    Close = 0,
+    Deposit { amount: u64 } = 1,
+    PlaceOrder(OrderParams) = 2,
+    Execute { calldata: List<u8> } = 3,
+}
+
+fn main() -> blubber::Result<()> {
+    // Host tests (`alloc`): encode straight to `Vec<u8>`
+    let encoded = MarketIx::encode_vec(&MarketIxInit::Execute {
+        calldata: &[0xDE, 0xAD, 0xBE, 0xEF],
+    })?;
+
+    // On-chain (Pinocchio): `guard::decode_ix::<MarketIx>(data)?` validates the full slice
+    // and maps bad bytes to `ProgramError::InvalidInstructionData`.
+    // Off-chain or generic `&[u8]`: `MarketIx::decode_slice(&encoded)?`
+    match MarketIx::decode_slice(&encoded)? {
+        MarketIxRef::Execute { calldata } => {
+            assert_eq!(calldata.as_slice()?, &[0xDE, 0xAD, 0xBE, 0xEF]);
+        }
+        _ => unreachable!(),
+    }
+
+    // Zero-heap CPI encoding into a stack buffer (writes zero bytes if the buffer is too small)
+    let mut buffer = [0u8; 64];
+    let len = MarketIx::encode_slice(&MarketIxInit::Deposit { amount: 500 }, &mut buffer)?;
+    assert_eq!(len, 9);
+    assert!(matches!(
+        MarketIx::decode_slice(&buffer[..len])?,
+        MarketIxRef::Deposit { amount: 500 }
+    ));
+    Ok(())
+}
+```
+
+- **Keep SBF stack frames small:** Mark each instruction handler `#[inline(never)]`, and put payloads with more than 48 bytes of fixed fields in a variable `#[blubber::record]` struct (its `Ref` view is only `24 B` on the stack).
+- **TypeScript and Codama:** Export instruction enums alongside accounts with `blubber::export_schema_json_with_types(&[Market::EXPORT], &[MarketIx::WIRE_DESCRIPTOR])`, run `blubber-codegen --kit --out-ts ts/schema.ts --out-codama ts/codama.ts blubber-schema.json`, and encode or decode in TypeScript with `MarketIxSchema.encode({ __kind: 'Deposit', amount: 500n })` or `kitInstruction(MarketIxSchema, programAddress)` from `blubber-client/kit` (which checks the program address before decoding).

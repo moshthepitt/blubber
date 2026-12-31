@@ -1,4 +1,4 @@
-//! Unified auto-specialising Blubber collections (`List<T>`, `Map<K, V>`, `Set<K>`).
+//! Growable Blubber collections (`List<T>`, `Map<K, V>`, `Set<K>`).
 //!
 //! - `List<T>`: packed flat (`[count] + count * T::SIZE`) when `T: Fixed`; chunked (`B = 32`) when `T` is variable.
 //! - `Map<K, V>`: packed sorted flat when both `K` and `V` are fixed; chunked sorted (`B = 32`) otherwise.
@@ -32,6 +32,14 @@ macro_rules! impl_collection_common {
         pub struct $ref_ty<'a, $($rparam)*> { bytes: &'a [u8], base: u32, _marker: core::marker::PhantomData<$marker> }
         impl<$($igen)*> Copy for $ref_ty<'_, $($arg),*> {}
         impl<$($igen)*> Clone for $ref_ty<'_, $($arg),*> { #[inline(always)] fn clone(&self) -> Self { *self } }
+        impl<$($igen)*> core::fmt::Debug for $ref_ty<'_, $($arg),*> {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.debug_struct(stringify!($ref_ty))
+                    .field("len", &self.len())
+                    .field("base", &self.base)
+                    .finish()
+            }
+        }
         impl<$($igen)*> $ref_ty<'_, $($arg),*> {
             /// Returns the number of stored elements.
             #[inline(always)] pub fn len(&self) -> blubber_core::Result<u32> { super::count_hdr(self.bytes).map_err(|e| e.rebase(self.base)) }

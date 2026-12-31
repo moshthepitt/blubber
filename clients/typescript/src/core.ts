@@ -17,7 +17,6 @@ const CHUNK_SIZE = 32;
 const U32 = 0xffff_ffff;
 export const U64 = 0xffff_ffff_ffff_ffffn;
 export const U8 = (n: number | ArrayLike<number>): Uint8Array<ArrayBuffer> => new Uint8Array(n as any);
-const EMPTY = /* @__PURE__ */ U8(0);
 const DEC = /* @__PURE__ */ new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const ENC = /* @__PURE__ */ new TextEncoder();
 const LE = /* @__PURE__ */ new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -135,6 +134,9 @@ function decodeUtf8(b: Uint8Array, abs: number): string {
 export const encodeUtf8 = (v: unknown): Uint8Array => (req(typeof v === 'string' && v.isWellFormed(), 'InvalidUtf8'), ENC.encode(v));
 const chkZero = (b: Uint8Array, s: number, abs: number): void => { for (let i = s; i < b.length; i++) req(!b[i], 'InvalidPadding', abs + i); };
 const reqLen = (a: number, e: number, abs: number, td = 0): void => { req(a >= e, 'Truncated', abs + td); req(a === e, 'InvalidBoundary', abs + e); };
+const flatLen = (n: number, st: number): number => chk32(4 + chk32(n * st));
+const reqFlat = (len: number, n: number, st: number, abs: number): void => reqLen(len, flatLen(n, st), abs, 4);
+const chkColl = (b: Uint8Array, abs: number): number => (req(b.length >= 4, 'Truncated', abs), u32(b, 0));
 const rdFloat = (f64: boolean, b: Uint8Array, abs: number): number => {
   FU.set(b);
   const v = f64 ? FD.getFloat64(0, true) : FD.getFloat32(0, true);
@@ -160,7 +162,7 @@ export function parseEnvelope(b: Uint8Array, disc: Uint8Array, minLen: number, i
   req(actual !== U64, 'Closed', 0); req(actual === discU64(disc), 'Discriminator', 0);
   req(b[12] === 2, 'UnsupportedVersion', 12);
   const f = b[13]!;
-  req(!(f & ~3), 'InvalidFlags', 13); req(!(f & 1), 'Closed', 13); req(!(f & 2), 'CpiLocked', 13);
+  if (f) fail(f & ~3 ? 'InvalidFlags' : f & 1 ? 'Closed' : 'CpiLocked', 13);
   const usedLen = u32(b, 8);
   req(usedLen >= minLen && (storageLen === null || usedLen <= storageLen) && (!isFixed || usedLen === minLen), 'UsedLength', 8);
   return { usedLen, flags: f, editGen: u16(b, 14) };
@@ -169,8 +171,6 @@ export function parseEnvelope(b: Uint8Array, disc: Uint8Array, minLen: number, i
 // --- Shared Blubber Directory & Chunked (B = 32) Primitives ---
 
 const rdW = (b: Uint8Array, o: number, w: boolean): number => (w ? u32 : u16)(b, o);
-const dirAt = (b: Uint8Array, s: number, i: number, n: number, plen: number, w: boolean): number =>
-  i === n - 1 ? plen : rdW(b, s + i * (w ? 4 : 2), w);
 const valEnds = (b: Uint8Array, s: number, n: number, lim: number, abs: number, w = true): number => {
   let p = 0;
   for (let at = s, st = w ? 4 : 2; n--; at += st) { const e = rdW(b, at, w); req(e >= p && e <= lim, 'InvalidBoundary', abs + at); p = e; }
@@ -228,7 +228,7 @@ function* iterChunkedSpans(b: Uint8Array, count: number, abs: number, utf8 = fal
     let ok = false;
     if (utf8) try { DEC.decode(sub(b, ps, ps + plen)); ok = true; } catch {}
     for (let i = 0, p = 0; i < n; i++) {
-      const e = dirAt(b, cs + 2, i, n, plen, w);
+      const e = i === n - 1 ? plen : rdW(b, cs + 2 + i * (w ? 4 : 2), w);
       if (ok && i < n - 1 && e > 0 && e < plen) req((b[ps + e]! & 0xc0) !== 0x80, 'InvalidUtf8', abs + ps + e);
       yield [ps + p, ps + e];
       p = e;
@@ -260,7 +260,7 @@ function* iterAssoc(
   let idx = 0, po = 0, pl = 0;
   if (kw !== null && vw !== null) {
     const st = chk32(kw + vw);
-    reqLen(b.length, chk32(4 + chk32(len * st)), abs, 4);
+    reqFlat(b.length, len, st, abs);
     for (let pos = 4; idx < len; idx++, pos += st) {
       const k = decodeNode(ks, sub(b, pos, pos + kw), abs + pos, d, true);
       if (idx) reqAsc(b, pos - st, kw, pos, kw, abs);
@@ -295,11 +295,12 @@ export function decodeNode(s: AnySchema, b: Uint8Array, abs: number, depth: numb
   req(depth > 0, 'DepthExceeded');
   const a = s as any, t = a.t as number, fw = s.fixedWidth, d = depth - 1, len = b.length;
   const at = (fs: AnySchema, x: number, y: number, dd = d, k = false) => decodeNode(fs, sub(b, x, y), abs + x, dd, k);
-  if (t <= 2) return reqLen(len, a.width, abs), readInt(b, a.width, t === 2, ko);
-  if (t === 3) return reqLen(len, 1, abs), req(b[0]! <= 1, 'InvalidBool', abs), b[0] === 1;
-  if (t === 4) return reqLen(len, 32, abs), encodeBase58(b);
+  if (t <= 4 || t === 13 || t === 14) reqLen(len, fw!, abs);
+  if (t <= 2) return readInt(b, a.width, t === 2, ko);
+  if (t === 3) return req(b[0]! <= 1, 'InvalidBool', abs), b[0] === 1;
+  if (t === 4) return encodeBase58(b);
   if (t === 5) return decodeUtf8(b, abs);
-  if (t === 13 || t === 14) return reqLen(len, fw!, abs), rdFloat(t === 14, b, abs);
+  if (t === 13 || t === 14) return rdFloat(t === 14, b, abs);
   if (t === 10) return decodeNode(a.repr, b, abs, d, ko);
   if (t === 12) {
     const ew = a.elem.fixedWidth as number, out: unknown[] = [];
@@ -316,11 +317,10 @@ export function decodeNode(s: AnySchema, b: Uint8Array, abs: number, depth: numb
     return a.tagged ? { __option: 'Some', value: v } : v;
   }
   if (t === 7) {
-    req(len >= 4, 'Truncated', abs);
-    const count = u32(b, 0), elem = a.elem as AnySchema, ew = elem.fixedWidth;
+    const count = chkColl(b, abs), elem = a.elem as AnySchema, ew = elem.fixedWidth;
     if (!count) return reqLen(len, 4, abs), [];
-    if (ew !== null) { reqLen(len, chk32(4 + chk32(count * ew)), abs, 4); req(d > 0, 'DepthExceeded'); }
-    else req(d > 0, 'DepthExceeded');
+    if (ew !== null) reqFlat(len, count, ew, abs);
+    req(d > 0, 'DepthExceeded');
     const out: unknown[] = [];
     try {
       if (ew !== null) for (let i = 0; i < count; i++) out.push(at(elem, 4 + i * ew, 4 + (i + 1) * ew));
@@ -329,8 +329,7 @@ export function decodeNode(s: AnySchema, b: Uint8Array, abs: number, depth: numb
     return out;
   }
   if (t === 8 || t === 15) {
-    req(len >= 4, 'Truncated', abs);
-    const isSet = t === 15, count = u32(b, 0), ks = a.key as AnySchema, vs = isSet ? null : (a.value as AnySchema);
+    const isSet = t === 15, count = chkColl(b, abs), ks = a.key as AnySchema, vs = isSet ? null : (a.value as AnySchema);
     const wrap = (o: unknown[]) => a.as === 'set' ? new Set(o) : a.as === 'map' ? new Map(o as [unknown, unknown][]) : o;
     if (!count) return reqLen(len, 4, abs), wrap([]);
     const out: unknown[] = [];
@@ -448,7 +447,7 @@ export function enc(s: AnySchema, val: unknown, depth: number, strict: boolean, 
     try {
       for (const item of val as Iterable<unknown>) {
         const kb = enc(ks, isSet ? item : (req(Array.isArray(item) && item.length >= 2), item[0]), d, false, true);
-        raw.push([kb, isSet ? EMPTY : enc(vs!, (item as unknown[])[1], d, strict)]);
+        raw.push([kb, isSet ? U8(0) : enc(vs!, (item as unknown[])[1], d, strict)]);
       }
     } catch (e) { prependErrorPath(e, raw.length); }
     const n = chk32(raw.length);
@@ -456,9 +455,7 @@ export function enc(s: AnySchema, val: unknown, depth: number, strict: boolean, 
     if (!strict) raw.sort((x, y) => cmpU8(x[0], y[0]));
     for (let i = 1; i < n; i++) { const c = cmpU8(raw[i - 1]![0], raw[i]![0]); req(c < 0, strict && c > 0 ? 'UnsortedKeys' : 'DuplicateKey'); }
     if (kw !== null && vw !== null) {
-      const st = chk32(kw + vw), out = U8(chk32(4 + chk32(n * st))); w32(out, 0, n);
-      for (let i = 0, p = 4; i < n; i++, p += st) { out.set(raw[i]![0], p); if (!isSet) out.set(raw[i]![1], p + kw); }
-      return out;
+      const out = concat(raw.flat(), 4); return w32(out, 0, n), out;
     }
     return packChunks(raw.map(([kb, vb]) => {
       if (isSet) return kb;
@@ -501,15 +498,18 @@ export function encodeAccountFrame<F extends FieldMap>(acct: AccountSchema<strin
   const used = chk32(16 + pay.length), stor = chk32(opts?.storageLen ?? used);
   req(stor >= used, 'Capacity');
   const f = U8(stor);
-  f.set(acct.discriminator, 0); w32(f, 8, used); f[12] = 2; w16(f, 14, eg); f.set(pay, 16);
-  return f;
+  return f.set(acct.discriminator, 0), w32(f, 8, used), f[12] = 2, w16(f, 14, eg), f.set(pay, 16), f;
 }
 
-/** Atomically encode a Blubber account into `target` at `offset` (zero partial writes on error). */
+/** Copy `frame` into `target` at `offset`. Checks bounds first so nothing is written on a `Capacity` error. */
+export function putBytes(frame: Uint8Array, target: Uint8Array, offset: number): number {
+  req(inRange(offset, 0, target.length) && offset + frame.length <= target.length, 'Capacity', offset);
+  return target.set(frame, offset), offset + frame.length;
+}
+
+/** Encode a Blubber account into `target` at `offset`. Checks capacity first so nothing is written on error. */
 export function encodeAccountInto<F extends FieldMap>(acct: AccountSchema<string, F>, value: InferInput<AccountSchema<string, F>>, target: Uint8Array, offset = 0, opts?: AccountEncodeOptions): number {
-  const f = encodeAccountFrame(acct, value, opts);
-  req(inRange(offset, 0, target.length) && offset + f.length <= target.length, 'Capacity', offset);
-  return target.set(f, offset), offset + f.length;
+  return putBytes(encodeAccountFrame(acct, value, opts), target, offset);
 }
 
 // --- Unified View Engine (Lazy-by-Default `viewAccount` + Full-Scan `viewAccountVerified`) ---
@@ -534,9 +534,8 @@ function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number, verif
     };
   }
   if (t === 7) {
-    req(b.length >= 4, 'Truncated', abs);
-    const len = u32(b, 0), elem = a.elem as AnySchema, ew = elem.fixedWidth;
-    if (ew !== null) reqLen(b.length, chk32(4 + chk32(len * ew)), abs, 4); else if (!len) reqLen(b.length, 4, abs);
+    const len = chkColl(b, abs), elem = a.elem as AnySchema, ew = elem.fixedWidth;
+    if (ew !== null) reqFlat(b.length, len, ew, abs); else if (!len) reqLen(b.length, 4, abs);
     const span = (i: number): readonly [number, number] => {
       req(inRange(i, 0, len - 1), 'IndexOutOfBounds');
       if (ew !== null) return [4 + i * ew, 4 + (i + 1) * ew];
@@ -561,11 +560,10 @@ function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number, verif
     return v;
   }
   if (t === 8 || t === 15) {
-    req(b.length >= 4, 'Truncated', abs);
-    const isSet = t === 15, len = u32(b, 0), ks = a.key as AnySchema, vs = isSet ? null : (a.value as AnySchema);
+    const isSet = t === 15, len = chkColl(b, abs), ks = a.key as AnySchema, vs = isSet ? null : (a.value as AnySchema);
     const kw = ks.fixedWidth, vw = vs ? vs.fixedWidth : 0, flat = kw !== null && vw !== null;
     if (!len) reqLen(b.length, 4, abs);
-    else if (flat) reqLen(b.length, chk32(4 + chk32(len * chk32(kw + vw))), abs, 4);
+    else if (flat) reqFlat(b.length, len, chk32(kw + vw), abs);
     const find = (k: unknown): readonly [number, number] | null => {
       const kb = enc(ks, k, depth - 1, false, true);
       if (!len) return null;
@@ -580,7 +578,7 @@ function viewNode(s: AnySchema, b: Uint8Array, abs: number, depth: number, verif
       for (const [k, v0, v1] of iterAssoc(b, len, ks, vs, abs, depth - 1, isSet))
         yield mode === 0 ? k : mode === 1 ? valAt(v0, v1) : [k, valAt(v0, v1)] as const;
     }
-    const keys = () => iter(0), arr = () => { const d: any = dec(); return Array.isArray(d) ? d : [...d]; };
+    const keys = () => iter(0), arr = () => [...(dec() as Iterable<unknown>)];
     const base = { bytes: b, len, validate: val, has: (k: unknown) => find(k) !== null };
     if (isSet) return Object.assign(base, { values: keys, [Symbol.iterator]: keys, toArray: arr });
     const entries = () => iter(2);
@@ -596,7 +594,7 @@ const openV = (s: AnySchema, input: ReadonlyUint8Array | Uint8Array, verified: b
   const b = asBytes(input).slice(), d = checkDepth(o?.maxDepth ?? acct?.maxDepth ?? 16, s.depth); chk32(b.length);
   const h = acct && parseEnvelope(b, acct.discriminator, acct.minAccountLen, s.fixedWidth !== null, b.length);
   const v = viewNode(s, h ? sub(b, 16, h.usedLen) : b, h ? 16 : 0, d, verified);
-  return h ? { ...(v as object), ...envMeta(h, b.length) } : v;
+  return h ? Object.assign(v as object, envMeta(h, b.length)) : v;
 };
 
 /** Open a lazy view over a standalone Blubber value (validates on demand; call `.validate()` for full scan). */

@@ -508,7 +508,7 @@ describe('Live LiteSVM E2E: Rust export_schema_json -> blubber-codegen --kit -> 
       assert.equal(fetchedDemo.data.counter, 1n);
       assert.equal(fetchedDemo.data.opt_code, 77);
       assert.equal(fetchedDemo.data.note, 'grew after physical shrink');
-      assert.deepEqual(fetchedDemo.data.status, { __kind: 'Active', value: { score: 99n, memo: 'updated' } });
+      assert.deepEqual(fetchedDemo.data.status, { __kind: 'Active', score: 99n, memo: 'updated' });
 
       // 3. Generated AccountsRegistry + kitRegistry dispatch across both programs
       const rawDemo = client.svm.getAccount(demo.address);

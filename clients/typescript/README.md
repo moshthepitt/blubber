@@ -2,8 +2,8 @@
 
 Read, encode and lazily view [Blubber](https://github.com/moshthepitt/blubber) Solana accounts in TypeScript, and fetch them safely with `@solana/kit`.
 
-- **Tiny single JS/TS bundle:** `~9.9 KiB` gzipped (`10,090 B`, no `node:*` built-ins or `Buffer`; 2 audited pure-JS deps: `@noble/hashes` and `@scure/base`) for browser, Node, Bun and Deno. Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB gzipped each.
-- **Zero-drift codegen:** Generate `schema.ts`, `@solana/kit` helpers, and Codama adapters straight from Rust with `blubber-codegen`, with discriminator and layout contracts baked in.
+- **Tiny single JS/TS bundle:** under `10 KiB` gzipped (`<= 10,240 B`, no `node:*` built-ins or `Buffer`; 2 audited pure-JS deps: `@noble/hashes` and `@scure/base`) for browser, Node, Bun and Deno. Optional `blubber-client/kit` and `blubber-client/json` subpaths are under 2 KiB gzipped each.
+- **Generated straight from Rust:** Run `blubber-codegen` to emit `schema.ts`, `@solana/kit` helpers, and Codama adapters directly from compiled Rust types, with discriminator and layout checks baked in.
 - **Lazy views by default:** Read one field or map entry straight from raw account bytes in `O(1)` header time, validating each touched path on demand, or run a full upfront scan with `viewVerified`.
 
 ## Install
@@ -18,7 +18,7 @@ cargo install blubber-codegen    # Optional: generate schema.ts straight from Ru
 
 ### 1. Generate from Rust and fetch with `@solana/kit`
 
-Export `blubber-schema.json` from a host test (`blubber::export_schema_json`, requires `alloc`), then run:
+Export `blubber-schema.json` from a host test (`blubber::export_schema_json`, or `blubber::export_schema_json_with_types` to include standalone instruction enums and records; requires `alloc`), then run:
 
 ```bash
 blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json
@@ -59,7 +59,23 @@ lazy.validate();                                                     // optional
 const verified = viewAccountVerified(Queue, bytes);                  // snapshots + full upfront validation (also Queue.viewVerified(bytes))
 ```
 
-### 3. Hand-written schemas (without codegen)
+### 3. Encode and decode standalone values and instructions
+
+Every `b.*` schema (including generated `#[blubber::record]` instruction enums) has `.encode`, `.decode`, `.tryDecode`, and `.codec` (`@solana/codecs` / Codama compatible):
+
+```ts
+import { kitInstruction } from 'blubber-client/kit';
+import { MarketIxSchema } from './schema.js';
+
+const bytes = MarketIxSchema.encode({ __kind: 'Deposit', amount: 500n });
+const decoded = MarketIxSchema.decode(bytes);
+
+const marketIx = kitInstruction(MarketIxSchema, programAddress);
+const ix = marketIx.build(accounts, { __kind: 'Deposit', amount: 500n });
+const parsed = marketIx.decode(ix); // checks programAddress before decoding
+```
+
+### 4. Hand-written schemas (without codegen)
 
 ```ts
 import { b, type Infer } from 'blubber-client';
@@ -90,7 +106,7 @@ export type QueueData = Infer<typeof Queue>;
 | `Map<K, V>` | `b.map(K, V, { as? })` | `readonly [K, V][]` or `ReadonlyMap<K, V>` (`{ as: 'map' }`) |
 | `Set<K>` | `b.set(K, { as? })` | `readonly K[]` or `ReadonlySet<K>` (`{ as: 'set' }`) |
 | `#[blubber::record]` / `#[blubber::record(fixed)]` | `b.struct({...}, { wireNames? })`, `b.fixedStruct({...})` | plain object |
-| `#[blubber::record]` enum | `b.enum([...])`, `b.fixedEnum([...], { padded? })` | `{ __kind, ... }` (`blubber-codegen` wraps payload variants under `{ __kind, value }`) |
+| `#[blubber::record]` enum | `b.enum([...])`, `b.fixedEnum([...], { padded? })` | `{ __kind }` (unit), `{ __kind, value }` (single-field tuple), `{ __kind, 0, 1, ... }` (multi-field tuple), or `{ __kind, ...fields }` (struct variant) |
 
 ## Lossless JSON (`blubber-client/json`)
 

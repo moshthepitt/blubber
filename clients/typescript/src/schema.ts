@@ -1,12 +1,14 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  asBytes, checkDepth, chk32, decodeFixedFields, decodeNode, discU64, enc, encodeAccountFrame,
-  encodeAccountInto, encodeBase58, encodeBase64, encodeUtf8, envMeta, HEADER_LEN, getMeta, hasOwn,
-  inRange, isObj, isValidDisc, mapGet, mapHas, MAX_DEPTH, META, parseEnvelope, req, sub, toHex,
-  U8, U64, viewAccount, viewAccountVerified, WIRE_VERSION,
-  type AccountEncodeOptions, type AccountEnvelope, type AccountView, type Address, type Base58EncodedBytes,
-  type Base64EncodedBytes, type DecodeOptions, type DecodeResult, type EnumMeta, type FixedPrefixDecodeOptions,
-  type FixedPrefixEnvelope, type ReadonlyUint8Array, type StructMeta,
+  asBytes, checkDepth, chk32, decodeFixedFields, decodeNode, decodeValue, discU64, enc,
+  encodeAccountFrame, encodeAccountInto, encodeBase58, encodeBase64, encodeUtf8, encodeValue,
+  envMeta, HEADER_LEN, getMeta, hasOwn, inRange, isObj, isValidDisc, mapGet, mapHas, MAX_DEPTH,
+  META, parseEnvelope, putBytes, req, sub, toHex, U8, U64, viewAccount, viewAccountVerified,
+  WIRE_VERSION,
+  type AccountEncodeOptions, type AccountEnvelope, type AccountView, type Address,
+  type Base58EncodedBytes, type Base64EncodedBytes, type DecodeOptions, type DecodeResult,
+  type EncodeOptions, type EnumMeta, type FixedPrefixDecodeOptions, type FixedPrefixEnvelope,
+  type ReadonlyUint8Array, type StructMeta,
 } from './core.js';
 import { BlubberError, prependErrorPath } from './errors.js';
 
@@ -22,7 +24,18 @@ export const isSome = <T>(o: TaggedOption<T>): o is { readonly __option: 'Some';
 export const isNone = <T>(o: TaggedOption<T>): o is { readonly __option: 'None' } => !isSome(o);
 export const unwrapOption = <T>(o: TaggedOption<T>): T | null => (isSome(o) ? o.value : null);
 
-export interface SchemaBase<TOut, TIn = TOut> { readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn }; readonly fixedWidth: number | null; readonly minSize: number; readonly depth: number; }
+/** Encode, decode, and codec helpers available on every standalone Blubber schema. */
+export interface SchemaMethods<TOut, TIn = TOut> {
+  /** Encode `value` into a fresh `Uint8Array`. */
+  encode(value: TIn, opts?: EncodeOptions): Uint8Array<ArrayBuffer>;
+  /** Validate and decode an exact byte slice, throwing `BlubberError` on invalid bytes. */
+  decode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): TOut;
+  /** Validate and decode an exact byte slice, returning `{ ok, value | error }` instead of throwing. */
+  tryDecode(bytes: ReadonlyUint8Array | Uint8Array, opts?: DecodeOptions): DecodeResult<TOut>;
+  /** `@solana/codecs` / Codama-compatible encoder and decoder for this schema. */
+  readonly codec: BlubberCodec<TIn, TOut>;
+}
+export interface SchemaBase<TOut, TIn = TOut> extends SchemaMethods<TOut, TIn> { readonly [TYPE_BRAND]?: { readonly out: TOut; readonly in: TIn }; readonly fixedWidth: number | null; readonly minSize: number; readonly depth: number; }
 export interface UnsignedSchema<T extends number | bigint, W extends 1 | 2 | 4 | 8 | 16 = 1 | 2 | 4 | 8 | 16> extends SchemaBase<T, T> { readonly kind: 'unsigned'; readonly fixedWidth: W; readonly width: W; }
 export interface SignedSchema<T extends number | bigint, W extends 1 | 2 | 4 | 8 | 16 = 1 | 2 | 4 | 8 | 16> extends SchemaBase<T, T> { readonly kind: 'signed'; readonly fixedWidth: W; readonly width: W; }
 export interface BoolSchema extends SchemaBase<boolean> { readonly kind: 'bool'; readonly fixedWidth: 1; }
@@ -68,14 +81,14 @@ export type AnyVariant = VariantDef<string, unknown, unknown, unknown>;
 export type VariantOut<V> = V extends { readonly [TYPE_BRAND]?: { readonly out: infer O } } ? O : never;
 export type VariantIn<V> = V extends { readonly [TYPE_BRAND]?: { readonly in: infer I } } ? I : never;
 export interface EnumOptions { readonly padded?: boolean; readonly wireNames?: Readonly<Record<string, string>>; }
-export interface EnumSchema<V extends readonly AnyVariant[] = readonly AnyVariant[], Fixed extends boolean = boolean> { readonly [TYPE_BRAND]?: { readonly out: VariantOut<V[number]>; readonly in: VariantIn<V[number]>; readonly variants: V }; readonly kind: 'enum'; readonly fixedWidth: Fixed extends true ? number : null; readonly minSize: number; readonly depth: number; readonly rule: 1 | 2 | 3; readonly variants: readonly ResolvedVariantDef[]; }
+export interface EnumSchema<V extends readonly AnyVariant[] = readonly AnyVariant[], Fixed extends boolean = boolean> extends SchemaMethods<VariantOut<V[number]>, VariantIn<V[number]>> { readonly [TYPE_BRAND]?: { readonly out: VariantOut<V[number]>; readonly in: VariantIn<V[number]>; readonly variants: V }; readonly kind: 'enum'; readonly fixedWidth: Fixed extends true ? number : null; readonly minSize: number; readonly depth: number; readonly rule: 1 | 2 | 3; readonly variants: readonly ResolvedVariantDef[]; }
 
 export type AnySchema =
   | UnsignedSchema<number> | UnsignedSchema<bigint> | SignedSchema<number> | SignedSchema<bigint>
   | BoolSchema | F32Schema | F64Schema | AddressSchema | StrSchema | ArraySchema<any> | NewtypeSchema<any>
-  | OptionSchema<AnySchema, boolean> | FixedOptionSchema<AnyFixedSchema, boolean>
-  | ListSchema<AnySchema> | MapSchema<AnyKeySchema, AnySchema, MapMode> | SetSchema<AnyKeySchema, SetMode>
-  | StructSchema<FieldMap> | EnumSchema<readonly AnyVariant[]>;
+  | OptionSchema<any, boolean> | FixedOptionSchema<any, boolean>
+  | ListSchema<any> | MapSchema<any, any, MapMode> | SetSchema<any, SetMode>
+  | StructSchema<FieldMap> | EnumSchema<any>;
 export type AnyFixedSchema = AnySchema & { readonly fixedWidth: number };
 export type Schema<TOut = unknown, TIn = TOut> = SchemaBase<TOut, TIn>;
 export type Infer<S> = S extends { readonly [TYPE_BRAND]?: { readonly out: infer O } } ? O : never;
@@ -91,8 +104,8 @@ export interface DataSlice { readonly offset: number; readonly length: number; }
 export type Base64MemcmpFilter = { readonly memcmp: { readonly offset: bigint; readonly bytes: Base64EncodedBytes; readonly encoding: 'base64' } };
 export type Base58MemcmpFilter = { readonly memcmp: { readonly offset: bigint; readonly bytes: Base58EncodedBytes; readonly encoding: 'base58' } };
 export type MemcmpFilter = Base64MemcmpFilter | Base58MemcmpFilter;
-export interface BlubberDecoder<TTo> { readonly decode: (bytes: ReadonlyUint8Array | Uint8Array, offset?: number) => TTo; readonly read: (bytes: ReadonlyUint8Array | Uint8Array, offset: number) => [TTo, number]; }
-export interface BlubberEncoder<TFrom> { readonly encode: (value: TFrom) => ReadonlyUint8Array<ArrayBuffer>; readonly write: (value: TFrom, bytes: Uint8Array, offset: number) => number; readonly getSizeFromValue: (value: TFrom) => number; }
+export interface BlubberDecoder<TTo> { decode(bytes: ReadonlyUint8Array | Uint8Array, offset?: number): TTo; read(bytes: ReadonlyUint8Array | Uint8Array, offset: number): [TTo, number]; }
+export interface BlubberEncoder<TFrom> { encode(value: TFrom): ReadonlyUint8Array<ArrayBuffer>; write(value: TFrom, bytes: Uint8Array, offset: number): number; getSizeFromValue(value: TFrom): number; }
 export type BlubberCodec<TFrom, TTo = TFrom> = BlubberDecoder<TTo> & BlubberEncoder<TFrom>;
 
 /** Full Blubber account schema handle returned by `b.account(namespace, fields, opts?)`. */
@@ -157,7 +170,7 @@ function encodeDescNode(s: any): number[] {
   }
   if (t === 10) return pStr(o, s.wireName), pN(o, s.epoch), p(s.repr), o;
   if (t === 11) {
-    o.push(s.r); pN(o, s.variants.length, 2);
+    o.push(s.rule); pN(o, s.variants.length, 2);
     for (const v of s.variants as ResolvedVariantDef[]) { o.push(v.tag); pStr(o, v.wireName); o.push(v.payload ? 1 : 0); if (v.payload) p(v.payload); }
     return o;
   }
@@ -182,14 +195,44 @@ export function computeAccountIdentity(ns: string, epoch: number, descBytes: Uin
 
 const isFixedKey = (s: any): boolean => s.t <= 4 || (s.t === 10 && isFixedKey(s.repr)) || (s.t === 12 && isFixedKey(s.elem));
 const isKey = (s: any): boolean => s.t === 5 || isFixedKey(s);
+const isPosFx = (s: AnySchema): boolean => s.fixedWidth !== null && s.fixedWidth > 0;
+const tryFn = <T extends readonly unknown[], R>(fn: (...a: T) => R) => (...a: T): DecodeResult<R> => {
+  try { return { ok: true, value: fn(...a) }; } catch (e) { if (e instanceof BlubberError) return { ok: false, error: e }; throw e; }
+};
+const tryDec = tryFn(decodeValue);
+const sliceAt = (b: ReadonlyUint8Array | Uint8Array, o: number): Uint8Array => {
+  const r = asBytes(b); req(inRange(o, 0, r.length), 'InvalidBoundary', o); return r;
+};
+const mkCodec = (
+  rd: (r: Uint8Array, o: number, exact?: boolean) => [any, number],
+  encode: (v: any) => Uint8Array<ArrayBuffer>,
+): BlubberCodec<any, any> => ({
+  decode: (b, o = 0) => rd(sliceAt(b, o), o, true)[0],
+  read: (b, o) => rd(sliceAt(b, o), o),
+  encode,
+  write: (v, b, o) => putBytes(encode(v), b, o),
+  getSizeFromValue: (v) => encode(v).length,
+});
+const SCHEMA_PROTO = Object.freeze({
+  __proto__: null,
+  encode(this: AnySchema, v: unknown, o?: EncodeOptions) { return encodeValue(this, v as any, o); },
+  decode(this: AnySchema, b: ReadonlyUint8Array | Uint8Array, o?: DecodeOptions) { return decodeValue(this, b, o); },
+  tryDecode(this: AnySchema, b: ReadonlyUint8Array | Uint8Array, o?: DecodeOptions) { return tryDec(this, b, o); },
+  get codec() {
+    const s = this as unknown as AnySchema, fw = s.fixedWidth;
+    return mkCodec(
+      (r, o, exact) => { const e = !exact && fw !== null ? (req(o + fw <= r.length, 'Truncated', 0), o + fw) : r.length; return [decodeValue(s, sub(r, o, e)), e]; },
+      (v) => encodeValue(s, v as any),
+    );
+  },
+});
 const mk = <S>(t: number, kind: string, fw: number | null, ms: number, d: number, extra?: object): S =>
-  (req(d <= MAX_DEPTH, 'DepthExceeded'), { t, kind, fixedWidth: fw, minSize: ms, depth: d, ...extra } as S);
+  (req(d <= MAX_DEPTH, 'DepthExceeded'), { __proto__: SCHEMA_PROTO, t, kind, fixedWidth: fw, minSize: ms, depth: d, ...extra } as unknown as S);
 const mkOpt = <S>(fx: boolean, child: AnySchema, tagged: boolean): S => {
   let uc: any = child;
   while (uc.t === 10) uc = uc.repr;
-  const cw = child.fixedWidth;
-  req((!fx || (cw !== null && cw > 0)) && (tagged || uc.t !== 6 || uc.tagged));
-  const w = fx ? chk32(1 + cw!) : null;
+  req((!fx || isPosFx(child)) && (tagged || uc.t !== 6 || uc.tagged));
+  const w = fx ? chk32(1 + child.fixedWidth!) : null;
   return mk(6, fx ? 'fixedOption' : 'option', w, w ?? 1, child.depth + 1, { r: fx ? 2 : 1, child, tagged });
 };
 
@@ -229,12 +272,8 @@ function buildEnum<const V extends readonly AnyVariant[], Fixed extends boolean>
   }
   const total = fx ? chk32(1 + hi) : null, rule = (fx ? (padded ? 3 : 2) : 1) as 1 | 2 | 3;
   if (fx) req(total! <= 128 && (lo < hi) === padded);
-  return mk(11, 'enum', total, total ?? ms, md + 1, { r: rule, rule, variants: sorted, [META]: [byTag, byName] as EnumMeta });
+  return mk(11, 'enum', total, total ?? ms, md + 1, { rule, variants: sorted, [META]: [byTag, byName] as EnumMeta });
 }
-
-const tryFn = <A extends readonly unknown[], R>(fn: (...a: A) => R) => (...a: A): DecodeResult<R> => {
-  try { return { ok: true, value: fn(...a) }; } catch (e) { if (e instanceof BlubberError) return { ok: false, error: e }; throw e; }
-};
 
 /** Define a Blubber account schema with a 16-byte header and SHA-256 discriminator. */
 export function account<Namespace extends string, F extends FieldMap>(namespace: Namespace, fields: F, opts?: AccountOptions<F>): AccountSchema<Namespace, F> {
@@ -260,11 +299,10 @@ export function account<Namespace extends string, F extends FieldMap>(namespace:
     req(b.length <= 128, 'InvalidBoundary'), { memcmp: { offset: BigInt(off), bytes: (e === 'base58' ? encodeBase58 : encodeBase64)(b), encoding: e } } as MemcmpFilter
   );
   const encF = (f: string, v: unknown): readonly [number, Uint8Array] => { const h = byName.get(f); req(h?.[2]); try { return [HEADER_LEN + h[1], enc(h[0], v, dDepth, false)]; } catch (e) { prependErrorPath(e, f); } };
-  const codec: BlubberCodec<StructIn<F>, StructOut<F>> = {
-    decode: (b, o = 0) => codec.read(b, o)[0],
-    read: (b, o) => { const r = asBytes(b); req(inRange(o, 0, r.length), 'InvalidBoundary', o); const e = decodeEnvelope(sub(r, o)); return [e.data, o + e.usedLen]; },
-    encode: (v) => encodeAccountFrame(api, v), write: (v, b, o) => encodeAccountInto(api, v, b, o), getSizeFromValue: (v) => codec.encode(v).length,
-  };
+  const codec: BlubberCodec<StructIn<F>, StructOut<F>> = mkCodec(
+    (r, o) => { const e = decodeEnvelope(sub(r, o)); return [e.data, o + e.usedLen]; },
+    (v) => encodeAccountFrame(api, v),
+  );
   const api: AccountSchema<Namespace, F> = {
     namespace, epoch, maxDepth: dDepth, schema: root,
     get discriminator() { return disc.slice(); }, discriminatorHex: discHex,
@@ -338,7 +376,7 @@ const prims = /* @__PURE__ */ (() => {
 const mkVar = (name: string, a: any, rest: any[], named: boolean): any => {
   const tag = typeof a === 'number' ? a : undefined, ps: any[] = tag === undefined ? [a, ...rest] : rest, out: any = { name };
   if (tag !== undefined) out.tag = tag;
-  if (named) { const f = ps[0]; req(ps.length >= 1 && ps.length <= 2 && isObj(f) && !hasOwn(f, '__kind') && !hasOwn(f, '__proto__')); out.payload = struct(f as FieldMap, ps[1]); }
+  if (named) { const f = ps[0]; req(ps.length >= 1 && ps.length <= 2 && isObj(f) && !Array.isArray(f) && !hasOwn(f, '__kind') && !hasOwn(f, '__proto__')); out.payload = struct(f as FieldMap, ps[1]); }
   else { req(ps.length > 0 && ps.every(isObj)); out.payload = ps.length > 1 ? struct(Object.fromEntries(ps.entries()) as unknown as FieldMap) : ps[0]; if (ps.length === 1) out.key = 'value'; }
   return out;
 };
@@ -346,10 +384,10 @@ const mkVar = (name: string, a: any, rest: any[], named: boolean): any => {
 /** Blubber schema & account builder namespace (`b.*`). */
 export const b = {
   ...prims,
-  array: <T extends AnyFixedSchema>(elem: T, len: number): ArraySchema<T> => { req(elem.fixedWidth !== null && elem.fixedWidth > 0 && inRange(len, 1)); const tot = chk32(len * elem.fixedWidth); return mk(12, 'array', tot, tot, elem.depth + 1, { len, elem }); },
+  array: <T extends AnyFixedSchema>(elem: T, len: number): ArraySchema<T> => { req(isPosFx(elem) && inRange(len, 1)); const tot = chk32(len * elem.fixedWidth); return mk(12, 'array', tot, tot, elem.depth + 1, { len, elem }); },
   newtype: <R extends AnyFixedSchema>(wireName: string, repr: R, ep?: number | { readonly epoch?: number }): NewtypeSchema<R> => {
     const epoch = chk32(typeof ep === 'number' ? ep : (ep?.epoch ?? 0));
-    req(wireName.length > 0 && repr.fixedWidth !== null && repr.fixedWidth > 0);
+    req(wireName.length > 0 && isPosFx(repr));
     return mk(10, 'newtype', repr.fixedWidth, repr.fixedWidth, repr.depth + 1, { wireName, epoch, repr });
   },
   option: (<T extends AnySchema>(c: T, o?: { readonly tagged?: boolean }) => mkOpt(false, c, !!o?.tagged)) as {
@@ -382,7 +420,7 @@ export const b = {
   fixedStruct: <F extends FixedFieldMap>(fields: F, opts?: StructOptions<F>): StructSchema<F, true> => { const s = struct(fields, opts); return req(s.fixedWidth !== null), s as StructSchema<F, true>; },
   enum: <const V extends readonly AnyVariant[]>(vs: V, opts?: { readonly wireNames?: Readonly<Record<string, string>> }): EnumSchema<V, false> => buildEnum(vs, false, opts),
   fixedEnum: <const V extends readonly AnyVariant[]>(vs: V, opts?: EnumOptions): EnumSchema<V, true> => buildEnum(vs, true, opts),
-  unit: <N extends string>(name: N, tag?: number, wireName?: string): UnitVariant<N> => ({ name, ...(tag !== undefined ? { tag } : {}), ...(wireName !== undefined ? { wireName } : {}) }) as UnitVariant<N>,
+  unit: <N extends string>(name: N, tag?: number, wireName?: string): UnitVariant<N> => ({ name, tag, wireName }) as UnitVariant<N>,
   tuple: ((name: string, a: number | AnySchema, ...rest: AnySchema[]) => mkVar(name, a, rest, false)) as {
     <N extends string, P extends AnySchema>(name: N, payload: P): TupleVariant<N, P>;
     <N extends string, P extends AnySchema>(name: N, tag: number, payload: P): TupleVariant<N, P>;

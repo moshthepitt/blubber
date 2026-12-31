@@ -64,7 +64,7 @@
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
         "validation": "mixed checked reads (pinocchio::verify + pinocchio::read) and lazy edits (pinocchio::open + h.edit)"
       },
-      "commit": "0.8.0",
+      "commit": "0.8.1",
       "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
@@ -74,7 +74,7 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.8.0"
+      "version": "0.8.1"
     },
     "blubber_checked": {
       "capabilities": {
@@ -84,7 +84,7 @@
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
         "validation": "explicit checked reads and edits (pinocchio::verify / h.verify): complete root, strict keys and UTF-8"
       },
-      "commit": "0.8.0",
+      "commit": "0.8.1",
       "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
@@ -94,7 +94,7 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.8.0"
+      "version": "0.8.1"
     },
     "blubber_trusted": {
       "capabilities": {
@@ -104,7 +104,7 @@
         "storage": "unsized borrowed (List<u64>, Map<Address, u64>, List<Str>, Map<Address, Str>)",
         "validation": "lazy O(1) header and discriminator checks (pinocchio::read / pinocchio::open + h.edit); touched paths checked on access"
       },
-      "commit": "0.8.0",
+      "commit": "0.8.1",
       "commit_date": "2026-12-31",
       "license": "Apache-2.0",
       "package": "blubber",
@@ -114,7 +114,7 @@
         "files": {}
       },
       "url": "../README.md",
-      "version": "0.8.0"
+      "version": "0.8.1"
     },
     "borsh": {
       "capabilities": {
@@ -457,7 +457,7 @@
   "harness_sha256": "59298728ef6a066c5cf1945c21ef964288e8e0be8da7b51ad7aea4c2dc8bb9c3",
   "heap_limit": 262144,
   "lock_sha256": "ca4bd214487d61e978e459d8ca071afecd443bb68ae969b1266bcba7923571bf",
-  "note": "Comparative peer measurements and artifact hashes are carried over from the 0.7.0 baseline (wire format and hot loops are unchanged in 0.8.0), while Blubber's own headline CU budgets in benchmarks/CU.md are freshly measured on 0.8.0 and capability metadata reflects 0.8.0.",
+  "note": "Comparative peer measurements and artifact hashes are carried over from the 0.7.0 baseline (wire format and hot loops are unchanged in 0.8.1), while Blubber's own headline CU budgets in benchmarks/CU.md are freshly measured on 0.8.1 and capability metadata reflects 0.8.1.",
   "platform_tools": "v1.53",
   "profile": {
     "codegen-units": 1,

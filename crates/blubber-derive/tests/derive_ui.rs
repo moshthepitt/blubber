@@ -16,6 +16,7 @@ fn macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
         format!(
             "[package]\nname = \"blubber-derive-fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
              [workspace]\n\
+             [lints.rust]\nunexpected_cfgs = {{ level = \"warn\", check-cfg = [\"cfg(verus_only)\"] }}\n\
              [dependencies]\nwire = {{ package = \"blubber\", path = {:?} }}\n",
             root.join("crates/blubber")
         ),
@@ -73,6 +74,24 @@ fn macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
             /// Notes list.
             pub notes: wire::List<Note>,
         }}
+
+        /// Typed instruction enum gated for Verus compatibility.
+        #[cfg(not(verus_only))]
+        #[wire::record]
+        #[repr(u8)]
+        pub enum ProgramIx {{
+            /// Unit variant.
+            Close = 0,
+            /// Single payload.
+            SetNote(Note) = 1,
+            /// Multi-field struct variant.
+            Update {{
+                /// New body.
+                body: wire::Str,
+                /// New point.
+                pos: Point,
+            }} = 2,
+        }}
         "
     );
     consumer.check_source("valid_renamed_no_std", "src/lib.rs", &valid, None, &[]);
@@ -117,6 +136,16 @@ fn macros_compile_under_renamed_dependency_and_reject_invalid_inputs() {
             "reserved_disc",
             "#[wire::account(discriminator = [0, 0, 0, 0, 0, 0, 0, 0])]\npub struct Bad { pub x: u8 }",
             Some("[0;8]/[0xFF;8] reserved"),
+        ),
+        (
+            "var_enum_reserved_kind_field",
+            "#[wire::record]\n#[repr(u8)]\npub enum Bad { A { __kind: u8 } = 0 }",
+            Some("cannot be named `__kind`"),
+        ),
+        (
+            "fixed_enum_reserved_kind_field",
+            "#[wire::record(fixed)]\n#[derive(Clone, Copy)]\n#[repr(u8)]\npub enum Bad { A { __kind: u8 } = 0 }",
+            Some("cannot be named `__kind`"),
         ),
     ];
     for (name, body, expected) in cases {

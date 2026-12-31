@@ -10,7 +10,7 @@ So I built Blubber as a library instead of another framework. Put `#[blubber::ac
 
 Measured across 11 peer Solana serialisation and account libraries (15 benchmarked modes) on Mollusk / Agave SBF v3 ([full benchmarks](benchmarks/COMPARE.md)):
 
-| Metric | Blubber `0.8.0` | Peers |
+| Metric | Blubber `0.8.1` | Peers |
 | --- | --- | --- |
 | **Mainnet 32 KiB heap survival** | **16 / 18** ops pass (`0 B` heap on fixed & single-item ops) | Star Frame 15/18, Zeropod & Wincode 11/18, **Borsh 5/18 (13 OOM)** |
 | **Account rent (100 map entries)** | **4,020 B** (`Map<Address, u64>`) | Sokoban 1,000-slot map **56,032 B** (~93% less rent) |
@@ -69,7 +69,7 @@ If an edit runs out of space or hits bad bytes, Verus proves it writes zero byte
 ```bash
 cargo add blubber --features pinocchio   # Pinocchio 0.12 programs (Rust 1.89+)
 cargo add blubber                        # Anchor or plain &mut [u8] handlers
-npm install blubber-client               # TypeScript client (~9.9 KiB gzipped)
+npm install blubber-client               # TypeScript client (under 10 KiB gzipped)
 cargo install blubber-codegen            # Rust -> TypeScript + Codama generator
 ```
 
@@ -126,9 +126,9 @@ pub fn push(
 }
 ```
 
-- **Zero-heap entrypoint and domain-agnostic guards:** `blubber::entrypoint!` for Pinocchio 0.12, plus `blubber::guard` (7 guards for signers, PDAs, distinctness and programs, plus generic `IxCursor::take<T: Fixed>`). Token validation stays out of core; pair directly with Anza's `pinocchio-token` and `pinocchio-token-2022`.
-- **Fail-closed CPI locks and multi-account edits:** `pinocchio::cpi_locked` locks 1–4 handles across a CPI with pairwise distinctness and 2-phase fail-closed unlock. Nested `a.edit(|ma| b.edit(|mb| ...))` edits multiple accounts cleanly in one transaction.
-- **Surplus-safe rent recovery and safe close:** `handle.trim(Some(recipient))` refunds freed rent under a Verus-proved 2-band cap so unsolicited SOL donations or CPI deposits can never be siphoned. `handle.close(recipient)` and `handle.tombstone(recipient)` write a permanent `[0xFF; 8]` closed marker before moving lamports.
+- **Zero-heap entrypoint and domain-agnostic guards:** `blubber::entrypoint!` for Pinocchio 0.12, plus `blubber::guard` (7 guards for signers, PDAs, distinctness and programs, `guard::decode_ix` for typed `#[blubber::record]` instruction enums, and `IxCursor::take<T: Fixed>` for ad-hoc parsing). Token validation stays out of core; pair directly with Anza's `pinocchio-token` and `pinocchio-token-2022`.
+- **CPI locks and multi-account edits:** `pinocchio::cpi_locked` locks 1 to 4 handles across a CPI, verifies no two handles point to the same account, and checks every header before unlocking any handle on return. Nested `first_handle.edit(|mut first| second_handle.edit(|mut second| ...))` edits multiple accounts cleanly in one transaction.
+- **Surplus-safe rent recovery and safe close:** `handle.trim(Some(recipient))` refunds only the rent freed by shrinking (proved in Verus), so unsolicited SOL donations or CPI deposits stay untouched. `handle.close(recipient)` and `handle.tombstone(recipient)` write a permanent `[0xFF; 8]` closed marker before moving lamports.
 - **Stale-byte-proof migrations:** `handle.migrate::<New>` checks identical variable tails at compile time, requires exhaustive `New::Prefix` construction, zero-fills prefix and trailing spare bytes, validates `New`, increments `edit_gen`, and writes the new discriminator last.
 
 ## Prove your own program straight on `&mut [u8]`
@@ -145,11 +145,11 @@ Blubber emits Verus-verified stateless `&[u8]` / `&mut [u8]` accessors, collecti
 
 - **One `verify` verb:** Default lazy `open` / `edit` (`O(1)` 16-byte header check plus on-demand path validation) paired with explicit `verify` (`A::verify`, `pinocchio::verify`, `handle.verify()`) for full `O(n)` scans. See [`docs/trust-model.md`](docs/trust-model.md#choose-an-open-mode).
 - **Verified core, offline and reproducible:** Every published crate enforces `#![forbid(unsafe_code)]`. Verus checks **827 items** (`699` in `blubber-core` + `128` in `tests/verus-consumer`) under `--no-cheating --rlimit 60` (`0` errors, `0` skipped), alongside **37 Kani harnesses**, 6-shard Miri (Stacked and Tree Borrows), mutation testing, fuzzing, and SBF v3/v0 stack frames `<= 3,840 B`. See [`ASSURANCE.md`](ASSURANCE.md#production-proofs-and-bounds).
-- **Rust to TypeScript:** Export `blubber-schema.json` from a host test with `blubber::export_schema_json` (`alloc` feature), then run `blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json`. `blubber-client` ships as one ESM bundle (`10,090 B` / `~9.9 KiB` gzipped, no Node built-ins, 2 pure-JS deps: `@noble/hashes` and `@scure/base`) with lazy views by default, `viewVerified` for full upfront scans, tombstone filtering by default in `kitRegistry.fetchProgram`, and `blubber-client/kit` + `blubber-client/json` under 2 KiB each.
+- **Rust to TypeScript:** Export `blubber-schema.json` from a host test with `blubber::export_schema_json` (or `export_schema_json_with_types` to include standalone instruction enums and records; `alloc` feature), then run `blubber-codegen --kit --out-ts ts/schema.ts blubber-schema.json`. `blubber-client` ships as one ESM bundle (under `10 KiB` gzipped, no Node built-ins, 2 pure-JS deps: `@noble/hashes` and `@scure/base`) with lazy views by default, `viewVerified` for full upfront scans, `.encode` / `.decode` / `.tryDecode` / `.codec` on every schema, tombstone filtering by default in `kitRegistry.fetchProgram`, and `kitInstruction` in `blubber-client/kit` (`kit` and `json` subpaths are under 2 KiB gzipped each).
 
 ## Release status
 
-`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at **0.8.0**. See [`CHANGELOG.md`](CHANGELOG.md).
+`blubber`, `blubber-core`, `blubber-derive`, `blubber-client` (npm) and `blubber-codegen` (crates.io) are at **0.8.1**. See [`CHANGELOG.md`](CHANGELOG.md).
 
 Out of scope by design: top-level enum account roots, float map keys, and protocol-specific DeFi/SPL logic in core.
 

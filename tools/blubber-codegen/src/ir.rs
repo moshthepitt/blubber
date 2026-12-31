@@ -1,4 +1,4 @@
-//! Pre-resolved schema JSON (`blubber-schema.json`) deserialization and lightweight validation.
+//! Schema JSON (`blubber-schema.json`) parser and validator.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -64,7 +64,7 @@ pub(crate) fn is_js_ident(s: &str) -> bool {
     head && c.all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '$')
 }
 
-/// Top-level schema JSON document emitted by `export_schema_json`.
+/// Top-level schema JSON document emitted by `export_schema_json` / `export_schema_json_with_types`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaIr {
     pub version: u32,
@@ -72,10 +72,11 @@ pub struct SchemaIr {
     pub max_depth: u32,
     #[serde(default)]
     pub types: Vec<NamedTypeIr>,
+    #[serde(default)]
     pub accounts: Vec<AccountIr>,
 }
 
-/// Named struct, newtype, or enum referenced by accounts or other types.
+/// Named struct, newtype, or enum exported standalone or referenced by accounts and other types.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedTypeIr {
     pub name: String,
@@ -115,7 +116,7 @@ pub enum NamedTypeKindIr {
     },
 }
 
-/// Pre-resolved on-chain Blubber account definition.
+/// On-chain Blubber account definition in schema JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountIr {
     pub name: String,
@@ -157,6 +158,8 @@ pub struct VariantIr {
     pub tag: u8,
     #[serde(default)]
     pub payload: Option<TypeIr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldIr>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docs: Vec<String>,
 }
@@ -309,13 +312,13 @@ impl TypeIr {
     }
 }
 
-/// Parses and validates a pre-resolved schema JSON document.
+/// Parses and validates a schema JSON document.
 pub fn load_schema_json(json: &str) -> Result<SchemaIr> {
     let mut doc: SchemaIr = serde_json::from_str(json)
         .map_err(|e| CodegenError::new(format!("invalid schema JSON: {e}")))?;
     let ok = doc.version == SCHEMA_IR_VERSION
         && (1..=MAX_DEPTH).contains(&doc.max_depth)
-        && !doc.accounts.is_empty();
+        && !(doc.accounts.is_empty() && doc.types.is_empty());
     req(ok, "invalid schema JSON")?;
 
     let (mut map, mut st) = (BTreeMap::new(), BTreeMap::new());
@@ -399,7 +402,7 @@ fn visit_type<'a>(
         NamedTypeKindIr::Enum { rule, variants } => {
             let fx = !matches!(rule, EnumRuleIr::Variable);
             let ok = ty.fixed == fx
-                && (!fx || ty.fixed_bytes != Some(0))
+                && (!fx || ty.fixed_bytes.is_some_and(|b| (1..=128).contains(&b)))
                 && (1..=256).contains(&variants.len());
             req(ok, "invalid enum")?;
             let (mut prev, mut ns, mut wns) = (None, BTreeSet::new(), BTreeSet::new());
@@ -409,17 +412,51 @@ fn visit_type<'a>(
                     && uniq(&mut ns, &mut wns, &v.name, &v.wire_name);
                 req(ok, "invalid or duplicate variant")?;
                 prev = Some(v.tag);
-                v.payload
-                    .as_ref()
-                    .map_or(Ok(()), |p| p.check(map, &mut on_ref))?;
+                req(
+                    !(v.payload.is_some() && !v.fields.is_empty()),
+                    "variant cannot specify both payload and inline fields",
+                )?;
+                if !v.fields.is_empty() {
+                    validate_fields(&v.fields, map, &mut on_ref)?;
+                    req(
+                        !v.fields.iter().any(|f| f.name == "__kind"),
+                        "inline enum variant field cannot be named `__kind`",
+                    )?;
+                    if ty.fixed {
+                        req(
+                            v.fields.iter().all(|f| f.ty.is_fixed(map)),
+                            "fixed enum inline variant fields must be fixed-width",
+                        )?;
+                    }
+                }
+                if let Some(p) = &v.payload {
+                    p.check(map, &mut on_ref)?;
+                    if ty.fixed {
+                        req(
+                            p.is_fixed(map),
+                            "fixed enum variant payload must be fixed-width",
+                        )?;
+                    }
+                }
             }
         }
     }
     validate_ident(&ty.name)?;
-    reserve(syms, &ty.name, ",Schema,Input")?;
+    reserve(
+        syms,
+        &ty.name,
+        ",Schema,Input,Args,get:Decoder,get:Encoder,get:Codec",
+    )?;
     st.insert(name, 2);
     out.push(ty);
     Ok(())
+}
+
+pub(crate) fn is_tuple_fields(fields: &[FieldIr]) -> bool {
+    fields.iter().enumerate().all(|(i, f)| {
+        let s = f.name.as_str();
+        (s == "0" && i == 0) || (!s.starts_with('0') && s.parse::<usize>().ok() == Some(i))
+    })
 }
 
 fn validate_fields<'a>(
@@ -437,7 +474,7 @@ fn validate_fields<'a>(
             || (!fld.name.starts_with('0') && fld.name.parse::<u32>().is_ok_and(|n| n < u32::MAX));
         fld.ty.check(map, f)?;
     }
-    let ok = !idx || (0..fields.len()).all(|i| fields[i].name == i.to_string());
+    let ok = !idx || is_tuple_fields(fields);
     req(ok, "bad tuple fields")
 }
 

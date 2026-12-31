@@ -1012,7 +1012,7 @@ impl<'a, KeyT: FixedKey, V: Fixed> MapMut<'a, KeyT, V> {
         Ok(())
     }
 
-    /// Simultaneously borrows `N` pairwise-disjoint mutable value handles by key.
+    /// Borrows `N` distinct mutable value handles by key (returns `DuplicateIndex` if any two keys match).
     pub fn get_disjoint_mut<const N: usize>(
         &mut self,
         keys: [&KeyT; N],

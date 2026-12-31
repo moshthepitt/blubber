@@ -19,7 +19,7 @@ Your handler still checks who may act, and a lazy open (`open` / `edit`) skips u
 
 ## Supported versions
 
-Only the active minor release line (`0.8.x`) receives security fixes. Prior lines (`0.1.x`–`0.7.x`) are out of support and receive no backports; upgrade to the current line.
+Only the active minor release line (`0.8.x`) receives security fixes. Prior lines (`0.1.x` to `0.7.x`) are out of support and receive no backports; upgrade to the current line.
 
 ## Response, advisories and yanking
 

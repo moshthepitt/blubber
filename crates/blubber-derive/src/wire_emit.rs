@@ -85,6 +85,19 @@ pub(crate) fn emit_struct_layout_expr(
     quote!(#blubber::handles::compute_struct_layout::<#n>([#(<#tys as #blubber::Schema>::FIXED_SIZE),*], [#(<#tys as #blubber::Schema>::MIN_SIZE),*]))
 }
 
+pub(crate) fn emit_struct_header_check(
+    blubber: &TokenStream,
+    bytes_id: &Ident,
+    lr: &TokenStream,
+) -> TokenStream {
+    quote!(
+        let (__fl, __vc, __ps) = ((#lr).0, (#lr).1, (#lr).3);
+        let __tot = #blubber::handles::checked_u32(#bytes_id.len())?;
+        if __vc == 0 { #blubber::handles::check_exact_len(#bytes_id, __fl as usize)?; }
+        else if __tot < __ps { return ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::Truncated, __tot)); }
+    )
+}
+
 pub(crate) fn emit_struct_codecs(
     blubber: &TokenStream,
     fields: &[FieldSpec<'_>],
@@ -108,11 +121,9 @@ pub(crate) fn emit_struct_codecs(
             <#ty as #blubber::Schema>::validate(__sl).map_err(|__e| __e.rebase(__s))?;
         })
     });
+    let hdr = emit_struct_header_check(blubber, bytes_id, lr);
     let val = quote!({
-        let (__fl, __vc, __ps) = ((#lr).0, (#lr).1, (#lr).3);
-        let __tot = #blubber::handles::checked_u32(#bytes_id.len())?;
-        if __vc == 0 { #blubber::handles::check_exact_len(#bytes_id, __fl as usize)?; }
-        else if __tot < __ps { return ::core::result::Result::Err(#blubber::Error::new(#blubber::ErrorKind::Truncated, __tot)); }
+        #hdr
         #(#fixed_val)*
         if __vc > 0 { let (__pl, mut __prev) = (__tot - __ps, 0u32); #(#var_val)* }
         ::core::result::Result::Ok(())

@@ -1,4 +1,4 @@
-//! Lean `Schema` trait, single `Account` trait, and unified 3-collection markers (`List`, `Map`, `Set`).
+//! Core `Schema` and `Account` traits, plus `List`, `Map`, and `Set`.
 //!
 //! Zero `.expect()`, zero `unsafe`, `#![no_std]`.
 
@@ -52,8 +52,8 @@ impl<A: Account> CpiLock<A> {
         self.expected_gen
     }
 
-    /// Validates all 8 locked-header invariants plus `expected_used` and `expected_gen`
-    /// without writing any bytes (Phase 1 of fail-closed unlock).
+    // Constructs a CPI lock token from the header's latched length and edit generation.
+    // Called by the Pinocchio adapter right after setting `FLAG_CPI_LOCK`.
     #[cfg(feature = "pinocchio")]
     #[inline(always)]
     pub(crate) const fn from_parts(expected_used: u32, expected_gen: u16) -> Self {
@@ -82,8 +82,8 @@ impl<A: Account> CpiLock<A> {
         Ok(hdr)
     }
 
-    /// Verifies all 8 envelope invariants plus `expected_used` and `expected_gen` in `O(1)`,
-    /// then atomically clears `FLAG_CPI_LOCK` (fail-closed: zero writes on any tamper).
+    /// Checks all 8 header invariants plus `expected_used` and `expected_gen` in `O(1)`,
+    /// then clears `FLAG_CPI_LOCK`. Writes zero bytes if anything was tampered with.
     #[inline]
     pub fn unlock(self, bytes: &mut [u8]) -> Result<()> {
         self.preflight_unlock(bytes)?;
@@ -102,7 +102,7 @@ pub enum Kind {
     Variable,
 }
 
-/// Lean specialized wire schema contract.
+/// Binary layout and codec contract for Blubber types.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not implement `blubber::Schema`",
     label = "expected a Blubber schema type",
@@ -145,9 +145,36 @@ pub trait Schema: __private::MacroSealed + Sized + 'static {
     fn open_str_trusted<'a>(_s: &'a str, _base: u32) -> Result<Self::Ref<'a>> {
         Err(Error::new(K::InvalidSchema, Error::NO_OFFSET))
     }
+    /// Validates the full slice and returns a zero-copy view.
+    ///
+    /// Unlike lazy [`Self::open_ref`], every nested field and element is checked before returning.
+    #[inline]
+    fn decode_slice<'a>(bytes: &'a [u8]) -> Result<Self::Ref<'a>> {
+        Self::validate(bytes)?;
+        Self::open_ref(bytes, 0)
+    }
+    /// Encodes `init` into `dst` and returns the number of bytes written.
+    /// Checks length first so nothing is written if `dst` is too small.
+    #[inline]
+    fn encode_slice(init: &Self::Init<'_>, dst: &mut [u8]) -> Result<usize> {
+        let len = Self::measure(init)? as usize;
+        if dst.len() < len {
+            return Err(Error::new(K::Capacity, Error::NO_OFFSET));
+        }
+        Self::encode(init, &mut dst[..len])?;
+        Ok(len)
+    }
+    /// Measures and encodes `init` into a freshly allocated `Vec<u8>`.
+    #[cfg(feature = "alloc")]
+    fn encode_vec(init: &Self::Init<'_>) -> Result<alloc::vec::Vec<u8>> {
+        let len = Self::measure(init)? as usize;
+        let mut buf = alloc::vec![0u8; len];
+        Self::encode(init, &mut buf)?;
+        Ok(buf)
+    }
 }
 
-/// Top-level account trait backed by a 16-byte Blubber account header (`7` orthogonal methods).
+/// Top-level account trait backed by a 16-byte Blubber account header.
 pub trait Account: Schema {
     /// Exhaustive `Copy` struct representing this account's fixed prefix (with [`Var`] placeholders
     /// for variable fields), used by [`crate::transform::migrate`] and [`crate::transform::migrate_legacy`].
@@ -168,7 +195,7 @@ pub trait Account: Schema {
     } else {
         0
     };
-    /// Pre-resolved metadata for off-chain schema JSON export (stripped on Solana SBF).
+    /// Compile-time schema metadata for off-chain JSON export (stripped on Solana SBF).
     #[cfg(not(target_os = "solana"))]
     const EXPORT: AccountExport;
 
@@ -437,6 +464,10 @@ impl<T: Fixed> Schema for T {
     fn open_ref<'a>(b: &'a [u8], base: u32) -> Result<Self::Ref<'a>> {
         T::decode(b).map_err(|e| e.rebase(base))
     }
+    #[inline(always)]
+    fn decode_slice<'a>(b: &'a [u8]) -> Result<Self::Ref<'a>> {
+        T::decode(b)
+    }
 }
 
 impl Schema for Str {
@@ -474,6 +505,10 @@ impl Schema for Str {
     #[inline(always)]
     fn open_str_trusted(s: &str, _base: u32) -> Result<&str> {
         Ok(s)
+    }
+    #[inline(always)]
+    fn decode_slice<'a>(b: &'a [u8]) -> Result<Self::Ref<'a>> {
+        Self::open_ref(b, 0)
     }
 }
 
@@ -527,6 +562,13 @@ impl<T: Schema> Schema for Option<T> {
         match split_opt(b, base)? {
             None => Ok(None),
             Some(r) => Ok(Some(T::open_ref(r, add_u32(base, 1)?)?)),
+        }
+    }
+    #[inline(always)]
+    fn decode_slice<'a>(b: &'a [u8]) -> Result<Self::Ref<'a>> {
+        match split_opt(b, 0)? {
+            None => Ok(None),
+            Some(r) => Ok(Some(T::decode_slice(r).map_err(|e| e.rebase(1))?)),
         }
     }
 }

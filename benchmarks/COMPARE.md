@@ -17,7 +17,7 @@ Only 5 of the 12 tested libraries handle all four collection shapes (`List<u64>`
 
 | Library | 32 KiB heap passes | `List<Str>` size (data rent) | `Map<Address, Str>` size (data rent) | Core ops #1 (of 18) | `unsafe` in `src/` | Formal checks |
 |---|---:|---:|---:|---:|---:|---|
-| **Blubber** (v0.8.0) | **16 / 18** | **10,272 B** (`0.071 SOL`) | **42,272 B** (`0.294 SOL`) | **5** | **0** | 827 Verus proofs, 37 Kani, Miri |
+| **Blubber** (v0.8.1) | **16 / 18** | **10,272 B** (`0.071 SOL`) | **42,272 B** (`0.294 SOL`) | **5** | **0** | 827 Verus proofs, 37 Kani, Miri |
 | Star Frame (v0.30.0) | 15 / 18 | 16,012 B (`0.111 SOL`) | 48,012 B (`0.334 SOL`) | 4 | 164 | Miri |
 | Zeropod (v0.4.0) | 11 / 18 | 12,004 B (`0.084 SOL`) | 44,004 B (`0.306 SOL`) | 2 | 173 | Kani, Miri |
 | Wincode (v0.6.3) | 11 / 18 | 16,008 B (`0.111 SOL`) | 48,008 B (`0.334 SOL`) | 1 | 457 | Audits, fuzzing |
@@ -144,7 +144,7 @@ Every `n = 1,000` SBF v3 case where Blubber's default lazy open trails a growabl
 | Operation (`n = 1,000`) | Blubber | Fastest growable peer | Delta | Why |
 |---|---:|---|---:|---|
 | `List<u64>` push | 769 CU | Anchor slab (`356`) | +413 CU (`2.16x`) | Checks the 16-byte header and resize headroom before writing |
-| `List<u64>` pop front | 738 CU | Anchor slab (`350`) | +388 CU (`2.11x`) | `h.edit` + `h.trim(None)` shrinks the account; Anchor slab keeps tail capacity |
+| `List<u64>` pop front | 738 CU | Anchor slab (`350`) | +388 CU (`2.11x`) | `handle.edit` + `handle.trim(None)` shrinks the account; Anchor slab keeps tail capacity |
 | `List<Str>` edit 1 (same len) | 1,517 CU | Star Frame (`846`) | +671 CU (`1.79x`) | Looks up a 32-item chunk instead of a flat offset array (which costs 56% more rent) |
 | `Map<Address, Str>` lookup 1 | 1,966 CU | Star Frame (`826`) | +1,140 CU (`2.38x`) | Two-level binary search across 32 chunks instead of one flat offset table |
 
@@ -157,7 +157,7 @@ Sorted by `unsafe` count in each crate's `src/` (excluding dependencies and expa
 
 | Library | `unsafe` in `src/` | Formal checks | Version & commit | Licence | Storage and open checks |
 |---|---:|---|---|---|---|
-| **Blubber** | **0** | 827 Verus proofs, 37 Kani, Miri | 0.8.0 ([`ASSURANCE.md`](../ASSURANCE.md)) | Apache-2.0 | Growable in-place; lazy `O(1)` header + touched paths, or opt-in `O(n)` `verify` scan |
+| **Blubber** | **0** | 827 Verus proofs, 37 Kani, Miri | 0.8.1 ([`ASSURANCE.md`](../ASSURANCE.md)) | Apache-2.0 | Growable in-place; lazy `O(1)` header + touched paths, or opt-in `O(n)` `verify` scan |
 | Light | 0 | none | 0.6.0 ([`b0fe3f2e`](https://github.com/Lightprotocol/light-protocol/tree/b0fe3f2ed33acaf4b2ad7e025a2dccefdd0e0515)) | Apache-2.0 | Fixed 1,000 slots; bounds, alignment, `len <= capacity` |
 | Borsh | 6 | none | 1.8.1 ([`fe778bec`](https://github.com/near/borsh-rs/tree/fe778bec428d5b44cd4922c896af0a7c39a863dd)) | MIT OR Apache-2.0 | Owned heap decode + UTF-8; map key order unchecked |
 | Manifest | 7 | Certora specs | 1.2.0 ([`5f4272ec`](https://github.com/CKS-Systems/manifest/tree/5f4272ec067459dc6ed761331319678edcd25f51)) | GPLv3 | Growable 56 B/node arena, no shrink; optional `+835k CU` graph check |
@@ -172,10 +172,10 @@ Sorted by `unsafe` count in each crate's `src/` (excluding dependencies and expa
 
 ## Method and raw files
 
-- **Baseline carryover:** Comparative peer measurements and artifact hashes in [`receipt.json`](compare/results/receipt.json) are carried over from the `0.7.0` baseline (wire format and hot loops are unchanged in `0.8.0`), while Blubber's own headline CU budgets in [`CU.md`](CU.md) are freshly measured on `0.8.0` and capability metadata reflects `0.8.0`.
+- **Baseline carryover:** Comparative peer measurements and artifact hashes in [`receipt.json`](compare/results/receipt.json) are carried over from the `0.7.0` baseline (wire format and hot loops are unchanged in `0.8.1`), while Blubber's own headline CU budgets in [`CU.md`](CU.md) are freshly measured on `0.8.1` and capability metadata reflects `0.8.1`.
 - **Disclosure:** I also helped build Star Frame. Every peer adapter uses its crate's public API and is checked by an independent host oracle for return values, checksums, and post-op byte equality.
 - **Identical accumulators and setup:** Every library's sum loop uses `u64::wrapping_add` so benchmark accumulation does not add checked-add overhead under `overflow-checks = true`. Runs use Mollusk 0.17.1, Agave 4.4.1, platform-tools v1.53, `all_enabled()` features, prepaid rent (no transfer CPI), and a 40M CU meter; the 32 KiB table re-runs the exact same ELFs at `32,768 B` heap.
-- **Fixtures:** String fixtures start at 8 bytes; `grow all (same)` writes one 17-byte constant and `grow all (unique)` derives a distinct 17-byte string per item. Map inserts probe an absent middle key (Critbit projects keys to 128 bits). [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) uses the public Pinocchio `Handle` API (`List`, `Map`, `pinocchio::open`, `h.reserve`, `h.edit`, `h.trim(None)`).
+- **Fixtures:** String fixtures start at 8 bytes; `grow all (same)` writes one 17-byte constant and `grow all (unique)` derives a distinct 17-byte string per item. Map inserts probe an absent middle key (Critbit projects keys to 128 bits). [`blubber_adapter.rs`](compare/program/src/blubber_adapter.rs) uses the public Pinocchio `Handle` API (`List`, `Map`, `pinocchio::open`, `handle.reserve`, `handle.edit`, `handle.trim(None)`).
 - **Raw CSV/JSON mapping:** [`all.csv`](compare/results/all.csv) and [`all.json`](compare/results/all.json) also store load-only idle CU, deltas, `n = 0, 1, 10, 100`, SBF v0 rows, and raw IDs (`blubber_trusted` = lazy ID `13`, `blubber_checked` = verified ID `14`, legacy mixed ID `1`). Op names map as: `Sum all` / `Read all` = `read_all` / `iterate_sum`, `Read 1` = `get_middle`, `Fill all` = `set_all`, `Pop front` = `remove_front`, `Lookup 1` = `lookup`, `Insert 1` = `insert_middle`, `Remove 1` = `remove`, `Edit 1 (same len)` = `set_equal`, `Grow 1` = `grow_one`, `Grow all (same 17 B)` = `grow_all`, `Grow all (unique 17 B)` = `grow_all_old`.
 
 ## Reproduce

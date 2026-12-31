@@ -1,4 +1,4 @@
-# Blubber v0.8.0 SBF v3/v0 stack frame, .text, and SBF v3 CU budgets.
+# Blubber v0.8.1 SBF v3/v0 stack frame, .text, and SBF v3 CU budgets.
 # Stack frames (<= 3,840 B on BOTH v3 and v0, plus thin-LTO), .text, and all 22 headline SBF v3 CU
 # ceilings are hard-enforced at ceil(measured * 1.05) (cargo-build-sbf 4.0.0 / platform-tools v1.53).
 

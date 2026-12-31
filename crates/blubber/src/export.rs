@@ -1,4 +1,4 @@
-//! Pre-resolved schema JSON exporter (host-only, `alloc`, stripped on Solana SBF).
+//! Schema JSON exporter for `blubber-codegen` (host-only, `alloc`, omitted on Solana SBF).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{format, string::String, vec::Vec};
@@ -33,7 +33,7 @@ const RESERVED_TS_IDENTS: &str = "break case catch class const continue debugger
 
 const ACCOUNT_SYMS: &str =
     ",Schema,Data,Input,DataArgs,create:Kit,get:DataDecoder,get:DataEncoder,get:DataCodec";
-const TYPE_SYMS: &str = ",Schema,Input";
+const TYPE_SYMS: &str = ",Schema,Input,Args,get:Decoder,get:Encoder,get:Codec";
 
 fn is_reserved_ts_ident(s: &str) -> bool {
     RESERVED_TS_IDENTS.split(' ').any(|r| r == s)
@@ -57,36 +57,177 @@ fn reserve_syms(syms: &mut BTreeSet<String>, name: &str, spec: &str) -> Result<(
     Ok(())
 }
 
+fn is_fixed_key(d: &W) -> bool {
+    match d {
+        W::Unsigned(_) | W::Signed(_) | W::Bool | W::Address => true,
+        W::Newtype { repr, .. } | W::Array { elem: repr, .. } => is_fixed_key(repr),
+        _ => false,
+    }
+}
+
+fn is_valid_key(d: &W) -> bool {
+    matches!(d, W::Str) || is_fixed_key(d)
+}
+
+fn req_pos_width(d: &W, rem_depth: u8) -> Result<u32> {
+    try_fixed_width(d, rem_depth)?.ok_or_else(|| Bad.into())
+}
+
+fn try_fixed_width(d: &W, rem_depth: u8) -> Result<Option<u32>> {
+    if rem_depth == 0 {
+        return Err(Bad.into());
+    }
+    let next = rem_depth - 1;
+    match d {
+        W::Unsigned(w) | W::Signed(w) => {
+            if matches!(*w, 1 | 2 | 4 | 8 | 16) {
+                Ok(Some(u32::from(*w)))
+            } else {
+                Err(Bad.into())
+            }
+        }
+        W::Bool => Ok(Some(1)),
+        W::Address => Ok(Some(32)),
+        W::F32 => Ok(Some(4)),
+        W::F64 => Ok(Some(8)),
+        W::Str => Ok(None),
+        W::Option {
+            rule: OptionRule::Variable,
+            child,
+        } => {
+            try_fixed_width(child, next)?;
+            Ok(None)
+        }
+        W::Option {
+            rule: OptionRule::Fixed,
+            child,
+        } => Ok(Some(req_pos_width(child, next)?.checked_add(1).ok_or(Bad)?)),
+        W::List { elem } => {
+            try_fixed_width(elem, next)?;
+            Ok(None)
+        }
+        W::Map { key, val } => {
+            try_fixed_width(key, next)?;
+            if !is_valid_key(key) {
+                return Err(Bad.into());
+            }
+            try_fixed_width(val, next)?;
+            Ok(None)
+        }
+        W::Set { key } => {
+            try_fixed_width(key, next)?;
+            if !is_valid_key(key) {
+                return Err(Bad.into());
+            }
+            Ok(None)
+        }
+        W::Array { len, elem } => {
+            if *len == 0 {
+                return Err(Bad.into());
+            }
+            Ok(Some(
+                len.checked_mul(req_pos_width(elem, next)?).ok_or(Bad)?,
+            ))
+        }
+        W::Newtype { repr, .. } => Ok(Some(req_pos_width(repr, next)?)),
+        W::Struct {
+            fixed_bytes,
+            fields,
+            ..
+        } => {
+            if fields.is_empty() || u16::try_from(fields.len()).is_err() {
+                return Err(Bad.into());
+            }
+            let (mut sum, mut all_fixed) = (0u32, true);
+            for f in *fields {
+                match try_fixed_width(f.desc, next)? {
+                    Some(w) => sum = sum.checked_add(w).ok_or(Bad)?,
+                    None => all_fixed = false,
+                }
+            }
+            if sum != *fixed_bytes {
+                return Err(Bad.into());
+            }
+            Ok(all_fixed.then_some(sum))
+        }
+        W::Enum { rule, variants, .. } => {
+            if variants.is_empty() {
+                return Err(Bad.into());
+            }
+            let (mut prev, mut lo, mut hi) = (None::<u8>, u32::MAX, 0u32);
+            for v in *variants {
+                if prev.is_some_and(|p| v.tag <= p) {
+                    return Err(Bad.into());
+                }
+                prev = Some(v.tag);
+                if matches!(rule, EnumRule::Variable) {
+                    if let Some(p) = v.payload {
+                        try_fixed_width(p, next)?;
+                    }
+                } else {
+                    let w = match v.payload {
+                        Some(p) => req_pos_width(p, next)?,
+                        None => 0,
+                    };
+                    lo = lo.min(w);
+                    hi = hi.max(w);
+                }
+            }
+            match rule {
+                EnumRule::Variable => Ok(None),
+                EnumRule::EqualFixed | EnumRule::PaddedFixed
+                    if (lo == hi) == matches!(rule, EnumRule::EqualFixed) =>
+                {
+                    let total = hi.checked_add(1).ok_or(Bad)?;
+                    if total > 128 {
+                        return Err(Bad.into());
+                    }
+                    Ok(Some(total))
+                }
+                _ => Err(Bad.into()),
+            }
+        }
+    }
+}
+
+fn check_unique_item(
+    seen_n: &mut BTreeSet<&'static str>,
+    seen_wn: &mut BTreeSet<&'static str>,
+    name: &'static str,
+    wire_name: &'static str,
+    forbid_kind: bool,
+) -> Result<()> {
+    let wn_eff = if wire_name.is_empty() {
+        name
+    } else {
+        wire_name
+    };
+    if name.is_empty()
+        || name == "__proto__"
+        || (forbid_kind && name == "__kind")
+        || !seen_n.insert(name)
+        || !seen_wn.insert(wn_eff)
+    {
+        return Err(Bad.into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Collector {
     syms: BTreeSet<String>,
     by_body: BTreeMap<(&'static str, String), String>,
     resolved: BTreeMap<usize, String>,
-    visiting: BTreeSet<usize>,
     ordered: Vec<String>,
 }
 
 impl Collector {
-    fn fields(&mut self, fs: &[StructFieldDesc]) -> Result<String> {
-        if fs.is_empty() {
-            return Err(Bad.into());
-        }
+    fn fields(&mut self, fs: &[StructFieldDesc], forbid_kind: bool) -> Result<String> {
         let (mut off, mut ord, mut items) = (0u32, 0u32, Vec::with_capacity(fs.len()));
         let (mut seen_n, mut seen_wn) = (BTreeSet::new(), BTreeSet::new());
         for f in fs {
-            let wn_eff = if f.wire_name.is_empty() {
-                f.name
-            } else {
-                f.wire_name
-            };
-            if f.name.is_empty()
-                || f.name == "__proto__"
-                || !seen_n.insert(f.name)
-                || !seen_wn.insert(wn_eff)
-            {
-                return Err(Bad.into());
-            }
-            let pos = if let Some(n) = f.desc.fixed_width() {
+            check_unique_item(&mut seen_n, &mut seen_wn, f.name, f.wire_name, forbid_kind)?;
+            let pos = if let Some(n) = try_fixed_width(f.desc, MAX_DEPTH as u8)? {
                 let s = format!("\"fixed_offset\": {off}");
                 off = off.checked_add(n).ok_or(Bad)?;
                 s
@@ -138,7 +279,7 @@ impl Collector {
             | W::Newtype { wire_name: n, .. } => {
                 let ptr = (d as *const W) as usize;
                 if !self.resolved.contains_key(&ptr) {
-                    self.register(ptr, n, d)?;
+                    self.register(ptr, n, d, false)?;
                 }
                 let r = q(&self.resolved[&ptr]);
                 format!("{{ \"kind\": \"ref\", \"name\": {r} }}")
@@ -154,8 +295,8 @@ impl Collector {
                 fields,
                 ..
             } => {
-                let fx = fields.iter().all(|f| f.desc.fixed_width().is_some());
-                let fl = self.fields(fields)?;
+                let fx = try_fixed_width(d, MAX_DEPTH as u8)?.is_some();
+                let fl = self.fields(fields, false)?;
                 format!("\"fixed\": {fx}, \"fixed_bytes\": {fixed_bytes}, \"kind\": {{ \"type\": \"struct\", \"fields\": {fl} }} }}")
             }
             W::Newtype {
@@ -163,7 +304,8 @@ impl Collector {
                 epoch,
                 repr,
             } => {
-                let (w, rt, qn) = (repr.fixed_width().ok_or(Bad)?, self.ty(repr)?, q(wire_name));
+                let w = req_pos_width(repr, MAX_DEPTH as u8)?;
+                let (rt, qn) = (self.ty(repr)?, q(wire_name));
                 format!("\"fixed\": true, \"fixed_bytes\": {w}, \"kind\": {{ \"type\": \"newtype\", \"wire_name\": {qn}, \"epoch\": {epoch}, \"repr\": {rt} }} }}")
             }
             W::Enum { rule, variants, .. } => {
@@ -172,29 +314,27 @@ impl Collector {
                     EnumRule::EqualFixed => (true, "equalFixed"),
                     EnumRule::PaddedFixed => (true, "paddedFixed"),
                 };
-                let fb = d
-                    .fixed_width()
+                let fb = try_fixed_width(d, MAX_DEPTH as u8)?
                     .map_or(String::new(), |b| format!("\"fixed_bytes\": {b}, "));
                 let mut vs = Vec::with_capacity(variants.len());
                 let (mut seen_n, mut seen_wn) = (BTreeSet::new(), BTreeSet::new());
                 for v in *variants {
-                    let wn_eff = if v.wire_name.is_empty() {
-                        v.name
-                    } else {
-                        v.wire_name
-                    };
-                    if v.name.is_empty()
-                        || v.name == "__proto__"
-                        || !seen_n.insert(v.name)
-                        || !seen_wn.insert(wn_eff)
-                    {
-                        return Err(Bad.into());
-                    }
-                    let p = v.payload.map_or(Ok(String::from("null")), |p| self.ty(p))?;
+                    check_unique_item(&mut seen_n, &mut seen_wn, v.name, v.wire_name, false)?;
                     let (n, wn, t) = (q(v.name), q(v.wire_name), v.tag);
-                    let s = format!(
-                        "{{ \"name\": {n}, \"wire_name\": {wn}, \"tag\": {t}, \"payload\": {p} }}"
-                    );
+                    let s = if let Some(W::Struct {
+                        name: "", fields, ..
+                    }) = v.payload
+                    {
+                        let fl = self.fields(fields, true)?;
+                        format!(
+                            "{{ \"name\": {n}, \"wire_name\": {wn}, \"tag\": {t}, \"payload\": null, \"fields\": {fl} }}"
+                        )
+                    } else {
+                        let p = v.payload.map_or(Ok(String::from("null")), |p| self.ty(p))?;
+                        format!(
+                            "{{ \"name\": {n}, \"wire_name\": {wn}, \"tag\": {t}, \"payload\": {p} }}"
+                        )
+                    };
                     vs.push(s);
                 }
                 format!("\"fixed\": {fx}, {fb}\"kind\": {{ \"type\": \"enum\", \"rule\": \"{rs}\", \"variants\": [{}] }} }}", vs.join(", "))
@@ -203,17 +343,32 @@ impl Collector {
         })
     }
 
-    fn register(&mut self, ptr: usize, raw_base: &'static str, d: &'static W) -> Result<()> {
-        if raw_base.is_empty() || !self.visiting.insert(ptr) {
+    fn register(
+        &mut self,
+        ptr: usize,
+        raw_base: &'static str,
+        d: &'static W,
+        strict_name: bool,
+    ) -> Result<()> {
+        if raw_base.is_empty() {
             return Err(Bad.into());
         }
         let base_owned = sanitize_ts_ident(raw_base);
         let base = base_owned.as_str();
-        let body = self.body(d);
-        self.visiting.remove(&ptr);
-        let body = body?;
+        if let Some(existing) = self.resolved.get(&ptr) {
+            if strict_name && existing != base {
+                return Err(Bad.into());
+            }
+            return Ok(());
+        }
+        let body = self.body(d)?;
         let key = (raw_base, body.clone());
-        if !self.by_body.contains_key(&key) {
+        let name = if let Some(existing) = self.by_body.get(&key) {
+            if strict_name && existing != base {
+                return Err(Bad.into());
+            }
+            existing.clone()
+        } else {
             let ok = |c: &str| {
                 is_valid_ts_ident(c)
                     && !is_reserved_ts_ident(c)
@@ -221,6 +376,8 @@ impl Collector {
             };
             let name = if ok(base) {
                 String::from(base)
+            } else if strict_name {
+                return Err(Bad.into());
             } else {
                 (2usize..)
                     .map(|n| format!("{base}{n}"))
@@ -230,16 +387,28 @@ impl Collector {
             reserve_syms(&mut self.syms, &name, TYPE_SYMS)?;
             self.ordered
                 .push(format!("{{ \"name\": {}, {body}", q(&name)));
-            self.by_body.insert(key.clone(), name);
-        }
-        self.resolved.insert(ptr, self.by_body[&key].clone());
+            self.by_body.insert(key, name.clone());
+            name
+        };
+        self.resolved.insert(ptr, name);
         Ok(())
     }
 }
 
 /// Exports compiled [`AccountExport`] definitions into canonical schema JSON.
 pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
-    if accounts.is_empty() {
+    export_schema_json_with_types(accounts, &[])
+}
+
+/// Exports accounts alongside standalone types (such as `#[blubber::record]` instruction enums,
+/// structs, or newtypes) as schema JSON for `blubber-codegen`.
+///
+/// Pass an empty `accounts` slice to export standalone types only.
+pub fn export_schema_json_with_types(
+    accounts: &[AccountExport],
+    types: &[&'static W],
+) -> Result<String> {
+    if accounts.is_empty() && types.is_empty() {
         return Err(Bad.into());
     }
     let (mut seen_id, mut seen_d, mut counts) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
@@ -285,6 +454,7 @@ pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
         let W::Struct { fields, .. } = a.descriptor else {
             return Err(Bad.into());
         };
+        try_fixed_width(a.descriptor, MAX_DEPTH as u8)?;
         let ov = a.discriminator_override.map_or(String::new(), |d| {
             let s = d.map(|b| format!("{b}")).join(", ");
             format!("\"discriminator_override\": [{s}], ")
@@ -295,9 +465,21 @@ pub fn export_schema_json(accounts: &[AccountExport]) -> Result<String> {
         } else {
             format!("\"docs\": [{}], ", ds.join(", "))
         };
-        let (n, ns, fl) = (q(name), q(a.namespace), col.fields(fields)?);
+        let (n, ns, fl) = (q(name), q(a.namespace), col.fields(fields, false)?);
         let dh = q(&format_hex(&a.discriminator));
         rendered.push(format!("{{ \"name\": {n}, \"namespace\": {ns}, \"semantic_epoch\": {}, {ov}\"discriminator_hex\": {dh}, \"fixed_prefix_len\": {}, \"min_account_len\": {}, \"depth\": {}, {docs}\"fields\": {fl} }}", a.semantic_epoch, a.fixed_prefix_len, a.min_account_len, a.depth));
+    }
+    for &d in types {
+        let raw_base = match d {
+            W::Struct { name, .. }
+            | W::Enum { name, .. }
+            | W::Newtype {
+                wire_name: name, ..
+            } => *name,
+            _ => return Err(Bad.into()),
+        };
+        try_fixed_width(d, MAX_DEPTH as u8)?;
+        col.register((d as *const W) as usize, raw_base, d, true)?;
     }
     let (ts, ac) = (col.ordered.join(", "), rendered.join(", "));
     Ok(format!("{{\n  \"version\": {SCHEMA_IR_VERSION}, \"max_depth\": {MAX_DEPTH}, \"types\": [{ts}], \"accounts\": [{ac}]\n}}\n"))

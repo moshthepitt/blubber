@@ -1,6 +1,6 @@
 # Trust model
 
-Every Blubber access makes validation explicit at the call site: **lazy open** for trusted program-owned accounts, and the single orthogonal **`verify` verb** (`A::verify`, `pinocchio::verify`, `handle.verify()`) whenever bytes may have come from outside Blubber.
+Every Blubber access makes validation explicit at the call site: **lazy open** for trusted program-owned accounts, and a separate **`verify` call** (`A::verify`, `pinocchio::verify`, `handle.verify()`) whenever bytes may have come from outside Blubber.
 
 For binary layouts and identity hashes, read [`SPEC.md`](../SPEC.md). For Verus proofs and test coverage, read [`ASSURANCE.md`](../ASSURANCE.md).
 
@@ -8,10 +8,10 @@ For binary layouts and identity hashes, read [`SPEC.md`](../SPEC.md). For Verus 
 
 ## Choose an open mode
 
-Blubber separates opening from full-buffer scanning with one orthogonal `verify` verb (and mirrors lazy `view`/`viewAccount` vs `viewVerified`/`viewAccountVerified` in TypeScript):
+Blubber keeps opening separate from full-buffer scanning with a single `verify` call (and mirrors lazy `view`/`viewAccount` vs `viewVerified`/`viewAccountVerified` in TypeScript):
 
 - **Lazy open (`A::open`, `A::edit`, `pinocchio::open`, `pinocchio::read`, `Handle::edit`):** Default. Checks the 16-byte header (type tag, format version, not closed, not CPI-locked, valid `used_len`) in `O(1)` without scanning untouched fields. Every touched field or element is bounds- and domain-checked on demand, never panics, and failed core edits write zero bytes.
-- **Explicit `verify` (`A::verify`, `pinocchio::verify`, `Handle::verify`):** Checks the 16-byte header and scans every used byte in `data[16..used_len]` against the full recursive schema in `O(n)`. Compose `A::verify(&bytes)?; let v = A::open(&bytes)?;` whenever bytes come from untrusted sources.
+- **Explicit `verify` (`A::verify`, `pinocchio::verify`, `Handle::verify`):** Checks the 16-byte header and scans every used byte in `data[16..used_len]` against the full recursive schema in `O(n)`. Compose `A::verify(&bytes)?; let view = A::open(&bytes)?;` whenever bytes come from untrusted sources.
 
 | Account history and entry point | What to call | What it checks |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ Always shrink or close via `Handle::trim(Option<&mut AccountView>)`, `Handle::cl
 
 ## Reopen after a handoff or error
 
-Wrap cross-program calls in `pinocchio::cpi_locked` (accepting `1..=4` pairwise-distinct `&mut Handle`s). `cpi_locked` sets `FLAG_CPI_LOCK` on every locked handle, drops all data borrows during the CPI, rejects re-entrant opens with `ErrorKind::CpiLocked`, and executes a 2-phase fail-closed `O(1)` unlock on return: all 8 header/latch invariants are preflight-checked across every handle **before** any `FLAG_CPI_LOCK` bit is cleared, so tampering leaves every handle locked and overrides the CPI's return value. See [Call another program](recipes.md#call-another-program).
+Wrap cross-program calls in `pinocchio::cpi_locked` (accepting 1 to 4 distinct `&mut Handle`s). `cpi_locked` sets `FLAG_CPI_LOCK` on every locked handle, drops all data borrows during the CPI, rejects re-entrant opens with `ErrorKind::CpiLocked`, and unlocks them together on return: it checks all 8 header and latch invariants across every handle **before** clearing any `FLAG_CPI_LOCK` bit, so tampering leaves every handle locked and overrides the CPI's return value. See [Call another program](recipes.md#call-another-program).
 
 Blubber never locks an account handle into an unusable error state, and dropping a handle never writes or resizes bytes:
 
@@ -59,7 +59,7 @@ See [`SPEC.md#layout-bound-identity`](../SPEC.md#layout-bound-identity).
 
 Use `blubber::transform::migrate::<Old, New>` (or `Handle::migrate::<New>` on-chain) for Blubber-to-Blubber upgrades and `blubber::transform::migrate_legacy::<New>` for non-Blubber legacy accounts:
 
-1. Compile-time `wire_var_tail_eq` enforces identical ordered variable-field tails between `Old` and `New`, and `Old::Prefix` / `New::Prefix` require exhaustive field mapping (eliminating uninitialized or stale prefix fields).
+1. A compile-time check verifies that `Old` and `New` have the exact same variable fields in the same order, and `Old::Prefix` / `New::Prefix` require filling every fixed field (eliminating uninitialized or stale prefix fields).
 2. Verus-verified `blubber_core::transform` rejects tombstones, `FLAG_CLOSED`, and `FLAG_CPI_LOCK` before any write, shifts variable tails overlap-safely via `sol_memmove`, and **zero-fills** `[16..new_prefix_len)` and `[new_used_len..]`.
 3. `New::validate` runs over the complete migrated payload BEFORE `publish_migrated_header` increments `edit_gen` and writes `New::DISCRIMINATOR` strictly **last**.
 

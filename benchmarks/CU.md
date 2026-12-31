@@ -1,8 +1,8 @@
 # Compute-unit budgets
 
-This page documents Blubber `0.8.0`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 11 peer Solana libraries, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy open and explicit `verify`, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
+This page documents Blubber `0.8.1`'s 22 SBF v3 compute-unit (CU) regression ceilings in [`benchmarks/budgets.toml`](budgets.toml) and the Solana budgeting rules for sizing handlers. For cross-library numbers across 11 peer Solana libraries, see [`benchmarks/COMPARE.md`](COMPARE.md); for choosing between lazy open and explicit `verify`, see [`docs/trust-model.md#choose-an-open-mode`](../docs/trust-model.md#choose-an-open-mode).
 
-## v0.8.0 headline budgets (SBF v3)
+## v0.8.1 headline budgets (SBF v3)
 
 Measured by the `compute_units` bench on Mollusk 0.17.1 (Agave 4.4.1, platform-tools v1.53). Each ceiling in [`benchmarks/budgets.toml`](budgets.toml) is enforced at +5% above measured whole CU (rounded up):
 

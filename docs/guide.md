@@ -16,7 +16,7 @@ cargo add blubber --features pinocchio
 
 - **`derive` (default):** Re-exports `#[blubber::account]`, `#[blubber::record]` (including `(fixed)` and `(fixed, padded)`), and `#[blubber::newtype]`.
 - **`pinocchio`:** Adds `blubber::pinocchio` (`create`, `open`, `read`, `verify`, `cpi_locked`, `Handle`, `Payer`), `blubber::guard`, `blubber::entrypoint!`, and `blubber::pinocchio_sdk`.
-- **`alloc` (host):** Enables host-side JSON schema export (`blubber::export_schema_json`).
+- **`alloc` (host):** Enables host-side JSON schema export (`blubber::export_schema_json` and `blubber::export_schema_json_with_types`) and `Schema::encode_vec`.
 
 Mark an account root with `#[blubber::account]` and nested fields or items with `#[blubber::record]`. `#[blubber::account]` generates `Queue` (constants and byte-slice entry points), `QueueInit<'a>` (borrowed creation input), `QueueRef<'a>` (`Copy` reader), and `QueueMut<'a>` (in-place editor):
 
@@ -128,7 +128,7 @@ Fixed-width fields pack at the front of the struct at compile-time byte offsets 
 | Fixed-width arrays | `[T; N]` (`N >= 1`) for any `T: Fixed` | Works for any fixed element; returns `Result` only when some bytes are invalid. |
 | Fixed composites & newtypes | `FixedOption<T>`, `#[blubber::record(fixed[, padded])]` structs/enums (<= 128 B), `#[blubber::newtype]` | `FixedOption` zero-pads `None` and checks padding; unequal fixed enums require `padded`. |
 | Unified collections | `List<T>`, `Map<K: Key, V>`, `Set<K: Key>` | Packed flat layout automatically for fixed types (`get_disjoint_mut`, `extend_sorted`, `remove_sorted`); 32-item chunked layout with compact 2-byte inner offsets automatically for variable types (`Str`, variable records). Uniform `&key` lookup/mutation across fixed keys and `&str`. |
-| Variable records & enums | `Str`, `Option<T>`, `#[blubber::record]` structs and `#[repr(u8)]` enums | `Option<T>` uses 1 byte for `None` and edits by value via `set(Some(v))` / `set_some(v)`; enums generate `as_<variant>_mut()` for edits. |
+| Variable records & enums | `Str`, `Option<T>`, `#[blubber::record]` structs and `#[repr(u8)]` enums | `Option<T>` uses 1 byte for `None` and edits by value via `set(Some(v))` / `set_some(v)`; enums generate `as_<variant>_mut()` for edits, and also work as standalone typed instruction payloads with `guard::decode_ix` ([recipe](recipes.md#typed-instruction-payloads-with-blubberrecord)). |
 | Not built in | Enum account roots, generic variable structs/enums, float map keys | Wrap fixed enums inside an account struct instead. |
 
 Schema nesting depth is capped at `MAX_DEPTH = 16`. Two account structs in different modules with the same name and layout produce the same discriminator (8-byte account type tag) unless you set `namespace = "my_program:module:Name"`. Field and variant names are hashed by default; add `#[blubber(wire_name = "old_name")]` to keep stored identity across pure Rust renames. See [Account identity](trust-model.md#account-identity).

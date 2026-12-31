@@ -1,8 +1,6 @@
-//! Standalone schema JSON (`blubber-schema.json`) -> TypeScript / Codama code generator
-//! for [Blubber](https://github.com/moshthepitt/blubber) accounts.
-//!
-//! Consumes pre-resolved schema JSON emitted by `blubber::export_schema_json`
-//! without duplicating layout, offset, width, or SHA-256 discriminator calculations.
+//! Generates TypeScript and Codama modules from `blubber-schema.json`
+//! (emitted by `blubber::export_schema_json` or `blubber::export_schema_json_with_types`)
+//! for [Blubber](https://github.com/moshthepitt/blubber) accounts and standalone types.
 
 #![forbid(unsafe_code)]
 

@@ -1,4 +1,4 @@
-//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.8.0/blubber/):
+//! Procedural macros for [`blubber`](https://docs.rs/blubber/0.8.1/blubber/):
 //! [`#[account]`][macro@account], [`#[record]`][macro@record], and [`#[newtype]`][macro@newtype].
 //!
 //! ```
@@ -343,8 +343,8 @@ fn run_macro(f: impl FnOnce(TokenStream) -> syn::Result<TokenStream>) -> proc_ma
         .into()
 }
 
-/// Defines a top-level Blubber account emitting 4 types
-/// (`Foo`, `FooInit`, `FooRef`, `FooMut`), `Schema`, `Account`, and off-chain `EXPORT`.
+/// Defines a top-level Blubber account, generating `Name`, `NameInit`, `NamePrefix`, `NameRef`,
+/// and `NameMut` plus `Schema`, `Account`, and host-only `EXPORT`.
 #[proc_macro_attribute]
 pub fn account(
     attributes: proc_macro::TokenStream,
@@ -359,8 +359,9 @@ pub fn account(
     })
 }
 
-/// Defines a nested Blubber record (`#[blubber::record]`, `#[blubber::record(fixed)]`,
-/// `#[blubber::record(fixed, verus)]`, or `#[blubber::record(fixed, padded)]`) on a struct or `#[repr(u8)]` enum.
+/// Defines a Blubber record (`#[blubber::record]`, `#[blubber::record(fixed)]`,
+/// `#[blubber::record(fixed, verus)]`, or `#[blubber::record(fixed, padded)]`) on a struct or `#[repr(u8)]` enum
+/// for nested fields or standalone instruction payloads.
 #[proc_macro_attribute]
 pub fn record(
     attributes: proc_macro::TokenStream,

@@ -1,5 +1,5 @@
 //! Built-in `#![no_std]` domain-agnostic security guards and generic exact instruction parsing
-//! for Pinocchio programs (`7` guards + `IxCursor::take<T: Fixed>`).
+//! for Pinocchio programs (`7` guards, `decode_ix`, and `IxCursor::take<T: Fixed>`).
 //!
 //! Token/Token-2022 parsing is intentionally omitted so Blubber stays domain-agnostic; use Anza's
 //! `pinocchio-token` / `pinocchio-token-2022` directly for SPL token accounts.
@@ -40,7 +40,7 @@ pub fn require_authority(expected: impl AsRef<[u8]>, actual: &Address) -> Res {
     )
 }
 
-/// Reject any duplicate address across `addresses` (pairwise distinctness check).
+/// Reject any duplicate address in `addresses`.
 pub fn require_distinct(mut addresses: &[&Address]) -> Res {
     while let Some((first, rest)) = addresses.split_first() {
         for other in rest {
@@ -87,6 +87,13 @@ pub fn require_canonical_pda(actual: &Address, program_id: &Address, seeds: &[&[
         Address::try_find_program_address(seeds, program_id).ok_or(Pe::InvalidSeeds)?;
     check(address_eq(actual, &exp), Pe::InvalidSeeds)?;
     Ok(bump)
+}
+
+/// Validates and decodes Blubber instruction bytes into a zero-copy view,
+/// returning `ProgramError::InvalidInstructionData` if the bytes are invalid.
+#[inline(never)]
+pub fn decode_ix<'a, T: crate::Schema>(data: &'a [u8]) -> Res<T::Ref<'a>> {
+    T::decode_slice(data).map_err(|_| BAD_IX)
 }
 
 /// Zero-copy, exact-length cursor for decoding little-endian instruction payloads.

@@ -75,19 +75,27 @@ pub const ROUTE_ROOT: [u8; 8] = *b"enumrout";
 
 /// Executes one enum operation and returns its checksum as a little-endian u64.
 pub fn run(id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [op] = data else {
+    let Some((&op, rest)) = data.split_first() else {
         return Err(ProgramError::InvalidInstructionData);
     };
+    if op == 16 {
+        let checksum = dispatch_typed_ix(rest)?;
+        pinocchio::cpi::set_return_data(&checksum.to_le_bytes());
+        return Ok(());
+    }
+    if !rest.is_empty() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
     let [state] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let checksum = match op {
-        0 | 1 => read_order(state, id, *op == 1)?,
+        0 | 1 => read_order(state, id, op == 1)?,
         2..=8 => {
-            edit_order(state, id, *op)?;
+            edit_order(state, id, op)?;
             0
         }
-        9..=14 => fixed_routes(state, id, *op)?,
+        9..=14 => fixed_routes(state, id, op)?,
         15 => {
             wide_handler(state, id)?;
             0
@@ -320,4 +328,121 @@ fn wide_handler(state: &mut AccountView, id: &Address) -> ProgramResult {
         }
         Ok(())
     })
+}
+
+/// Wide (`> 48 B`) typed instruction payload wrapped as non-fixed `#[blubber::record]` (`24 B` Ref).
+#[blubber::record]
+pub struct WideIxParams {
+    /// First 32-byte address.
+    pub a: Address,
+    /// Second 32-byte address.
+    pub b: Address,
+    /// 32-byte hash.
+    pub hash: [u8; 32],
+    /// Label string.
+    pub label: Str,
+}
+
+/// 16-variant mixed typed instruction enum for SBF stack & CU verification.
+#[blubber::record]
+#[repr(u8)]
+pub enum TypedIx {
+    /// Unit op 0.
+    Op0 = 0,
+    /// Single u64 op 1.
+    Op1(u64) = 1,
+    /// Pair op 2.
+    Op2 {
+        /// Signed delta.
+        delta: i64,
+        /// Unsigned cap.
+        cap: u64,
+    } = 2,
+    /// String + optional string op 3.
+    Op3 {
+        /// Primary text.
+        title: Str,
+        /// Optional tag.
+        tag: Option<Str>,
+    } = 3,
+    /// Raw byte slice (`List<u8>`) op 4.
+    Op4 {
+        /// Raw bytes.
+        payload: List<u8>,
+    } = 4,
+    /// Fixed list op 5.
+    Op5 {
+        /// Values.
+        values: List<u64>,
+    } = 5,
+    /// Wide wrapped record (`24 B` Ref) op 6.
+    Op6(WideIxParams) = 6,
+    /// Scalar op 7.
+    Op7 {
+        /// Flag.
+        paused: bool,
+    } = 7,
+    /// Unit op 8.
+    Op8 = 8,
+    /// Unit op 9.
+    Op9 = 9,
+    /// Scalar op 10.
+    Op10(u32) = 10,
+    /// Scalar op 11.
+    Op11(i64) = 11,
+    /// Scalar op 12.
+    Op12(u16) = 12,
+    /// Scalar op 13.
+    Op13(u8) = 13,
+    /// String op 14.
+    Op14(Str) = 14,
+    /// Unit op 15.
+    Op15 = 15,
+}
+
+#[inline(never)]
+fn handle_wide_params(p: WideIxParamsRef<'_>) -> core::result::Result<u64, ProgramError> {
+    let mut sum = u64::from(p.a().as_ref()[0])
+        .wrapping_add(u64::from(p.b().as_ref()[0]))
+        .wrapping_add(u64::from(p.hash()[0]));
+    for b in p.label()?.bytes() {
+        sum = sum.wrapping_add(u64::from(b));
+    }
+    Ok(sum)
+}
+
+#[inline(never)]
+fn handle_payload(payload: ListRef<'_, u8>) -> core::result::Result<u64, ProgramError> {
+    let mut sum = 0u64;
+    for &b in payload.as_slice()? {
+        sum = sum.wrapping_add(u64::from(b));
+    }
+    Ok(sum)
+}
+
+#[inline(never)]
+fn dispatch_typed_ix(data: &[u8]) -> core::result::Result<u64, ProgramError> {
+    match blubber::guard::decode_ix::<TypedIx>(data)? {
+        TypedIxRef::Op0 | TypedIxRef::Op8 | TypedIxRef::Op9 | TypedIxRef::Op15 => Ok(0),
+        TypedIxRef::Op1(v) => Ok(v),
+        TypedIxRef::Op2 { delta, cap } => Ok(cap.wrapping_add(delta as u64)),
+        TypedIxRef::Op3 { title, tag } => {
+            Ok((title.len().wrapping_add(tag.map_or(0, str::len))) as u64)
+        }
+        TypedIxRef::Op4 { payload } => handle_payload(payload),
+        TypedIxRef::Op5 { values } => {
+            let mut sum = 0u64;
+            for v in values.iter()? {
+                sum = sum.wrapping_add(v?);
+            }
+            Ok(sum)
+        }
+        TypedIxRef::Op6(p) => handle_wide_params(p),
+        TypedIxRef::Op7 { paused } => Ok(u64::from(paused)),
+        TypedIxRef::Op10(v) => Ok(u64::from(v)),
+        TypedIxRef::Op11(v) => Ok(v as u64),
+        TypedIxRef::Op12(v) => Ok(u64::from(v)),
+        TypedIxRef::Op13(v) => Ok(u64::from(v)),
+        TypedIxRef::Op14(s) => Ok(s.len() as u64),
+    }
 }
